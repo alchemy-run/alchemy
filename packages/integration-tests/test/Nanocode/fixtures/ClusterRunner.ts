@@ -19,8 +19,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import model from "./ModelWorker.ts";
 
-const [, , key, phase, port] = process.argv;
-if (!key || !phase || !port) throw new Error("Missing session and phase");
+const [, , key, phase, port, schema] = process.argv;
+if (!key || !phase || !port || !schema) throw new Error("Missing session, phase or schema");
 const interrupted = () => process.exit(1);
 process.once("disconnect", interrupted);
 Object.assign(globalThis, { __ALCHEMY_RUNTIME__: true });
@@ -75,7 +75,14 @@ const cluster = NodeClusterHttp.layer({
     shardLockExpiration: "2 seconds",
     entityMessagePollInterval: "200 millis",
   },
-}).pipe(Layer.provideMerge(PgClient.layer({ url: Redacted.make(databaseUrl) })));
+}).pipe(
+  Layer.provideMerge(
+    PgClient.layer({
+      url: Redacted.make(databaseUrl),
+      startupParameters: { search_path: schema },
+    }),
+  ),
+);
 
 await Effect.runPromise(
   Effect.scoped(

@@ -9,11 +9,15 @@ import { SqlClient } from "effect/sql/SqlClient";
 
 const url = process.env.NANOCODE_POSTGRES_URL;
 
-/** A schema of the test's own, dropped when the test ends. The SDK creates it on first use. */
+/** A schema of the test's own, dropped when the test ends. */
 const scratchSchema = Effect.gen(function* () {
   const sql = yield* SqlClient;
   return yield* Effect.acquireRelease(
-    Effect.sync(() => "test_" + crypto.randomUUID().replaceAll("-", "")),
+    Effect.gen(function* () {
+      const schema = "test_" + crypto.randomUUID().replaceAll("-", "");
+      yield* sql.unsafe(`CREATE SCHEMA "${schema}"`);
+      return schema;
+    }),
     (schema) => Effect.orDie(sql.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)),
   );
 });
@@ -51,10 +55,13 @@ describe("Nanocode PostgreSQL", { tags: ["local", "provider:nanocode"] }, () => 
   test.effect.skipIf(!url)(
     "a PostgreSQL Effect Cluster alarm finishes an interrupted Nanocode turn exactly once",
     () =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
+        const schema = yield* scratchSchema;
         const script = fileURLToPath(new URL("./fixtures/ClusterFailover.ts", import.meta.url));
-        await promisify(execFile)("node", [script], { timeout: 60000 });
-      }),
+        yield* Effect.promise(() =>
+          promisify(execFile)("node", [script, schema], { timeout: 60000 }),
+        );
+      }).pipe(Effect.scoped, database),
     { timeout: 75000 },
   );
 });

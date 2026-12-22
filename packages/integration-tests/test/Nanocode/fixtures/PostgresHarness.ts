@@ -109,5 +109,12 @@ await Effect.runPromise(
       ).values;
       assert.equal(leftovers.length, 0, table);
     }
-  }).pipe(Effect.provide(PgClient.layer({ url: Redacted.make(url) }))),
+  }).pipe(
+    Effect.provide(
+      PgClient.layer({
+        url: Redacted.make(url),
+        startupParameters: { search_path: schema },
+      }),
+    ),
+  ),
 );

@@ -3,6 +3,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
 
+const schema = process.argv[2]!;
 const key = crypto.randomUUID();
 const children = new Set<ChildProcess>();
 async function runner(phase: string, ready: string) {
@@ -16,6 +17,7 @@ async function runner(phase: string, ready: string) {
     key,
     phase,
     String(address.port),
+    schema,
   ]);
   children.add(child);
   const exit = once(child, "exit");
