@@ -1,19 +1,21 @@
 import type { HistoryOptions, SessionEntry } from "@alchemy.run/ai/Session";
 import type { NativeDurableObjectState } from "alchemy/Workers/Workerd/DurableObjectState";
 import type { Contracts } from "nanocode-ts";
-import { agentEvent } from "./history.ts";
-import { SplitLog, childSequence, type Checkpoint } from "./splitLog.ts";
+import { SplitLog, type Checkpoint } from "./splitLog.ts";
 
 export interface Snapshot {
   checkpoint: Checkpoint;
   entries: SessionEntry[];
   next?: number;
+  completed?: string[];
 }
 type Head = { generation: string; cursor: number };
 export interface Append {
   head: Head;
   events: Contracts.LoggedEvent[];
   history?: HistoryOptions;
+  /** Also list the finished requests, for a reader that goes on to follow the log. */
+  completed?: boolean;
 }
 
 // The SDK deletes the object's SQLite database with the session. A generation
@@ -33,29 +35,22 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
     const generation = saved?.generation ?? crypto.randomUUID();
     if (append && generation !== append.head.generation)
       throw new Error("Nanocode session was deleted");
-    const log = new SplitLog(undefined, saved?.checkpoint);
-    const previous = log.cursor;
     const finished = new Map<string, boolean>();
+    const log = new SplitLog(undefined, saved?.checkpoint, {
+      has: (id) => {
+        const known =
+          finished.get(id) ??
+          sql.exec("SELECT 1 FROM alchemy_completed WHERE request=?", id).toArray().length > 0;
+        finished.set(id, known);
+        return known;
+      },
+      add: (id) => {
+        sql.exec("INSERT INTO alchemy_completed VALUES (?)", id);
+        finished.set(id, true);
+      },
+    });
+    const previous = log.cursor;
     for (const event of append?.events ?? []) {
-      if (event.seq <= log.cursor || event.seq >= childSequence) continue;
-      // GateLog can republish a completed turn at new offsets when it reopens.
-      const id = event.request_id;
-      if (id) {
-        if (!finished.has(id))
-          finished.set(
-            id,
-            sql.exec("SELECT 1 FROM alchemy_completed WHERE request=?", id).toArray().length > 0,
-          );
-        if (finished.get(id)) {
-          log.cursor = event.seq;
-          continue;
-        }
-        const agent = agentEvent(event);
-        if (agent?.type === "run.completed" || agent?.type === "run.failed") {
-          sql.exec("INSERT INTO alchemy_completed VALUES (?)", id);
-          finished.set(id, true);
-        }
-      }
       for (const update of log.accept(event)) {
         if (update.type === "item")
           sql.exec(
@@ -90,6 +85,12 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
             .toArray()
             .map(({ seq, body }): SessionEntry => ({ seq, item: JSON.parse(body) }));
     const next = entries.length > take ? entries[take - 1]?.seq : undefined;
-    return { head, snapshot: { checkpoint, entries: entries.slice(0, take), next } };
+    const completed = append.completed
+      ? sql
+          .exec<{ request: string }>("SELECT request FROM alchemy_completed")
+          .toArray()
+          .map(({ request }) => request)
+      : undefined;
+    return { head, snapshot: { checkpoint, entries: entries.slice(0, take), next, completed } };
   });
 }

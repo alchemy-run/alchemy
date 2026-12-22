@@ -1,6 +1,6 @@
 import { isCodeMode } from "@alchemy.run/ai/CodeMode";
 import { isMcpServer } from "@alchemy.run/ai/McpServer";
-import { toolHandler } from "@alchemy.run/ai/Process";
+import { isMentionable, toolHandler } from "@alchemy.run/ai/Process";
 import {
   isTool,
   isToolGroup,
@@ -36,7 +36,7 @@ export function hostTools(refs: readonly unknown[]) {
       for (const tool of ref.tools) visit(tool, nested);
     } else {
       listed.add(ref);
-      if (isTool(ref) || isToolTag(ref) || isMcpServer(ref)) {
+      if (isTool(ref) || isToolTag(ref) || isMcpServer(ref) || isMentionable(ref)) {
         if (program) codeMode = true;
         else direct = true;
       }

@@ -316,7 +316,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           }),
         );
 
-      const snapshot = (key: string, history: HistoryOptions = { take: 0 }) =>
+      const snapshot = (key: string, history: HistoryOptions = { take: 0 }, follows = false) =>
         Effect.gen(function* () {
           if (options.models) {
             const query = new URLSearchParams({
@@ -324,6 +324,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               order: history.order ?? "asc",
               take: String(history.take ?? 50),
             });
+            if (follows) query.set("completed", "1");
             if (history.after !== undefined) query.set("after", String(history.after));
             const response = yield* runner.read(nameOf(key), query.toString());
             // The runner answers 412 for a session that was never started as someone.
@@ -335,14 +336,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 absent: true,
               };
             if (response.status !== 200) return yield* refused(response.status, response.text);
-            const { checkpoint, entries, next } = response.json as Snapshot;
+            const { checkpoint, entries, next, completed } = response.json as Snapshot;
             const model =
               options.models.length > 1 ? yield* state(key, { op: "model" }) : undefined;
             const size = contextWindow(
               options.provider,
               typeof model === "string" ? model : options.model,
             );
-            return { log: new SplitLog(size, checkpoint), entries, next };
+            return { log: new SplitLog(size, checkpoint, new Set(completed)), entries, next };
           }
           const log = new SplitLog(contextWindow(options.provider, options.model));
           const entries: SessionEntry[] = [];
@@ -577,11 +578,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         events: ({ after = 0 } = {}) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              let page = yield* snapshot(key, { after, take: 500 });
+              let page = yield* snapshot(key, { after, take: 500 }, true);
               if (page.absent) return yield* refused(412, "the session was never started");
               const entries = page.entries;
               while (page.next !== undefined) {
-                page = yield* snapshot(key, { after: page.next, take: 500 });
+                page = yield* snapshot(key, { after: page.next, take: 500 }, true);
                 entries.push(...page.entries);
               }
               const log = page.log;

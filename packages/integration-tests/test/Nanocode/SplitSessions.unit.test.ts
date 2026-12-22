@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import * as Domain from "@alchemy.run/domain";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
 import { subagents } from "@alchemy.run/nanocode/Subagents";
@@ -12,8 +13,10 @@ import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
+import { hostTools } from "../../../nanocode/src/internal/hostTools.ts";
 
 class Notes extends AI.Process<Notes>()("team-notes.v1", {}) {}
 
@@ -64,12 +67,13 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
   });
 });
 
-function client(fetch: (request: Request) => Promise<Response>) {
+function client(fetch: (request: Request) => Promise<Response>, models?: readonly string[]) {
   const host = { workerName: Output.literal("runner"), bind: () => () => Effect.void };
   return SplitSessions(Notes, {
     runner: Worker,
     provider: "claude",
     model: "claude-haiku-5-5",
+    models,
     deleteSessions: true,
   }).pipe(
     Layer.provideMerge(
@@ -200,6 +204,80 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             );
           return sse(message + "data: " + JSON.stringify(logged(190, "run.completed")) + "\n\n");
         }),
+      ),
+    );
+  });
+  test.live("a finished turn the log republishes changes neither items nor their order", () => {
+    const next = (seq: number, type: string, payload: unknown = {}) => ({
+      ...logged(seq, type, payload),
+      request_id: "turn/b",
+    });
+    let streams = 0;
+    return Effect.gen(function* () {
+      const events = yield* (yield* Notes)
+        .get("one")
+        .events({ after: 2 })
+        .pipe(
+          Stream.filter((event) => event.type === "item"),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.timeout("30 seconds"),
+        );
+      expect(events).toMatchObject([
+        { seq: 3, item: { type: "user", text: "again" } },
+        { seq: 4, item: { type: "assistant", text: "second" } },
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const url = new URL(request.url);
+            if (url.pathname.endsWith("/alchemy")) {
+              expect(url.searchParams.get("completed")).toBe("1");
+              return Response.json({
+                checkpoint: {
+                  cursor: 190,
+                  ordinal: 2,
+                  live: { text: "", tools: [] },
+                  outcome: { stopReason: "end_turn" },
+                  steers: [],
+                  pending: [],
+                },
+                entries: [],
+                completed: ["turn/a"],
+              });
+            }
+            const republished = [
+              logged(200, "input.accepted", { kind: "prompt", input: "test" }),
+              logged(210, "run.started"),
+              logged(220, "assistant.message", { text: "ok" }),
+              logged(230, "run.completed"),
+            ];
+            const turn = [
+              next(240, "input.accepted", { kind: "prompt", input: "again" }),
+              next(250, "run.started"),
+              next(260, "assistant.message", { text: "second" }),
+              next(270, "run.completed"),
+              // Finished while it was followed, then republished as well.
+              next(280, "assistant.message", { text: "second" }),
+            ];
+            const after = Number(url.searchParams.get("after"));
+            const rest = [...republished, ...turn].filter((event) => event.seq > after);
+            if (!url.searchParams.has("live"))
+              return Response.json({
+                events: rest,
+                next_cursor: rest.at(-1)?.seq ?? after,
+                has_more: false,
+              });
+            streams++;
+            return sse(
+              (streams === 1 ? republished : rest)
+                .map((event) => "data: " + JSON.stringify(event) + "\n\n")
+                .join(""),
+            );
+          },
+          ["claude-haiku-5-5"],
+        ),
       ),
     );
   });
@@ -553,6 +631,31 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
         Layer.empty,
       );
       expect(declared.definitions).toEqual([]);
+    }),
+  );
+
+  test.effect("a Domain command counts as a tool when choosing Code Mode", () =>
+    Effect.sync(() => {
+      class Noted extends Domain.Event("Noted", { text: Schema.String }) {}
+      class Note extends Domain.Command("Note", {
+        input: { id: Schema.String, text: Schema.String },
+        events: [Noted],
+        rejects: [],
+      }) {}
+      class Pad extends Domain.Aggregate("Pad", {
+        id: Schema.String,
+        state: Schema.Struct({ notes: Schema.Number }),
+        initial: { notes: 0 },
+        commands: [Note],
+        keyOf: (command) => command.id,
+        decide: { Note: (_, command) => [new Noted({ text: command.text })] },
+        evolve: { Noted: (pad) => ({ notes: pad.notes + 1 }) },
+      }) {}
+      class Pads extends Domain.Model("Pads", { aggregates: [Pad] }) {}
+      expect(hostTools([Pads.Note])).toMatchObject({ codeMode: false, mixed: false });
+      expect(hostTools([AI.CodeMode(Pads.Note)])).toMatchObject({ codeMode: true, mixed: false });
+      expect(hostTools([AI.CodeMode(Pads.Note), AI.Read]).mixed).toBe(true);
+      expect(hostTools([AI.CodeMode(AI.Read), AI.ToolGroup(Pads.Note)]).mixed).toBe(true);
     }),
   );
 

@@ -16,6 +16,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -298,6 +299,33 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(layer(path)));
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
+  );
+  test.effect(
+    "deleting a session ends its event streams, and its key can be used again",
+    () =>
+      Effect.gen(function* () {
+        const notes = yield* Notes;
+        yield* notes.get("gone").prompt("first-marker");
+        const subscribed = yield* Deferred.make<void>();
+        const reader = yield* notes
+          .get("gone")
+          .events()
+          .pipe(
+            Stream.runForEach(() => Deferred.succeed(subscribed, undefined)),
+            Effect.flip,
+            Effect.forkChild,
+          );
+        yield* Deferred.await(subscribed);
+        yield* notes.delete("gone");
+        const ended = yield* Fiber.join(reader).pipe(Effect.timeout("5 seconds"));
+        expect(ended.message).toContain("deleted");
+        yield* notes.get("gone").prompt("second-marker");
+        expect((yield* notes.get("gone").history()).items).toMatchObject([
+          { seq: 1, item: { text: "second-marker" } },
+          { seq: 2, item: { text: "second-marker" } },
+        ]);
+      }).pipe(Effect.provide(layer(":memory:"))),
+    { timeout: 10000 },
   );
   test.effect(
     "withdraw a queued turn and interrupt the active one",

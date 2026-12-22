@@ -296,6 +296,7 @@ export default {
           (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
         )
           return new Response(null, { status: 400 });
+        const completed = url.searchParams.has("completed");
         const order = url.searchParams.get("order") === "desc" ? "desc" : "asc";
         let { head } = await stub.alchemyIndex();
         url.pathname = path.slice(0, -"alchemy".length) + "events";
@@ -322,6 +323,7 @@ export default {
             head,
             events: page.events,
             history: more ? undefined : { order, take: Math.min(take, 500), after },
+            completed,
           });
           if (result.snapshot) return Response.json(result.snapshot);
           if (result.head.cursor <= head.cursor) return new Response(null, { status: 502 });

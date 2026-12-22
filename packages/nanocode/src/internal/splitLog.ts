@@ -17,6 +17,11 @@ export class SplitLog {
   constructor(
     private readonly contextWindow = 128_000,
     saved?: Checkpoint,
+    /** The requests that finished: GateLog can republish their events when it reopens. */
+    private readonly completed: {
+      has(id: string): boolean;
+      add(id: string): unknown;
+    } = new Set<string>(),
   ) {
     if (!saved) return;
     this.cursor = saved.cursor;
@@ -75,8 +80,9 @@ export class SplitLog {
     if (!transient) {
       if (event.seq <= this.cursor || event.seq >= childSequence) return updates;
       this.cursor = event.seq;
-      const agent = agentEvent(event);
       const id = event.request_id;
+      if (id && this.completed.has(id)) return updates;
+      const agent = agentEvent(event);
       const item = itemOf(event, this.steers);
       if (
         id &&
@@ -100,6 +106,7 @@ export class SplitLog {
       }
       if (item) updates.push({ type: "item", item, seq: ++this.ordinal });
       if (id && (agent?.type === "run.completed" || agent?.type === "run.failed")) {
+        this.completed.add(id);
         this.pending.delete(id);
         if (this.active === id) {
           const status = agent.payload.status;

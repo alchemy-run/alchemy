@@ -305,9 +305,17 @@ function makeEngine(
       const waiters = new Map<string, Deferred.Deferred<Reply, HarnessError>>();
 
       let deleted = false;
-      const followers = new Set<(event: SessionEvent) => void>();
+      const followers = new Map<
+        (event: SessionEvent) => void,
+        Queue.Enqueue<SessionEvent, HarnessError>
+      >();
       const emit = (event: SessionEvent) => {
-        for (const listener of followers) listener(event);
+        for (const listener of followers.keys()) listener(event);
+      };
+      const forget = () => {
+        sessions.delete(name);
+        for (const queue of followers.values())
+          Queue.failCauseUnsafe(queue, Cause.fail(failure("Session was deleted")));
       };
       const status = () => {
         const { live: _, ...rest } = state;
@@ -1234,7 +1242,7 @@ function makeEngine(
                   Queue.offerUnsafe(queue, status());
                   for (const entry of entries) Queue.offerUnsafe(queue, { type: "item", ...entry });
                   follow({ type: "live", text: "", tools: [], ...state.live });
-                  followers.add(follow);
+                  followers.set(follow, queue);
                   if (revision !== before) notify();
                   return follow;
                 }),
@@ -1246,7 +1254,7 @@ function makeEngine(
           Effect.gen(function* () {
             const row = yield* identity;
             if (!row) {
-              sessions.delete(name);
+              forget();
               return;
             }
             deleted = true;
@@ -1263,7 +1271,7 @@ function makeEngine(
               if (sandboxes) yield* sandboxes.remove("nc-" + row.id);
               yield* attempt(() => tables(row.id).remove(key));
               if (alarm) yield* alarm.cancel(name);
-              sessions.delete(name);
+              forget();
             }).pipe(
               Effect.tapCause(() =>
                 Effect.sync(() => {
