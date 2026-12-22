@@ -5,7 +5,7 @@ import type {
   FunctionDeclaration,
   FunctionKind,
   FunctionSpec,
-  Handler,
+  Implementation,
 } from "../Function.ts";
 
 // A path is unique only within one app or component. Effect keys share a
@@ -33,7 +33,7 @@ export const declare =
     spec: FunctionSpec<Args, Returns, Error, Internal>,
   ) =>
     Object.assign(
-      Context.Service<Self, Handler<Kind, Args, Returns, Error>>()(
+      Context.Service<Self, Implementation<Kind, Args, Returns, Error>>()(
         `Convex.Function/${nextDeclarationId()}/${path}`,
       ),
       {
@@ -44,6 +44,5 @@ export const declare =
         returns: spec.returns as Returns,
         error: spec.error as Error,
         internal: (spec.internal ?? false) as Internal,
-        runtime: spec.runtime ?? "default",
       } satisfies FunctionDeclaration<Kind, Path, Args, Returns, Error, Internal>,
     );

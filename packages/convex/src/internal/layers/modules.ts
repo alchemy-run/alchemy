@@ -298,10 +298,12 @@ export const describeModules = Effect.fn(function* (
         );
       }
       const group = groups.get(module) ?? { module, node, functions: [] };
-      if (group.node !== node) {
+      const [other] = group.functions;
+      if (other !== undefined && group.node !== node) {
+        const [inNode, inDefault] = node ? [fn, other] : [other, fn];
         return yield* invalid(
           main,
-          `Functions in ${label} must use the same runtime. Move "${fn.path}" to another module path.`,
+          `"${inNode.path}" runs in Node.js and "${inDefault.path}" runs in Convex's default runtime. Convex runs all functions with the same prefix, here "${module}:", in one runtime. Give the Node.js action another prefix, such as "${module}Node:${splitPath(inNode.path).name}".`,
         );
       }
       const where = yield* place(main, `function "${fn.path}"${owner}`, node, served);

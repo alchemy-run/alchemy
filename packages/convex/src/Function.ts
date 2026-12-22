@@ -20,6 +20,7 @@ import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 /** A schema Convex functions use: no services needed to encode or decode it. */
@@ -119,6 +120,34 @@ export type Handler<
   args: Args["Type"],
 ) => Effect.Effect<ValueOf<Returns>, FailureOf<Error> | Schema.SchemaError, ServicesOf<Kind>>;
 
+/**
+ * A handler that runs in Convex's Node.js runtime. Every function whose path
+ * has the same prefix, such as `print:`, must run there too.
+ */
+export interface NodeHandler<H> {
+  /**
+   * Pass `import.meta.url`. The bundle for the default runtime leaves this
+   * file out, so it can export only Layers.
+   */
+  readonly main: string;
+  readonly runtime: "node";
+  readonly handler: H;
+}
+
+/** @internal */
+export const isNodeHandler = (service: unknown): service is NodeHandler<any> =>
+  Predicate.hasProperty(service, "handler");
+
+/** What a declaration's Layer provides. Convex runs only actions in Node.js. */
+export type Implementation<
+  Kind extends FunctionKind,
+  Args extends Codec,
+  Returns extends Codec | undefined,
+  Error extends Codec | undefined,
+> =
+  | Handler<Kind, Args, Returns, Error>
+  | (Kind extends "action" ? NodeHandler<Handler<Kind, Args, Returns, Error>> : never);
+
 /** What a declaration says about its function: kind, path and schemas. */
 export interface FunctionDeclaration<
   Kind extends FunctionKind = FunctionKind,
@@ -136,12 +165,7 @@ export interface FunctionDeclaration<
   readonly error: Error;
   /** An internal function can only be called by other functions. */
   readonly internal: Internal;
-  /** Where `Convex.Server` runs it. Absent means Convex's default runtime. */
-  readonly runtime?: FunctionRuntime;
 }
-
-/** Convex's default runtime, or its Node.js runtime, which runs only actions. */
-export type FunctionRuntime = "default" | "node";
 
 export interface FunctionSpec<
   Args extends Codec,
@@ -160,12 +184,6 @@ export interface FunctionSpec<
    * @default false
    */
   readonly internal?: Internal;
-  /**
-   * Run it in Convex's Node.js runtime, as a `"use node"` file does. Only an
-   * action can. `Convex.Server` bundles it apart from the other functions.
-   * @default "default"
-   */
-  readonly runtime?: FunctionRuntime;
 }
 
 /** The value a function returns. */

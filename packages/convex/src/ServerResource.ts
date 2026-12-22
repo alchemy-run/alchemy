@@ -172,8 +172,8 @@ const fromDirectory = (id: string, props: DirectoryProps) => ({
  * yield* Press.deploy({ deployment }).pipe(Effect.provide(PressLive));
  * ```
  *
- * Keep Node.js code in files named `*.node.ts` that export only Layers.
- * The default runtime's bundle leaves them out.
+ * An action whose Layer provides `{ main, runtime: "node", handler }` runs in
+ * Convex's Node.js runtime. See {@link Action}.
  *
  * A conventional Convex project keeps its generated client types.
  * No handler Layer is required.

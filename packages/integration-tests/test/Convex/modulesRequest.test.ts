@@ -68,6 +68,10 @@ import { camelCase } from "./fixtures/effect-modules/src/names.ts";
 import { countMessages } from "./fixtures/effect-modules/src/stats.ts";
 import { HttpInNodeFile, nodeSide } from "./fixtures/effect-modules/src/variants/node-http.ts";
 import { twoDefault, twoNode } from "./fixtures/effect-modules/src/variants/two.ts";
+import BothUsedLive, { BothUsed } from "./fixtures/runtimes/BothUsed.ts";
+import InComponentLive, { InComponent } from "./fixtures/runtimes/InComponent.ts";
+import OneFileLive, { OneFile } from "./fixtures/runtimes/OneFile.ts";
+import SharedPrefixLive, { SharedPrefix } from "./fixtures/runtimes/SharedPrefix.ts";
 import HttpOnlyLive, { HttpOnly } from "./fixtures/server/HttpOnly.ts";
 
 const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
@@ -137,6 +141,34 @@ test.provider(
         Whole: { props: { ...resolved, backend, app: { auth } } },
         Nested: { props: { backend, app: { auth } } },
       });
+    }),
+  local,
+);
+
+test.provider(
+  "a Node.js action that cannot run where it is stops the plan and names the fix",
+  (stack) =>
+    Effect.gen(function* () {
+      const refused = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+        stack.plan(program).pipe(
+          Effect.exit,
+          Effect.map((exit) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "planned")),
+        );
+      const target = { backend };
+      expect(
+        yield* refused(SharedPrefix.deploy(target).pipe(Effect.provide(SharedPrefixLive))),
+      ).toContain(
+        '"hash:sha256" runs in Node.js and "hash:name" runs in Convex\'s default runtime.',
+      );
+      const both = yield* refused(BothUsed.deploy(target).pipe(Effect.provide(BothUsedLive)));
+      expect(both).toContain('hash.live.ts imports "node:crypto"');
+      expect(both).toContain("uses another implementation of that action: remove the import.");
+      expect(yield* refused(OneFile.deploy(target).pipe(Effect.provide(OneFileLive)))).toContain(
+        'OneFile.ts runs in Node.js, because it implements "random:hash". Such a file can export only Layers. Move "OneFile" to another file.',
+      );
+      expect(
+        yield* refused(InComponent.deploy(target).pipe(Effect.provide(InComponentLive))),
+      ).toContain("Convex runs no Node.js code in a component. Move the action to the app.");
     }),
   local,
 );
@@ -523,7 +555,13 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         );
         expect(yield* refused([badPath])).toContain('Invalid function path "messages:not-valid"');
         expect(yield* refused([nodeQuery])).toContain("Convex runs only actions in Node.js");
-        expect(yield* refused([add, nodeAction])).toContain("must use the same runtime");
+        for (const both of [
+          [add, nodeAction],
+          [nodeAction, add],
+        ])
+          expect(yield* refused(both)).toContain(
+            '"messages:touch" runs in Node.js and "messages:add" runs in Convex\'s default runtime. Convex runs all functions with the same prefix, here "messages:", in one runtime. Give the Node.js action another prefix, such as "messagesNode:touch".',
+          );
         expect(yield* refused([])).toContain("`functions` is empty");
         for (const empty of [{ components: [] }, { schema: [] }, { crons: [] }]) {
           expect(yield* refusal(specOf({ functions: [], ...empty }))).toContain(

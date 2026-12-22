@@ -8,6 +8,8 @@ import { ConvexHttpClient } from "convex/browser";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import AppLive, { App } from "./fixtures/runtimes/App.ts";
+import AppInNodeLive from "./fixtures/runtimes/AppInNode.ts";
 import AlternateLive from "./fixtures/server/Alternate.ts";
 import PressLive, { Press } from "./fixtures/server/Backend.ts";
 import HttpOnlyLive, { HttpOnly } from "./fixtures/server/HttpOnly.ts";
@@ -83,6 +85,43 @@ test.provider(
           headlines: ["From one file!", "Alternate: Second", "Alternate: Third"],
         });
       });
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "an action moves to Node.js and back without a change to its declaration or its callers",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "runtimes", backend);
+      const client = new ConvexHttpClient(backend.url);
+      const api = Convex.api<typeof App>();
+      const digest = createHash("sha256").update("hello").digest("hex");
+      for (const [live, runtime] of [
+        [AppLive, "default"],
+        [AppInNodeLive, "node"],
+        [AppLive, "default"],
+      ] as const) {
+        yield* stack.deploy(
+          Effect.gen(function* () {
+            const container = yield* containerFor("Backend-runtimes", backend);
+            return yield* App.deploy({
+              backend: {
+                url: Output.map(container.id, () => backend.url),
+                adminKey: backend.adminKey,
+              },
+            });
+          }).pipe(Effect.provide(live)),
+        );
+        const hash = (text: string) =>
+          Effect.tryPromise(() => client.action(api.hash.sha256, { text }));
+        expect(yield* hash("hello")).toEqual({ digest, runtime });
+        const { cause } = yield* Effect.flip(hash(""));
+        expect(cause).toMatchObject({ data: "Nothing to hash" });
+      }
       yield* stack.destroy();
     }),
   options,

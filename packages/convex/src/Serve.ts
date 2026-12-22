@@ -47,6 +47,7 @@ import {
   type FunctionDeclaration,
   type FunctionKind,
   type Handler,
+  isNodeHandler,
   MutationCtx,
   MutationRunner,
   QueryCtx,
@@ -361,7 +362,8 @@ export function serve<F extends Declaration>(
       // Declaring a resource needs its provider only at deploy.
       provided ??= provideRuntime(layer as Implementation<F>);
       const context = yield* Layer.buildWithMemoMap(provided, memoMap, isolateScope);
-      const handler = Context.get(context, fn) as Handler<K, any, any, any>;
+      const service = Context.get(context, fn);
+      const handler: Handler<K, any, any, any> = isNodeHandler(service) ? service.handler : service;
       const args = yield* Schema.decodeUnknownEffect(fn.args)(rawArgs).pipe(Effect.orDie);
       const value = yield* handler(args).pipe(Effect.provideContext(services));
       return fn.returns === undefined

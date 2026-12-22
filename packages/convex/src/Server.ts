@@ -42,6 +42,8 @@ export {
   type RunnerOf,
   type ServicesOf,
   type Handler,
+  type NodeHandler,
+  type Implementation,
   type FunctionDeclaration,
   type FunctionSpec,
   type Success,

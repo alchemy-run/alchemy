@@ -25,6 +25,16 @@ export const typeChecks = () => {
   Layer.succeed(Publish, () => Effect.asVoid(Convex.ActionCtx));
   // @ts-expect-error a Node action cannot acquire a database context
   Layer.succeed(Print, () => Effect.as(Convex.QueryCtx, "printed"));
+  const inNode = { main: import.meta.url, runtime: "node" } as const;
+  Layer.succeed(Print, { ...inNode, handler: () => Effect.succeed("printed") });
+  // @ts-expect-error the same for a Node.js handler
+  Layer.succeed(Print, { ...inNode, handler: () => Effect.as(Convex.QueryCtx, "printed") });
+  // @ts-expect-error the default runtime's bundle must know which file to leave out
+  Layer.succeed(Print, { runtime: "node", handler: () => Effect.succeed("printed") });
+  // @ts-expect-error Convex runs only actions in Node.js
+  Layer.succeed(Publish, { ...inNode, handler: () => Effect.void });
+  // @ts-expect-error the implementation says where it runs, not the declaration
+  Convex.Action()("print:other", { runtime: "node" });
   // @ts-expect-error an HTTP action cannot acquire a database context
   Layer.succeed(Health, () => Effect.as(Convex.MutationCtx, "ok"));
   // @ts-expect-error the native query database is read-only

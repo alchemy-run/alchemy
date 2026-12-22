@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import ArchiveLive, { Archive } from "./archive.ts";
 import { Headlines } from "./headlines.ts";
 import { HttpLive, Latest, Post } from "./http.ts";
-import { PrintLive } from "./print.node.ts";
+import { PrintLive } from "./print.live.ts";
 import { Print } from "./print.ts";
 import { Publish, PublishLive } from "./publish.ts";
 import { Read, ReadLive } from "./read.ts";

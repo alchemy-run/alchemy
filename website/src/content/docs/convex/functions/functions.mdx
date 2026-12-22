@@ -106,7 +106,49 @@ yield* Backend.deploy({ deployment }).pipe(Effect.provide(BackendLive));
 
 For a self-hosted target pass `{ backend }` to `deploy`. When migrating a served list, keep already registered exports in `functions`. They supply their own implementations. For a server with no additional handlers, HTTP groups or local components use `Layer.empty` in `make`. Review the plan before switching a live deployment. A declared server owns a separate push resource and the migration can change ownership of variables.
 
-For Node.js actions set `runtime: "node"` on the action declaration and put its implementation in a separate file ending in `.node.ts` that exports only Layers.
+## Run an action in Node.js
+
+An action runs in Convex's default runtime. To use a Node.js module, or a package that needs one, set `runtime: "node"` in the action's Layer and put the Layer in a file of its own:
+
+```typescript title="src/digest.live.ts"
+import { createHash } from "node:crypto";
+import * as Convex from "@alchemy.run/convex";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Digest } from "./digest.ts";
+import { ListMessages } from "./messages.ts";
+
+export const DigestLive = Layer.succeed(Digest, {
+  main: import.meta.url,
+  runtime: "node",
+  handler: Effect.fn(function* ({ channel }) {
+    const messages = yield* Convex.run(ListMessages, { channel });
+    const bodies = messages.map((message) => message.body).join("\n");
+    return createHash("sha256").update(bodies).digest("hex");
+  }),
+});
+```
+
+The declaration doesn't mention the runtime:
+
+```typescript title="src/digest.ts"
+import * as Convex from "@alchemy.run/convex";
+import * as Schema from "effect/Schema";
+
+export class Digest extends Convex.Action<Digest>()("digest:sha256", {
+  args: Schema.Struct({ channel: Schema.String }),
+  returns: Schema.String,
+}) {}
+```
+
+Callers use the same name and the same `Convex.run` in both runtimes, so you can move an action to Node.js without changing them. A few rules apply:
+
+- Functions with the same prefix, such as `digest:`, run in the same runtime. If `digest:latest` is a query, give the Node.js action another prefix.
+- A file with a Node.js handler can export only Layers. Alchemy leaves the file out of the bundle for the default runtime, where other functions import the declaration.
+- The arguments of a Node.js action can be up to 5 MiB, instead of 16 MiB. Convex lists the other [limits](https://docs.convex.dev/production/state/limits).
+- Node.js actions belong to the app. Convex doesn't run them in a component.
+
+If an action has one implementation for each runtime, make a backend file for each and choose between them in the stack. A backend file that uses the default implementation can't also import the Node.js one.
 
 ## Use ordinary Convex functions
 

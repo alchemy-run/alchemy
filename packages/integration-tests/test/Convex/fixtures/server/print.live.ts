@@ -5,9 +5,10 @@ import * as Layer from "effect/Layer";
 import { Print } from "./print.ts";
 import { Read } from "./read.ts";
 
-export const PrintLive = Layer.succeed(
-  Print,
-  Effect.fn(function* () {
+export const PrintLive = Layer.succeed(Print, {
+  main: import.meta.url,
+  runtime: "node",
+  handler: Effect.fn(function* () {
     const ctx = yield* Convex.ActionCtx;
     const { title, headlines } = yield* Effect.promise(() =>
       ctx.runQuery(Convex.reference(Read), {}),
@@ -16,4 +17,4 @@ export const PrintLive = Layer.succeed(
       .update([title, ...headlines].join("\n"))
       .digest("hex");
   }),
-);
+});
