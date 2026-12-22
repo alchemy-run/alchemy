@@ -139,7 +139,8 @@ export const DurableObjectSessions: {
  * the process tag between Workers and provide the model, tools and harness
  * only on the host. Session calls and socket upgrades go to the same objects.
  *
- * @example
+ * ### Calling hosted sessions
+ * **Example:** Reach another Worker's sessions
  * ```ts
  * const Sessions = RemoteDurableObjectSessions(Engineer, Worker.ref("Agents"));
  * ```

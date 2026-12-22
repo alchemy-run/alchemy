@@ -34,7 +34,8 @@ export interface SplitProps extends Pick<
  * in the runner. Configure authentication and model egress there. The SESSIONS
  * binding is reserved.
  *
- * @example
+ * ### Deploying a runner
+ * **Example:** A runner behind a private gateway
  * ```ts
  * const { runner } = yield* Split("Agent", {
  *   main: "./src/runner.ts",

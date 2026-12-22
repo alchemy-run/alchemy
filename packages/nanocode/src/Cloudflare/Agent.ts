@@ -147,32 +147,6 @@ export type AgentSettings = Pick<
   mcp?: string[];
 };
 
-/**
- * Deploy a private Nanocode runner and SQLite session objects. Give the
- * runner a domain or enable workersDev to connect an external native client.
- * Every bearer of the token can operate every session on this runner.
- *
- * @example
- * ```ts
- * const { runner } = yield* Agent("Assistant", {
- *   token: yield* Config.Redacted("ASSISTANT_TOKEN"),
- *   provider: "claude",
- *   model: "claude-haiku-5-5",
- *   workspace: true,
- * });
- * ```
- *
- * @example
- * ```ts
- * // Tune the SDK runner and share MCP tool listings per account.
- * const { runner } = yield* Agent("Assistant", {
- *   token: yield* Config.Redacted("ASSISTANT_TOKEN"),
- *   model: Models.claude["claude-haiku-5-5"],
- *   mcp: { catalog: yield* CatalogMcp },
- *   runtime: { isolateMemoryBudgetBytes: 64 * 1024 * 1024, retainedTurns: 50 },
- * });
- * ```
- */
 /** Bundles nanocode-ts's full build, with all four backends, where it imports the front build. */
 const fullBuild = {
   name: "nanocode-full-build",
@@ -190,6 +164,33 @@ const fullBuild = {
   },
 };
 
+/**
+ * Deploy a private Nanocode runner and SQLite session objects. Give the
+ * runner a domain or enable workersDev to connect an external native client.
+ * Every bearer of the token can operate every session on this runner.
+ *
+ * ### Deploying an agent
+ * **Example:** A Claude agent with a workspace
+ * ```ts
+ * const { runner } = yield* Agent("Assistant", {
+ *   token: yield* Config.Redacted("ASSISTANT_TOKEN"),
+ *   provider: "claude",
+ *   model: "claude-haiku-5-5",
+ *   workspace: true,
+ * });
+ * ```
+ *
+ * ### Tuning the runner
+ * **Example:** Set runner limits and share MCP tool listings per account
+ * ```ts
+ * const { runner } = yield* Agent("Assistant", {
+ *   token: yield* Config.Redacted("ASSISTANT_TOKEN"),
+ *   model: Models.claude["claude-haiku-5-5"],
+ *   mcp: { catalog: yield* CatalogMcp },
+ *   runtime: { isolateMemoryBudgetBytes: 64 * 1024 * 1024, retainedTurns: 50 },
+ * });
+ * ```
+ */
 export const Agent = <As = never>(id: string, props: AgentProps) => {
   const { provider, model } =
     typeof props.model === "string"
