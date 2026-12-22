@@ -14,6 +14,7 @@ import { serverHttp } from "@alchemy.run/convex/ServerRuntime";
 import { expect, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
+import { isUserFacing } from "alchemy/UserFacingError";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import { type FunctionReturnType, getFunctionAddress, httpActionGeneric } from "convex/server";
 import * as Cause from "effect/Cause";
@@ -148,13 +149,17 @@ test.provider(
   local,
 );
 
-/** Why the plan stops. */
+/** The message that the CLI prints when the plan stops. It prints a stack trace for any other error. */
 const refusedBy =
   (stack: Test.ScratchStack) =>
   <A, E, R>(program: Effect.Effect<A, E, R>) =>
     stack.plan(program).pipe(
       Effect.exit,
-      Effect.map((exit) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "planned")),
+      Effect.map((exit) => {
+        if (Exit.isSuccess(exit)) return "planned";
+        const error = Cause.squash(exit.cause);
+        return isUserFacing(error) ? error.message : "a stack trace";
+      }),
     );
 
 test.provider(

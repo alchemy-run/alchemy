@@ -55,9 +55,10 @@ const nodeFilesLeftOut = (
     const exports = Object.entries(await import(pathToFileURL(file).href));
     const other = exports.find(([, value]) => !Layer.isLayer(value));
     if (other)
-      throw new Error(
-        `${file} runs in Node.js, because it implements "${nodeFiles.get(file)}". Such a file can export only Layers. Move "${other[0]}" to another file.`,
-      );
+      throw new InvalidConvexProject({
+        path: "main",
+        message: `${file} runs in Node.js, because it implements "${nodeFiles.get(file)}". Such a file can export only Layers. Move "${other[0]}" to another file.`,
+      });
     return [
       `import { empty } from ${JSON.stringify(layer?.id ?? "effect/Layer")};`,
       ...exports.map(([name]) =>
@@ -88,12 +89,21 @@ const nodeImportsRefused = (): rolldown.Plugin => {
       for (const output of Object.values(bundle)) {
         const id = output.type === "chunk" && output.imports.find((name) => importers.has(name));
         if (id)
-          throw new Error(
-            `${importers.get(id)} imports "${id}", which Convex's default runtime does not have. To run an action in Node.js, provide \`{ main: import.meta.url, runtime: "node", handler }\` from a file that holds only its Layer. If this file already does, the app imports it but uses another implementation of that action: remove the import.`,
-          );
+          throw new InvalidConvexProject({
+            path: "main",
+            message: `${importers.get(id)} imports "${id}", which Convex's default runtime does not have. To run an action in Node.js, provide \`{ main: import.meta.url, runtime: "node", handler }\` from a file that holds only its Layer. If this file already does, the app imports it but uses another implementation of that action: remove the import.`,
+          });
       }
     },
   };
+};
+
+/** What one of the plugins above threw, without the bundler's report around it. */
+const refusalIn = (error: Bundle.BundleError) => {
+  const { cause } = error;
+  const errors: readonly unknown[] =
+    Predicate.hasProperty(cause, "errors") && Array.isArray(cause.errors) ? cause.errors : [];
+  return errors.find((reason) => reason instanceof InvalidConvexProject) ?? error;
 };
 
 /** The nearest folder above `dir` with a `package.json`: Convex's packages resolve from it. */
@@ -164,9 +174,10 @@ const bundleOwner = Effect.fn(function* (
   )?.[0];
   if (!declaration)
     return yield* Effect.die(
-      new Error(
-        `${fileName} does not export "${owner.name}". Export the server or component by name from the file that calls its \`make\`.`,
-      ),
+      new InvalidConvexProject({
+        path: "make",
+        message: `${fileName} does not export "${owner.name}". Export the server or component by name from the file that calls its \`make\`.`,
+      }),
     );
   const nodeFiles = new Map<string, string>();
   const inNode = new Set<DeclaredFunction>();
@@ -205,7 +216,7 @@ const bundleOwner = Effect.fn(function* (
         },
       },
       { format: "esm", dir, entryFileNames: `${prefix}-${name}.js`, codeSplitting: false },
-    );
+    ).pipe(Effect.mapError(refusalIn));
     const file = path.resolve(dir, output.files[0].path);
 
     if (includeHttp) http = { main: file, exportName: "http", layer: live.handlers };
