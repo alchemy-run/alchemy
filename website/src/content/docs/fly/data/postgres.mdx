@@ -28,7 +28,7 @@ Alchemy defaults compute to [`iad`](/fly/compute/regions). Pass
 another code to put the cluster somewhere else.
 
 :::caution[Billed]
-Managed Postgres is billed. Basic is about $38 per month.
+Managed Postgres is billed. `dev-256` is about $4 per month and `basic` is about $38 per month.
 :::
 
 :::caution[Changing `region` replaces the cluster]
@@ -97,25 +97,30 @@ const db = yield* Fly.Postgres("Db", {
 MPG is on the org private network. Deploy-time apply needs a
 route to that network.
 
-## Plan
+## Plan and Postgres version
 
-`plan` is the hardware size: `basic`, `starter`, `launch`,
-`scale`, `performance`. Default is `basic`.
+`plan` is the hardware size: `dev-256`, `basic`, `starter`, `launch`,
+`scale`, or `Performance`. Default is `basic`. `pgMajorVersion` accepts
+`16`, `17`, or `18`, and `poolMode` selects `session` or `transaction`.
 
 ```typescript
 const db = yield* Fly.Postgres("Db", {
   region: "iad",
-  plan: "starter",
+  plan: "dev-256",
+  pgMajorVersion: 18,
+  poolMode: "transaction",
 });
 ```
 
 :::note[Create-only]
-Changing `plan` later is ignored. Fly has no cluster update API.
+Changing `plan`, `volumeSizeGb`, `postgis`, `pgMajorVersion`, or
+`poolMode` later is ignored. Fly has no cluster resize API.
 :::
 
 ## Volume size
 
-`volumeSizeGb` is the initial disk. Fly defaults to 10 GB.
+`volumeSizeGb` is the initial disk. When omitted, Fly defaults to 1 GB on
+`dev-256` and 10 GB on other plans.
 
 ```typescript
 const db = yield* Fly.Postgres("Db", {
@@ -124,9 +129,22 @@ const db = yield* Fly.Postgres("Db", {
 });
 ```
 
-:::note[Create-only]
-Changing `volumeSizeGb` later is ignored.
-:::
+## Maintenance window
+
+Plans with a scheduled maintenance window (`basic` and above) can update
+their weekly window in place.
+
+```typescript
+const db = yield* Fly.Postgres("Db", {
+  region: "iad",
+  plan: "basic",
+  maintenanceWindow: {
+    day: "sunday",
+    startHour: 3,
+    durationHours: 4,
+  },
+});
+```
 
 ## PostGIS
 
@@ -143,6 +161,57 @@ const db = yield* Fly.Postgres("Db", {
 Flipping `postgis` later is ignored.
 :::
 
+## Databases, users, extensions, and HTTPS queries
+
+Manage logical databases, scoped users, and Postgres extensions as
+child resources on a cluster, or bind `Fly.QueryPostgres` to run
+read-only SQL over HTTPS without a 6PN route.
+
+```typescript
+const analyticsDb = yield* Fly.PostgresDatabase("AnalyticsDb", {
+  cluster: db,
+  name: "analytics",
+});
+
+const reader = yield* Fly.PostgresUser("Reader", {
+  cluster: db,
+  username: "analytics_reader",
+  role: "reader",
+  database: analyticsDb.name,
+});
+
+const uuid = yield* Fly.PostgresExtension("UuidOssp", {
+  cluster: db,
+  database: analyticsDb.name,
+  name: "uuid-ossp",
+});
+```
+
+Bind `Fly.QueryPostgres` inside a `Fly.Service` to run read-only SQL over HTTPS:
+
+```typescript
+const Db = Fly.Postgres("Db", { region: "iad", plan: "dev-256" });
+
+export default class Reports extends Fly.Service<Reports>()(
+  "Reports",
+  { main: import.meta.url, port: 3000 },
+  Effect.gen(function* () {
+    const query = yield* Fly.QueryPostgres(Db);
+    return {
+      fetch: Effect.gen(function* () {
+        const result = yield* query("SELECT 1 AS ok", {
+          database: "analytics",
+        });
+        return yield* HttpServerResponse.json({ rows: result.rows });
+      }),
+    };
+  }).pipe(Effect.provide(Fly.QueryPostgresHttp)),
+) {}
+```
+
+Built-in cluster objects (`fly-db`, `fly-user`, and system extensions
+such as `plpgsql`) are protected and refused by Alchemy.
+
 ## Where next
 
 [Regions](/fly/compute/regions) lists codes. Default is `iad`.
@@ -153,8 +222,12 @@ flow.
 [Secrets](/fly/data/secrets) covers `Config.Redacted` for values
 from `.env`.
 The [`Postgres` reference](/providers/fly/postgres) lists every
-prop.
+prop, and the [`PostgresDatabase`](/providers/fly/postgresdatabase),
+[`PostgresUser`](/providers/fly/postgresuser), and
+[`PostgresExtension`](/providers/fly/postgresextension) references
+cover child resources.
 The [`ConnectPostgres` reference](/providers/fly/connectpostgres)
-is the runtime binding.
+and [`QueryPostgres` reference](/providers/fly/querypostgres) cover
+the runtime bindings.
 [Example: fly-postgres](https://github.com/alchemy-run/alchemy/tree/main/examples/fly-postgres)
 is the complete runnable project.
