@@ -775,6 +775,8 @@ describe("AI.Process", { tags: ["unit"] }, () => {
 
 /** Who a session works for: the user's own request context. */
 class Customer extends Alchemy.RequestContext<Customer>()("Test/Customer", Schema.String) {}
+/** What the caller's own request provides, which no session is given. */
+class Trace extends Alchemy.RequestContext<Trace>()("Test/Trace", Schema.String) {}
 class Unauthenticated extends Schema.TaggedError<Unauthenticated>()("Unauthenticated", {}) {}
 /** Says who is calling. With no Layer where the process runs, the session's `as` answers it. */
 class Session extends RpcMiddleware.Service<Session, { provides: Customer }>()("Test/Session", {
@@ -831,7 +833,9 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
     run((harness) =>
       Effect.gen(function* () {
         const concierge = yield* Concierge;
-        yield* concierge.start("ada", { as: Customer.context("ada") });
+        yield* concierge
+          .start("ada", { as: Customer.context("ada") })
+          .pipe(Effect.provide(Trace.context("request-1")));
 
         const answer = yield* harness.call("who_am_i", {}, "call-1", "Concierge/ada");
         expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });

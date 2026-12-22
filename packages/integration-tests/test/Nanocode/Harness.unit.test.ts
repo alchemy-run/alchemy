@@ -14,7 +14,7 @@ import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
-import { Response } from "effect/ai";
+import { LanguageModel, Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -288,6 +288,72 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }
       }).pipe(Effect.scoped, Effect.provide(SqliteStorage(":memory:"))),
     { timeout: 10000 },
+  );
+  test.effect(
+    "a session compacts at the window of the model that answers it, across a switch and back",
+    () => {
+      class Small extends AI.Model<Small>()("small") {}
+      class Large extends AI.Model<Large>()("large") {}
+      class Switcher extends AI.Process<Switcher>()("Switcher", {}) {}
+      const rounds: string[] = [];
+      const used = Response.Usage.make({
+        inputTokens: {
+          total: 31_900,
+          uncached: 31_900,
+          cacheRead: undefined,
+          cacheWrite: undefined,
+        },
+        outputTokens: { total: 10, text: 10, reasoning: undefined },
+      });
+      const answers = (name: string) =>
+        Layer.effect(
+          LanguageModel.LanguageModel,
+          LanguageModel.make({
+            generateText: () => Effect.die("Expected a streamed turn"),
+            streamText: () => {
+              rounds.push(name);
+              return Stream.make<Array<Response.StreamPartEncoded>>(
+                { type: "text-start", id: "answer" },
+                { type: "text-delta", id: "answer", delta: "Noted." },
+                { type: "text-end", id: "answer" },
+                { type: "finish", reason: "stop", usage: used },
+              );
+            },
+          }),
+        );
+      const live = Switcher.toLayer({ description: "Take notes." })`
+        Take notes on ${Large} or ${Small}.
+      `.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(HarnessLive, AI.DefaultModel(Large), RuntimeContext.phantom),
+        ),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Small.layer(answers("small"), { contextWindow: 32_000, maxTokens: 1000 }),
+            Large.layer(answers("large")),
+            SqliteStorage(":memory:"),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const session = (yield* Switcher).get("switch");
+        const ask = (model: typeof Small | typeof Large) =>
+          Effect.gen(function* () {
+            rounds.length = 0;
+            yield* session.prompt("Take a note.", { model });
+            return { rounds: [...rounds], usage: (yield* session.status).usage };
+          });
+        const large = { rounds: ["large"], usage: { used: 31_910, size: 128_000 } };
+        expect(yield* ask(Large)).toEqual(large);
+        // The transcript nearly fills the small model's window, so it is summarized first.
+        const small = yield* ask(Small);
+        expect(small.usage).toEqual({ used: 31_910, size: 32_000 });
+        expect(small.rounds.length).toBeGreaterThan(1);
+        expect(new Set(small.rounds)).toEqual(new Set(["small"]));
+        expect(yield* ask(Large)).toEqual(large);
+      }).pipe(Effect.provide(live));
+    },
+    { timeout: 20000 },
   );
   test.effect(
     "a stored session cannot keep a model its process no longer mentions",

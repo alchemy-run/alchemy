@@ -40,7 +40,8 @@ import { type AgentRuntime, Contracts } from "nanocode-ts";
 import { Transport } from "nanocode-ts/client";
 import { ModelUnavailable, RecoveryError, UnsupportedAttachment } from "./Errors.ts";
 import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
-import { messagesStream } from "./internal/model.ts";
+import { hostTools, nativeTools, toolNameOn } from "./internal/hostTools.ts";
+import { limitsOf, messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
 import * as Retry from "./internal/retry.ts";
 import { store, type Outcome } from "./internal/store.ts";
@@ -542,6 +543,7 @@ function makeEngine(
             { signal },
           );
         };
+        const limits = limitsOf(model.options);
         const config: Contracts.AgentConfiguration = {
           live_deltas: true,
           scope: name,
@@ -554,6 +556,8 @@ function makeEngine(
             claude_orchestration: codeMode ? "code_mode" : "direct",
             subagents: false,
             web_search: false,
+            max_tokens: limits.maxTokens,
+            auto_compact_window_tokens: limits.contextWindow,
           }),
           ...entry.settings,
           tools: specs,
@@ -566,6 +570,10 @@ function makeEngine(
           !config.mcp_servers?.length
         )
           config.code_mode ??= false;
+        // Pi and Antigravity read only the configuration's instructions, after their own prompt.
+        // On the others those replace the backend's prompt, and the runtime's are added to it.
+        const configured = config.provider === "pi" || config.provider === "antigravity";
+        if (configured && options.instructions) config.instructions = options.instructions;
         const orchestration =
           config.provider === "codex" ? config.codex_orchestration : config.claude_orchestration;
         if (codeMode && (config.code_mode === false || orchestration === "direct"))
@@ -612,7 +620,7 @@ function makeEngine(
         const runtime: AgentRuntime.AgentRuntime = yield* openRuntime(
           config,
           {
-            instructions: options.instructions,
+            instructions: configured ? undefined : options.instructions,
             fetch,
             workspace: workspace?.host,
             mcp: services?.mcp,
@@ -734,7 +742,7 @@ function makeEngine(
         const model = models.find((m) => m.modelName === entry.model);
         const selected = model && Option.getOrUndefined(Context.getOption(context, model));
         const usage = used
-          ? { used, size: selected?.options.contextWindow ?? entry.usage?.size ?? 128_000 }
+          ? { used, size: limitsOf(selected?.options ?? {}).contextWindow }
           : entry.usage;
         const stopReason: SessionState["stopReason"] =
           error !== undefined
@@ -846,13 +854,18 @@ function makeEngine(
                   const failed = yield* attempt(() => runtime.turn(name, id));
                   if (failed?.last_seq == null) return yield* rejected;
                   stopped = yield* finish(session, failed.report);
-                  return { rejected: true } as const;
+                  return { reopen: true } as const;
                 }
+                // A runtime takes its model's limits when it opens. The inbox still has the turn.
+                entry.model = model;
+                yield* save(entry);
+                opened = undefined;
+                yield* session.dispose;
+                return { reopen: true } as const;
               }
               entry.error = undefined;
               entry.paused = undefined;
               entry.active = next.report.request_id;
-              if (model) entry.model = model;
               yield* save(entry);
               update({ status: "working", live: state.live, queued: queued(turns) });
               wake = Deferred.makeUnsafe<void>();
@@ -871,7 +884,7 @@ function makeEngine(
             }),
           );
           if (!step) return;
-          if ("rejected" in step) {
+          if ("reopen" in step) {
             retries = 0;
             continue;
           }
@@ -1293,7 +1306,13 @@ function makeEngine(
     }
     return {
       values,
-      toolName: (tool) => (isTool(tool) || isToolTag(tool) ? tool.toolName : String(tool)),
+      toolName: (tool, offer) => {
+        if (!isTool(tool) && !isToolTag(tool)) return String(tool);
+        if (!offer || !nativeTools(hostTools(offer.tools).listed, context).full)
+          return toolNameOn(tool);
+        const { options } = Context.getUnsafe(context, offer.model);
+        return toolNameOn(tool, options instanceof Native ? options.identity.provider : "claude");
+      },
       session: (name, options) => {
         let session = sessions.get(name);
         if (!session) {

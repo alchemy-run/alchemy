@@ -37,6 +37,7 @@ import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProc
 import { effectModel } from "../internal/effectModel.ts";
 import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import { describe, hostTools, mixedTools, resolveHostTool } from "../internal/hostTools.ts";
+import { limitsOf } from "../internal/model.ts";
 import { pdfPagesClient } from "../internal/pdfPages.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, stateStore, type Result } from "../internal/sessionState.ts";
@@ -214,13 +215,10 @@ export function makeToolService<R>(
       );
       const limits = declaration?.effectModels
         ? Object.fromEntries(
-            declaration.models.map((model) => {
-              const { maxTokens, contextWindow } = Context.getUnsafe(context, model).options;
-              return [
-                wireModel(model, true),
-                { maxTokens: maxTokens ?? 8192, contextWindow: contextWindow ?? 128000 },
-              ];
-            }),
+            declaration.models.map((model) => [
+              wireModel(model, true),
+              limitsOf(Context.getUnsafe(context, model).options),
+            ]),
           )
         : undefined;
       const actorFor = (authority: App.SessionAuthority) =>

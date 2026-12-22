@@ -1,5 +1,5 @@
 import type { Stored } from "@alchemy.run/ai/Middleware";
-import type { ModelService } from "@alchemy.run/ai/Model";
+import type { ModelOptions, ModelService } from "@alchemy.run/ai/Model";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { messageOf } from "alchemy/Util/error";
 import { AiError, LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
@@ -10,6 +10,12 @@ import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { type ConvertPdf, PdfConversionError, type PdfPages } from "./pdfPages.ts";
+
+/** The tokens a session on an Effect model may use, with the defaults `AI.ModelOptions` names. */
+export const limitsOf = ({ maxTokens = 8192, contextWindow = 128_000 }: ModelOptions) => ({
+  maxTokens,
+  contextWindow,
+});
 
 type Block =
   | { type: "text"; text: string }

@@ -250,6 +250,8 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
   );
   test.effect("runs grouped tools as the session owner and shares state with the caller", () => {
     class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
+    /** A context of the caller's own request, which the session was not given. */
+    class Trace extends RequestContext<Trace>()("Nanocode/Trace", Schema.String) {}
     class Identity extends RpcMiddleware.Service<Identity, { provides: Owner }>()("NanoIdentity") {}
     class Permit extends RpcMiddleware.Service<Permit>()("NanoPermit") {}
     class Calls extends AI.ThreadState("calls", { schema: Schema.Number, initial: 0 }) {}
@@ -281,7 +283,10 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       const harness = yield* Harness({ models: [Scripted], tools: [AI.ToolGroup(Guarded)] });
       const session = harness.session("issue");
       expect((yield* Effect.flip(session.open())).message).toContain("identity");
-      yield* harness.session("issue", { as: Owner.context("alice") }).open();
+      const alice = harness.session("issue", { as: Owner.context("alice") }).open();
+      yield* alice.pipe(Effect.provide(Trace.context("first request")));
+      yield* alice.pipe(Effect.provide(Trace.context("second request")));
+      yield* alice;
       expect((yield* session.prompt("who")).text).toContain("alice");
       expect(checks).toBe(1);
       expect(yield* session.state(Calls)).toBe(1);

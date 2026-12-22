@@ -6,6 +6,7 @@ import {
 } from "@alchemy.run/ai/Harness";
 import type { AnyModel } from "@alchemy.run/ai/Model";
 import {
+  captureAs,
   NotStarted,
   type ProcessService,
   type ProcessTag,
@@ -15,7 +16,7 @@ import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Remote from "@distilled.cloud/nanocode";
-import * as RequestContext from "alchemy/RequestContext";
+import type * as RequestContext from "alchemy/RequestContext";
 import { sanitizeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import type * as Context from "effect/Context";
@@ -71,7 +72,8 @@ export interface SplitSessionsOptions<R> {
   >;
   /**
    * The process's instructions, sent as each turn's `project_instructions`.
-   * At most 32768 characters.
+   * At most 32768 characters. Pi and Antigravity do not read them: set the
+   * instructions on the `Agent` instead.
    */
   readonly instructions?: string;
   /**
@@ -201,6 +203,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         return yield* Effect.die(
           new ConfigurationError({
             message: "Use AgentSessions with the declared process and its request context",
+          }),
+        );
+      if (options.instructions && (options.provider === "pi" || options.provider === "antigravity"))
+        return yield* Effect.die(
+          new ConfigurationError({
+            message: `Nanocode does not give a turn's instructions to ${options.provider}. Set the instructions on its Agent.`,
           }),
         );
       const binding = sanitizeKey(`${process.processName}NanocodeRunner`);
@@ -691,9 +699,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             const context = given?.as;
             if (!given?.["~as"] && (!context || keys.some((k) => !context.mapUnsafe.has(k))))
               return yield* refused(403, "");
-            const captured =
-              given?.["~as"] ??
-              (yield* RequestContext.capture.pipe(Effect.provideContext(context!)));
+            const captured = given?.["~as"] ?? (yield* captureAs(context!));
             if (keys.some((k) => !Object.hasOwn(captured, k))) return yield* refused(403, "");
             const actor = Object.fromEntries(keys.map((k) => [k, captured[k]]));
             const response = yield* runner.start(nameOf(key), { actor, model });

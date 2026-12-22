@@ -1,15 +1,19 @@
 import * as AI from "@alchemy.run/ai";
-import { CodingTools, HarnessLive, harness } from "@alchemy.run/nanocode";
+import { CodingTools, HarnessLive, harness, nativeModel } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { LanguageModel, type Response } from "effect/ai";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { Editor, EditorLive, model, scripted, Scripted, file } from "./fixtures/Editor.ts";
+import { usage } from "./fixtures/Vision.ts";
 
 const localSandboxes = (root: string) =>
   AI.LocalSandboxes().pipe(
@@ -144,6 +148,114 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 15000 },
   );
+  test.effect(
+    "instructions name the coding tools a session is offered",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const asked = (process: ReturnType<typeof Editor.toLayer>) => {
+          const seen: Array<{ system: string; tools: ReadonlyArray<string> }> = [];
+          const model = Scripted.layer(
+            Layer.effect(
+              LanguageModel.LanguageModel,
+              LanguageModel.make({
+                generateText: () => Effect.die("Expected a streamed turn"),
+                streamText: ({ prompt, tools }) => {
+                  seen.push({ system: JSON.stringify(prompt), tools: tools.map((t) => t.name) });
+                  return Stream.make<Array<Response.StreamPartEncoded>>({
+                    type: "finish",
+                    reason: "stop",
+                    usage,
+                  });
+                },
+              }),
+            ),
+          );
+          const live = Layer.mergeAll(
+            HarnessLive,
+            CodingTools,
+            AI.DefaultModel(Scripted),
+            RuntimeContext.phantom,
+          ).pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(model, localSandboxes(root), SqliteStorage(":memory:")),
+            ),
+          );
+          return Effect.gen(function* () {
+            yield* (yield* Editor).get("named").prompt("Edit.");
+            return seen[0]!;
+          }).pipe(Effect.provide(process.pipe(Layer.provideMerge(live))));
+        };
+        const all = yield* asked(
+          Editor.toLayer({
+            description: "Edit.",
+          })`Edit with ${AI.CodingTools}; find with ${AI.Grep}.`,
+        );
+        expect(all.system).toContain(
+          "Edit with `Bash`, `Read`, `Edit`, `Write`; find with `Bash`.",
+        );
+        expect(all.tools).toEqual(expect.arrayContaining(["Bash", "Read", "Edit", "Write"]));
+        const some = yield* asked(
+          Editor.toLayer({ description: "Edit." })`Read with ${AI.Read}; find with ${AI.Grep}.`,
+        );
+        expect(some.system).toContain("Read with `read`; find with `grep`.");
+        expect(some.tools).toEqual(expect.arrayContaining(["read", "grep"]));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 15000 },
+  );
+  for (const [provider, model, names] of [
+    ["claude", "claude-sonnet-5-5", ["Bash", "Read", "Edit", "Write"]],
+    ["codex", "gpt-6.2-sol", ["exec_command", "apply_patch"]],
+    ["pi", "claude-sonnet-5-5", ["bash", "read", "edit", "write"]],
+    ["antigravity", "gemini-4-neon", ["run_command", "read_file", "edit_file", "write_file"]],
+  ] as const)
+    test.effect(
+      provider + " instructions name the workspace tools its model is offered",
+      () =>
+        Effect.gen(function* () {
+          const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+          class Coder extends AI.Process<Coder>()("Coder", {}) {}
+          const asked = yield* Deferred.make<string>();
+          const live = Coder.toLayer({ description: "Edit files." })`
+          Work with ${AI.CodingTools}.
+        `.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                HarnessLive,
+                CodingTools,
+                AI.DefaultModel(Scripted),
+                RuntimeContext.phantom,
+              ),
+            ),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                nativeModel(Scripted, {
+                  provider,
+                  model,
+                  dispatch: async ({ body }) => {
+                    const text = await new Response(
+                      body instanceof Uint8Array ? body.slice() : body,
+                    ).text();
+                    Deferred.doneUnsafe(asked, Effect.succeed(text));
+                    return new Response(null, { status: 400 });
+                  },
+                }),
+                localSandboxes(root),
+                SqliteStorage(":memory:"),
+              ),
+            ),
+          );
+          yield* Effect.gen(function* () {
+            yield* (yield* Coder).get("one").send("Edit.");
+            const sent = yield* Deferred.await(asked);
+            const listed = names.map((name) => "`" + name + "`").join(", ");
+            expect(sent).toContain(`Work with ${listed}.`);
+            const { instructions: _, ...request } = JSON.parse(sent.replace(listed, ""));
+            for (const name of names) expect(JSON.stringify(request)).toContain(name);
+          }).pipe(Effect.provide(live));
+        }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      { timeout: 15000 },
+    );
   test.effect(
     "coding tools share a workspace until its session is deleted",
     () =>

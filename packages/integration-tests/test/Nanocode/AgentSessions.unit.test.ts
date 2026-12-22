@@ -6,7 +6,7 @@ import {
 } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
-import { makeToolService } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
+import { makeToolService, type ToolWorker } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
 import { expect, test } from "@alchemy.run/test";
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
@@ -187,6 +187,46 @@ test.live(
       ),
       Effect.provide(RuntimeContext.phantom),
     );
+  },
+  { tags: ["unit", "provider:nanocode"] },
+);
+
+test.effect(
+  "a declared process names the coding tools of the workspace that serves them",
+  () => {
+    class Coder extends AI.Process<Coder>()("Coder", {}) {}
+    const process = Coder.toLayer({ description: "Edit" })`Work with ${AI.CodingTools}.`;
+    const sandboxes = Layer.succeed(AI.Sandboxes, {
+      open: () => Effect.die("unexpected"),
+      remove: () => Effect.void,
+    });
+    const options = {
+      main: import.meta.url,
+      model: Vision,
+      token: Redacted.make("test"),
+    };
+    const instructions = (agent: Pick<ToolWorker, "declaration">) =>
+      Effect.gen(function* () {
+        const { prepare } = agent.declaration!;
+        return yield* (yield* prepare(yield* Effect.context<never>())).instructions;
+      });
+    return Effect.gen(function* () {
+      expect(
+        yield* instructions(
+          AgentSessions("Native", process, { ...options, provider: "effect" }, vision(draw)),
+        ),
+      ).toBe("Work with `Bash`, `Read`, `Edit`, `Write`.");
+      expect(
+        yield* instructions(
+          AgentSessions(
+            "Sandboxed",
+            process,
+            { ...options, provider: "effect", sandboxes },
+            vision(draw),
+          ),
+        ),
+      ).toBe("Work with `bash`, `read`, `edit`, `write`, `grep`, `glob`.");
+    }).pipe(Effect.provide([RuntimeContext.phantom, vision(draw)]));
   },
   { tags: ["unit", "provider:nanocode"] },
 );

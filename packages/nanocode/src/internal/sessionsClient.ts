@@ -11,70 +11,44 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import type { App } from "nanocode-ts/cloudflare";
 import type { AuthorizationError } from "../Errors.ts";
 import { retryStart, retryTransient } from "./retry.ts";
 
 /** The runner's read-only principals may only send these: GETs that open no socket. */
-export type ReadOperations = Pick<
-  typeof Remote,
-  | "getSessionMetrics"
-  | "getTurn"
-  | "listEvents"
-  | "streamEvents"
-  | "listFiles"
-  | "getFile"
-  | "getBlob"
-  | "listHands"
-  | "listSubagents"
-  | "getSubagent"
-  | "listSubagentEvents"
->;
+const reads = [
+  "getSessionMetrics",
+  "getTurn",
+  "listEvents",
+  "streamEvents",
+  "listFiles",
+  "getFile",
+  "getBlob",
+  "listHands",
+  "listSubagents",
+  "getSubagent",
+  "listSubagentEvents",
+] as const;
+export type ReadOperations = Pick<typeof Remote, (typeof reads)[number]>;
+export const readOperations: ReadOperations = Struct.pick(Remote, reads);
 
-export type WriteOperations = Pick<
-  typeof Remote,
-  | "warmSession"
-  | "createTurn"
-  | "streamTurn"
-  | "cancelTurn"
-  | "askSideQuestion"
-  | "uploadFile"
-  | "createHandToken"
-  | "sendSubagentMessage"
-  | "askSubagentSideQuestion"
-  | "setSubagentBudget"
-  | "interruptSubagent"
-  | "closeSubagent"
->;
-
-export const readOperations: ReadOperations = {
-  getSessionMetrics: Remote.getSessionMetrics,
-  getTurn: Remote.getTurn,
-  listEvents: Remote.listEvents,
-  streamEvents: Remote.streamEvents,
-  listFiles: Remote.listFiles,
-  getFile: Remote.getFile,
-  getBlob: Remote.getBlob,
-  listHands: Remote.listHands,
-  listSubagents: Remote.listSubagents,
-  getSubagent: Remote.getSubagent,
-  listSubagentEvents: Remote.listSubagentEvents,
-};
-
-export const writeOperations: WriteOperations = {
-  warmSession: Remote.warmSession,
-  createTurn: Remote.createTurn,
-  streamTurn: Remote.streamTurn,
-  cancelTurn: Remote.cancelTurn,
-  askSideQuestion: Remote.askSideQuestion,
-  uploadFile: Remote.uploadFile,
-  createHandToken: Remote.createHandToken,
-  sendSubagentMessage: Remote.sendSubagentMessage,
-  askSubagentSideQuestion: Remote.askSubagentSideQuestion,
-  setSubagentBudget: Remote.setSubagentBudget,
-  interruptSubagent: Remote.interruptSubagent,
-  closeSubagent: Remote.closeSubagent,
-};
+const writes = [
+  "warmSession",
+  "createTurn",
+  "streamTurn",
+  "cancelTurn",
+  "askSideQuestion",
+  "uploadFile",
+  "createHandToken",
+  "sendSubagentMessage",
+  "askSubagentSideQuestion",
+  "setSubagentBudget",
+  "interruptSubagent",
+  "closeSubagent",
+] as const;
+export type WriteOperations = Pick<typeof Remote, (typeof writes)[number]>;
+export const writeOperations: WriteOperations = Struct.pick(Remote, writes);
 
 type Requirements = Remote.NanocodeOpContext;
 type Operation = (

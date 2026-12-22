@@ -693,9 +693,14 @@ export const storedAs = (
     stored === undefined ? undefined : (JSON.parse(stored) as Stored),
   );
 
-/** How a session's `as` is stored for middleware of the tools and models it uses. */
-const captureAs = (as: Context.Context<never>) =>
-  RequestContext.capture.pipe(Effect.provideContext(as));
+/**
+ * How a session's `as` is stored for middleware of the tools and models it
+ * uses: only what `as` holds, not what the caller's own request provides.
+ *
+ * @internal
+ */
+export const captureAs = (as: Context.Context<never>) =>
+  Effect.setContext(RequestContext.capture, as);
 
 /** What the session of the tool call being answered acts as. */
 export const actingIn = (harness: Harness["Service"]) =>
@@ -901,13 +906,15 @@ const prepare = (
     const names = new Map<unknown, string>();
     const seen = new Set<Definition>();
 
-    /** How each term that acts as someone stores who that is. */
-    const encoders: Array<(context: Context.Context<never>) => Effect.Effect<Stored>> = [];
+    /** Whether a session has to be started as someone: a tool, a model or a mention acts as it. */
+    let needsIdentity = false;
     /**
      * A tool that lists middleware, as one whose every call runs through it
      * as the call's session acts.
      */
-    const guarded = guardTools(identity, context, state.guarded, () => encoders.push(captureAs));
+    const guarded = guardTools(identity, context, state.guarded, () => {
+      needsIdentity = true;
+    });
     /** What each mentioned binding gives the sandbox of this process's sessions. */
     const grants: Array<SandboxGrantEnv> = [];
     /** What the model reads for each, once it has been read. */
@@ -936,7 +943,7 @@ const prepare = (
         const granted = yield* mention.tools as Effect.Effect<ReadonlyArray<AnyTool>>;
         const acts = mention.acts === true;
         const resolved = acts ? granted.map(acting) : granted;
-        if (acts) encoders.push(captureAs);
+        if (acts) needsIdentity = true;
         mentions.set(ref, resolved);
         return resolved;
       });
@@ -994,7 +1001,7 @@ const prepare = (
               const local = client["~definition"];
               // Its sessions act as someone: one this process starts acts as whoever it does.
               if ((ref as { readonly "~actsAs"?: boolean })["~actsAs"] === true) {
-                encoders.push(captureAs);
+                needsIdentity = true;
               }
               children.set(ref.processName, {
                 name: ref.processName,
@@ -1054,7 +1061,7 @@ const prepare = (
       );
       if (Option.isSome(service) && service.value.needsAs) state.acting.add(model);
     }
-    if (models.some((model) => state.acting.has(model))) encoders.push(captureAs);
+    if (models.some((model) => state.acting.has(model))) needsIdentity = true;
 
     for (const model of models) state.models.set(model.modelName, model);
     // A process this one starts may run on any model this one mentions.
@@ -1075,8 +1082,10 @@ const prepare = (
       const each = (tool: unknown): ReadonlyArray<string> =>
         isCodeMode(tool) || isToolGroup(tool)
           ? (tool.tools as ReadonlyArray<unknown>).flatMap(each)
-          : [`\`${isMcpServer(tool) ? tool.serverName : engine.toolName(tool)}\``];
-      return each(expanded.get(ref) ?? ref).join(", ");
+          : [
+              `\`${isMcpServer(tool) ? tool.serverName : engine.toolName(tool, { tools: every, model: defaultModel })}\``,
+            ];
+      return [...new Set(each(expanded.get(ref) ?? ref))].join(", ");
     };
     const render = (engine: Pick<Engine, "toolName">, prose: Definition) =>
       renderProcess(prose, (ref) => (ref === Self ? prose.name : mentionOf(engine, ref)));
@@ -1174,7 +1183,7 @@ const prepare = (
       return instructions;
     };
 
-    return { every, models, grants, context, naming, instructionsOn, encoders };
+    return { every, models, grants, context, naming, instructionsOn, needsIdentity };
   });
 
 /** Compile a remote host's process with the same mentions and grants as a local harness.
@@ -1259,15 +1268,16 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
 
     const { model: defaultModel } = yield* DefaultModel;
     let service: ProcessService<any>;
-    const { every, models, grants, context, naming, instructionsOn, encoders } = yield* prepare(
-      definition,
-      defaultModel,
-      state,
-      actingIn(harness),
-      harness.open.pipe(Effect.orDie),
-      () => service,
-      harness,
-    );
+    const { every, models, grants, context, naming, instructionsOn, needsIdentity } =
+      yield* prepare(
+        definition,
+        defaultModel,
+        state,
+        actingIn(harness),
+        harness.open.pipe(Effect.orDie),
+        () => service,
+        harness,
+      );
 
     /** The models a session may be given: other processes of the harness may use more. */
     const allowed = () => [...models, ...(state.granted.get(definition.name) ?? [])];
@@ -1299,11 +1309,9 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             }),
           );
 
-    /** Whether a session has to be started before it is sent anything: it acts as someone. */
-    const needsStart = () => encoders.length > 0;
     const started = (key: string) =>
       Effect.flatMap(sessionOf(key), (session) =>
-        !needsStart()
+        !needsIdentity
           ? Effect.succeed(session)
           : Effect.flatMap(session.exists, (exists) =>
               exists
@@ -1353,7 +1361,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           const as =
             options?.[STORED] ??
             (options?.as === undefined ? undefined : yield* captureAs(options.as));
-          if ((needsStart() && as === undefined) || unidentified(options?.model, as)) {
+          if ((needsIdentity && as === undefined) || unidentified(options?.model, as)) {
             return yield* new HarnessError({
               message: `A session of ${definition.name} acts as someone: start it with \`as\`.`,
             });
@@ -1389,7 +1397,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             Effect.gen(function* () {
               const session = yield* sessionOf(key);
               // Open it, so a reader who arrives before the first message sees that message.
-              if (!needsStart()) yield* session.open();
+              if (!needsIdentity) yield* session.open();
               return session.events(options);
             }),
           ),

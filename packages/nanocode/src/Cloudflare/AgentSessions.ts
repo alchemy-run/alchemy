@@ -26,7 +26,7 @@ import * as Layer from "effect/Layer";
 import type { Contracts } from "nanocode-ts";
 import { ConfigurationError } from "../ConfigurationError.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
-import { hostTools, mixedTools } from "../internal/hostTools.ts";
+import { hostTools, mixedTools, toolNameOn } from "../internal/hostTools.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
 import { declareToolWorker, type ToolWorker, type Recover } from "./ToolWorker.ts";
 
@@ -136,7 +136,15 @@ export function AgentSessions<
       Effect.map(Actor, (as) => as ?? {}),
       {
         toolName: (tool) => {
-          if (isTool(tool) || isToolTag(tool)) return tool.toolName;
+          if (isTool(tool) || isToolTag(tool))
+            return toolNameOn(
+              tool,
+              nativeWorkspace
+                ? effectModels
+                  ? "claude"
+                  : (provider as Contracts.ModelProvider)
+                : undefined,
+            );
           throw new ConfigurationError({ message: "Unsupported Nanocode process tool" });
         },
       },

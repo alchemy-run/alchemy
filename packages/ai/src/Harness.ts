@@ -150,8 +150,15 @@ export interface Engine {
    * kept in `values`.
    */
   readonly state?: (sessionId: string) => ThreadStateStore["Service"];
-  /** What the model calls a tool on this harness. */
-  readonly toolName: (tool: unknown) => string;
+  /**
+   * What the model calls a tool on this harness. `offer` is what the process
+   * naming it gives its sessions, for a harness that names a tool by the
+   * others it is offered with or by the model.
+   */
+  readonly toolName: (
+    tool: unknown,
+    offer?: { readonly tools: ReadonlyArray<unknown>; readonly model: AnyModel },
+  ) => string;
 }
 
 /** What one process needs its harness to know: its models and tools, and the services behind them. */

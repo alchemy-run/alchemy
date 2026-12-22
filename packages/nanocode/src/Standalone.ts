@@ -2,7 +2,14 @@ import { isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import { Harness as Registry, HarnessError, type EngineSession } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer } from "@alchemy.run/ai/McpServer";
 import type { AnyModel } from "@alchemy.run/ai/Model";
-import { actingIn, guardTools, stateIn, storedAs, type Requires } from "@alchemy.run/ai/Process";
+import {
+  actingIn,
+  captureAs,
+  guardTools,
+  stateIn,
+  storedAs,
+  type Requires,
+} from "@alchemy.run/ai/Process";
 import {
   threadStateStoreOf,
   type AnyThreadState,
@@ -16,7 +23,6 @@ import {
   type AnyToolTag,
   type ToolGroup,
 } from "@alchemy.run/ai/Tool";
-import * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { arrayEquals } from "alchemy/Util/equal";
 import * as Context from "effect/Context";
@@ -195,9 +201,7 @@ export const Harness = <
             message: "Nanocode session configuration changed. Choose a new session name.",
           });
         const identity = yield* storedAs(engine.values, prefix + name);
-        const given =
-          requested?.as &&
-          (yield* RequestContext.capture.pipe(Effect.provideContext(requested.as)));
+        const given = requested?.as && (yield* captureAs(requested.as));
         if (given && identity && !Equal.equals(given, identity))
           return yield* harnessError(
             new AuthorizationError({ message: "Nanocode session identity changed" }),

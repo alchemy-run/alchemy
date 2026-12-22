@@ -4,7 +4,7 @@ import { isMcpServer } from "@alchemy.run/ai/McpServer";
 import { Sandbox, Sandboxes } from "@alchemy.run/ai/Sandbox";
 import { CodingTools as SandboxCodingTools } from "@alchemy.run/ai/SandboxCodingTools";
 import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
-import { isTool, isToolTag, ToolCall, type ToolTagService, callTool } from "@alchemy.run/ai/Tool";
+import { isTool, isToolTag, ToolCall, callTool } from "@alchemy.run/ai/Tool";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { bytesToBase64 } from "alchemy/Util/base64";
 import { McpClient, type McpSchema } from "effect/ai";
@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import type { Contracts } from "nanocode-ts";
 import { failure } from "../Runtime.ts";
-import { describe, hostTools, mixedTools, resolveHostTool } from "./hostTools.ts";
+import { describe, hostTools, mixedTools, nativeTools, resolveHostTool } from "./hostTools.ts";
 import { sessionSandbox } from "./sessionSandbox.ts";
 import { workspaceHost } from "./workspace.ts";
 
@@ -125,12 +125,8 @@ export const toolset = Effect.fn(function* (
   const { listed, codeMode, mixed } = hostTools(refs);
   if (mixed) return yield* failure(mixedTools);
   const coding = CodingTools.tools.filter((tag) => listed.has(tag));
-  const native = coding.filter((tag: Context.Key<unknown, ToolTagService>) => {
-    const impl = Context.getUnsafe(context, tag);
-    return impl.kind === "native" && impl.engine === "nanocode";
-  });
   // A workspace exposes the backend's whole tool set, even with an explicit root.
-  const full = native.length === CodingTools.tools.length;
+  const { native, full } = nativeTools(listed, context);
   const useWorkspace = full || (coding.length === 0 && !!root);
   for (const tag of native) listed.delete(tag);
   const resolveTool = (ref: unknown) => resolve(ref, session, sandbox);

@@ -67,6 +67,33 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
   });
 });
 
+test.effect(
+  "instructions a backend would not read are refused",
+  () =>
+    Effect.gen(function* () {
+      const host = { workerName: Output.literal("runner"), bind: () => () => Effect.void };
+      for (const [provider, model] of [
+        ["pi", "claude-sonnet-5-5"],
+        ["antigravity", "gemini-4-neon"],
+      ] as const) {
+        const error = yield* Layer.build(
+          SplitSessions(Notes, { runner: Worker, provider, model, instructions: "Be brief." }),
+        ).pipe(
+          Effect.provide([
+            Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
+            Layer.succeed(WorkerEnvironment, {}),
+          ]),
+          Effect.catchDefect(Effect.succeed),
+        );
+        expect(error).toMatchObject({
+          _tag: "ConfigurationError",
+          message: expect.stringContaining(provider),
+        });
+      }
+    }).pipe(Effect.scoped),
+  { tags: ["unit", "provider:nanocode"] },
+);
+
 function client(fetch: (request: Request) => Promise<Response>, models?: readonly string[]) {
   const host = { workerName: Output.literal("runner"), bind: () => () => Effect.void };
   return SplitSessions(Notes, {

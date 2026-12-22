@@ -60,7 +60,10 @@ const entries = new Set(assets.map((asset) => "./" + asset));
 for (const file of await readdir(join(root, "src"), { recursive: true })) {
   if (!file.endsWith(".ts")) continue;
   const text = await readFile(join(root, "src", file), "utf8");
-  for (const [, path = ""] of text.matchAll(/["']nanocode-ts(\/[^"']+)?["']/g))
+  // Imports and `resolve` calls, not a module declaration or a name inside another string.
+  for (const [, path = ""] of text.matchAll(
+    /(?:\bfrom\s+|\bimport\s*\(?\s*|[rR]esolve(?:Sync)?\(\s*)["']nanocode-ts(\/[^"']+)?["']/g,
+  ))
     entries.add("." + path);
 }
 const exports = Object.fromEntries(
