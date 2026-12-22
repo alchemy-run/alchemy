@@ -1,0 +1,2 @@
+DEFINE TABLE note SCHEMAFULL;
+DEFINE FIELD body ON note TYPE string;
