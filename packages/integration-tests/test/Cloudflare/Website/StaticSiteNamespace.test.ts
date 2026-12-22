@@ -143,6 +143,17 @@ test(
   },
 );
 
+test(
+  "SvelteKit forwards minify to its source provider",
+  Effect.gen(function* () {
+    const resources = yield* compile(Cloudflare.Website.SvelteKit("SvelteKit", { minify: true }));
+    expect(resources["SvelteKit"]?.Props.source).toMatchObject({ options: { minify: true } });
+  }),
+  {
+    tags: ["unit", "provider:cloudflare", "provider:cloudflare:website", "local"],
+  },
+);
+
 class WebsiteRoot extends Context.Service<WebsiteRoot, string>()("WebsiteRoot") {}
 
 const astroProps = Effect.gen(function* () {
