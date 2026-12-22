@@ -11,7 +11,6 @@ import { cacheControlOf, contentTypeOf } from "alchemy/Website/assets";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -135,7 +134,6 @@ const withTigris = <A, E>(
           scope.region,
         ),
         AwsEndpoint.of(scope.endpoint),
-        FetchHttpClient.layer,
       ),
     ),
   );
@@ -201,24 +199,26 @@ const deleteKeys = (
   },
   keys: string[],
 ) =>
-  withTigris(
-    scope,
-    Effect.forEach(Arr.chunksOf(keys, 1000), (batch) =>
-      s3
-        .deleteObjects({
-          Bucket: scope.bucketName,
-          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
-        })
-        .pipe(Effect.map(({ Errors = [] }) => Errors)),
-    ).pipe(
-      Effect.map((errors) => errors.flat()),
-      Effect.flatMap((refused) =>
-        refused.length === 0
-          ? Effect.void
-          : Effect.fail(new TigrisObjectsNotDeleted({ bucketName: scope.bucketName, refused })),
-      ),
-    ),
-  );
+  keys.length === 0
+    ? Effect.void
+    : withTigris(
+        scope,
+        Effect.forEach(Arr.chunksOf(keys, 1000), (batch) =>
+          s3
+            .deleteObjects({
+              Bucket: scope.bucketName,
+              Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+            })
+            .pipe(Effect.map(({ Errors = [] }) => Errors)),
+        ).pipe(
+          Effect.map((errors) => errors.flat()),
+          Effect.flatMap((refused) =>
+            refused.length === 0
+              ? Effect.void
+              : Effect.fail(new TigrisObjectsNotDeleted({ bucketName: scope.bucketName, refused })),
+          ),
+        ),
+      );
 
 const prepareFiles = Effect.fn(function* (root: string, prefix: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -323,25 +323,22 @@ export const AssetDeploymentProvider = () =>
         const { files, prepared, version, objectHashes } = yield* prepareFiles(root, prefix);
         const observed = yield* listObserved(scope, prefix);
         const desired = new Set(prepared.map((file) => file.key));
-        yield* Effect.all(
-          prepared.flatMap((file) => {
-            const etag = observed.get(file.key)?.replace(/^"|"$/g, "");
-            if (etag === objectHashes[file.relative]) return [];
-            return [
-              withTigris(
-                scope,
-                s3.putObject({
-                  Bucket: scope.bucketName,
-                  Key: file.key,
-                  Body: file.body,
-                  ContentType: file.contentType,
-                  CacheControl: file.cacheControl,
-                }),
-              ),
-            ];
-          }),
-          { concurrency: s3Concurrency },
-        );
+        const uploads = prepared.flatMap((file) => {
+          const etag = observed.get(file.key)?.replace(/^"|"$/g, "");
+          if (etag === objectHashes[file.relative]) return [];
+          return [
+            s3.putObject({
+              Bucket: scope.bucketName,
+              Key: file.key,
+              Body: file.body,
+              ContentType: file.contentType,
+              CacheControl: file.cacheControl,
+            }),
+          ];
+        });
+        if (uploads.length > 0) {
+          yield* withTigris(scope, Effect.all(uploads, { concurrency: s3Concurrency }));
+        }
 
         if (news.purge ?? true) {
           const staleKeys = new Set([...observed.keys()].filter((key) => !desired.has(key)));

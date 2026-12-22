@@ -24,20 +24,24 @@ test.provider(
       const path = yield* Path.Path;
       const fixture = (version: "v1" | "v2") =>
         path.resolve(import.meta.dirname, `../../AWS/Website/fixtures/asset-deployment-${version}`);
+      const requests: string[] = [];
+      const fetch = (
+        input: Parameters<typeof globalThis.fetch>[0],
+        init?: Parameters<typeof globalThis.fetch>[1],
+      ): Promise<Response> => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        const method = (
+          init?.method ?? (input instanceof Request ? input.method : "GET")
+        ).toUpperCase();
+        requests.push(`${method} ${url.pathname}${url.search}`);
+        return globalThis.fetch(input, init);
+      };
+      const recordingFetch = Effect.provideService(
+        FetchHttpClient.Fetch,
+        Object.assign(fetch, { preconnect: globalThis.fetch.preconnect }),
+      );
 
       yield* stack.destroy();
-
-      const requests: string[] = [];
-      const recordingFetch: typeof globalThis.fetch = Object.assign(
-        (input: RequestInfo | URL, init?: RequestInit) => {
-          const request = input instanceof Request ? input : undefined;
-          const url = new URL(request ? request.url : String(input));
-          const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
-          requests.push(`${method} ${url.pathname}${url.search}`);
-          return globalThis.fetch(input, init);
-        },
-        globalThis.fetch,
-      );
 
       const deploy = (version: "v1" | "v2" | undefined) =>
         stack
@@ -54,7 +58,7 @@ test.provider(
               return bucket;
             }),
           )
-          .pipe(Effect.provideService(FetchHttpClient.Fetch, recordingFetch));
+          .pipe(recordingFetch);
 
       const bucket = yield* deploy("v1");
       const tigris = Layer.mergeAll(
@@ -79,16 +83,17 @@ test.provider(
           Effect.map((keys) => expect(keys).toEqual(expected)),
         );
       const deletesDuring = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        Effect.sync(() => requests.splice(0)).pipe(
-          Effect.andThen(effect),
-          Effect.map(() =>
-            requests.filter(
+        Effect.gen(function* () {
+          const startIndex = requests.length;
+          yield* effect;
+          return requests
+            .slice(startIndex)
+            .filter(
               (request) =>
                 request.startsWith(`DELETE /${bucketName}/`) ||
                 request === `POST /${bucketName}?delete`,
-            ),
-          ),
-        );
+            );
+        });
 
       yield* s3
         .putObject({ Bucket: bucketName, Key: "outside.txt", Body: "outside" })
@@ -177,13 +182,22 @@ test.provider(
           .getObject({ Bucket: bucketName, Key: key })
           .pipe(Effect.flatMap((res) => Stream.mkString(Stream.decodeText(res.Body!))));
 
+      const waitForText = (key: string, expected: string) =>
+        getText(key).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("500 millis"),
+            until: (text) => text === expected,
+            times: 10,
+          }),
+        );
+
       yield* s3
         .putObject({ Bucket: bucketName, Key: "outside.txt", Body: "outside" })
         .pipe(Effect.provide(tigris));
 
       yield* Effect.gen(function* () {
         yield* assertKeys(["outside.txt", "v1/a.txt"]).pipe(Effect.provide(tigris));
-        expect(yield* getText("v1/a.txt").pipe(Effect.provide(tigris))).toBe("v1");
+        expect(yield* waitForText("v1/a.txt", "v1").pipe(Effect.provide(tigris))).toBe("v1");
 
         const unchangedPlan = yield* stack.plan(program("v1"));
         expect(unchangedPlan.resources.Files?.action).toBe("noop");
@@ -198,15 +212,15 @@ test.provider(
         const edited = yield* stack.deploy(program("v1"));
         expect(edited.files.version).not.toBe(first.files.version);
         yield* assertKeys(["outside.txt", "v1/a.txt", "v1/b.txt"]).pipe(Effect.provide(tigris));
-        expect(yield* getText("v1/a.txt").pipe(Effect.provide(tigris))).toBe("v2");
-        expect(yield* getText("v1/b.txt").pipe(Effect.provide(tigris))).toBe("new");
+        expect(yield* waitForText("v1/a.txt", "v2").pipe(Effect.provide(tigris))).toBe("v2");
+        expect(yield* waitForText("v1/b.txt", "new").pipe(Effect.provide(tigris))).toBe("new");
 
         // Moving prefix purges all keys under the previous prefix while preserving outside keys.
         const moved = yield* stack.deploy(program("v2"));
         expect(moved.files.prefix).toBe("v2");
         yield* assertKeys(["outside.txt", "v2/a.txt", "v2/b.txt"]).pipe(Effect.provide(tigris));
-        expect(yield* getText("v2/a.txt").pipe(Effect.provide(tigris))).toBe("v2");
-        expect(yield* getText("v2/b.txt").pipe(Effect.provide(tigris))).toBe("new");
+        expect(yield* waitForText("v2/a.txt", "v2").pipe(Effect.provide(tigris))).toBe("v2");
+        expect(yield* waitForText("v2/b.txt", "new").pipe(Effect.provide(tigris))).toBe("new");
       }).pipe(
         Effect.ensuring(
           s3
