@@ -174,7 +174,10 @@ export interface Registration {
   /** Rebuild a session with its process's instructions, tools and model after eviction. */
   readonly sessions?: {
     readonly prefix: string;
-    readonly get: (key: string) => Effect.Effect<EngineSession, HarnessError, RuntimeContext>;
+    /** Gives nothing for a session that was deleted, and never makes one. */
+    readonly get: (
+      key: string,
+    ) => Effect.Effect<EngineSession | undefined, HarnessError, RuntimeContext>;
   };
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
@@ -243,7 +246,9 @@ export interface EngineOptions {
 /** What `makeHarness` opens an engine with. @internal */
 export interface ResumableEngineOptions extends EngineOptions {
   /** Resolve a stored session name against the processes registered on this instance. */
-  readonly resume: (name: string) => Effect.Effect<EngineSession, HarnessError, RuntimeContext>;
+  readonly resume: (
+    name: string,
+  ) => Effect.Effect<EngineSession | undefined, HarnessError, RuntimeContext>;
 }
 
 const unique = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(items)];

@@ -238,20 +238,23 @@ export const Harness = <
       });
     const sessionFrom = (name: string, requested?: Options) =>
       getUnlocked(name, requested).pipe(exclusive(name));
+    /** The session as it was configured, or nothing: only opening one stores a configuration. */
+    const existingFrom = (name: string, requested?: Options) =>
+      Effect.gen(function* () {
+        const engine = yield* registry.open;
+        if (!(yield* engine.values.get(configKey(name)))) return;
+        return yield* getUnlocked(name, requested);
+      }).pipe(exclusive(name));
     yield* registry.add({
       models: options.models,
       tools: [...byName.values()],
       context,
-      sessions: { prefix, get: (name) => sessionFrom(name) },
+      sessions: { prefix, get: (name) => existingFrom(name) },
     });
     return {
       session: (name: string, defaults?: Options) => {
         const get = sessionFrom(name, defaults);
-        const existing = Effect.gen(function* () {
-          const engine = yield* registry.open;
-          if (!(yield* engine.values.get(configKey(name)))) return;
-          return yield* getUnlocked(name, defaults);
-        }).pipe(exclusive(name));
+        const existing = existingFrom(name, defaults);
         const opened = Effect.flatMap(existing, (session) =>
           session
             ? Effect.succeed(session)

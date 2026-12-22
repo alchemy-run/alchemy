@@ -127,6 +127,8 @@ interface Session {
   reusable: boolean;
   receipts: boolean;
   workspace: Workspace;
+  /** Messages stored for the running turn, by request id, and whether it was given them. */
+  steers: Map<string, { readonly text: string; given: boolean }>;
 }
 
 interface Pool {
@@ -271,7 +273,9 @@ function makeEngine(
             "nanocode:resume",
             Effect.fn(function* (name: string) {
               const session = yield* restore(name);
-              if (session.state) yield* session.state;
+              if (session?.state) yield* session.state;
+              // The session was deleted while this ran.
+              else if (!session && alarm) yield* alarm.cancel(name);
             }, Effect.orDie),
           ).pipe(Effect.provide(callbacks));
         }),
@@ -421,6 +425,18 @@ function makeEngine(
           yield* attempt(() => inbox.clear(id));
           return yield* refuse(result.submitted);
         }
+      });
+      // The SDK keeps a steer in memory until the turn writes its log, so it is stored first.
+      const give = Effect.fnUntraced(function* (
+        { runtime, steers }: Session,
+        id: string,
+        active: string,
+      ) {
+        const steer = steers.get(id);
+        if (!steer || steer.given) return;
+        steer.given = yield* attempt(() => runtime.steer(id, steer.text, active)).pipe(
+          Effect.orElseSucceed(() => false),
+        );
       });
       const resolveModel = Effect.fnUntraced(function* (name: string, entry?: Identity) {
         const model = yield* findModel(name);
@@ -651,6 +667,7 @@ function makeEngine(
           entry,
           receipts: !!receipts,
           workspace,
+          steers: new Map(),
           reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
         };
         if (entry.active) {
@@ -669,6 +686,11 @@ function makeEngine(
           const turn = yield* attempt(() => runtime.turn(name, row.id));
           if (turn?.last_seq != null && row.id !== entry.active)
             yield* attempt(() => inbox.clear(row.id));
+          else if (!turn && row.steer !== undefined && row.steer === entry.active)
+            session.steers.set(row.id, {
+              text: row.text,
+              given: yield* attempt(() => runtime.steered(row.id, row.text)),
+            });
           else if (!turn) yield* submit(session, row.id, row.text, row.model, row.images);
         }
         return session;
@@ -721,10 +743,8 @@ function makeEngine(
         for (const waiter of waiters.values()) Deferred.doneUnsafe(waiter, failed);
         waiters.clear();
       };
-      const finish = Effect.fnUntraced(function* (
-        { runtime, entry, receipts }: Session,
-        report: Contracts.TurnReport,
-      ) {
+      const finish = Effect.fnUntraced(function* (session: Session, report: Contracts.TurnReport) {
+        const { runtime, entry, receipts, steers } = session;
         const calls: Extract<Metric, { type: "model" }>[] = [];
         const entries = yield* transcript(runtime, name, report.request_id, entry.size, (event) => {
           if (event.request_id !== report.request_id) return;
@@ -759,6 +779,9 @@ function makeEngine(
           paused: undefined,
           error,
         };
+        const read = new Set<string>();
+        for (const [id, { text }] of steers)
+          if (yield* attempt(() => runtime.steered(id, text))) read.add(id);
         yield* attempt(() =>
           history.commit(
             entries,
@@ -767,6 +790,7 @@ function makeEngine(
             entry.size,
             report,
             receipts,
+            [...read],
           ),
         );
         for (const call of calls) metric(call);
@@ -779,6 +803,11 @@ function makeEngine(
           Deferred.doneUnsafe(waiter, reply(report, entries));
         }
         live(progress.reset());
+        // The turn ended before it read these, so each is a turn of its own.
+        for (const [id, { text }] of steers) {
+          steers.delete(id);
+          if (!read.has(id)) yield* submit(session, id, text);
+        }
         return { ...idle, stopReason, usage, ...(error === undefined ? {} : { error }) };
       });
       const pause = (error: unknown) =>
@@ -880,6 +909,7 @@ function makeEngine(
                 { startImmediately: true },
               );
               inFlight = driven;
+              for (const id of session.steers.keys()) yield* give(session, id, requestId);
               return { session, driven };
             }),
           );
@@ -969,11 +999,18 @@ function makeEngine(
             }
             if (!existing) {
               if (sent.model) yield* resolveModel(sent.model.modelName, entry);
+              if (delivery !== "prompt" && session.steers.has(id)) return accepted;
               if (delivery === "steer") {
                 if (yield* attempt(() => runtime.steered(id, text))) return accepted;
                 const active = driving && entry.active;
-                if (active && (yield* attempt(() => runtime.steer(id, text, active))))
-                  return accepted;
+                if (active && inbox.fits(id, text, undefined, undefined, active)) {
+                  yield* attempt(() => inbox.add(id, text, undefined, undefined, active));
+                  const steer = { text, given: false };
+                  session.steers.set(id, steer);
+                  yield* give(session, id, active);
+                  if (steer.given) return accepted;
+                  session.steers.delete(id);
+                }
               }
             }
             const turnModel = sent.model?.modelName ?? entry.model;
@@ -1277,6 +1314,7 @@ function makeEngine(
             if (!row) {
               yield* forgetStored(name);
               forget();
+              if (alarm) yield* alarm.cancel(name);
               return;
             }
             deleted = true;
@@ -1292,7 +1330,6 @@ function makeEngine(
               yield* closeIdle;
               if (sandboxes) yield* sandboxes.remove("nc-" + row.id);
               yield* attempt(() => tables(row.id).remove(name));
-              if (alarm) yield* alarm.cancel(name);
               forget();
             }).pipe(
               Effect.tapCause(() =>
@@ -1301,6 +1338,8 @@ function makeEngine(
                 }),
               ),
             );
+            // The session is gone whether or not this succeeds: an alarm that finds none stops.
+            if (alarm) yield* alarm.cancel(name);
           }),
         ),
       };

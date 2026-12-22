@@ -19,6 +19,7 @@ import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import type { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { PlatformServices } from "alchemy/Platform";
 import { sanitizeKey } from "alchemy/RuntimeContext";
+import type { DistributiveOmit } from "alchemy/Util/types";
 import type { ConfigError } from "effect/Config";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,10 +30,6 @@ import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProc
 import { hostTools, mixedTools, toolNameOn } from "../internal/hostTools.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
 import { declareToolWorker, type ToolWorker, type Recover } from "./ToolWorker.ts";
-
-type Deployment<T> = T extends unknown
-  ? Omit<T, "model" | "models" | "provider" | "instructions" | "tools">
-  : never;
 
 type Needed<T, P> = T extends AnyMcpServer
   ? never
@@ -72,7 +69,10 @@ export function AgentSessions<
 >(
   id: string,
   layer: ProcessLayer<Service, Name, As, Refs>,
-  options: Deployment<AgentProps> & {
+  options: DistributiveOmit<
+    AgentProps,
+    "model" | "models" | "provider" | "instructions" | "tools"
+  > & {
     main: string;
     provider: P;
     model: M & ([Exclude<Acts<M>, As>] extends [never] ? unknown : never);

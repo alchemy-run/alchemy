@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type { ConfigError } from "effect/Config";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type { HttpClientResponse } from "effect/http/HttpClientResponse";
@@ -111,7 +112,8 @@ export interface OpenAICreateResponse extends Binding.Service<
   ) => Effect.Effect<
     (
       request: OpenAICreateResponseRequest,
-    ) => Effect.Effect<HttpClientResponse, OpenAICreateResponseError, RuntimeContext>
+    ) => Effect.Effect<HttpClientResponse, OpenAICreateResponseError, RuntimeContext>,
+    ConfigError
   >
 > {}
 

@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
 import { messageOf } from "alchemy/Util/error";
 import { reveal } from "alchemy/Util/Redaction";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -26,8 +27,13 @@ const SCOPE = "https://cognitiveservices.azure.com/.default";
 const dropped = (name: string) =>
   ["authorization", "api-key", "x-api-key", "host", "content-length", "connection"].includes(name);
 
+/** A `Config` in what the binding was given is read while the host is built, which binds it. */
+const configured = <A>(value: A): Effect.Effect<A, Config.ConfigError> =>
+  Config.isConfig(value) ? (value as Config.Config<A>) : Effect.succeed(value);
+
 /** A name as the binding was given it: a resource attribute read at runtime, or a plain value. */
-const named = <A>(value: A): Effect.Effect<Effect.Effect<A>> => {
+const named = <A>(given: A) => Effect.flatMap(configured(given), accessor);
+const accessor = <A>(value: A): Effect.Effect<Effect.Effect<A>> => {
   if (!Output.isOutput(value)) return Effect.succeed(Effect.succeed(value));
   // Bound onto the host at deploy and read from its environment at runtime.
   // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- `isOutput` narrows to an Output of any requirements; the host's RuntimeContext satisfies them
@@ -66,7 +72,12 @@ export const OpenAICreateResponseHttp = Layer.effect(
     ) {
       // Without a host there is nothing to grant: the caller's own identity is used.
       if (!globalThis.__ALCHEMY_RUNTIME__ && (yield* Binding.Host) !== undefined) {
-        yield* grant(TAG, account, [OpenAIRole.Response]);
+        const { accountId } = account;
+        yield* grant(
+          TAG,
+          Config.isConfig(accountId) ? { accountId: yield* configured(accountId) } : account,
+          [OpenAIRole.Response],
+        );
       }
       const Subdomain = yield* named(account.customSubDomainName);
       const Deployment = yield* named(deployment.deploymentName);

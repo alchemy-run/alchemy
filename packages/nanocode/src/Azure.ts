@@ -6,6 +6,7 @@ import {
   type OpenAIResponseDeployment,
 } from "@alchemy.run/azure/CognitiveServices/OpenAICreateResponse";
 import type { Input } from "alchemy/Input";
+import type { ConfigError } from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { IdentityEgress } from "./Egress.ts";
@@ -35,7 +36,7 @@ import { nativeModel, type NativeOptions } from "./Native.ts";
 export const azure = (
   account: Input<OpenAIResponseAccount>,
   deployment: Input<OpenAIResponseDeployment>,
-): Effect.Effect<IdentityEgress, never, OpenAICreateResponse> =>
+): Effect.Effect<IdentityEgress, ConfigError, OpenAICreateResponse> =>
   Effect.map(OpenAICreateResponse(account, deployment), (responses) => ({
     type: "azure",
     responses,

@@ -1,8 +1,13 @@
 import * as Bedrock from "@alchemy.run/aws/Bedrock";
+import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import { describe, expect, test } from "@alchemy.run/test";
 import { Credentials } from "@distilled.cloud/aws/Credentials";
 import { Region } from "@distilled.cloud/aws/Region";
+import * as Binding from "alchemy/Binding";
+import * as Output from "alchemy/Output";
+import type { ResourceLike } from "alchemy/Resource";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { State } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type { HttpClientRequest } from "effect/http/HttpClientRequest";
@@ -42,6 +47,21 @@ const bound = (sent: HttpClientRequest[], answer: () => Response) =>
 const bytes = (request: HttpClientRequest) =>
   request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : undefined;
 
+/** A Lambda that records what is bound to it. */
+const host = (bound: Array<{ label: string; data: unknown }>) =>
+  ({
+    Type: "AWS.Lambda.Function",
+    LogicalId: "Host",
+    FQN: "Host",
+    bind:
+      (strings: TemplateStringsArray, ...args: unknown[]) =>
+      (data: unknown) =>
+        Effect.sync(() => {
+          const names = args.map((arg) => (typeof arg === "string" ? arg : "Host"));
+          bound.push({ label: String.raw(strings, ...names), data });
+        }),
+  }) as unknown as ResourceLike;
+
 describe("Bedrock.AnthropicMessages", { tags: ["unit", "provider:aws:bedrock"] }, () => {
   test.effect("signs the caller's request for the region's runtime host and sends it whole", () => {
     const sent: HttpClientRequest[] = [];
@@ -75,6 +95,32 @@ describe("Bedrock.AnthropicMessages", { tags: ["unit", "provider:aws:bedrock"] }
       expect(headers["content-type"]).toBe("application/json");
       expect(headers["x-api-key"]).toBeUndefined();
     }).pipe(Effect.provide(bound(sent, () => new Response("{}"))));
+  });
+
+  test.effect("grants a model whose ARN is known only at deploy", () => {
+    const grants: Array<{ label: string; data: unknown }> = [];
+    const arn = "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/team";
+    const profile = Output.named(Output.literal(arn), "Profile.arn");
+    const claude = "anthropic.claude-sonnet-5-5";
+    return Effect.gen(function* () {
+      yield* Bedrock.AnthropicMessages(profile, claude, claude);
+      yield* Bedrock.AnthropicMessages(claude, profile);
+      const label = `Allow(Host, AWS.Bedrock.AnthropicMessages(Profile.arn,${claude}))`;
+      expect(grants.map((grant) => grant.label)).toEqual([label, label]);
+      expect(yield* Output.evaluate(grants[0]!.data, {})).toMatchObject({
+        policyStatements: [
+          { Resource: [arn, `arn:aws:bedrock:us-west-2::foundation-model/${claude}`] },
+        ],
+      });
+    }).pipe(
+      Binding.withHost(host(grants)),
+      Effect.provide(bound([], () => new Response("{}"))),
+      Effect.provideService(
+        AWSEnvironment,
+        Effect.succeed({ accountId: "123456789012", region: "us-west-2" }) as never,
+      ),
+      Effect.provideService(State, undefined as never),
+    );
   });
 
   test.effect("returns an error status with its headers and body, not a failure", () => {

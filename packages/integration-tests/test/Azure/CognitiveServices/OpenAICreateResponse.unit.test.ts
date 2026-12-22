@@ -1,7 +1,12 @@
 import * as CognitiveServices from "@alchemy.run/azure/CognitiveServices";
 import { describe, expect, test } from "@alchemy.run/test";
 import { Credentials } from "@distilled.cloud/azure";
+import * as Binding from "alchemy/Binding";
+import type { ResourceLike } from "alchemy/Resource";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { Stack } from "alchemy/Stack";
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type { HttpClientRequest } from "effect/http/HttpClientRequest";
@@ -89,6 +94,50 @@ describe(
         expect(response.status).toBe(429);
         expect(yield* response.text).toBe(refusal);
       }).pipe(Effect.provide(bound([], [], () => new Response(refusal, { status: 429 }))));
+    });
+
+    test.effect("each account a stack does not manage gets a role of its own", () => {
+      const resources: Record<string, ResourceLike> = {};
+      const stack = { name: "test", stage: "test", resources, bindings: {}, actions: {} };
+      const shared = (name: string) => ({ ...account(name), accountId: `/accounts/${name}` });
+      return Effect.gen(function* () {
+        const chat = { deploymentName: "chat" };
+        yield* CognitiveServices.OpenAICreateResponse(shared("One"), chat);
+        yield* CognitiveServices.OpenAICreateResponse(shared("Two"), chat);
+        yield* CognitiveServices.OpenAICreateResponse(shared("one"), chat);
+        const scopes = Object.values(resources)
+          .filter(({ Type }) => Type === "Azure.Authorization.RoleAssignment")
+          .map(({ Props }) => Props.scope);
+        expect(scopes).toEqual(["/accounts/One", "/accounts/Two"]);
+      }).pipe(
+        Effect.provideService(RuntimeContext, {
+          Type: "Fly.Service",
+          id: "Host",
+          env: {},
+          get: () => Effect.succeed(undefined),
+          set: (id) => Effect.succeed(id),
+        }),
+        Binding.withHost({ Type: "Fly.Service", LogicalId: "Host", FQN: "Host" } as ResourceLike),
+        Effect.provide(bound([], [], () => new Response("{}"))),
+        Effect.provideService(Stack, stack as never),
+      );
+    });
+
+    test.effect("reads a deployment name from configuration", () => {
+      const sent: HttpClientRequest[] = [];
+      const deployment = { deploymentName: Config.NonEmptyString("DEPLOYMENT") };
+      return Effect.gen(function* () {
+        const respond = yield* CognitiveServices.OpenAICreateResponse(account("acme"), deployment);
+        yield* respond({ body: "{}" });
+        expect(json(sent[0]!)).toEqual({ model: "chat" });
+        const missing = CognitiveServices.OpenAICreateResponse(account("acme"), {
+          deploymentName: Config.NonEmptyString("OTHER"),
+        });
+        expect(yield* Effect.flip(missing)).toMatchObject({ _tag: "ConfigError" });
+      }).pipe(
+        Effect.provide(bound(sent, [], () => new Response("{}"))),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ DEPLOYMENT: "chat" }))),
+      );
     });
 
     for (const [name, subdomain, deployment] of [

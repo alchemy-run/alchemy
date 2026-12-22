@@ -2,6 +2,7 @@ import * as Credentials from "@distilled.cloud/aws/Credentials";
 import * as Region from "@distilled.cloud/aws/Region";
 import * as SigV4 from "@distilled.cloud/aws/SigV4";
 import * as Binding from "alchemy/Binding";
+import * as Output from "alchemy/Output";
 import { messageOf } from "alchemy/Util/error";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
@@ -58,23 +59,26 @@ export const AnthropicMessagesHttp = Layer.effect(
           accountId: string;
           region: string;
         }>;
-        // Sort so the binding identity (SID + ARN list) is deterministic
-        // regardless of argument order.
-        const sorted = [...new Set([model, ...additionalModels])].sort();
-        yield* bind`AWS.Bedrock.AnthropicMessages(${sorted.join(",")})`({
+        // A model can be another resource's attribute, unknown until deploy:
+        // the label names it by its expression. Sorted, so the order of the
+        // arguments does not change the binding's identity.
+        const models = new Map([model, ...additionalModels].map((id) => [id.toString(), id]));
+        const labels = [...models.keys()].sort();
+        yield* bind`AWS.Bedrock.AnthropicMessages(${labels.join(",")})`({
           policyStatements: [
             {
               Effect: "Allow",
               Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-              Resource: [
-                ...new Set(sorted.flatMap((id) => bedrockModelArns(region, accountId, id))),
-              ],
+              Resource: Output.map(
+                Output.all(...labels.map((label) => Output.asOutput(models.get(label)!))),
+                (ids) => [...new Set(ids.flatMap((id) => bedrockModelArns(region, accountId, id)))],
+              ),
             },
           ],
         });
       }
 
-      return Effect.fn(`AWS.Bedrock.AnthropicMessages(${model})`)(function* (
+      return Effect.fn("AWS.Bedrock.AnthropicMessages")(function* (
         request: AnthropicMessagesRequest,
       ) {
         // Resolve credentials fresh per request (STS sessions rotate).

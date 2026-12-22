@@ -609,6 +609,44 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }),
     { timeout: 10000 },
   );
+  test.live(
+    "a steer accepted before a restart is read once by the turn it was sent to",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+        const reading = yield* Deferred.make<void>();
+        const cut = Effect.andThen(Deferred.succeed(reading, undefined), Effect.never);
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("steer");
+          yield* session.send("first-marker", { requestId: "turn" });
+          yield* Deferred.await(reading);
+          yield* session.steer("second-marker", { requestId: "correction" });
+          yield* session.steer("second-marker", { requestId: "correction" });
+        }).pipe(Effect.provide(layer(path, cut)));
+        const said = Effect.gen(function* () {
+          const session = (yield* Notes).get("steer");
+          yield* session.events().pipe(
+            Stream.filter((e) => e.type === "status" && e.status === "idle"),
+            Stream.runHead,
+          );
+          const { items } = yield* session.history();
+          return items.flatMap(({ item }) =>
+            item.type === "user" || item.type === "assistant" ? [item.type + " " + item.text] : [],
+          );
+        });
+        const steered = yield* said.pipe(Effect.provide(layer(path)));
+        expect(steered.filter((line) => line.startsWith("user"))).toEqual([
+          "user first-marker",
+          "user second-marker",
+        ]);
+        expect(steered.at(-1)).toBe("assistant second-marker");
+        yield* Effect.gen(function* () {
+          yield* (yield* Notes).get("steer").steer("second-marker", { requestId: "correction" });
+          expect(yield* said).toEqual(steered);
+        }).pipe(Effect.provide(layer(path)));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 10000 },
+  );
   test.effect(
     "concurrent prompts receive their own answers in order",
     () =>

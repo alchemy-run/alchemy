@@ -11,9 +11,11 @@ import {
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
+import { CallbackError, Callbacks } from "alchemy/Callback";
 import { make as RequestContext } from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
+import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import type { Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -514,6 +516,59 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           yield* fails("session:", as("ada").open());
           yield* as("ada").delete;
           yield* as("grace").open();
+        }).pipe(Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:")));
+    },
+  );
+  test.effect(
+    "a deleted session stays deleted when its alarm is late or cannot be cancelled",
+    () => {
+      class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
+      return Effect.gen(function* () {
+        const storage = yield* Storage;
+        const started: Array<Effect.Effect<void, never, RuntimeContext>> = [];
+        const cancelled: string[] = [];
+        let broken = false;
+        let fire: (name: string) => Effect.Effect<unknown> = () => Effect.die("No alarm");
+        const callbacks = Layer.succeed(Callbacks, {
+          make: (name, handler) =>
+            Effect.map(Effect.context<never>(), (context) => {
+              fire = (payload) =>
+                Effect.provideContext(handler(payload as never), context as never) as never;
+              return {
+                schedule: () => Effect.void,
+                cancel: (id) =>
+                  broken
+                    ? Effect.fail(new CallbackError({ callback: name, message: "alarm stuck" }))
+                    : Effect.sync(() => void cancelled.push(id)),
+                getStatus: () => Effect.succeed(undefined),
+              };
+            }),
+        });
+        const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.succeed(Storage, { ...storage, callbacks }),
+              Layer.succeed(InstanceSetup, { add: (effect) => void started.push(effect) }),
+              cannedLive(Effect.void),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const harness = yield* Harness({ models: [Canned] });
+          const as = (name: string) => harness.session("kept", { as: Owner.context(name) });
+          yield* Effect.forEach(started, (effect) => effect);
+          yield* as("ada").open();
+          broken = true;
+          expect((yield* Effect.flip(as("ada").delete)).message).toContain("alarm stuck");
+          broken = false;
+          expect(yield* as("ada").exists).toBe(false);
+
+          const name = "nanocode:standalone/default/kept";
+          yield* fire(name);
+          expect(cancelled).toContain(name);
+          yield* as("grace").open();
+          expect((yield* as("grace").prompt("first-marker")).text).toBe("first-marker");
         }).pipe(Effect.provide(live));
       }).pipe(Effect.provide(SqliteStorage(":memory:")));
     },

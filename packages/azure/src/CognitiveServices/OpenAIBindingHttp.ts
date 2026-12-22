@@ -1,5 +1,6 @@
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import { RoleDefinition } from "../Authorization/RoleDefinition.ts";
 import * as AzureBindings from "../AzureBindings.ts";
@@ -80,8 +81,22 @@ export const OpenAIRole = {
  * the ARM ID of one this stack does not manage.
  */
 export interface OpenAIGrantTarget {
-  readonly accountId: Input<string>;
+  readonly accountId: string | Output.Output<string>;
 }
+
+/**
+ * What names the account in a binding's label: a declared one names itself,
+ * and one this stack does not manage is told from others by its ARM ID.
+ */
+const labelOf = (account: OpenAIGrantTarget) =>
+  "LogicalId" in account && typeof account.LogicalId === "string"
+    ? Effect.succeed(account)
+    : Effect.map(
+        // ARM IDs ignore case. One that is not known yet is named by its expression.
+        // oxlint-disable-next-line typescript/no-base-to-string -- an Output's `toString` is its expression
+        sha256(Output.asOutput(account.accountId).toString().toLowerCase()),
+        (hash) => `Account${hash.slice(0, 16)}`,
+      );
 
 /** Assign `grants` on the account to the host, creating the custom roles they name. */
 export const GrantOpenAIRoles = Effect.gen(function* () {
@@ -102,7 +117,7 @@ export const GrantOpenAIRoles = Effect.gen(function* () {
         });
         roleAssignments.push({ roleDefinitionId: role.roleDefinitionId, scope: account.accountId });
       }
-      yield* bind`${tag}(${account})`({ roleAssignments });
+      yield* bind`${tag}(${yield* labelOf(account)})`({ roleAssignments });
     }
   });
 });

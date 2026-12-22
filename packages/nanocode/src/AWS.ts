@@ -1,6 +1,7 @@
 import type { List } from "@alchemy.run/ai/Middleware";
 import type { ModelClass } from "@alchemy.run/ai/Model";
 import { AnthropicMessages } from "@alchemy.run/aws/Bedrock/AnthropicMessages";
+import type { Input } from "alchemy/Input";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { IdentityEgress } from "./Egress.ts";
@@ -24,7 +25,7 @@ import { nativeModel, type NativeOptions } from "./Native.ts";
  * ```
  */
 export const bedrock = (
-  model: string,
+  model: Input<string>,
   ...additionalModels: string[]
 ): Effect.Effect<IdentityEgress, never, AnthropicMessages> =>
   Effect.map(AnthropicMessages(model, ...additionalModels), (messages) => ({
@@ -80,7 +81,7 @@ export const bedrockModel = <Self, Name extends string, Ms extends List>(
  * yield* Agent("Assistant", { token, provider: "claude", model, egress: { type: "service", worker } });
  * ```
  */
-export const bedrockEgress = (model: string, ...additionalModels: string[]) =>
+export const bedrockEgress = (model: Input<string>, ...additionalModels: Input<string>[]) =>
   Effect.map(AnthropicMessages(model, ...additionalModels), (messages) => ({
     fetch: serveEgress("bedrock", messages),
   }));

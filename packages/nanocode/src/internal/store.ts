@@ -165,7 +165,10 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       "turns",
       "id TEXT PRIMARY KEY, outcome TEXT NOT NULL, start INTEGER NOT NULL, size INTEGER NOT NULL",
     );
-    const messages = rows("inbox", "id TEXT UNIQUE, prompt TEXT, model TEXT, images TEXT");
+    const messages = rows(
+      "inbox",
+      "id TEXT UNIQUE, prompt TEXT, model TEXT, images TEXT, steer TEXT",
+    );
     const receipts = rows(
       "calls",
       "id TEXT PRIMARY KEY, turn TEXT, name TEXT, context TEXT, receipt TEXT",
@@ -245,6 +248,8 @@ export function store(sql: Contracts.SqlHost, entity = "") {
           size: number,
           { request_id, status, error }: Outcome,
           recover: boolean,
+          /** The messages it was steered with and read. */
+          steered: readonly string[],
         ) => {
           const statements: Contracts.Statement[] = [
             ...historyRows.init,
@@ -262,7 +267,7 @@ export function store(sql: Contracts.SqlHost, entity = "") {
               entries.length,
             ),
             ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, entity + key],
-            messages.remove("id=?", request_id),
+            ...[request_id, ...steered].map((id) => messages.remove("id=?", id)),
           ];
           if (recover) statements.push(receipts.remove("turn=? AND receipt IS NULL", request_id));
           await sql.transaction("store", "checkpoint", statements);
@@ -326,14 +331,22 @@ export function store(sql: Contracts.SqlHost, entity = "") {
     }
     function inbox() {
       const execute = (statement: Contracts.Statement) => messages.execute("inbox", statement);
-      const entry = (request: string, text: string, model?: string, images?: string[]) =>
+      const entry = (
+        request: string,
+        text: string,
+        model?: string,
+        images?: string[],
+        /** The running turn a steered message is for. */
+        steer?: string,
+      ) =>
         messages.insert(
-          "id,prompt,model,images",
+          "id,prompt,model,images,steer",
           " ON CONFLICT DO NOTHING",
           request,
           text,
           model ?? null,
           images ? JSON.stringify(images) : null,
+          steer ?? null,
         );
       return {
         /** Whether the host stores this entry in one statement. */
@@ -354,16 +367,18 @@ export function store(sql: Contracts.SqlHost, entity = "") {
         list: async () => {
           if (!postgres) {
             const columns = await execute(["PRAGMA table_info(" + prefix + "inbox)"]);
-            if (!columns.some((column) => column[1] === "images"))
-              await execute(["ALTER TABLE " + prefix + "inbox ADD COLUMN images TEXT"]);
+            for (const name of ["images", "steer"])
+              if (!columns.some((column) => column[1] === name))
+                await execute(["ALTER TABLE " + prefix + "inbox ADD COLUMN " + name + " TEXT"]);
           }
           return (
-            await execute(messages.select("id,prompt,model,images", "", " ORDER BY rowid"))
-          ).map(([id, text, model, images]) => ({
+            await execute(messages.select("id,prompt,model,images,steer", "", " ORDER BY rowid"))
+          ).map(([id, text, model, images, steer]) => ({
             images: typeof images === "string" ? (JSON.parse(images) as string[]) : undefined,
             id: id as string,
             text: text as string,
             model: typeof model === "string" ? model : undefined,
+            steer: typeof steer === "string" ? steer : undefined,
           }));
         },
       };
