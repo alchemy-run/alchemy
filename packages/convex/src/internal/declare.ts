@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Schema from "effect/Schema";
 import type {
   Codec,
   FunctionDeclaration,
@@ -15,13 +16,15 @@ const ids = ((globalThis as { [counter]?: { next: number } })[counter] ??= { nex
 
 export const nextDeclarationId = () => ++ids.next;
 
+const NoArgs = Schema.Struct({});
+
 /** The factory behind `Convex.Query`, `Convex.Mutation` and `Convex.Action`. */
 export const declare =
   <Kind extends FunctionKind>(kind: Kind) =>
   <Self>() =>
   <
     const Path extends string,
-    Args extends Codec,
+    Args extends Codec = typeof NoArgs,
     Returns extends Codec | undefined = undefined,
     Error extends Codec | undefined = undefined,
     const Internal extends boolean = false,
@@ -36,7 +39,8 @@ export const declare =
       {
         kind,
         path,
-        args: spec.args,
+        // Without `args`, the type parameter is its default.
+        args: (spec.args ?? NoArgs) as Args,
         returns: spec.returns as Returns,
         error: spec.error as Error,
         internal: (spec.internal ?? false) as Internal,

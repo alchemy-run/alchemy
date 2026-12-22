@@ -12,7 +12,7 @@ import {
   unwrap,
 } from "./BindingHttp.ts";
 import type { Deployment } from "./Deployment.ts";
-import type { Args, Failure, FunctionDeclaration, Success } from "./Function.ts";
+import type { CallArgs, Failure, FunctionDeclaration, Success } from "./Function.ts";
 
 export type RunQueryError = ConvexFunctionError | functions.QueryError;
 
@@ -23,7 +23,7 @@ export type RunQueryError = ConvexFunctionError | functions.QueryError;
 export interface RunQueryClient {
   <F extends Callable<"query">>(
     fn: F,
-    args: Args<F>,
+    ...args: CallArgs<F>
   ): Effect.Effect<Success<F>, Failure<F> | RunQueryError | Schema.SchemaError, RuntimeContext>;
   <A = unknown>(
     path: string,

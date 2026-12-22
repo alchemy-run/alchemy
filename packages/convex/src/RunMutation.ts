@@ -12,7 +12,7 @@ import {
   unwrap,
 } from "./BindingHttp.ts";
 import type { Deployment } from "./Deployment.ts";
-import type { Args, Failure, FunctionDeclaration, Success } from "./Function.ts";
+import type { CallArgs, Failure, FunctionDeclaration, Success } from "./Function.ts";
 import { createOnce } from "./internal/retry.ts";
 
 export type RunMutationError = ConvexFunctionError | functions.MutationError;
@@ -24,7 +24,7 @@ export type RunMutationError = ConvexFunctionError | functions.MutationError;
 export interface RunMutationClient {
   <F extends Callable<"mutation">>(
     fn: F,
-    args: Args<F>,
+    ...args: CallArgs<F>
   ): Effect.Effect<Success<F>, Failure<F> | RunMutationError | Schema.SchemaError, RuntimeContext>;
   <A = unknown>(
     path: string,

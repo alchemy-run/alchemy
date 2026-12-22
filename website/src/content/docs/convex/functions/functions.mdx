@@ -47,12 +47,11 @@ A folder can use `Convex.serve(fn, layer)` and pass a Layer in `functions` to ca
 
 Omit `rootDir` when declaring the app. Alchemy creates the entry points in memory and reads the selected source files and their imports from disk. It ignores any nearby `convex/` folder and `convex.json`. Use `functions: []` for a root with only a schema, routes or components.
 
-Use `@alchemy.run/convex/Server` in handlers and keep `@alchemy.run/convex` in the stack. esbuild resolves imports before it removes unused code, so importing the package root in an isolate pulls in Node.js dependencies that the isolate cannot load.
+Import `@alchemy.run/convex` in every file of the app. Alchemy leaves the deploy code out of what it pushes.
 
 Keep declarations in `functions` and supply their implementations together in `.make()`. You can group declarations in ordinary arrays with `as const`. Alchemy groups functions by their declared paths. For example, `messages:add` and `messages:list` become exports of `messages.js` even when they come from different files.
 
 ```typescript title="src/messages.live.ts"
-import * as Convex from "@alchemy.run/convex/Server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AddMessage, ListMessages, Messages } from "./messages.ts";
@@ -112,6 +111,8 @@ For Node.js actions set `runtime: "node"` on the action declaration and put its 
 ## Use ordinary Convex functions
 
 `Convex.serve` also takes a path and a function made with Convex's own `query`, `mutation` or `action`. It runs unchanged. Use it for a library that gives you functions, such as Convex Auth, or for functions you haven't moved to Effect yet.
+
+A file that calls `Convex.serve`, or `Convex.http` with `main`, goes straight to Convex's bundler. In that file and the modules it imports, use `@alchemy.run/convex/Server`, which has no deploy code. With `@alchemy.run/convex` the deploy stops and names the file.
 
 ```typescript title="src/auth.ts"
 import * as Convex from "@alchemy.run/convex/Server";
@@ -192,7 +193,7 @@ test("adds a message", async () => {
 Declare an HTTP action on a server or component and supply its implementation in `.make()`. Effect decodes the request and encodes the response. For example, this action calls a query using the current request’s Convex context.
 
 ```typescript title="src/http.ts"
-import * as Convex from "@alchemy.run/convex/Server";
+import * as Convex from "@alchemy.run/convex";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -208,10 +209,11 @@ export class List extends Convex.HttpAction<List>()({
 export const ListLive = Layer.succeed(List, ({ params }) =>
   Convex.run(ListMessages, { channel: params.channel }).pipe(
     Effect.map((messages) => messages.map((message) => message.body)),
-    Effect.orDie,
   ),
 );
 ```
+
+A request that doesn't match its schemas gets a 400. If the handler calls a function with arguments that fail that function's schema, the client gets a 500. When a function declares an `error`, list it in the HTTP action's `error` too, or handle it. Otherwise the handler doesn't type-check.
 
 List the action under `http` and merge its Layer with the function handlers. TypeScript checks that each declaration has an implementation.
 
@@ -252,7 +254,7 @@ The `auth` option takes Convex's public provider settings, including outputs fro
 The audit log owns its table and has its own function list. The counter comes from the `@convex-dev/sharded-counter` package. Without its `ComponentApi` type, you can mount the component but TypeScript rejects calls through `Counter.api`. Each component declares its mount name once. A cron job's name is unique within its app or component.
 
 ```typescript title="src/audit/component.ts"
-import * as Convex from "@alchemy.run/convex/Server";
+import * as Convex from "@alchemy.run/convex";
 import { AuditLive } from "./log.live.ts";
 import { Append, Latest, Entries } from "./log.ts";
 
@@ -264,7 +266,7 @@ export default Audit.make({ main: import.meta.url }, AuditLive);
 ```
 
 ```typescript title="src/hits.ts"
-import * as Convex from "@alchemy.run/convex/Server";
+import * as Convex from "@alchemy.run/convex";
 import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
 
 export const Counter = Convex.Component<ComponentApi>("shardedCounter", {

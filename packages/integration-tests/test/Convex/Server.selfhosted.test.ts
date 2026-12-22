@@ -66,6 +66,23 @@ test.provider(
       yield* Effect.tryPromise(() => client.mutation(api.press.submit, { headline: "Second" }));
       const updated = yield* Effect.tryPromise(() => client.query(api.press.read, {}));
       expect(updated.headlines).toEqual(["From one file!", "Alternate: Second"]);
+      const post = (headline: string) =>
+        fetch(backend.siteUrl + "/headlines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ headline }),
+        });
+      yield* Effect.tryPromise(async () => {
+        expect(await (await post("Third")).json()).toBe(true);
+        // The request is invalid.
+        expect((await post("")).status).toBe(400);
+        // The request is valid, and the arguments of the handler's call are not.
+        expect((await post(" ")).status).toBe(500);
+        expect(await (await fetch(backend.siteUrl + "/headlines")).json()).toEqual({
+          title: "Morning",
+          headlines: ["From one file!", "Alternate: Second", "Alternate: Third"],
+        });
+      });
       yield* stack.destroy();
     }),
   options,

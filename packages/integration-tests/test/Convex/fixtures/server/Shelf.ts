@@ -1,4 +1,4 @@
-import * as Convex from "@alchemy.run/convex/Server";
+import * as Convex from "@alchemy.run/convex";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,7 +10,6 @@ export class Save extends Convex.Mutation<Save>()("items:save", {
 }) {}
 
 export class List extends Convex.Query<List>()("items:list", {
-  args: Schema.Struct({}),
   returns: Schema.Array(Schema.String),
 }) {}
 

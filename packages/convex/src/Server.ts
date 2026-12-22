@@ -1,8 +1,12 @@
 /**
  * The part of `@alchemy.run/convex` that runs inside Convex: declarations,
- * tables, `serve` and the services handlers use. Import it from files in
- * `convex/` and from the modules they import, so Convex's bundler never
- * reaches the deploy-time code in the package root.
+ * tables, `serve` and the services handlers use.
+ *
+ * An app made with `Convex.Server(...).make` imports `@alchemy.run/convex`
+ * in every file. Import this entry point from files in `convex/`, from files
+ * that `Convex.serve` or `Convex.http` names as `main`, and from the modules
+ * they import. Convex's bundler reads all of an import before it removes
+ * unused code, and the package root holds the deploy code.
  *
  * ```typescript
  * import * as Convex from "@alchemy.run/convex/Server";
@@ -43,6 +47,7 @@ export {
   type Success,
   type Failure,
   type Args,
+  type CallArgs,
   convexErrorData,
   decodeFailure,
   decodeSuccess,

@@ -1,4 +1,4 @@
-import * as Convex from "@alchemy.run/convex/Server";
+import * as Convex from "@alchemy.run/convex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Headline } from "./headlines.ts";

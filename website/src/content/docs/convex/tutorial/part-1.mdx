@@ -53,7 +53,6 @@ import * as Schema from "effect/Schema";
 export const Messages = Convex.Table("messages", Schema.Struct({ body: Schema.String }));
 +
 +export class ListMessages extends Convex.Query<ListMessages>()("messages:list", {
-+  args: Schema.Struct({}),
 +  returns: Schema.Array(Messages.Document),
 +}) {}
 ```
@@ -65,7 +64,6 @@ A declaration holds the function's path and schemas, and no code. The Worker in 
 ```diff lang="typescript"
 // src/messages.ts
 export class ListMessages extends Convex.Query<ListMessages>()("messages:list", {
-  args: Schema.Struct({}),
   returns: Schema.Array(Messages.Document),
 }) {}
 +

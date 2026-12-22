@@ -12,7 +12,7 @@ import {
   unwrap,
 } from "./BindingHttp.ts";
 import type { Deployment } from "./Deployment.ts";
-import type { Args, Failure, FunctionDeclaration, Success } from "./Function.ts";
+import type { CallArgs, Failure, FunctionDeclaration, Success } from "./Function.ts";
 import { createOnce } from "./internal/retry.ts";
 
 export type RunActionError = ConvexFunctionError | functions.ActionError;
@@ -24,7 +24,7 @@ export type RunActionError = ConvexFunctionError | functions.ActionError;
 export interface RunActionClient {
   <F extends Callable<"action">>(
     fn: F,
-    args: Args<F>,
+    ...args: CallArgs<F>
   ): Effect.Effect<Success<F>, Failure<F> | RunActionError | Schema.SchemaError, RuntimeContext>;
   <A = unknown>(
     path: string,

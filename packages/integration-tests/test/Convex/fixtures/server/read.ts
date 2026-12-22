@@ -6,7 +6,6 @@ import * as Schema from "effect/Schema";
 import { Headlines } from "./headlines.ts";
 
 export class Read extends Convex.Query<Read>()("press:read", {
-  args: Schema.Struct({}),
   returns: Schema.Struct({ title: Schema.String, headlines: Schema.Array(Schema.String) }),
 }) {}
 

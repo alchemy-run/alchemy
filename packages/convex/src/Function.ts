@@ -149,8 +149,8 @@ export interface FunctionSpec<
   Error extends Codec | undefined,
   Internal extends boolean,
 > {
-  /** The arguments, as an object schema such as `Schema.Struct`. */
-  readonly args: Args;
+  /** The arguments, as an object schema such as `Schema.Struct`. Omit it for a function that takes none. */
+  readonly args?: Args;
   /** What the function returns. Omit it for a function that returns nothing. */
   readonly returns?: Returns;
   /** What the function fails with. Callers get the decoded value as a typed failure. */
@@ -174,6 +174,9 @@ export type Success<F extends FunctionDeclaration> = ValueOf<F["returns"]>;
 export type Failure<F extends FunctionDeclaration> = FailureOf<F["error"]>;
 /** The arguments a function takes. */
 export type Args<F extends FunctionDeclaration> = F["args"]["Type"];
+/** The arguments of a call: none when every argument of the function is optional. */
+export type CallArgs<F extends FunctionDeclaration> =
+  {} extends Args<F> ? [args?: Args<F>] : [args: Args<F>];
 
 /** The called function threw. Its `ConvexError` data, if any, decodes to the typed failure. */
 class CallRejected extends Data.TaggedError("CallRejected")<{ readonly cause: unknown }> {}
@@ -320,8 +323,8 @@ export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
  * yield* Convex.run(AddMessage, { channel: "general", body: "summary" });
  * ```
  */
-export const run = <F extends FunctionDeclaration>(fn: F, args: Args<F>) =>
-  runAt(fn, referenceTo(fn), args);
+export const run = <F extends FunctionDeclaration>(fn: F, ...args: CallArgs<F>) =>
+  runAt(fn, referenceTo(fn), args[0] ?? {});
 
 /**
  * Call a query by its reference, such as a function of a component. The
@@ -381,7 +384,7 @@ export interface ScheduleOptions {
  */
 export const schedule = Effect.fn(function* <F extends FunctionDeclaration<"mutation" | "action">>(
   fn: F,
-  args: Args<F>,
+  args: Args<F> = {},
   options: ScheduleOptions = {},
 ) {
   const scheduler = yield* Scheduler;
@@ -394,8 +397,7 @@ export const schedule = Effect.fn(function* <F extends FunctionDeclaration<"muta
   );
 }) as <F extends FunctionDeclaration<"mutation" | "action">>(
   fn: F,
-  args: Args<F>,
-  options?: ScheduleOptions,
+  ...args: [...CallArgs<F>, options?: ScheduleOptions]
 ) => Effect.Effect<GenericId<"_scheduled_functions">, Schema.SchemaError, Scheduler>;
 
 /**

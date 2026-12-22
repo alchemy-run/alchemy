@@ -48,7 +48,7 @@ export class ListMessages extends Convex.Query<ListMessages>()("messages:list", 
 }) {}
 ```
 
-`Convex.Mutation` and `Convex.Action` declare the other kinds the same way. Leave out `returns` for a function that returns nothing.
+`Convex.Mutation` and `Convex.Action` declare the other kinds the same way. Leave out `args` for a function that takes none, and `returns` for one that returns nothing. A function without `args` is called as `Convex.run(ListChannels)`.
 
 ## Implement it with a Layer
 

@@ -4,6 +4,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { effectHttp } from "./Http.ts";
 import type {
   DeclaredHttpAction,
@@ -18,6 +19,15 @@ const handlersOf = <R>(owner: Definition<R>, live: Layer.Layer<R>) =>
     Effect.map(owner.registration, (entry) => entry.handlers).pipe(Effect.provide(live)),
   );
 
+/**
+ * The endpoint does not declare a SchemaError, so Effect would report a
+ * failure to encode it and lose the original one. A declared error passes.
+ */
+const schemaErrorsAsDefects =
+  <Request, A, E, R>(handler: (request: Request) => Effect.Effect<A, E, R>) =>
+  (request: Request) =>
+    handler(request).pipe(Effect.catchIf(Schema.isSchemaError, Effect.die));
+
 // Keep Effect's codecs and request handling. The application supplies each
 // handler as a service, so the generated group is private to this owner.
 const actionRoutes = (actions: readonly DeclaredHttpAction[]) => {
@@ -27,7 +37,10 @@ const actionRoutes = (actions: readonly DeclaredHttpAction[]) => {
   const api = HttpApi.make("Convex").add(group);
   const live = HttpApiBuilder.group(api, "actions", (handlers) =>
     Effect.forEach(actions, (action) =>
-      Effect.map(action, (handler) => [action.endpoint.identifier, handler] as const),
+      Effect.map(
+        action,
+        (handler) => [action.endpoint.identifier, schemaErrorsAsDefects(handler)] as const,
+      ),
     ).pipe(Effect.map((entries) => handlers.handleAll(Object.fromEntries(entries)))),
   );
   return HttpApiBuilder.layer(api).pipe(Layer.provide(live));

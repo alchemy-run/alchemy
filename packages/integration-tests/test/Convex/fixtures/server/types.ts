@@ -116,6 +116,24 @@ export const typeChecks = () => {
   // @ts-expect-error component public functions are callable only by their parent
   Convex.api<typeof Archive>();
   const api = Convex.api<typeof Press>();
+  const none: FunctionArgs<typeof api.press.read> = {};
+  void none;
+  // A function without arguments is called without them, wherever the call is.
+  Convex.run(Read);
+  Convex.schedule(Publish);
+  Convex.schedule(Publish, {}, { after: "1 hour" });
+  const fromWorker = (query: Convex.RunQueryClient) => query(Read);
+  void fromWorker;
+  // @ts-expect-error `Copy` takes a headline
+  Convex.run(Copy);
+  // @ts-expect-error so does its component
+  Archive.run(Copy);
+  // @ts-expect-error a handler without arguments cannot read one
+  Layer.succeed(Read, ({ headline }) => Effect.succeed({ title: headline, headlines: [] }));
+  class Refuse extends Convex.Mutation<Refuse>()("press:refuse", { error: Schema.String }) {}
+  // @ts-expect-error Health does not declare the failure of Refuse
+  Layer.succeed(Health, () => Effect.as(Convex.run(Refuse), "ok"));
+  Layer.succeed(Item, () => Effect.as(Convex.run(Refuse), "ok"));
   // @ts-expect-error a browser cannot access internal functions
   api.press.publish;
   // @ts-expect-error a component's functions do not belong to the app's API

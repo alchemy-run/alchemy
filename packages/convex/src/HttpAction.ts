@@ -34,6 +34,20 @@ type RouteOptions<
  * }) {}
  * const HealthLive = Layer.succeed(Health, () => Effect.succeed("ok"));
  * ```
+ *
+ * A handler can return a call of another function directly. If the arguments
+ * of the call fail their schema, the response is a 500. Declare an `error`
+ * for each failure that the caller should see. TypeScript refuses a handler
+ * that fails with anything else.
+ *
+ * ```typescript
+ * class PostMessage extends Convex.HttpAction<PostMessage>()({
+ *   method: "POST", path: "/messages", payload: AddMessage.args, success: AddMessage.returns,
+ * }) {}
+ * const PostMessageLive = Layer.succeed(PostMessage, ({ payload }) =>
+ *   Convex.run(AddMessage, payload),
+ * );
+ * ```
  */
 export const HttpAction =
   <Self>() =>
@@ -67,7 +81,12 @@ export const HttpAction =
       Success,
       Error
     >(`${method} ${path}`, path, spec);
-    type Handler = HttpApiEndpoint.Handler<typeof endpoint, never, ServicesOf<"action">>;
+    // `serverHttp` turns a SchemaError into a defect, so it never reaches the endpoint's error schema.
+    type Handler = HttpApiEndpoint.Handler<
+      typeof endpoint,
+      Schema.SchemaError,
+      ServicesOf<"action">
+    >;
     return Object.assign(
       Context.Service<Self, Handler>()(
         `Convex.HttpAction/${nextDeclarationId()}/${method} ${path}`,

@@ -1,7 +1,6 @@
 import * as Convex from "@alchemy.run/convex";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import DiagnosticsLive, { Diagnostics } from "./Diagnostics.ts";
 import { greet } from "./existing.ts";
 import ShelfLive, { Save, Shelf } from "./Shelf.ts";
@@ -9,9 +8,7 @@ import ShelfLive, { Save, Shelf } from "./Shelf.ts";
 const Morning = Shelf.mount({ name: "morning", httpPrefix: "/am", env: { LABEL: "AM_LABEL" } });
 const Evening = Shelf.mount({ name: "evening", httpPrefix: "/pm", env: { LABEL: "PM_LABEL" } });
 
-class Publish extends Convex.Mutation<Publish>()("library:publish", {
-  args: Schema.Struct({}),
-}) {}
+class Publish extends Convex.Mutation<Publish>()("library:publish", {}) {}
 const PublishLive = Layer.succeed(
   Publish,
   Effect.fn(function* () {

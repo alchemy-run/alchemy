@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { CronJob } from "./CronJob.ts";
 import {
-  type Args,
+  type CallArgs,
   type Failure,
   type FunctionDeclaration,
   runAt,
@@ -114,7 +114,7 @@ export interface LocalComponent<
    */
   readonly run: <F extends ComponentFunctions<Fns> & FunctionDeclaration>(
     fn: F,
-    args: Args<F>,
+    ...args: CallArgs<F>
   ) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
 }
 
@@ -145,7 +145,7 @@ const componentRun =
     name: string,
     functions: readonly Pick<FunctionDeclaration, "path">[],
   ) =>
-  <F extends Public>(fn: F, args: Args<F>) => {
+  <F extends Public>(fn: F, ...args: CallArgs<F>) => {
     if (!functions.includes(fn) || fn.internal) {
       return Effect.die(
         new Error(
@@ -153,7 +153,7 @@ const componentRun =
         ),
       );
     }
-    return runAt(fn, referenceIn(name, fn.path), args);
+    return runAt(fn, referenceIn(name, fn.path), args[0] ?? {});
   };
 
 type ComponentRun<Fns extends readonly ServerFunction[]> = ReturnType<
