@@ -52,8 +52,20 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       ...statements,
     ]);
   };
-  const write = (statement: Contracts.Statement) =>
-    Effect.asVoid(Effect.tryPromise({ try: () => run(statement), catch: failure }));
+  const write = (...statements: Contracts.Statement[]) =>
+    Effect.asVoid(Effect.tryPromise({ try: () => run(...statements), catch: failure }));
+  const put = (key: string, value: string): Contracts.Statement => [
+    "INSERT INTO alchemy_nanocode VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    entity + key,
+    value,
+  ];
+  /** Remove a session's row and every value kept under its name. */
+  const forget = (name: string): Contracts.Statement => [
+    "DELETE FROM alchemy_nanocode WHERE key IN (?,?,?,?)",
+    ...["session:" + name, "as:" + name, "config:" + name, threadStateKey(name)].map(
+      (key) => entity + key,
+    ),
+  ];
   const values: EngineValues = {
     get: (key) =>
       Effect.tryPromise({
@@ -66,12 +78,7 @@ export function store(sql: Contracts.SqlHost, entity = "") {
         },
         catch: failure,
       }),
-    put: (key, value) =>
-      write([
-        "INSERT INTO alchemy_nanocode VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        entity + key,
-        value,
-      ]),
+    put: (key, value) => write(put(key, value)),
     delete: (key) => write(["DELETE FROM alchemy_nanocode WHERE key = ?", entity + key]),
   };
   // Nanocode 1.0 has no delete-session operation.
@@ -179,7 +186,7 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       history: history(),
       inbox: inbox(),
       calls: calls(),
-      remove: async (key: string) => {
+      remove: async (name: string) => {
         const drops: Contracts.Statement[] = [];
         if (postgres) {
           drops.push(
@@ -201,13 +208,7 @@ export function store(sql: Contracts.SqlHost, entity = "") {
             drops.push(["DROP TABLE IF EXISTS " + name]);
           }
         }
-        const name = key.slice("session:".length);
-        await run(...drops, [
-          "DELETE FROM alchemy_nanocode WHERE key IN (?,?,?)",
-          entity + key,
-          entity + "as:" + name,
-          entity + threadStateKey(name),
-        ]);
+        await run(...drops, forget(name));
       },
     };
     function history() {
@@ -368,5 +369,13 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       };
     }
   };
-  return { values, tables };
+  return {
+    values,
+    tables,
+    /** Store a new session, with who it acts as. */
+    create: (name: string, entry: string, as?: string) =>
+      write(put("session:" + name, entry), ...(as === undefined ? [] : [put("as:" + name, as)])),
+    /** Remove what is kept under the name of a session that was never opened. */
+    forget: (name: string) => write(forget(name)),
+  };
 }

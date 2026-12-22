@@ -465,6 +465,59 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(live()));
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   );
+  test.effect(
+    "a configuration goes with its session, and one that was not stored binds nobody",
+    () => {
+      class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
+      return Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        let refused: string | undefined;
+        const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+          Layer.provideMerge(
+            Layer.succeed(Storage, {
+              ...storage,
+              sql: {
+                ...host,
+                transaction: (kind, op, statements, ...rest) => {
+                  const written = statements.flatMap(([query, ...params]) =>
+                    query.startsWith("SELECT") ? [] : params,
+                  );
+                  if (refused && written.some((key) => String(key).startsWith(refused!)))
+                    throw new Error("storage unavailable");
+                  return host.transaction(kind, op, statements, ...rest);
+                },
+              },
+            }),
+          ),
+          Layer.provideMerge(cannedLive(Effect.void)),
+        );
+        yield* Effect.gen(function* () {
+          const harness = yield* Harness({ models: [Canned] });
+          const as = (name: string) => harness.session("kept", { as: Owner.context(name) });
+          const fails = <A>(
+            prefix: string,
+            effect: Effect.Effect<A, HarnessError, RuntimeContext>,
+          ) =>
+            Effect.gen(function* () {
+              refused = prefix;
+              expect((yield* Effect.flip(effect)).message).toContain("storage unavailable");
+              refused = undefined;
+            });
+          yield* fails("config:", as("ada").open());
+          yield* as("grace").open();
+          yield* fails("config:", as("grace").delete);
+          expect(yield* as("grace").exists).toBe(true);
+          yield* as("grace").delete;
+
+          // The configuration is stored, and the session is not.
+          yield* fails("session:", as("ada").open());
+          yield* as("ada").delete;
+          yield* as("grace").open();
+        }).pipe(Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:")));
+    },
+  );
   test.effect("steering takes no model, and following a session opens it as it was asked for", () =>
     Effect.gen(function* () {
       const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(

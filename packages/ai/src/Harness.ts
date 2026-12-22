@@ -80,6 +80,8 @@ export interface EngineSession {
    */
   readonly open: (options?: {
     readonly model?: AnyModel;
+    /** Who a new session acts as, for a harness that `keepsValues`. */
+    readonly as?: string;
   }) => Effect.Effect<string, HarnessError, RuntimeContext>;
   /** Store a message and return without waiting for the answer. It runs after what is running. */
   readonly send: (
@@ -143,6 +145,12 @@ export interface Engine {
   readonly session: (name: string, options: EngineSessionOptions) => EngineSession;
   /** Where a session's own values are kept: who it acts as. The model never reads them. */
   readonly values: EngineValues;
+  /**
+   * The harness stores a new session and who it acts as in one write, and
+   * removes both, with the session's state, in one write. Without it, the
+   * process writes and removes them beside the session.
+   */
+  readonly keepsValues?: true;
   /**
    * Where the session with this id keeps its `AI.ThreadState`, when the
    * harness has a place of its own for it: one that is stored with the
@@ -335,6 +343,19 @@ export const makeHarness = <R>(
                   message: `Sessions named "${prefix}…" and "${other.sessions!.prefix}…" would overlap on one harness. Give each process a name that is not the start of another's.`,
                 }),
               );
+            }
+            // A harness finds a model by its name, for a stored session and for the service behind it.
+            const models = unique([...registrations, registration].flatMap((each) => each.models));
+            const names = new Set<string>();
+            for (const { modelName } of models) {
+              if (names.has(modelName)) {
+                return Effect.die(
+                  new HarnessError({
+                    message: `Two models named "${modelName}" would run on one harness. Give each its own name, or share one declaration.`,
+                  }),
+                );
+              }
+              names.add(modelName);
             }
             registrations.push(registration);
             return Effect.void;

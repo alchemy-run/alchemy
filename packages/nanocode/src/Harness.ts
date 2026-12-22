@@ -253,7 +253,7 @@ function makeEngine(
     const storage = claimed ? { ...base, ...claimed } : base;
     const { waitUntil } = storage;
     const sql = yield* sqlHost(storage);
-    const { tables, values } = store(sql, claimed?.prefix);
+    const { tables, values, create, forget: forgetStored } = store(sql, claimed?.prefix);
     const context = yield* Effect.context<RuntimeContext>();
     const run = Effect.runPromiseWith(context);
     const emitMetric = telemetry ? Effect.runSyncWith(context) : undefined;
@@ -437,7 +437,7 @@ function makeEngine(
           });
         return { model, native };
       });
-      const ensureIdentity = Effect.fnUntraced(function* (model?: AnyModel) {
+      const ensureIdentity = Effect.fnUntraced(function* (model?: AnyModel, as?: string) {
         const existing = yield* identity;
         if (existing) return existing;
         const selected = (model ?? options.model).modelName;
@@ -447,7 +447,7 @@ function makeEngine(
           size: 0,
           native: (yield* resolveModel(selected)).native?.identity,
         };
-        yield* save(entry);
+        yield* create(name, JSON.stringify(entry), as);
         current = entry;
         return entry;
       });
@@ -1205,7 +1205,7 @@ function makeEngine(
             }),
           ),
         exists: task(Effect.map(identity, (entry) => !!entry)),
-        open: (opts) => task(Effect.as(ensureIdentity(opts?.model), name)),
+        open: (opts) => task(Effect.as(ensureIdentity(opts?.model, opts?.as), name)),
         send: (text, opts) => Effect.asVoid(send(text, opts, "queue")),
         steer: (text, opts) => Effect.asVoid(send(text, opts, "steer")),
         prompt: (text, opts) => Effect.flatten(send(text, opts, "prompt")),
@@ -1275,6 +1275,7 @@ function makeEngine(
           Effect.gen(function* () {
             const row = yield* identity;
             if (!row) {
+              yield* forgetStored(name);
               forget();
               return;
             }
@@ -1290,7 +1291,7 @@ function makeEngine(
               driving = false;
               yield* closeIdle;
               if (sandboxes) yield* sandboxes.remove("nc-" + row.id);
-              yield* attempt(() => tables(row.id).remove(key));
+              yield* attempt(() => tables(row.id).remove(name));
               if (alarm) yield* alarm.cancel(name);
               forget();
             }).pipe(
@@ -1306,6 +1307,7 @@ function makeEngine(
     }
     return {
       values,
+      keepsValues: true,
       toolName: (tool, offer) => {
         if (!isTool(tool) && !isToolTag(tool)) return String(tool);
         if (!offer || !nativeTools(hostTools(offer.tools).listed, context).full)

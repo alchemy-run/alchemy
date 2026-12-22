@@ -1,4 +1,5 @@
 import * as AI from "@alchemy.run/ai";
+import { storedAs } from "@alchemy.run/ai/Process";
 import {
   Harness,
   HarnessLive,
@@ -12,6 +13,7 @@ import {
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
+import { make as RequestContext } from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
 import { LanguageModel, Response } from "effect/ai";
@@ -21,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
 import { report } from "./fixtures/Pdf.ts";
@@ -33,7 +36,88 @@ const layer = (path: string, wait: Effect.Effect<void> = Effect.void) =>
 const png = { mediaType: "image/png", data: base64ToBytes(pixel) } as const;
 const pdf = { mediaType: "application/pdf", data: report, fileName: "q3.pdf" } as const;
 
+class Owner extends RequestContext<Owner>()("Test/Owner", Schema.String) {}
+class Desk extends AI.Process<Desk>()("OwnedDesk", { as: [Owner] }) {}
+class Visits extends AI.ThreadState("visits", { schema: Schema.Number, initial: 0 }) {}
+/** Who a session of the desk acts as. */
+const ownerOf = (key: string) =>
+  Effect.gen(function* () {
+    const { values } = yield* (yield* AI.Harness).open;
+    return yield* storedAs(values, "OwnedDesk/" + key);
+  });
+
 describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("a session and who it acts as are stored, and removed, together", () =>
+    Effect.gen(function* () {
+      const storage = yield* Storage;
+      const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+      let refused: string | undefined;
+      let removable = true;
+      const live = Desk.toLayer({ description: "Greet." })`Greet.`.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom),
+        ),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            cannedLive(Effect.void),
+            Layer.succeed(AI.Sandboxes, {
+              open: () => Effect.die("No sandbox tools"),
+              suspend: () => Effect.void,
+              remove: () =>
+                removable ? Effect.void : Effect.fail(new Error("sandbox unavailable")),
+            }),
+            Layer.succeed(Storage, {
+              ...storage,
+              sql: {
+                ...host,
+                transaction: (kind, op, statements, ...rest) => {
+                  if (
+                    refused !== undefined &&
+                    statements.some(([query, ...params]) =>
+                      query.startsWith("SELECT") ? false : params.includes(refused!),
+                    )
+                  )
+                    throw new Error("storage unavailable");
+                  return host.transaction(kind, op, statements, ...rest);
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const desk = yield* Desk;
+        const owner = (name: string) => ({ as: Owner.context(name) });
+
+        refused = "as:OwnedDesk/one";
+        expect((yield* Effect.flip(desk.start("one", owner("ada")))).message).toContain(
+          "storage unavailable",
+        );
+        refused = undefined;
+        yield* desk.start("one", owner("ada"));
+        expect(yield* ownerOf("one")).toEqual({ "Test/Owner": "ada" });
+
+        yield* Effect.all([desk.start("two", owner("ada")), desk.start("two", owner("grace"))], {
+          concurrency: "unbounded",
+        });
+        expect(yield* ownerOf("two")).toEqual({ "Test/Owner": "ada" });
+
+        const visits = desk.get("one").state(Visits);
+        yield* visits.set(3);
+        removable = false;
+        expect((yield* Effect.flip(desk.delete("one"))).message).toContain("sandbox unavailable");
+        expect(yield* ownerOf("one")).toEqual({ "Test/Owner": "ada" });
+        expect(yield* visits).toBe(3);
+        removable = true;
+        yield* desk.delete("one");
+        expect(yield* ownerOf("one")).toBeUndefined();
+        yield* desk.start("one", owner("grace"));
+        expect(yield* ownerOf("one")).toEqual({ "Test/Owner": "grace" });
+        expect(yield* visits).toBe(0);
+      }).pipe(Effect.provide(live));
+    }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+  );
+
   for (const [name, options, attachment, detail] of [
     ["an image for a model without images", {}, png, "does not accept images"],
     ["a PDF for a model without pdfs", { images: true }, pdf, "does not accept PDFs"],

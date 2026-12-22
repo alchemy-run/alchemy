@@ -117,6 +117,37 @@ describe("AI.Process", { tags: ["unit"] }, () => {
     });
   });
 
+  it.effect("refuses two models with one name on one harness, and shares one declaration", () => {
+    class Reader extends (AI.Process<Reader>()("Reader", {
+      description: "Read.",
+    })`Start a ${AI.Self} on ${Fast}.`) {}
+    class Writer extends (AI.Process<Writer>()("Writer", {
+      description: "Write.",
+    })`Start a ${AI.Self} on ${Fast}.`) {}
+    const OtherFast = (() => {
+      class Fast extends AI.Model<Fast>()("fast") {}
+      return Fast;
+    })();
+    class Other extends (AI.Process<Other>()("Other", {
+      description: "Write on another provider.",
+    })`Start a ${AI.Self} on ${OtherFast}.`) {}
+    const added = <E, R>(both: Effect.Effect<unknown, E, R>) =>
+      Effect.suspend(() =>
+        Effect.as(both, "shared").pipe(
+          Effect.catchDefect((defect) => Effect.succeed(String(defect))),
+          Effect.provide(
+            Layer.mergeAll(recording().layer, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(Layer.merge(ModelsLive, OtherFast.layer(never))),
+            ),
+          ),
+        ),
+      );
+    return Effect.gen(function* () {
+      expect(yield* added(Effect.andThen(Reader, Other))).toContain('Two models named "fast"');
+      expect(yield* added(Effect.andThen(Reader, Writer))).toBe("shared");
+    });
+  });
+
   it.effect("steers and interrupts the session it names", () =>
     run((harness) =>
       Effect.gen(function* () {

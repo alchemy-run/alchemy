@@ -1366,17 +1366,21 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
               message: `A session of ${definition.name} acts as someone: start it with \`as\`.`,
             });
           }
-          const id = yield* session.open(
-            options?.model === undefined ? {} : { model: options.model },
-          );
+          const stored = as === undefined ? undefined : JSON.stringify(as);
+          const id = yield* session.open({
+            ...(options?.model === undefined ? {} : { model: options.model }),
+            ...(stored === undefined || !engine.keepsValues ? {} : { as: stored }),
+          });
           // Stored before the session is given anything, so its first tool call finds it.
-          if (as !== undefined) yield* engine.values.put(`as:${id}`, JSON.stringify(as));
+          if (stored !== undefined && !engine.keepsValues)
+            yield* engine.values.put(`as:${id}`, stored);
         }),
       delete: (key: string) =>
         Effect.gen(function* () {
           const engine = yield* harness.open;
           const session = yield* sessionOf(key);
           if (!(yield* session.exists)) return;
+          if (engine.keepsValues) return yield* session.delete;
           // What is kept beside the session goes first: a delete that fails
           // halfway is run again, and finds the session to learn the id from.
           // State the harness keeps itself goes with the session.

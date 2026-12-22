@@ -200,7 +200,8 @@ export const Harness = <
           return yield* new HarnessError({
             message: "Nanocode session configuration changed. Choose a new session name.",
           });
-        const identity = yield* storedAs(engine.values, prefix + name);
+        // The configuration is written last, so without it an identity is left from a failed open.
+        const identity = stored ? yield* storedAs(engine.values, prefix + name) : undefined;
         const given = requested?.as && (yield* captureAs(requested.as));
         if (given && identity && !Equal.equals(given, identity))
           return yield* harnessError(
@@ -218,7 +219,8 @@ export const Harness = <
             );
         }
         if (!stored) {
-          if (given) yield* engine.values.put("as:" + prefix + name, JSON.stringify(given));
+          const key = "as:" + prefix + name;
+          yield* given ? engine.values.put(key, JSON.stringify(given)) : engine.values.delete(key);
           yield* engine.values.put(configKey(name), JSON.stringify(selected));
         } else if (given && !identity) {
           return yield* harnessError(
@@ -320,9 +322,8 @@ export const Harness = <
               : defaults?.as
                 ? yield* getUnlocked(name, defaults)
                 : yield* Effect.catch(getUnlocked(name), () => unopened);
+            // Its configuration and identity go with it.
             yield* session.delete;
-            yield* engine.values.delete("as:" + prefix + name);
-            yield* engine.values.delete(configKey(name));
           }).pipe(exclusive(name)),
         };
       },
