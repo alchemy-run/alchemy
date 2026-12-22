@@ -1026,6 +1026,28 @@ const Replies = Layer.effect(
   }),
 );
 
+/** One Pi storage and one store of values, kept across instances. */
+const keptPi = Effect.gen(function* () {
+  const kept = yield* Effect.flatMap(
+    Effect.service(Pi.Storage),
+    (storage) => storage.instance,
+  ).pipe(Effect.provide(Pi.MemoryStorage));
+  const memory = yield* kept.open("pi_");
+  const values = new Map<string, string>();
+  const Kept = Layer.succeed(Pi.Storage, {
+    instance: Effect.succeed({
+      ...kept,
+      open: () => Effect.succeed(memory),
+      values: {
+        get: (key: string) => Effect.sync(() => values.get(key)),
+        put: (key: string, value: string) => Effect.sync(() => void values.set(key, value)),
+        delete: (key: string) => Effect.sync(() => void values.delete(key)),
+      },
+    }),
+  });
+  return { Kept, values };
+});
+
 describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () => {
   it.effect("meters each round for whoever its session acts as, after a restart too", () =>
     Effect.gen(function* () {
@@ -1038,24 +1060,7 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
           ),
         ),
       );
-      // One Pi storage and one store of values, kept across two instances.
-      const kept = yield* Effect.flatMap(
-        Effect.service(Pi.Storage),
-        (storage) => storage.instance,
-      ).pipe(Effect.provide(Pi.MemoryStorage));
-      const memory = yield* kept.open("pi_");
-      const values = new Map<string, string>();
-      const Kept = Layer.succeed(Pi.Storage, {
-        instance: Effect.succeed({
-          ...kept,
-          open: () => Effect.succeed(memory),
-          values: {
-            get: (key: string) => Effect.sync(() => values.get(key)),
-            put: (key: string, value: string) => Effect.sync(() => void values.set(key, value)),
-            delete: (key: string) => Effect.sync(() => void values.delete(key)),
-          },
-        }),
-      });
+      const { Kept } = yield* keptPi;
       /** A fresh instance: nothing in memory but the storage. */
       const instance = () =>
         Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Metered), RuntimeContext.phantom).pipe(
@@ -1076,6 +1081,94 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
         expect((yield* teller.get("ada").prompt("Again")).text).toBe("ok");
       }).pipe(Effect.provide(instance()));
       expect(rounds).toEqual(["ada", "ada"]);
+    }),
+  );
+
+  it.effect("a process started on a model it was granted acts as whoever started it", () =>
+    Effect.gen(function* () {
+      const rounds: Array<string> = [];
+      const MeterLive = Layer.succeed(Meter, (effect) =>
+        Effect.flatMap(Effect.service(Customer), (customer) =>
+          Effect.andThen(
+            Effect.sync(() => void rounds.push(customer)),
+            effect,
+          ),
+        ),
+      );
+      class Page extends (AI.Process<Page>()("Page", { description: "Write a page." })`
+        Write one page.
+      `) {}
+      class Book extends (AI.Process<Book>()("Book", { description: "Edit a book." })`
+        Start a ${Page} on ${Metered} for each page.
+      `) {}
+      const unmetered = Response.Usage.make({
+        inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: 1, text: 1, reasoning: undefined },
+      });
+      /** Starts one metered page, then answers. Without tools, it only answers. */
+      const Delegates = Smart.layer(
+        Layer.effect(
+          LanguageModel.LanguageModel,
+          LanguageModel.make({
+            generateText: () => Effect.succeed([]),
+            streamText: ({ prompt, tools }) =>
+              (tools.some((tool) => tool.name === "start_page") &&
+              !prompt.content.some((message) => message.role === "tool")
+                ? Stream.make(
+                    {
+                      type: "tool-call",
+                      id: "call-1",
+                      name: "start_page",
+                      params: { text: "Page 1.", session: "one", model: "metered" },
+                    },
+                    { type: "finish", reason: "tool-calls", usage: unmetered },
+                  )
+                : Stream.make(
+                    { type: "text-start", id: "t" },
+                    { type: "text-delta", id: "t", delta: "ok" },
+                    { type: "text-end", id: "t" },
+                  )) as never,
+          }),
+        ),
+      );
+      const { Kept, values } = yield* keptPi;
+      const instance = () =>
+        Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+          Layer.provideMerge(
+            Layer.merge(Delegates, Metered.layer(Replies).pipe(Layer.provide(MeterLive))),
+          ),
+          Layer.provide(Kept),
+        );
+      yield* Effect.gen(function* () {
+        const book = yield* Book;
+        const page = yield* Page;
+        yield* book.start("ada", { as: Customer.context("ada") });
+        yield* book.get("ada").prompt("Begin.");
+        expect((yield* page.get("one").prompt("More.")).text).toBe("ok");
+        expect(rounds).toEqual(["ada", "ada"]);
+
+        // Nobody to meter: refused before anything reaches the model.
+        const metered = { model: Metered };
+        expect((yield* Effect.flip(page.start("two", metered))).message).toContain("acts as");
+        expect(yield* Effect.flip(page.get("two").prompt("x", metered))).toMatchObject({
+          _tag: "NotStarted",
+        });
+        expect((yield* page.get("two").prompt("On my own model.")).text).toBe("ok");
+        expect(yield* Effect.flip(page.get("two").send("x", metered))).toMatchObject({
+          _tag: "NotStarted",
+        });
+        expect(rounds).toHaveLength(2);
+      }).pipe(Effect.provide(instance()));
+      yield* Effect.gen(function* () {
+        yield* Book;
+        const page = yield* Page;
+        expect((yield* page.get("one").prompt("Again.")).text).toBe("ok");
+        expect(rounds).toEqual(["ada", "ada", "ada"]);
+        const identities = () => [...values.keys()].filter((key) => key.startsWith("as:")).length;
+        expect(identities()).toBe(2);
+        yield* page.delete("one");
+        expect(identities()).toBe(1);
+      }).pipe(Effect.provide(instance()));
     }),
   );
 });

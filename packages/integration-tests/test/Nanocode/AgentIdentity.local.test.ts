@@ -69,8 +69,11 @@ describe(
             return yield* Api.getTurn(turn).pipe(
               Effect.repeat({
                 while: ({ status }) => ["queued", "running", "waiting"].includes(status),
-                schedule: Schedule.spaced("1 second"),
-                times: 20,
+                schedule: Schedule.min([
+                  Schedule.exponential("500 millis"),
+                  Schedule.spaced("5 seconds"),
+                ]),
+                times: 8,
               }),
             );
           }).pipe(Effect.provide(Api.fromToken({ baseUrl, token })));

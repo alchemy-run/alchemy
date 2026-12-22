@@ -225,7 +225,7 @@ describe(
             expect(reply, text).toMatch(/4[ ,.]?210[ ,.]?000/);
             expect(reply, text).toContain("2026-1187");
           }),
-          { timeout: 180_000 },
+          { timeout: 120_000 },
         );
   },
 );

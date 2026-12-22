@@ -7,5 +7,5 @@ const { test } = Test.make({ providers: Cloudflare.providers() });
 test.provider(
   "PdfPages turns a two-page PDF into page text and page PNGs",
   (stack) => convertsReport(stack, /^https:\/\/.+\.workers\.dev$/),
-  { tags: ["provider:nanocode", "provider:cloudflare", "live"], timeout: 180_000 },
+  { tags: ["provider:nanocode", "provider:cloudflare", "live"], timeout: 120_000 },
 );

@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
 import { report } from "./Pdf.ts";
+import { serving } from "./serving.ts";
 
 const post = (url: string, body: Uint8Array) =>
   HttpClient.execute(HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(body))).pipe(
@@ -31,12 +32,13 @@ export const convertsReport = (stack: Test.ScratchStack, url: RegExp) =>
       }),
     );
     expect(deployed.url).toMatch(url);
+    yield* serving(deployed.url);
 
     const [elapsed, converted] = yield* post(deployed.url + "/?images=1", report).pipe(
       Effect.repeat({
         until: ({ status }) => status === 200,
-        schedule: Schedule.spaced("2 seconds"),
-        times: 15,
+        schedule: Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("5 seconds")]),
+        times: 10,
       }),
       Effect.timed,
     );
@@ -58,7 +60,10 @@ export const convertsReport = (stack: Test.ScratchStack, url: RegExp) =>
     expect(broken.status).toBe(400);
     expect(broken.json).toMatchObject({ error: expect.stringContaining("unreadable PDF") });
 
-    const oversized = yield* post(deployed.url, new Uint8Array(10 * 1024 * 1024 + 1));
+    const oversized = yield* post(
+      deployed.url + "/?bytes=" + (10 * 1024 * 1024 + 1),
+      new Uint8Array(),
+    );
     expect(oversized.status).toBe(413);
     expect(oversized.json).toMatchObject({ error: expect.stringContaining("PDF is larger than") });
 

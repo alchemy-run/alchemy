@@ -189,6 +189,37 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("following a custom runner reads a long log once before it goes live", () => {
+    const reads: string[] = [];
+    const messages = Array.from({ length: 1200 }, (_, index) =>
+      logged(200 + index, "assistant.message", { text: "message " + index }),
+    );
+    return Effect.gen(function* () {
+      const events = yield* (yield* Notes)
+        .get("one")
+        .events()
+        .pipe(
+          Stream.filter((event) => event.type === "item"),
+          Stream.take(1201),
+          Stream.runCollect,
+        );
+      expect(events.at(-1)).toMatchObject({ seq: 1201, item: { text: "message 1199" } });
+      expect(reads).toEqual(["0"]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          if (params.has("live")) return sse("");
+          reads.push(params.get("after") ?? "0");
+          return Response.json({
+            events: [...running, ...messages],
+            next_cursor: messages.at(-1)!.seq,
+            has_more: false,
+          });
+        }),
+      ),
+    );
+  });
   test.live("resumes from the native cursor and publishes each transcript item once", () => {
     const cursors: string[] = [];
     return Effect.gen(function* () {

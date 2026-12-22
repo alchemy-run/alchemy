@@ -695,6 +695,10 @@ export const storedAs = (
     stored === undefined ? undefined : (JSON.parse(stored) as Stored),
   );
 
+/** How a session's `as` is stored for middleware of the tools and models it uses. */
+const captureAs = (as: Context.Context<never>) =>
+  RequestContext.capture.pipe(Effect.provideContext(as));
+
 /** What the session of the tool call being answered acts as. */
 export const actingIn = (harness: Harness["Service"]) =>
   Effect.gen(function* () {
@@ -786,6 +790,8 @@ interface Known {
   readonly models: Map<string, AnyModel>;
   /** The models each process may be started on by the processes that mention it, by its name. */
   readonly granted: Map<string, Set<AnyModel>>;
+  /** The models whose rounds need to know who the session acts as. */
+  readonly acting: Set<AnyModel>;
   readonly tools: Map<string, ReadonlyArray<AnyTool>>;
   /** Each tool that lists middleware, as the tool that runs it. */
   readonly guarded: WeakMap<object, unknown>;
@@ -899,9 +905,6 @@ const prepare = (
 
     /** How each term that acts as someone stores who that is. */
     const encoders: Array<(context: Context.Context<never>) => Effect.Effect<Stored>> = [];
-    /** How a session's `as` is stored for middleware of tools and models this process lists. */
-    const captureAs = (as: Context.Context<never>) =>
-      RequestContext.capture.pipe(Effect.provideContext(as));
     /**
      * A tool that lists middleware, as one whose every call runs through it
      * as the call's session acts.
@@ -1051,11 +1054,9 @@ const prepare = (
       const service = yield* Effect.serviceOption(
         model as unknown as Context.Key<unknown, ModelService>,
       );
-      if (Option.isSome(service) && service.value.needsAs) {
-        encoders.push(captureAs);
-        break;
-      }
+      if (Option.isSome(service) && service.value.needsAs) state.acting.add(model);
     }
+    if (models.some((model) => state.acting.has(model))) encoders.push(captureAs);
 
     for (const model of models) state.models.set(model.modelName, model);
     // A process this one starts may run on any model this one mentions.
@@ -1206,6 +1207,7 @@ export const prepareRemote = <S, Name extends string, As, Refs extends readonly 
         services: new Map(),
         models: new Map(),
         granted: new Map(),
+        acting: new Set(),
         tools: new Map(),
         guarded: new WeakMap(),
       };
@@ -1247,6 +1249,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
         services: new Map(),
         models: new Map(),
         granted: new Map(),
+        acting: new Set(),
         tools: new Map(),
         guarded: new WeakMap(),
       };
@@ -1311,8 +1314,22 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             ),
       );
 
+    /** A model another process grants can need an identity that this process does not. */
+    const unidentified = (model: AnyModel | undefined, as: Stored | undefined) =>
+      model !== undefined && state.acting.has(model) && Object.keys(as ?? {}).length === 0;
     const startedOn = (key: string, options: SendOptions | undefined) =>
-      Effect.andThen(checkModel(options?.model), started(key));
+      Effect.gen(function* () {
+        yield* checkModel(options?.model);
+        const session = yield* started(key);
+        if (!unidentified(options?.model, undefined)) return session;
+        const { values } = yield* harness.open;
+        const as = (yield* session.exists)
+          ? yield* storedAs(values, yield* session.open())
+          : undefined;
+        if (unidentified(options?.model, as))
+          return yield* new NotStarted({ process: definition.name, key });
+        return session;
+      });
 
     /** Where the session `key` keeps its state: the store its tool calls are given. */
     const storeOf = (key: string) =>
@@ -1341,17 +1358,11 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           const engine = yield* harness.open;
           const session = yield* sessionOf(key);
           if (yield* session.exists) return;
+          // Kept even when nothing here needs it yet: a granted model may, on a later message.
           const as =
-            encoders.length === 0
-              ? undefined
-              : (options?.[STORED] ??
-                (options?.as === undefined
-                  ? undefined
-                  : Object.assign(
-                      {},
-                      ...(yield* Effect.forEach(encoders, (encode) => encode(options.as!))),
-                    )));
-          if (encoders.length > 0 && as === undefined) {
+            options?.[STORED] ??
+            (options?.as === undefined ? undefined : yield* captureAs(options.as));
+          if ((needsStart() && as === undefined) || unidentified(options?.model, as)) {
             return yield* new HarnessError({
               message: `A session of ${definition.name} acts as someone: start it with \`as\`.`,
             });
@@ -1370,11 +1381,9 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           // What is kept beside the session goes first: a delete that fails
           // halfway is run again, and finds the session to learn the id from.
           // State the harness keeps itself goes with the session.
-          if (needsStart() || engine.state === undefined) {
-            const id = yield* session.open();
-            if (needsStart()) yield* engine.values.delete(`as:${id}`);
-            if (engine.state === undefined) yield* engine.values.delete(threadStateKey(id));
-          }
+          const id = yield* session.open();
+          yield* engine.values.delete(`as:${id}`);
+          if (engine.state === undefined) yield* engine.values.delete(threadStateKey(id));
           yield* session.delete;
         }),
       get: (key: string): Session => ({

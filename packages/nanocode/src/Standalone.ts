@@ -225,6 +225,7 @@ export const Harness = <
           model,
           tools: selected.tools.map((key) => byName.get(key)!),
           instructions: selected.instructions,
+          findModel: (name) => (name === model.modelName ? model : undefined),
         });
         if (!managed(session)) return yield* Effect.die(new Error("Provide Nanocode.HarnessLive"));
         return session;
@@ -278,8 +279,8 @@ export const Harness = <
             Effect.flatMap(get, (s) => s.prompt(...message(text, opts))),
           send: (text: string, opts?: MessageOptions) =>
             Effect.flatMap(get, (s) => s.send(...message(text, opts))),
-          steer: (...args: Parameters<EngineSession["steer"]>) =>
-            Effect.flatMap(get, (s) => s.steer(...args)),
+          steer: (text: string, opts?: Pick<MessageOptions, "requestId">) =>
+            Effect.flatMap(get, (s) => s.steer(text, { requestId: opts?.requestId })),
           withdraw: (id: string) => Effect.flatMap(existing, (s) => s?.withdraw(id) ?? Effect.void),
           interrupt: Effect.flatMap(existing, (s) => s?.interrupt ?? Effect.void),
           state: (declared) =>
@@ -297,7 +298,7 @@ export const Harness = <
           history: (...args: Parameters<EngineSession["history"]>) =>
             Effect.flatMap(existing, (s) => s?.history(...args) ?? Effect.succeed({ items: [] })),
           events: (...args: Parameters<EngineSession["events"]>) =>
-            Stream.unwrap(Effect.map(get, (s) => s.events(...args))),
+            Stream.unwrap(Effect.flatMap(get, (s) => Effect.as(s.open(), s.events(...args)))),
           delete: Effect.gen(function* () {
             const engine = yield* registry.open;
             const stored = yield* engine.values.get(configKey(name));

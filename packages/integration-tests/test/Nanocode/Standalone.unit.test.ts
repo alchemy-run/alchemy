@@ -460,6 +460,33 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(live()));
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   );
+  test.effect("steering takes no model, and following a session opens it as it was asked for", () =>
+    Effect.gen(function* () {
+      const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            cannedLive(Effect.void),
+            vision(() => Stream.die("Another harness's model")),
+            SqliteStorage(":memory:"),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const harness = yield* Harness({ models: [Canned] });
+        yield* Harness({ name: "drawing", models: [Vision] });
+        const session = harness.session("steered");
+        const options: AI.SendOptions = { requestId: "one", model: Vision };
+        yield* session.steer("first-marker", options);
+        expect((yield* session.prompt("first-marker", { requestId: "one" })).text).toBe(
+          "first-marker",
+        );
+        const followed = harness.session("followed", { instructions: "Remember this." });
+        const first = yield* Stream.runHead(followed.events());
+        expect(first).toMatchObject({ value: { type: "status", status: "idle" } });
+        expect(yield* followed.exists).toBe(true);
+      }).pipe(Effect.provide(live));
+    }),
+  );
   test.effect("deleting a sandbox blocks only another open of that session", () =>
     Effect.gen(function* () {
       const removing = yield* Deferred.make<void>();

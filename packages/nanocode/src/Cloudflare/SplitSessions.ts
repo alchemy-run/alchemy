@@ -593,11 +593,13 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         events: ({ after = 0 } = {}) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              let page = yield* snapshot(key, { after, take: 500 }, true);
+              // The runner's index caps a page. A custom Split has none, so each page reads its whole log.
+              const take = options.models ? 500 : Infinity;
+              let page = yield* snapshot(key, { after, take }, true);
               if (page.absent) return yield* refused(412, "the session was never started");
               const entries = page.entries;
               while (page.next !== undefined) {
-                page = yield* snapshot(key, { after: page.next, take: 500 }, true);
+                page = yield* snapshot(key, { after: page.next, take }, true);
                 entries.push(...page.entries);
               }
               const log = page.log;
