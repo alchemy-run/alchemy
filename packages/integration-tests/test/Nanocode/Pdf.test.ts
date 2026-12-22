@@ -227,9 +227,5 @@ describe(
           }),
           { timeout: 180_000 },
         );
-    // Alchemy cannot hand a Nanocode runner a ChatGPT login: the runner's `plan`
-    // payer needs a signed-in user that this repository has no way to supply.
-    for (const where of ["attached to the prompt", "from /workspace/uploads"])
-      test.skip(`native Codex with a ChatGPT login reads a PDF ${where}`, Effect.void);
   },
 );

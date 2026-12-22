@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { databaseUrl } from "./databaseUrl.ts";
 import model from "./ModelWorker.ts";
 
 const [, , key, phase, port, schema] = process.argv;
@@ -24,7 +25,6 @@ if (!key || !phase || !port || !schema) throw new Error("Missing session, phase 
 const interrupted = () => process.exit(1);
 process.once("disconnect", interrupted);
 Object.assign(globalThis, { __ALCHEMY_RUNTIME__: true });
-const databaseUrl = process.env.NANOCODE_POSTGRES_URL!;
 class Recorder extends AI.Process<Recorder>()("Recorder", {}) {}
 class Direct extends AI.Model<Direct>()("direct") {}
 const resumed = Promise.withResolvers<void>();

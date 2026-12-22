@@ -1,13 +1,17 @@
-import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { describe, test } from "@alchemy.run/test";
+import { describe, expect, test } from "@alchemy.run/test";
+import * as BunServices from "@effect/platform-bun/BunServices";
 import * as PgClient from "@effect/sql-pg/PgClient";
+import * as Config from "effect/Config";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as Redacted from "effect/Redacted";
 import { SqlClient } from "effect/sql/SqlClient";
 
-const url = process.env.NANOCODE_POSTGRES_URL;
+const gated = !process.env.NANOCODE_POSTGRES_URL;
+const databaseUrl = Config.Redacted("NANOCODE_POSTGRES_URL");
 
 /** A schema of the test's own, dropped when the test ends. */
 const scratchSchema = Effect.gen(function* () {
@@ -21,47 +25,53 @@ const scratchSchema = Effect.gen(function* () {
     (schema) => Effect.orDie(sql.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)),
   );
 });
-const database = Effect.provide(PgClient.layer({ url: Redacted.make(url ?? "") }));
+const services = Effect.provide(
+  Layer.merge(PgClient.layerConfig({ url: databaseUrl }), BunServices.layer),
+);
+
+/** Runs a fixture under Node, which the PostgreSQL storage needs, on the same database. */
+const node = Effect.fn(function* (fixture: string, args: string[], timeout: Duration.Input) {
+  const url = yield* databaseUrl;
+  const script = fileURLToPath(new URL("./fixtures/" + fixture, import.meta.url));
+  const child = yield* ChildProcess.make("node", [script, ...args], {
+    env: { NANOCODE_POSTGRES_URL: Redacted.value(url) },
+    extendEnv: true,
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  expect(yield* child.exitCode.pipe(Effect.timeout(timeout))).toBe(0);
+});
 
 describe("Nanocode PostgreSQL", { tags: ["local", "provider:nanocode"] }, () => {
-  test.effect.skipIf(!url)(
+  test.effect.skipIf(gated)(
     "native PostgreSQL gates survive a Node restart and fence competing writers",
     () =>
       Effect.gen(function* () {
         const schema = yield* scratchSchema;
         const id = crypto.randomUUID();
-        const script = fileURLToPath(new URL("./fixtures/PostgresSession.ts", import.meta.url));
         for (const phase of ["first", "second"])
-          yield* Effect.promise(() =>
-            promisify(execFile)("node", [script, id, phase, schema], { timeout: 10000 }),
-          );
-      }).pipe(Effect.scoped, database),
+          yield* node("PostgresSession.ts", [id, phase, schema], "10 seconds");
+      }).pipe(Effect.scoped, services),
     { timeout: 25000 },
   );
 
-  test.effect.skipIf(!url)(
+  test.effect.skipIf(gated)(
     "PostgreSQL resumes a harness and rejects stale session deletion",
     () =>
       Effect.gen(function* () {
         const schema = yield* scratchSchema;
-        const script = fileURLToPath(new URL("./fixtures/PostgresHarness.ts", import.meta.url));
-        yield* Effect.promise(() =>
-          promisify(execFile)("node", [script, schema], { timeout: 20000 }),
-        );
-      }).pipe(Effect.scoped, database),
+        yield* node("PostgresHarness.ts", [schema], "20 seconds");
+      }).pipe(Effect.scoped, services),
     { timeout: 25000 },
   );
 
-  test.effect.skipIf(!url)(
+  test.effect.skipIf(gated)(
     "a PostgreSQL Effect Cluster alarm finishes an interrupted Nanocode turn exactly once",
     () =>
       Effect.gen(function* () {
         const schema = yield* scratchSchema;
-        const script = fileURLToPath(new URL("./fixtures/ClusterFailover.ts", import.meta.url));
-        yield* Effect.promise(() =>
-          promisify(execFile)("node", [script, schema], { timeout: 60000 }),
-        );
-      }).pipe(Effect.scoped, database),
+        yield* node("ClusterFailover.ts", [schema], "60 seconds");
+      }).pipe(Effect.scoped, services),
     { timeout: 75000 },
   );
 });

@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { PostgresStorage } from "@alchemy.run/nanocode/Postgres";
 import { controls, open, Storage } from "@alchemy.run/nanocode/Runtime";
 import * as Effect from "effect/Effect";
+import { databaseUrl } from "./databaseUrl.ts";
 import model from "./ModelWorker.ts";
 
 const [id, phase, schema] = process.argv.slice(2);
@@ -72,8 +73,5 @@ await Effect.runPromise(
       assert.equal((yield* sessionControls.sideQuestion("What did you say?")).text, "split-ok");
       assert.deepEqual(yield* sessionControls.compact, { compacted: true });
     }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(PostgresStorage(process.env.NANOCODE_POSTGRES_URL!, { schema })),
-  ),
+  }).pipe(Effect.scoped, Effect.provide(PostgresStorage(databaseUrl, { schema }))),
 );

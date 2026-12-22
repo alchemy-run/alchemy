@@ -13,9 +13,9 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import { databaseUrl as url } from "./databaseUrl.ts";
 import model from "./ModelWorker.ts";
 
-const url = process.env.NANOCODE_POSTGRES_URL!;
 const schema = process.argv[2]!;
 class Direct extends AI.Model<Direct>()("direct") {}
 const live = (storage: Layer.Layer<Storage, AI.HarnessError> = PostgresStorage(url, { schema })) =>
