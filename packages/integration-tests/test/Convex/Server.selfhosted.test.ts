@@ -333,12 +333,42 @@ test.provider(
       yield* Effect.tryPromise(async () => {
         expect(await (await fetch(backend.siteUrl + "/health")).json()).toBe("ok");
         expect(await (await fetch(backend.siteUrl + "/app-version")).json()).toBe(1);
-        const response = await fetch(backend.siteUrl + "/health", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "posted" }),
+        const post = (body: string, { query = "", key = "hidden" } = {}) =>
+          fetch(`${backend.siteUrl}/health${query}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-key": key },
+            body,
+          });
+        const posted = JSON.stringify({ message: "posted" });
+        expect(await (await post(posted)).json()).toBe("posted");
+        const refused = async (response: Response) => {
+          expect(response.status).toBe(400);
+          expect(response.headers.get("content-type")).toBe("application/problem+json");
+          return response.json();
+        };
+        const wrong = (path: string[], message: string) => ({
+          type: "about:blank",
+          status: 400,
+          title: "Bad Request",
+          detail: "Request validation failed",
+          errors: [{ path, message }],
         });
-        expect(await response.json()).toBe("posted");
+        expect(await refused(await post("{}"))).toEqual(
+          wrong(["payload", "message"], "Missing key"),
+        );
+        expect(await refused(await post('{"message":'))).toEqual(
+          wrong(["payload"], "Expected a valid JSON body"),
+        );
+        expect(await refused(await post(posted, { query: "?times=x" }))).toEqual(
+          wrong(["query", "times"], "Expected a finite number"),
+        );
+        // What the schema of a header expects can be a secret.
+        expect(await refused(await post(posted, { key: "guess" }))).toEqual({
+          type: "about:blank",
+          status: 400,
+          title: "Bad Request",
+          detail: "A header is missing or invalid",
+        });
         expect((await fetch(backend.siteUrl + "/missing")).status).toBe(404);
       });
       yield* stack.destroy();

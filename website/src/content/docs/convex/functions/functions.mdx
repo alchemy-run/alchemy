@@ -319,7 +319,21 @@ export const ListLive = Layer.succeed(List, ({ params }) =>
 );
 ```
 
-A request that doesn't match its schemas gets a 400. If the handler calls a function with arguments that fail that function's schema, the client gets a 500. When a function declares an `error`, list it in the HTTP action's `error` too, or handle it. Otherwise the handler doesn't type-check.
+A request that doesn't match its schemas gets a 400. The body names each wrong field and what it expects:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Request validation failed",
+  "errors": [{ "path": ["payload", "body"], "message": "Missing key" }]
+}
+```
+
+An invalid header gets no `errors`, because its schema can hold a secret. Compare a secret from the query or the payload in the handler, not in a schema.
+
+If the handler calls a function with arguments that fail that function's schema, the client gets a 500. When a function declares an `error`, list it in the HTTP action's `error` too, or handle it. Otherwise the handler doesn't type-check.
 
 List the action under `http` and merge its Layer with the function handlers. TypeScript checks that each declaration has an implementation.
 

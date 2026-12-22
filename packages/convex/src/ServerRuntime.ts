@@ -12,6 +12,7 @@ import type {
   Owner,
   ServerFunction,
 } from "./internal/server/definition.ts";
+import { invalidRequests } from "./internal/server/invalidRequests.ts";
 import { CurrentLists, tableNames } from "./internal/server/lists.ts";
 import { FunctionSource, isServedFunction, provideRuntime, serve } from "./Serve.ts";
 
@@ -54,7 +55,7 @@ const actionRoutes = (actions: readonly DeclaredHttpAction[]) => {
       ),
     ).pipe(Effect.map((entries) => handlers.handleAll(Object.fromEntries(entries)))),
   );
-  return HttpApiBuilder.layer(api).pipe(Layer.provide(live));
+  return HttpApiBuilder.layer(api).pipe(Layer.provide(live), Layer.provide(invalidRequests));
 };
 
 /** The generated HTTP export runs in the default runtime, including for a mounted component. */

@@ -25,7 +25,9 @@ const VersionLive = Layer.succeed(Version, () => Effect.succeed(1));
 class Echo extends Convex.HttpAction<Echo>()({
   method: "POST",
   path: "/health",
-  payload: Schema.Struct({ message: Schema.String }),
+  query: { times: Schema.optional(Schema.FiniteFromString) },
+  headers: { "x-key": Schema.Literal("hidden") },
+  payload: Schema.Struct({ message: Schema.NonEmptyString }),
   success: Schema.String,
 }) {}
 const EchoLive = Layer.succeed(Echo, ({ payload }) => Effect.succeed(payload.message));

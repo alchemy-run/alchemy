@@ -1,10 +1,12 @@
 import type { RoutableMethod } from "convex/server";
 import * as Context from "effect/Context";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import type * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import type * as Schema from "effect/Schema";
 import type { ServicesOf } from "./Function.ts";
 import { declarationKey } from "./internal/declare.ts";
+import { InvalidHeader } from "./internal/server/invalidRequests.ts";
 
 type Fields = Schema.Top | Schema.Struct.Fields;
 
@@ -27,6 +29,7 @@ type RouteOptions<
  * Declare a typed HTTP action on a server or local component. List it in
  * `http` and supply its handler in `make`, just like a query or mutation.
  * Effect decodes the request and encodes the result using the endpoint schemas.
+ * A request that doesn't match them gets a 400 that names the wrong fields.
  *
  * ```typescript
  * class Health extends Convex.HttpAction<Health>()({
@@ -80,7 +83,10 @@ export const HttpAction =
       Headers,
       Success,
       Error
-    >(`${method} ${path}`, path, spec);
+    >(`${method} ${path}`, path, spec)
+      .middleware(InvalidHeader)
+      // Added last, so it answers what the first one passes on.
+      .middleware(HttpApiMiddleware.ProblemDetails);
     // `serverHttp` turns a SchemaError into a defect, so it never reaches the endpoint's error schema.
     type Handler = HttpApiEndpoint.Handler<
       typeof endpoint,
