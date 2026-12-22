@@ -8,6 +8,7 @@ import { Worker, type WorkerBindingProps } from "@alchemy.run/cloudflare/Workers
 import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
 import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
 import * as Output from "alchemy/Output";
+import { escapeKey } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -16,7 +17,6 @@ import type { App, Split as Runner } from "nanocode-ts/cloudflare";
 import type { create } from "nanocode-ts/cloudflare/sandbox";
 import { ConfigurationError } from "../ConfigurationError.ts";
 import type { Egress } from "../Egress.ts";
-import { bindingKey } from "../internal/bindingKey.ts";
 import type { ProcessSettings } from "../internal/declaredProcess.ts";
 import { checkBackend, credentialName } from "../internal/endpoints.ts";
 import type { CatalogModel } from "../Models.ts";
@@ -287,7 +287,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
         }
       : declaredTools;
     const stateBinding = Effect.isEffect(declaredTools)
-      ? "NANOCODE_STATE_" + bindingKey(id)
+      ? "NANOCODE_STATE_" + escapeKey(id)
       : undefined;
     if (tools && stateBinding) {
       const scriptName = (yield* Worker.ref(id + "Objects")).workerName;

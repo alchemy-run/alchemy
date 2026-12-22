@@ -133,7 +133,16 @@ export const around =
       payload: call.payload,
       headers: Headers.empty,
     };
-    const answered = asSession(call.as);
+    // A session from before the middleware was added has nothing to answer it with.
+    const answered: <B, E2, R2>(call: Effect.Effect<B, E2, R2>) => Effect.Effect<B, unknown, R2> =
+      call.as === undefined
+        ? () =>
+            Effect.fail(
+              new HarnessError({
+                message: `${call.name} needs a session that acts as someone, and this one was started without \`as\`.`,
+              }),
+            )
+        : asSession(call.as);
     // The last entry wraps first, so the first entry runs outermost.
     let handler: Effect.Effect<unknown, unknown, R> = effect;
     for (const service of [...list].reverse()) {

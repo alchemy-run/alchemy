@@ -49,7 +49,7 @@ function workerHost(runner: ReturnType<typeof memoryRunner>) {
   };
   const layer = Layer.mergeAll(
     Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
-    Layer.succeed(WorkerEnvironment, { NanocodeAssistant: { fetch: runner.fetch } }),
+    Layer.succeed(WorkerEnvironment, { NanocodeRunner_Assistant: { fetch: runner.fetch } }),
     RuntimeContext.phantom,
   );
   return { bound, layer };
@@ -73,7 +73,11 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
     return Effect.gen(function* () {
       const sessions = yield* ReadWriteSessions(target, owner);
       expect(bound).toEqual([
-        { bindings: [{ type: "service", name: "NanocodeAssistant", service: target.workerName }] },
+        {
+          bindings: [
+            { type: "service", name: "NanocodeRunner_Assistant", service: target.workerName },
+          ],
+        },
       ]);
       const report = yield* sessions.createTurn({ session: "demo", ...turn("hello") });
       expect(report).toMatchObject({ request_id: "first", ok: { message: "echo: hello" } });
@@ -111,12 +115,16 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
 
       const a = yield* ReadSessions(
         runnerAt(undefined, "team-a"),
-        Output.named(token("a"), "TokenA"),
+        Output.named(token("a"), "Token-a"),
       );
       const b = yield* ReadSessions(
         runnerAt(undefined, "team_a"),
-        Output.named(token("b"), "TokenB"),
+        Output.named(token("b"), "Token-b"),
       );
+      // Another name, but the same environment variable as `Token-a`.
+      const clash = ReadSessions(runnerAt(undefined, "c"), Output.named(token("c"), "Token_a"));
+      expect(String(yield* Effect.flip(Effect.sandbox(clash)))).toContain("as Token_a");
+      bound.pop();
       expect(new Set(bound.flatMap(({ bindings }) => bindings.map(({ name }) => name))).size).toBe(
         2,
       );
@@ -129,8 +137,8 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
         Layer.mergeAll(
           Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
           Layer.succeed(WorkerEnvironment, {
-            Nanocodeteam_2d_a: runner("a"),
-            Nanocodeteam_5f_a: runner("b"),
+            NanocodeRunner_team_2d_a: runner("a"),
+            NanocodeRunner_team_5f_a: runner("b"),
           }),
         ),
       ),

@@ -38,7 +38,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { type AgentRuntime, Contracts } from "nanocode-ts";
 import { Transport } from "nanocode-ts/client";
-import { ModelUnavailable, RecoveryError, UnsupportedAttachment } from "./Errors.ts";
+import {
+  AuthorizationError,
+  ModelUnavailable,
+  RecoveryError,
+  UnsupportedAttachment,
+} from "./Errors.ts";
 import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
 import { hostTools, nativeTools, toolNameOn } from "./internal/hostTools.ts";
 import { limitsOf, messagesStream } from "./internal/model.ts";
@@ -520,6 +525,11 @@ function makeEngine(
         const { model, native } = yield* resolveModel(entry.model, entry);
         const { host, inbox, calls } = tables(entry.id);
         const acting = yield* storedAs(values, name);
+        // The model may need an identity only since a deploy after the session was started.
+        if (model.needsAs && !Object.keys(acting ?? {}).length)
+          return yield* new AuthorizationError({
+            message: `The model ${entry.model} needs a session that acts as someone. Delete this one and start it with \`as\`.`,
+          });
         const { specs, tools, codeMode, workspace } = yield* toolset(
           options.tools,
           name,

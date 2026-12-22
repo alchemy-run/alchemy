@@ -17,7 +17,7 @@ import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Remote from "@distilled.cloud/nanocode";
 import type * as RequestContext from "alchemy/RequestContext";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { escapeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import type * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
@@ -33,7 +33,6 @@ import type { Contracts } from "nanocode-ts";
 import { LiveEvent as NativeEvent } from "nanocode-ts/client";
 import { ConfigurationError } from "../ConfigurationError.ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
-import { bindingKey } from "../internal/bindingKey.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import * as Retry from "../internal/retry.ts";
 import { refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
@@ -212,8 +211,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             message: `Nanocode does not give a turn's instructions to ${options.provider}. Set the instructions on its Agent.`,
           }),
         );
-      const binding = bindingKey(process.processName) + "NanocodeRunner";
-      const secret = binding + "Token";
+      const binding = "NanocodeProcess_" + escapeKey(process.processName);
+      const secret = binding + "_Token";
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
         const target = yield* options.runner;
@@ -224,7 +223,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               ? [
                   {
                     type: "service" as const,
-                    name: binding + "Start",
+                    name: binding + "_Start",
                     service: target.workerName,
                     entrypoint: "SessionStart",
                   },

@@ -10,6 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Output from "@/Output";
 import { ref as makeRef } from "@/Ref";
 import type { ResourceLike } from "@/Resource";
+import { RuntimeContext } from "@/RuntimeContext";
 import { Stack } from "@/Stack";
 import { Stage } from "@/Stage";
 import { inMemoryState } from "@/State/InMemoryState";
@@ -1317,6 +1318,31 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       expect(Output.isAnonymous(named)).toBe(false);
       expect(Output.isAnonymousBinding(named)).toBe(false);
     }
+  });
+
+  it.effect("refuses to bind two names as one environment variable", () => {
+    const env: Record<string, unknown> = {};
+    const bind = (name: string, value: string) =>
+      Output.named(Output.literal(value), name).asEffect();
+    return Effect.gen(function* () {
+      yield* bind("Token-a", "a");
+      yield* bind("Token-a", "a");
+      const clash = yield* Effect.flip(Effect.sandbox(bind("Token_a", "b")));
+      expect(String(clash)).toContain("bound to this host as Token_a");
+      expect(yield* Output.evaluate(env.Token_a as Output.Output<string>, {})).toBe("a");
+    }).pipe(
+      Effect.provideService(RuntimeContext, {
+        Type: "Test.Host",
+        id: "host",
+        env: {},
+        get: () => Effect.succeed(undefined),
+        set: (key, output) =>
+          Effect.sync(() => {
+            env[key] = output;
+            return key;
+          }),
+      }),
+    );
   });
 
   describe("a value that reads no resource of this stack", () => {

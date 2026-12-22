@@ -9,7 +9,8 @@ import { requestWorker, waitUntilStable } from "../../Cloudflare/Utils/WorkerReq
  * Wait until new `workers.dev` URLs answer from their Workers on every edge
  * host asked. A socket or an SDK call can't tell another host's placeholder
  * from a refusal. A kept-alive connection only asks one host, so each probe
- * opens its own.
+ * opens its own. A 5xx is not serving yet: a call to a Durable Object fails with
+ * Cloudflare's "internal error; reference = …" while its script propagates.
  */
 export const serving = (...urls: readonly string[]) =>
   Effect.forEach(
@@ -19,7 +20,7 @@ export const serving = (...urls: readonly string[]) =>
         HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader("connection", "close")),
         { times: 0 },
       ).pipe(
-        Effect.as(true),
+        Effect.map(({ status }) => status < 500),
         Effect.catchTag("WorkerNotPropagated", () => Effect.succeed(false)),
       );
       return waitUntilStable(
@@ -34,22 +35,22 @@ export const serving = (...urls: readonly string[]) =>
   );
 
 /**
- * The typed API of a deployed runner. An edge host can still serve the
- * placeholder after {@link serving}, so each call goes through `requestWorker`,
- * which retries that page only: a 404 from the runner itself still fails.
+ * An edge host can still serve the placeholder after {@link serving}. This client
+ * sends each request through `requestWorker`, which retries that page only: a 404
+ * from the Worker itself still fails.
  */
-export const deployedApi = (options: Parameters<typeof Api.fromToken>[0]) =>
-  Layer.merge(
-    Api.fromToken(options),
-    Layer.effect(
-      HttpClient.HttpClient,
-      Effect.map(HttpClient.HttpClient, (client) =>
-        HttpClient.make((request) =>
-          requestWorker(request).pipe(
-            Effect.provideService(HttpClient.HttpClient, client),
-            Effect.catchTag("WorkerNotPropagated", Effect.die),
-          ),
-        ),
+export const edgeClient = Layer.effect(
+  HttpClient.HttpClient,
+  Effect.map(HttpClient.HttpClient, (client) =>
+    HttpClient.make((request) =>
+      requestWorker(request).pipe(
+        Effect.provideService(HttpClient.HttpClient, client),
+        Effect.catchTag("WorkerNotPropagated", Effect.die),
       ),
     ),
-  );
+  ),
+);
+
+/** The typed API of a deployed runner, over {@link edgeClient}. */
+export const deployedApi = (options: Parameters<typeof Api.fromToken>[0]) =>
+  Layer.merge(Api.fromToken(options), edgeClient);

@@ -1,6 +1,8 @@
 import * as AI from "@alchemy.run/ai";
+import { RemoteDurableObjectSessions } from "@alchemy.run/ai/Cloudflare";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Domain from "@alchemy.run/domain";
+import { ReadSessions, ReadSessionsBinding } from "@alchemy.run/nanocode/Cloudflare";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
 import { subagents } from "@alchemy.run/nanocode/Subagents";
@@ -34,7 +36,7 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
     const worker = Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host);
     return Effect.gen(function* () {
       expect(bound).toMatchObject({
-        bindings: [{ type: "service", name: "team_2d_notes_2e_v1NanocodeRunner" }],
+        bindings: [{ type: "service", name: "NanocodeProcess_team_2d_notes_2e_v1" }],
       });
       yield* (yield* Notes).get("first").send("hello");
       expect(path).toBe("/sessions/team-notes.v1%2Ffirst/turns");
@@ -48,7 +50,7 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
         }),
       ),
       Effect.provideService(WorkerEnvironment, {
-        team_2d_notes_2e_v1NanocodeRunner: {
+        NanocodeProcess_team_2d_notes_2e_v1: {
           async fetch(request: Request) {
             expect(request.headers.get("authorization")).toBe("Bearer bound-token");
             path = new URL(request.url).pathname;
@@ -66,6 +68,54 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
     );
   });
 });
+
+test.effect(
+  "clients of different runners and hosts never share a binding of one Worker",
+  () => {
+    class Dashed extends AI.Process<Dashed>()("team-a", {}) {}
+    class Scored extends AI.Process<Scored>()("team_a", {}) {}
+    class Nanocode extends AI.Process<Nanocode>()("Nanocode", {}) {}
+    const bound: { name: string; className?: string }[] = [];
+    const host = {
+      bind: () => (binding: { bindings: typeof bound }) =>
+        Effect.sync(() => bound.push(...binding.bindings)),
+    };
+    const other = (LogicalId: string) =>
+      ({ LogicalId, workerName: Output.literal(LogicalId) }) as unknown as Worker;
+    return Effect.gen(function* () {
+      yield* Layer.build(
+        Layer.mergeAll(
+          RemoteDurableObjectSessions(Dashed, Effect.succeed(other("a"))),
+          RemoteDurableObjectSessions(Scored, Effect.succeed(other("b"))),
+          SplitSessions(Nanocode, {
+            runner: Effect.succeed(other("c")),
+            provider: "claude",
+            model: "claude-sonnet-5-5",
+            credential: Effect.succeed(Redacted.make("token")),
+          }),
+        ),
+      );
+      yield* ReadSessions(other("NanocodeRunner"), Redacted.make("token")).pipe(
+        Effect.provide(ReadSessionsBinding),
+      );
+      expect(bound).toHaveLength(4);
+      expect(new Set(bound.map(({ name }) => name)).size).toBe(4);
+      // The class keeps the name its host declares it under.
+      expect(bound.map(({ className }) => className).filter(Boolean)).toEqual([
+        "team_aProcess",
+        "team_aProcess",
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide([
+        Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
+        Layer.succeed(WorkerEnvironment, {}),
+        RuntimeContext.phantom,
+      ]),
+    );
+  },
+  { tags: ["unit", "provider:nanocode"] },
+);
 
 test.effect(
   "instructions a backend would not read are refused",
@@ -106,7 +156,7 @@ function client(fetch: (request: Request) => Promise<Response>, models?: readonl
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
-        Layer.succeed(WorkerEnvironment, { team_2d_notes_2e_v1NanocodeRunner: { fetch } }),
+        Layer.succeed(WorkerEnvironment, { NanocodeProcess_team_2d_notes_2e_v1: { fetch } }),
         RuntimeContext.phantom,
       ),
     ),

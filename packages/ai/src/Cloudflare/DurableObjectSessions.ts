@@ -10,6 +10,7 @@ import {
   type ObjectHostOptions,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
 import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import { escapeKey } from "alchemy/RuntimeContext";
 import { ObjectHost, unwrapDefects } from "alchemy/Workers/ObjectHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -152,7 +153,9 @@ export const RemoteDurableObjectSessions = <Service, Name extends string, As, R>
   Layer.effect(
     process,
     Effect.gen(function* () {
-      const name = processBinding(process.processName);
+      const className = processBinding(process.processName);
+      // Two processes on two hosts can have one class name, so the binding has its own.
+      const name = "RemoteProcess_" + escapeKey(process.processName);
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
         const scriptName = (yield* host).workerName;
@@ -161,9 +164,9 @@ export const RemoteDurableObjectSessions = <Service, Name extends string, As, R>
             {
               type: "durable_object_namespace",
               name,
-              className: name,
+              className,
               scriptName,
-              hostNamespace: hostNamespaceOf(scriptName, name),
+              hostNamespace: hostNamespaceOf(scriptName, className),
             },
           ],
         });

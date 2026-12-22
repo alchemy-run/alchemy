@@ -6,6 +6,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import { edgeClient, serving } from "./fixtures/serving.ts";
 import Worker from "./fixtures/Worker.ts";
 
 const providers = Cloudflare.providers();
@@ -18,7 +19,13 @@ const stack = Alchemy.Stack(
     return { url: worker.url.as<string>() };
   }),
 );
-const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
+const deployed = beforeAll(
+  Effect.andThen(destroy(stack), deploy(stack)).pipe(
+    // `/attempts` only reads.
+    Effect.tap(({ url }) => serving(new URL("/attempts", url).href)),
+  ),
+  { timeout: 180_000 },
+);
 afterAll(destroy(stack));
 test(
   "a Durable Object runs a Nanocode tool and replays its answer",
@@ -34,7 +41,7 @@ test(
     expect(tool).toMatchObject({ name: "add", isError: false });
     expect(tool?.type === "tool" ? tool.output : "").toContain("1005");
     expect(yield* read).toEqual(entries);
-  }),
+  }).pipe(Effect.provide(edgeClient)),
   { timeout: 90000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
@@ -68,7 +75,7 @@ test(
       { item: { type: "user", text: "resume this" } },
       { item: { type: "assistant", text: "resumed" } },
     ]);
-  }),
+  }).pipe(Effect.provide(edgeClient)),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
@@ -96,6 +103,6 @@ test(
         { item: { type: "assistant", text: "receipt-1" } },
       ],
     });
-  }),
+  }).pipe(Effect.provide(edgeClient)),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );

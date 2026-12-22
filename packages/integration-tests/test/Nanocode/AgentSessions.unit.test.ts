@@ -255,7 +255,7 @@ test.effect(
       [declaration.binding]: {
         getByName: () => ({ alchemyActor: async () => actor }),
       },
-      NotesNanocodeRunnerStart: {
+      NanocodeProcess_Notes_Start: {
         fetch: async (request: globalThis.Request) => {
           expect(new URL(request.url).pathname).toBe("/sessions/Notes%2Fchild/alchemy");
           expect(request.redirect).toBe("manual");
@@ -264,7 +264,7 @@ test.effect(
           return new globalThis.Response(null, { status: body.check ? 403 : 204 });
         },
       },
-      NotesNanocodeRunner: {
+      NanocodeProcess_Notes: {
         fetch: async (request: globalThis.Request) => {
           if (request.method === "GET") return globalThis.Response.json({ result: "vision" });
           const body = await request.json();

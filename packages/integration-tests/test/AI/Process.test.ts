@@ -1,4 +1,5 @@
 import * as AI from "@alchemy.run/ai";
+import { around } from "@alchemy.run/ai/Middleware";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import * as Pi from "@alchemy.run/pi";
@@ -17,6 +18,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import { LanguageModel, Response } from "effect/ai";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -844,6 +846,21 @@ class Concierge extends (AI.Process<Concierge>()("Concierge", {
 `) {}
 
 describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"] }, () => {
+  it.effect("refuses a call when the session was started without the identity it needs", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const call = (as: Record<string, string> | undefined) =>
+        around([Session], Context.empty(), { name: "guarded", as })(
+          Effect.sync(() => {
+            calls++;
+          }),
+        );
+      expect(yield* Effect.flip(call(undefined))).toMatchObject({ _tag: "HarnessError" });
+      expect(calls).toBe(0);
+      yield* call({ "Test/Customer": "ada" });
+      expect(calls).toBe(1);
+    }),
+  );
   const run = <A, E>(effect: (harness: ReturnType<typeof recording>) => Effect.Effect<A, E, any>) =>
     Effect.suspend(() => {
       const harness = recording();

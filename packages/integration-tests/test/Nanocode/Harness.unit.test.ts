@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
@@ -477,6 +478,75 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           yield* (yield* Studio).get("one").prompt("Draw.", { model: Vision });
           expect(rounds).toBe(2);
         }).pipe(Effect.provide(live(writing)));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 20000 },
+  );
+  test.effect(
+    "a session started before its model needed an identity never reaches that model",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+        class Identity extends RpcMiddleware.Service<Identity, { provides: Owner }>()("Id") {}
+        class Open extends AI.Model<Open>()("smart") {}
+        class Guarded extends AI.Model<Guarded>()("smart", { middleware: [Identity] }) {}
+        class Clerk extends AI.Process<Clerk>()("Clerk", { as: [Owner] }) {}
+        const clerk = Clerk.toLayer({ description: "Clerk" })`Take notes.`;
+        const entered = yield* Deferred.make<void>();
+        let rounds = 0;
+        const answering = (reply: Effect.Effect<void>) =>
+          Layer.effect(
+            LanguageModel.LanguageModel,
+            LanguageModel.make({
+              generateText: () => Effect.die("not used"),
+              streamText: () =>
+                Stream.unwrap(
+                  Effect.as(
+                    Effect.andThen(
+                      Effect.sync(() => rounds++),
+                      reply,
+                    ),
+                    Stream.make<Array<Response.StreamPartEncoded>>(
+                      { type: "text-start", id: "answer" },
+                      { type: "text-delta", id: "answer", delta: "Noted." },
+                      { type: "text-end", id: "answer" },
+                      { type: "finish", reason: "stop", usage },
+                    ),
+                  ),
+                ),
+            }),
+          );
+        const live = (model: AI.AnyModel, models: Layer.Layer<never>) =>
+          clerk.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(HarnessLive, AI.DefaultModel(model), RuntimeContext.phantom),
+            ),
+            Layer.provideMerge(Layer.mergeAll(models, SqliteStorage(path))),
+          );
+        // The first instance stops while its turn waits for the model.
+        yield* Effect.gen(function* () {
+          yield* (yield* Clerk).get("one").send("Hello.", { requestId: "left" });
+          yield* Deferred.await(entered);
+        }).pipe(
+          Effect.provide(
+            live(
+              Open,
+              Open.layer(
+                answering(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never)),
+              ) as unknown as Layer.Layer<never>,
+            ),
+          ),
+        );
+        expect(rounds).toBe(1);
+        yield* Effect.gen(function* () {
+          const session = (yield* Clerk).get("one");
+          const refused = yield* Effect.flip(session.prompt("Again."));
+          expect(refused.message).toContain("acts as someone");
+          expect(rounds).toBe(1);
+        }).pipe(
+          Effect.provide(
+            live(Guarded, Guarded.layer(answering(Effect.void)) as unknown as Layer.Layer<never>),
+          ),
+        );
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
   );

@@ -121,6 +121,30 @@ export type Expr<A = any, Req = any> =
   | RefExpr<A>
   | StackRefExpr<A>;
 
+/** What each host's keys were bound for. */
+const claimedKeys = new WeakMap<object, Map<string, string>>();
+
+/**
+ * Two ids can have one key (`team-a.url` and `team_a.url`). The second would
+ * replace the first's value, and both would read it, so refuse at deploy.
+ */
+const claimKey = (host: object, key: string, id: string): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    if (globalThis.__ALCHEMY_RUNTIME__) return Effect.void;
+    let claimed = claimedKeys.get(host);
+    if (claimed === undefined) claimedKeys.set(host, (claimed = new Map()));
+    const holder = claimed.get(key);
+    claimed.set(key, holder ?? id);
+    return holder === undefined || holder === id
+      ? Effect.void
+      : Effect.die(
+          new Error(
+            `Two different Outputs are bound to this host as ${key}. ` +
+              "Give one of them another name with Output.named.",
+          ),
+        );
+  });
+
 export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
   declare readonly kind: any;
   declare readonly A: A;
@@ -145,6 +169,7 @@ export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
     // `set`/`get` store keys verbatim, so canonicalize here (the caller's job).
     const key = sanitizeKey(id);
     return RuntimeContext.pipe(
+      Effect.tap((ctx) => claimKey(ctx, key, id)),
       Effect.flatMap((ctx) => Effect.map(ctx.set(key, this), (k) => ctx.get<A>(k))),
     );
   }
