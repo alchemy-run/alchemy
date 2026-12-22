@@ -82,7 +82,7 @@ A few folders have an extra page for material unique to that language (for examp
 
 - [spec.md](./spec.md): the current design draft (draft 2), as a spec: goals, then the language section by section in code, then Alchemy built in it as library code, open questions and a decision log. Start here.
 - [goals.md](./goals.md): what the language is for, in Sam's words: the six goals, least privilege stated as two containments, and the ten claims the design has to validate.
-- [tour.md](./tour.md): an earlier walkthrough, superseded by spec.md where they differ: the base syntax, then a Worker, a Durable Object and a bucket built in it. Each part is marked decided or assumed.
+- [tour.md](./tour.md): a high-level overview for someone new: what the language is, where it comes from, the main ideas and where the design stands.
 - [memory-concepts.md](./memory-concepts.md): memory-management techniques from first principles, using the languages outside our set where each is best documented (Rust ownership, Koka's Perceus, Vale's generational references, Hylo and Swift value semantics, Idris 2 quantities, regions, OxCaml modes). Read it before any `memory.md` page.
 - [concepts.md](./concepts.md): type-theory terms used throughout (witness, `rfl`, universes, impredicativity, affine/linear values, dependent vs refinement types, theorems vs functions vs types).
 
