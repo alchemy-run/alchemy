@@ -5,6 +5,9 @@
 //   VERSUS_SECONDS=300                    how long one file may take (default 300)
 //   VERSUS_FIXTURES=0                     leave the fixtures out
 //   VERSUS_ONLY=theirs                    run only the other commit's, and keep what it finds
+//   VERSUS_AGAINST=ours                   hold the other commit's standings to this checkout's
+//                                         as it runs by default, not with whole numbers exact:
+//                                         for another commit that runs the native engine too
 //
 // What the other commit finds of a file is kept in `.cache/versus/`, by the commit: it is
 // the slow one, and it does not change. A later run reads it and runs only this checkout's.
@@ -270,7 +273,7 @@ for (const { set, name } of files) {
   }
   for (const [model, found] of Object.entries(ran.theirs.found)) {
     if (typeof found === "string") continue;
-    const mine = ran.exact.found[model];
+    const mine = ran[process.env.VERSUS_AGAINST === "ours" ? "ours" : "exact"].found[model];
     const now = new Map(typeof mine === "string" || mine === undefined ? [] : mine);
     for (const [rule, standing] of found) {
       const stands = now.get(rule);
