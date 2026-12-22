@@ -391,6 +391,26 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(TestClock.layer()),
     );
   });
+  test.effect("a runner that keeps asking for long waits is given up within a minute", () => {
+    let calls = 0;
+    return Effect.gen(function* () {
+      const sent = yield* (yield* Notes)
+        .get("one")
+        .send("hi", { requestId: "s" })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("1 minute");
+      expect((yield* Fiber.join(sent))._tag).toBe("HarnessError");
+      expect(calls).toBe(3);
+    }).pipe(
+      Effect.provide(
+        client(async () => {
+          calls++;
+          return new Response("busy", { status: 503, headers: { "retry-after": "30" } });
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
   test.effect("a steer sent again as a turn retries a busy runner and stops on a refusal", () => {
     const bodies: Array<{ steer?: boolean }> = [];
     let fallback: Response[] = [];

@@ -90,12 +90,16 @@ export async function onTurnComplete(event: App.TurnComplete, env: Services) {
 export function mcpServers(names: string[]) {
   const servers = names.map((name, i) => ({ name, url: `https://mcp-${i}.internal/mcp` }));
   return {
-    // The SDK keys cached tool listings by server URL and headers, so this
-    // header gives every account its own listing in memory and in the store.
+    // The SDK keys cached tool listings by server URL and headers. The URL holds
+    // a binding's position, which a deploy can give to another server, so these
+    // headers keep one listing for each server and account.
     servers: (authority: App.SessionAuthority) =>
       servers.map((server) => ({
         ...server,
-        headers: { "x-nanocode-account": encodeURIComponent(authority.account_id) },
+        headers: {
+          "x-nanocode-account": encodeURIComponent(authority.account_id),
+          "x-nanocode-server": encodeURIComponent(server.name),
+        },
       })),
     // One Durable Object per listing key. Session objects are named by a JSON
     // array, so these names never address a session.

@@ -1,4 +1,5 @@
 import * as Remote from "@distilled.cloud/nanocode";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { Retry } from "nanocode-ts/client";
@@ -27,11 +28,15 @@ const retryAfter = (error: Transient) => Retry.after(error.headers?.["retry-afte
 const resendable = (error: unknown) =>
   transient(error) && (retryAfter(error) ?? 0) <= limits.longestRetryAfter;
 
-/** `retries` recurrences spaced by `backoff`, waiting at least as long as the failure's `retry-after`. */
+/** All waits of one call together, however long each `retry-after` is. */
+const budgetMs = 60_000;
+
+/** Up to `retries` recurrences spaced by `backoff`, each at least the failure's `retry-after`. */
 export const schedule = Schedule.recurs(retries).pipe(
   Schedule.modifyDelay(({ attempt, input }: Schedule.Metadata<number, unknown>) =>
     Effect.succeed(backoff(attempt, transient(input) ? retryAfter(input) : undefined)),
   ),
+  Schedule.while(({ elapsed, duration }) => elapsed + Duration.toMillis(duration) <= budgetMs),
 );
 
 /** Resend a runner call while it fails with a transient answer. */

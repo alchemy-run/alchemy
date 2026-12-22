@@ -19,6 +19,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { answerModel } from "../../../nanocode/src/internal/identityEgress.ts";
+import { mcpServers } from "../../../nanocode/src/internal/runnerServices.ts";
 import { claude, codex, sse } from "./fixtures/ModelStreams.ts";
 
 // Both dispatchers on the identity path: the embedded one (`bedrockModel`,
@@ -274,6 +275,17 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
         error: { type: "invalid_request_error" },
       });
       expect(sent).toHaveLength(1);
+    });
+  });
+
+  test("an MCP server that takes another's place never gets its cached tool listing", () => {
+    const authority = { account_id: "acme", session_id: "s", session_name: "one" };
+    const [reports] = mcpServers(["reports", "art"]).servers(authority);
+    const [art] = mcpServers(["art"]).servers(authority);
+    // The SDK keys a listing by URL and headers, not by the server's name.
+    expect({ url: art!.url, headers: art!.headers }).not.toEqual({
+      url: reports!.url,
+      headers: reports!.headers,
     });
   });
 });
