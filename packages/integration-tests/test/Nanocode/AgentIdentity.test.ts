@@ -82,8 +82,10 @@ test.skipIf(gated)(
       }),
       Effect.provide(Api.fromToken({ baseUrl: url, token })),
     );
-    expect(answered, JSON.stringify(answered)).toMatchObject({ status: "completed" });
-    expect(JSON.stringify(answered).toLowerCase()).toContain("hello");
+    expect(answered, JSON.stringify(answered)).toMatchObject({
+      status: "completed",
+      ok: { message: expect.stringMatching(/hello/i) },
+    });
   }),
   { timeout: 240_000, tags },
 );

@@ -15,14 +15,15 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type { HttpClientRequest } from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import { answerModel } from "../../../nanocode/src/internal/identityEgress.ts";
+import { claude, codex, sse } from "./fixtures/ModelStreams.ts";
 
 // Both dispatchers on the identity path: the embedded one (`bedrockModel`,
-// `azureModel`) and the Worker an Agent uses as its egress (`bedrockEgress`,
-// `azureEgress`). Each runs over the provider's real binding, with an
+// `azureModel`) and the answer of the Worker an Agent uses as its egress, whose
+// envelope only workerd can read (AgentIdentity.local.test.ts). Each runs over the provider's real binding, with an
 // identity and a cloud that are stubbed at the binding's own seams.
 
 class Direct extends AI.Model<Direct>()("direct") {}
@@ -30,78 +31,19 @@ class Agent extends (AI.Process<Agent>()("Identity", {
   description: "Test identity dispatch.",
 })`Answer simply.`) {}
 
-const sse = (frames: readonly { type: string; [field: string]: unknown }[]) =>
-  frames.map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join("");
-const claude = sse([
-  {
-    type: "message_start",
-    message: {
-      id: "msg_1",
-      model: "claude-haiku-5-5",
-      type: "message",
-      role: "assistant",
-      content: [],
-      usage: { input_tokens: 1, output_tokens: 0 },
-    },
-  },
-  { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-  { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello" } },
-  { type: "content_block_stop", index: 0 },
-  {
-    type: "message_delta",
-    delta: { stop_reason: "end_turn" },
-    usage: { output_tokens: 1 },
-  },
-  { type: "message_stop" },
-]);
-const item = {
-  id: "msg_1",
-  role: "assistant",
-  type: "message",
-  content: [{ type: "output_text", text: "Hello" }],
-  status: "completed",
-};
-const codex = sse([
-  { type: "response.created", response: { id: "resp_1", status: "in_progress" } },
-  {
-    type: "response.output_item.added",
-    output_index: 0,
-    item: { ...item, content: [], status: "in_progress" },
-  },
-  {
-    type: "response.output_text.delta",
-    content_index: 0,
-    delta: "Hello",
-    item_id: item.id,
-    output_index: 0,
-  },
-  { type: "response.output_item.done", output_index: 0, item },
-  {
-    type: "response.completed",
-    response: {
-      id: "resp_1",
-      status: "completed",
-      output: [item],
-      usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
-    },
-  },
-]);
-const events = (text: string, status = 200) =>
-  new Response(text, { status, headers: { "content-type": "text/event-stream" } });
-
-const cloud = (sent: HttpClientRequest[], answer: () => Response) =>
+const cloud = (sent: HttpClientRequest[], answer: (request: HttpClientRequest) => Response) =>
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.sync(() => {
         sent.push(request);
-        return HttpClientResponse.fromWeb(request, answer());
+        return HttpClientResponse.fromWeb(request, answer(request));
       }),
     ),
   );
 
 /** Bedrock's binding as a role in us-west-2. */
-const aws = (sent: HttpClientRequest[], answer: () => Response) =>
+const aws = (sent: HttpClientRequest[], answer: (request: HttpClientRequest) => Response) =>
   Bedrock.AnthropicMessagesHttp.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -121,7 +63,7 @@ const aws = (sent: HttpClientRequest[], answer: () => Response) =>
   );
 
 /** Azure OpenAI's binding as an identity whose token is `entra-token`. */
-const azure = (sent: HttpClientRequest[], answer: () => Response) =>
+const azure = (sent: HttpClientRequest[], answer: (request: HttpClientRequest) => Response) =>
   CognitiveServices.OpenAICreateResponseHttp.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -158,21 +100,9 @@ const prompted = <E>(model: Layer.Layer<Direct, E>) =>
     ),
   );
 
-/** What the egress Worker answers `request` with. */
-const served = <E, R>(
-  worker: Effect.Effect<
-    { fetch: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R> },
-    never,
-    never
-  >,
-  request: Request,
-) =>
-  Effect.gen(function* () {
-    const { fetch } = yield* worker;
-    return HttpServerResponse.toWeb(yield* fetch);
-  }).pipe(
-    Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
-  );
+/** What an egress Worker answers a request the runner's envelope carried. */
+const served = <E, R>(answer: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
+  Effect.map(answer, (response) => HttpServerResponse.toWeb(response));
 
 describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"] }, () => {
   test.effect(
@@ -183,7 +113,7 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
       return Effect.gen(function* () {
         const reply = yield* prompted(
           NanocodeAWS.bedrockModel(Direct, { model }).pipe(
-            Layer.provide(aws(sent, () => events(claude))),
+            Layer.provide(aws(sent, () => sse(claude("Hello")))),
           ),
         );
         expect(reply.text).toBe("Hello");
@@ -216,7 +146,7 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
             model: "gpt-6.1-sol",
             account: account("Acme-AI"),
             deployment: { deploymentName: "chat" },
-          }).pipe(Layer.provide(azure(sent, () => events(codex)))),
+          }).pipe(Layer.provide(azure(sent, () => sse(codex("Hello"))))),
         );
         expect(reply.text).toBe("Hello");
         expect(sent).toHaveLength(1);
@@ -237,7 +167,7 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
       ] as const) {
         const sent: HttpClientRequest[] = [];
         const egress = yield* NanocodeAzure.azure(account(subdomain), { deploymentName }).pipe(
-          Effect.provide(azure(sent, () => events(codex))),
+          Effect.provide(azure(sent, () => sse(codex("Hello")))),
         );
         const { dispatch } = new Native({ provider: "codex", model: "gpt-6.1-sol", egress });
         // The harness sends a refused request again, so this asks the dispatcher once.
@@ -277,11 +207,11 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
 
   test.effect("an egress Worker signs the runner's Messages request and streams the answer", () => {
     const sent: HttpClientRequest[] = [];
-    const worker = NanocodeAWS.bedrockEgress("us.anthropic.claude-sonnet-5-5").pipe(
-      Effect.provide(aws(sent, () => events(claude))),
-    );
     const ask = (init: RequestInit, url = "https://api.anthropic.com/v1/messages") =>
-      served(worker, new Request(url, init)).pipe(Effect.provide(RuntimeContext.phantom));
+      Effect.gen(function* () {
+        const messages = yield* Bedrock.AnthropicMessages("us.anthropic.claude-sonnet-5-5");
+        return yield* served(answerModel("bedrock", messages, new Request(url, init)));
+      }).pipe(Effect.provide([RuntimeContext.phantom, aws(sent, () => sse(claude("Hello")))]));
     return Effect.gen(function* () {
       const response = yield* ask({
         method: "POST",
@@ -290,7 +220,7 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
       });
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toBe("text/event-stream");
-      expect(yield* Effect.promise(() => response.text())).toBe(claude);
+      expect(yield* Effect.promise(() => response.text())).toBe(claude("Hello"));
       expect(sent).toHaveLength(1);
       expect(sent[0]!.url).toBe(
         "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages",
@@ -302,7 +232,6 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
 
       // Anything that is not this backend's model request is refused, not forwarded.
       for (const refused of [
-        yield* ask({ method: "GET" }),
         yield* ask({ method: "POST", body: "{}" }, "https://api.openai.com/v1/responses"),
         yield* ask({ method: "POST", body: "{}" }, "https://example.com/v1/messages"),
       ])
@@ -315,16 +244,22 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
     const sent: HttpClientRequest[] = [];
     const refusal = '{"error":{"code":"429","message":"slow down"}}';
     const ask = (subdomain: string | undefined) =>
-      served(
-        NanocodeAzure.azureEgress(account(subdomain), { deploymentName: "chat" }).pipe(
-          Effect.provide(azure(sent, () => new Response(refusal, { status: 429 }))),
-        ),
-        new Request("https://api.openai.com/v1/responses", {
+      Effect.gen(function* () {
+        const responses = yield* CognitiveServices.OpenAICreateResponse(account(subdomain), {
+          deploymentName: "chat",
+        });
+        const request = new Request("https://api.openai.com/v1/responses", {
           method: "POST",
           headers: { authorization: "Bearer runner-placeholder" },
           body: JSON.stringify({ model: "gpt-6.1-sol", input: "hi" }),
-        }),
-      ).pipe(Effect.provide(RuntimeContext.phantom));
+        });
+        return yield* served(answerModel("azure", responses, request));
+      }).pipe(
+        Effect.provide([
+          RuntimeContext.phantom,
+          azure(sent, () => new Response(refusal, { status: 429 })),
+        ]),
+      );
     return Effect.gen(function* () {
       const response = yield* ask("acme");
       expect(response.status).toBe(429);

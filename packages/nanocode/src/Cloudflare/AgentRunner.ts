@@ -182,8 +182,11 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
       return {
         auto_compact_window_tokens:
           settings.autoCompactWindowTokens ?? limits?.[model]?.contextWindow,
+        // The SDK needs an explicit limit for a Bedrock model ID, also behind a `bedrockEgress` Worker.
         max_tokens:
-          settings.maxTokens ?? limits?.[model]?.maxTokens ?? (settings.region ? 8192 : undefined),
+          settings.maxTokens ??
+          limits?.[model]?.maxTokens ??
+          (settings.region || model.includes("anthropic.claude") ? 8192 : undefined),
       };
     },
   });
