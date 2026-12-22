@@ -1,10 +1,13 @@
 // Compile-only checks for the registration boundary and typed clients.
 import * as Convex from "@alchemy.run/convex";
+import * as ConvexUI from "@alchemy.run/convex/EffectUI";
+import { useMutation, useQuery } from "@alchemy.run/convex/React";
 import { type FunctionArgs } from "convex/server";
 import * as Effect from "effect/Effect";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Command from "effect/ui/Command";
 import ArchiveLive, { Archive, Copy, CopyLive } from "./archive.ts";
 import { Press, handlers } from "./Backend.ts";
 import { Diagnostics, HealthLive } from "./Diagnostics.ts";
@@ -144,6 +147,51 @@ export const typeChecks = () => {
   // @ts-expect-error Health does not declare the failure of Refuse
   Layer.succeed(Health, () => Effect.as(Convex.run(Refuse), "ok"));
   Layer.succeed(Item, () => Effect.as(Convex.run(Refuse), "ok"));
+  class Rename extends Convex.Mutation<Rename>()("press/titles:rename", {
+    args: Schema.Struct({ title: Schema.String }),
+    error: Schema.TaggedStruct("TitleTaken", { by: Schema.String }),
+  }) {}
+  const Titles = Convex.Server("Titles", { functions: [Rename] });
+  const titles = Convex.api<typeof Titles>().press.titles;
+  const taken = (error: Convex.FunctionError<typeof titles.rename>) => error.by;
+  void taken;
+  class RenameTitle extends ConvexUI.Mutation<RenameTitle>()(titles.rename) {}
+  class Headlines extends ConvexUI.Query<Headlines>()(api.press.read) {}
+  RenameTitle.make({ title: "Evening" }).pipe(
+    Command.match({
+      onSuccess: () => "renamed",
+      onFailure: (error) => (error._tag === "TitleTaken" ? error.by : error.message),
+    }),
+  );
+  // @ts-expect-error the title is missing
+  RenameTitle.make({});
+  RenameTitle.make({ title: "Evening" }).pipe(
+    Command.match({
+      onSuccess: () => "renamed",
+      // @ts-expect-error the mutation declares no such error
+      onFailure: (error) => (error._tag === "Taken" ? "" : ""),
+    }),
+  );
+  // @ts-expect-error a query is not a command
+  ConvexUI.Mutation()(api.press.read);
+  const both: Layer.Layer<RenameTitle | Headlines, never, ConvexUI.Client> = Layer.mergeAll(
+    RenameTitle.layer,
+    Headlines.layer,
+  );
+  void both;
+  // @ts-expect-error the query's Layer is missing
+  const one: typeof both = RenameTitle.layer;
+  void one;
+  const read = useQuery(api.press.read);
+  // @ts-expect-error the result can still be loading
+  read.value;
+  if (read._tag === "Success") read.value.headlines.join();
+  const rename = useMutation(titles.rename);
+  // @ts-expect-error the title is missing
+  void rename();
+  void rename({ title: "Evening" }).then((renamed) =>
+    renamed._tag === "Failure" && renamed.error._tag === "TitleTaken" ? renamed.error.by : "",
+  );
   // @ts-expect-error a browser cannot access internal functions
   api.press.publish;
   // @ts-expect-error a component's functions do not belong to the app's API

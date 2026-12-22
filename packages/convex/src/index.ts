@@ -1,5 +1,4 @@
 export * from "./AuthProvider.ts";
-export { ConvexFunctionError } from "./BindingHttp.ts";
 export {
   Credentials,
   CredentialsFromEnv,
@@ -20,6 +19,7 @@ export * from "./DefaultEnvironmentVariables.ts";
 export * from "./Deployment.ts";
 export * from "./DeployKey.ts";
 export * from "./EnvironmentVariables.ts";
+export * from "./Errors.ts";
 export {
   AuthKitSetupFailed,
   CodePushFailed,

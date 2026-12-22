@@ -3,8 +3,9 @@ import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { type ConvexFunctionError, onHost, unwrap } from "./BindingHttp.ts";
+import { onHost, unwrap } from "./BindingHttp.ts";
 import type { Deployment } from "./Deployment.ts";
+import type { ConvexFunctionError } from "./Errors.ts";
 
 export type RunQueryBatchError = ConvexFunctionError | functions.QueryBatchError;
 

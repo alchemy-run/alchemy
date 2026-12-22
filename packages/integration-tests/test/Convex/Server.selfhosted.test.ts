@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import * as Convex from "@alchemy.run/convex";
+import * as ConvexUI from "@alchemy.run/convex/EffectUI";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -7,7 +8,11 @@ import * as Output from "alchemy/Output";
 import { ConvexHttpClient } from "convex/browser";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as Query from "effect/ui/Query";
 import AppLive, { App } from "./fixtures/runtimes/App.ts";
 import AppInNodeLive from "./fixtures/runtimes/AppInNode.ts";
 import AlternateLive from "./fixtures/server/Alternate.ts";
@@ -15,6 +20,7 @@ import PressLive, { Press } from "./fixtures/server/Backend.ts";
 import HttpOnlyLive, { HttpOnly } from "./fixtures/server/HttpOnly.ts";
 import LibraryLive, { Library } from "./fixtures/server/Library.ts";
 import TablesLive, { TablesOnly } from "./fixtures/server/TablesOnly.ts";
+import TallyLive, { Tally } from "./fixtures/server/Tally.ts";
 import UnlistedLive, { Backend as Unlisted } from "./fixtures/server/Unlisted.ts";
 import { containerFor, makeSiteBackend, options, startBackend } from "./selfhosted.ts";
 
@@ -123,6 +129,61 @@ test.provider(
         const { cause } = yield* Effect.flip(hash(""));
         expect(cause).toMatchObject({ data: "Nothing to hash" });
       }
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "Effect UI follows a live query, and a command fails with the declared error",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "effect-ui", backend);
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const container = yield* containerFor("Backend-effect-ui", backend);
+          return yield* Tally.deploy({
+            backend: {
+              url: Output.map(container.id, () => backend.url),
+              adminKey: backend.adminKey,
+            },
+          });
+        }).pipe(Effect.provide(TallyLive)),
+      );
+      const api = Convex.api<typeof Tally>();
+      class Total extends ConvexUI.Query<Total>()(api.tally.total) {}
+      class Add extends ConvexUI.Mutation<Add>()(api.tally.add) {}
+      class Check extends ConvexUI.Action<Check>()(api.check.run) {}
+      yield* Effect.gen(function* () {
+        const [add, check] = [yield* Add, yield* Check];
+        // A bigint is a value of Convex and not of JSON.
+        expect(yield* Total.get({ unit: "cup" })).toEqual({ unit: "cup", total: 0n });
+        const next = yield* Total.changes({ unit: "cup" }).pipe(
+          Stream.filter((result) => result._tag === "Success" && result.value.total === 2n),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* add({ unit: "cup", count: 2n });
+        expect(Option.isSome(yield* Fiber.join(next))).toBe(true);
+        expect(yield* Effect.flip(add({ unit: "cup", count: 0n }))).toEqual({
+          _tag: "NothingToAdd",
+          unit: "cup",
+        });
+        expect(yield* Effect.flip(check({}))).toMatchObject({
+          _tag: "ConvexFunctionError",
+          path: "check:run",
+          message: expect.stringContaining("The check broke."),
+        });
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(Total.layer, Add.layer, Check.layer).pipe(
+            Layer.provide(ConvexUI.layer(backend.url)),
+            Layer.merge(Query.layer()),
+          ),
+        ),
+      );
       yield* stack.destroy();
     }),
   options,

@@ -195,22 +195,84 @@ yield* Convex.callMutation(makeFunctionReference<"mutation">("reports:send"), {}
 
 ## Call the functions from React
 
-For a declared server, import only its type. The browser gets references to the public functions without loading the backend code.
+Import only the type of the server. The browser gets references to the public functions and none of the backend code.
 
-```tsx title="src/App.tsx"
+```tsx title="web/Channel.tsx"
 import { api as apiOf } from "@alchemy.run/convex/Api";
-import { useQuery } from "convex/react";
-import type { Backend } from "./Backend.ts";
+import { useMutation, useQuery } from "@alchemy.run/convex/React";
+import { useState } from "react";
+import type { Backend } from "../src/Backend.ts";
 
 const api = apiOf<typeof Backend>();
 
 export const Channel = () => {
   const messages = useQuery(api.messages.list, { channel: "general" });
-  return <ul>{messages?.map((message) => <li key={message._id}>{message.body}</li>)}</ul>;
+  const addMessage = useMutation(api.messages.add);
+  const [notice, setNotice] = useState("");
+
+  const send = async (body: string) => {
+    const added = await addMessage({ channel: "general", body });
+    if (added._tag === "Failure") setNotice(added.error._tag);
+  };
+
+  if (messages._tag === "Loading") return <p>Loading…</p>;
+  if (messages._tag === "Failure") return <p>{messages.error.message}</p>;
+  return (
+    <>
+      <ul>{messages.value.map((message) => <li key={message._id}>{message.body}</li>)}</ul>
+      <button onClick={() => send("Hello")}>Say hello</button>
+      <p>{notice}</p>
+    </>
+  );
 };
 ```
 
-Internal functions are left out. The types are the encoded ones that Convex sends, so a date stored as a number is a number here.
+The component renders again when a result changes. An `error` is the one that the function declares, or a `ConvexFunctionError` for everything else, such as a lost connection. `useAction` works like `useMutation`. Pass `"skip"` as the arguments of `useQuery` to not subscribe yet.
+
+The hooks read the client from Convex's own `ConvexProvider`. For optimistic updates and pagination, pass the same `api` to the hooks of `convex/react`.
+
+Internal functions are left out of `api`. The types are the encoded ones that Convex sends, so a date stored as a number is a number here.
+
+## Call the functions from Effect UI
+
+A query becomes a live `Query.StreamService` and a mutation or an action becomes a `Command.Service`. Declare the ones that the page uses:
+
+```typescript title="web/backend.ts"
+import { api as apiOf } from "@alchemy.run/convex/Api";
+import * as ConvexUI from "@alchemy.run/convex/EffectUI";
+import * as Layer from "effect/Layer";
+import type { Backend } from "../src/Backend.ts";
+
+const api = apiOf<typeof Backend>();
+
+export class Messages extends ConvexUI.Query<Messages>()(api.messages.list) {}
+export class AddMessage extends ConvexUI.Mutation<AddMessage>()(api.messages.add) {}
+
+export const BackendLive = Layer.mergeAll(Messages.layer, AddMessage.layer).pipe(
+  Layer.provide(ConvexUI.layer(import.meta.env.VITE_CONVEX_URL)),
+);
+```
+
+A component watches a query by naming it, and runs a command from `update`:
+
+```typescript title="web/Channel.ts"
+queries: { messages: { query: Messages, args: () => ({ channel: "general" }) } },
+
+// In `update`:
+$.run(
+  AddMessage.make({ channel: "general", body }).pipe(
+    Command.match({
+      onSuccess: () => Message.Added(),
+      onFailure: (error) => Message.Failed({ reason: error._tag }),
+    }),
+  ),
+);
+
+// In `view`:
+AsyncResult.match(h.queries.messages, { onInitial, onFailure, onSuccess });
+```
+
+Provide `BackendLive` where you mount the app. `ConvexUI.Client` is Convex's own browser client, for example to call `setAuth`.
 
 ## Test the functions
 

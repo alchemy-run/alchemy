@@ -1,10 +1,12 @@
 import { anyApi, type ApiFromModules, type FilterApi, type FunctionReference } from "convex/server";
+import type { Value } from "convex/values";
+import type { Codec } from "./Function.ts";
 import type {
   DeclaredFunction,
   ServerFunction,
   ServerFunctions,
 } from "./internal/server/definition.ts";
-import type { FunctionEntry, Served, ServedFunction } from "./Serve.ts";
+import type { DeclarationsOf, FunctionEntry, Served, ServedFunction } from "./Serve.ts";
 
 type Registered<F> = F extends DeclaredFunction ? ServedFunction<F, Served<F>> : F;
 
@@ -30,10 +32,49 @@ export type ModulesOf<Fns extends ReadonlyArray<ServedFunction>> = {
   };
 };
 
+/** What Convex's type of a reference leaves out: the path and the declared error. Both are only types. */
+export interface Declared<Path extends string, Error> {
+  readonly "~path"?: Path;
+  readonly "~error"?: Error;
+}
+
+/** The path of a function in `api`, such as `messages:list`. */
+export type FunctionPath<Reference> =
+  Reference extends Declared<infer Path, unknown>
+    ? "~path" extends keyof Reference
+      ? Path
+      : string
+    : string;
+
+/**
+ * The declared error of a function in `api`, as Convex sends it. An error
+ * made with `Schema.TaggedError` keeps its `_tag` and its fields.
+ */
+export type FunctionError<Reference> =
+  Reference extends Declared<string, infer Error>
+    ? "~error" extends keyof Reference
+      ? Error
+      : never
+    : never;
+
+/** An ordinary Convex function declares no error, so it can throw a `ConvexError` with any value. */
+type ErrorAt<Fns extends ReadonlyArray<ServedFunction>, Path extends string> =
+  Extract<DeclarationsOf<Fns>, { readonly path: Path }> extends { readonly error: infer Error }
+    ? Error extends Codec
+      ? Error["Encoded"]
+      : never
+    : Value;
+
+type WithDeclared<Api, Fns extends ReadonlyArray<ServedFunction>, Folder extends string = ""> = {
+  [Key in keyof Api & string]: Api[Key] extends FunctionReference<any, any>
+    ? Api[Key] & Declared<`${Folder}:${Key}`, ErrorAt<Fns, `${Folder}:${Key}`>>
+    : WithDeclared<Api[Key], Fns, Folder extends "" ? Key : `${Folder}/${Key}`>;
+};
+
 /** The public functions of `Fns`, as `api` of `convex/_generated/api` types them. */
-export type ApiFromFunctions<Fns extends ReadonlyArray<ServedFunction>> = FilterApi<
-  ApiFromModules<ModulesOf<Fns>>,
-  FunctionReference<any, "public">
+export type ApiFromFunctions<Fns extends ReadonlyArray<ServedFunction>> = WithDeclared<
+  FilterApi<ApiFromModules<ModulesOf<Fns>>, FunctionReference<any, "public">>,
+  Fns
 >;
 
 /** The served functions of a list, or of a `Convex.Server`. */
