@@ -401,4 +401,55 @@ describe("Pi harness", { tags: ["unit", "provider:pi"] }, () => {
       expect(prompts.length).toBe(2);
     }).pipe(Effect.provide(RuntimeContext.phantom)),
   );
+
+  it.effect("offers the tools an extension is given at runtime, until they are replaced", () =>
+    Effect.gen(function* () {
+      const ran: Array<string> = [];
+      const connected = (name: string) =>
+        AI.Tool(
+          name,
+          { description: name, parameters: Schema.Struct({}), success: Schema.Void },
+          () => Effect.sync(() => void ran.push(name)),
+        );
+      class Connections extends Pi.Extension<Connections>()("connections", {
+        sections: { connections: "Use what the user connected." },
+        tools: [Review],
+      }) {}
+      class Absent extends Pi.Extension<Absent>()("absent", {}) {}
+      const replies = [calls("calendar"), says("Done."), calls("mail"), says("Done.")];
+      const model = answering(() => Effect.sync(() => replies.shift() ?? says("Done.")));
+      const harness = yield* Pi.Harness({ models: [Writer], extensions: [Connections] }).pipe(
+        Effect.provide(Layer.mergeAll(model, Pi.MemoryStorage)),
+      );
+      const offered = Effect.fn(function* (conversation: Pi.Conversation) {
+        return (yield* conversation.agent).tools.map((tool) => tool.name).sort();
+      });
+      const conversation = yield* harness.createConversation({ name: "a" });
+      const exact = yield* harness.createConversation({ name: "b", tools: [Review] });
+
+      yield* harness.replaceExtensionTools(Connections, [connected("calendar")]);
+      expect(yield* offered(conversation)).toEqual(["calendar", "review"]);
+      expect(yield* offered(exact)).toEqual(["review"]);
+      yield* exact.configure({ extensions: { add: [Connections] } });
+      expect(yield* offered(exact)).toEqual(["calendar", "review"]);
+      yield* ask(conversation, "One");
+
+      // Its own tools and sections stay; what it was given before goes.
+      yield* harness.replaceExtensionTools(Connections, [connected("mail")]);
+      expect(yield* offered(conversation)).toEqual(["mail", "review"]);
+      yield* ask(conversation, "Two");
+      expect(ran).toEqual(["calendar", "mail"]);
+      expect(JSON.stringify((yield* conversation.context).messages)).toContain(
+        "Use what the user connected.",
+      );
+
+      // Refused, with nothing changed.
+      const refused = (extension: Pi.AnyExtension, ...names: ReadonlyArray<string>) =>
+        Effect.flip(harness.replaceExtensionTools(extension, names.map(connected)));
+      expect((yield* refused(Connections, "review")).message).toContain("review");
+      expect((yield* refused(Connections, "files", "files")).message).toContain("files");
+      expect(yield* refused(Absent, "files")).toMatchObject({ _tag: "NotOnHarness" });
+      expect(yield* offered(conversation)).toEqual(["mail", "review"]);
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
 });

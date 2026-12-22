@@ -337,6 +337,22 @@ yield* harness.createConversation({ name: "review", extensions: [Guard] });
 yield* harness.configure("review", { extensions: { remove: [House] } });
 ```
 
+### Add tools at runtime
+
+Tools a user connects aren't known when the harness is built. Give them to an extension, beside the ones it declares, before you submit:
+
+```typescript
+yield* harness.replaceExtensionTools(Connections, [
+  AI.Tool(
+    "search_calendar",
+    { description: "Search the user's calendar.", parameters: Query, success: Events },
+    searchCalendar,
+  ),
+]);
+```
+
+Each call replaces the tools of the one before, and every conversation that selects the extension has them from its next model request. They last as long as the object stays in memory, so give them again when a new instance starts.
+
 ## Surviving a crash
 
 Cloudflare can evict a Durable Object at any moment: after a deploy, on a hardware fault, or when it has been idle. A Pi harness keeps the object's alarm set for as long as there is work, and the alarm wakes a fresh instance that continues every unfinished run from its last stored step. You write no alarm handler.
