@@ -255,11 +255,27 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       yield* session.prompt("Read the report.", {
         attachments: [{ mediaType: "application/pdf", data: report, fileName: "q3 report.pdf" }],
       });
-      expect([...written.keys()]).toEqual(["/workspace/uploads/q3_report.pdf"]);
-      expect(written.get("/workspace/uploads/q3_report.pdf")).toEqual(report);
+      const [path] = written.keys();
+      expect(path).toMatch(/^\/workspace\/uploads\/[0-9a-f]{16}\/q3_report\.pdf$/);
+      expect(written.get(path!)).toEqual(report);
       expect(bodies).toHaveLength(1);
-      expect(bodies[0]).toContain("Attached: /workspace/uploads/q3_report.pdf (application/pdf");
+      expect(bodies[0]).toContain(`Attached: ${path} (application/pdf`);
       expect(bodies[0]).not.toContain(bytesToBase64(report));
+
+      // An equal name in the same or a later turn keeps every earlier document.
+      const revised = new Uint8Array([...report, 10]);
+      yield* session.prompt("Compare them.", {
+        requestId: "compare",
+        attachments: [
+          { mediaType: "application/pdf", data: report, fileName: "q3 report.pdf" },
+          { mediaType: "application/pdf", data: revised, fileName: "q3 report.pdf" },
+        ],
+      });
+      expect(written.size).toBe(3);
+      expect(written.get(path!)).toEqual(report);
+      expect([...written.values()].at(-1)).toEqual(revised);
+      yield* session.prompt("Compare them.", { requestId: "compare" });
+      expect(written.size).toBe(3);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(

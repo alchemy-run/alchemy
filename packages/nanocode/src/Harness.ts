@@ -21,6 +21,7 @@ import { isTool, isToolTag } from "@alchemy.run/ai/Tool";
 import { makeCallback, type Callback } from "alchemy/Callback";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { bytesToBase64 } from "alchemy/Util/base64";
+import { sha256 } from "alchemy/Util/sha256";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -144,9 +145,12 @@ type Workspace = Effect.Success<ReturnType<typeof toolset>>["workspace"];
 /**
  * The prompt and inline images that carry `attachments` to `model`. Nanocode
  * takes inline PDFs only from Antigravity; elsewhere a PDF is written to the
- * session's workspace and named in the prompt, for the model's read tool.
+ * session's workspace and named in the prompt, for the model's read tool. Each
+ * turn has its own directory, so an equal file name never replaces a document
+ * that a queued or finished turn refers to.
  */
 const attach = Effect.fnUntraced(function* (
+  id: string,
   text: string,
   attachments: readonly Attachment[],
   name: string,
@@ -158,7 +162,8 @@ const attach = Effect.fnUntraced(function* (
   const native = model.options instanceof Native ? model.options.identity : undefined;
   const antigravity =
     !!native && Contracts.wireProvider(native.provider, native.model) === "antigravity";
-  for (const [index, { mediaType, data, fileName }] of attachments.entries()) {
+  const taken = new Set<string>();
+  for (const { mediaType, data, fileName } of attachments) {
     const unsupported = (detail: string) =>
       new UnsupportedAttachment({ mediaType, model: name, detail });
     const pdf = mediaType === "application/pdf";
@@ -174,12 +179,16 @@ const attach = Effect.fnUntraced(function* (
       return yield* unsupported(
         `Nanocode cannot send model ${name} a PDF without a workspace to read it from`,
       );
-    const file =
+    const safe =
       (fileName ?? "")
         .replace(/^.*\//, "")
         .replace(/[^\w.-]+/g, "_")
-        .replace(/^[._-]+/, "") || "attachment-" + (index + 1) + ".pdf";
-    const path = workspace.root.replace(/\/$/, "") + "/uploads/" + file;
+        .replace(/^[._-]+/, "") || "attachment.pdf";
+    let file = safe;
+    for (let n = 2; taken.has(file); n++) file = n + "-" + safe;
+    taken.add(file);
+    const turn = (yield* sha256(id)).slice(0, 16);
+    const path = workspace.root.replace(/\/$/, "") + "/uploads/" + turn + "/" + file;
     yield* attempt(() => workspace.host.writeBytes(path, data, false));
     files.push({ name: file, path, type: mediaType, size: data.byteLength });
   }
@@ -945,6 +954,7 @@ function makeEngine(
               existing || !sent.attachments?.length
                 ? { prompt: text, images: undefined }
                 : yield* attach(
+                    id,
                     text,
                     sent.attachments,
                     turnModel,
