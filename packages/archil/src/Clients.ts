@@ -22,6 +22,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { Authorize, ObjectsAccessError, ObjectsRunner } from "./ArchilBindings.ts";
@@ -908,7 +909,8 @@ export const makeSandboxOps = (
   forkName: (name: string | undefined) => Effect.Effect<string | undefined> = Effect.succeed,
 ): SandboxOps => {
   // A paused sandbox (idle TTL) refuses process connections with
-  // `sandbox_terminated`; resume it and try once more.
+  // `sandbox_terminated`; resume it and try once more. One that is still
+  // pausing refuses them too, and can only be resumed once it has paused.
   const awake = <A, E extends { readonly _tag: string }, R2>(
     use: (sid: string) => Effect.Effect<A, E, R2>,
   ) =>
@@ -918,15 +920,18 @@ export const makeSandboxOps = (
           Effect.catchIf(
             (e) => e._tag === "SandboxTerminated",
             (e) =>
-              archil
-                .getSandbox({ sid: id })
-                .pipe(
-                  Effect.flatMap(({ data }) =>
-                    data.status === "paused"
-                      ? archil.resumeSandbox({ sid: id, wait: true }).pipe(Effect.andThen(use(id)))
-                      : Effect.fail(e),
-                  ),
+              archil.getSandbox({ sid: id }).pipe(
+                Effect.repeat({
+                  schedule: Schedule.spaced("1 second"),
+                  until: ({ data }) => data.status !== "pausing",
+                  times: 60,
+                }),
+                Effect.flatMap(({ data }) =>
+                  data.status === "paused"
+                    ? archil.resumeSandbox({ sid: id, wait: true }).pipe(Effect.andThen(use(id)))
+                    : Effect.fail(e),
                 ),
+              ),
           ),
         ),
       ),
