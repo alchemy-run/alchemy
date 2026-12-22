@@ -7,23 +7,22 @@ import {
 } from "@alchemy.run/sql/Migrations";
 import { hashImports } from "@alchemy.run/sql/SqlFile";
 import * as machines from "@distilled.cloud/fly-io/machines";
-import type {
-  ClusterCredentials,
-  GetClusterResponse,
-  ManagedCluster,
-} from "@distilled.cloud/fly-io/mpg";
-import * as mpg from "@distilled.cloud/fly-io/mpg";
-import { Unowned } from "alchemy/AdoptPolicy";
+import * as Retry from "@distilled.cloud/fly-io/Retry";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { recordsEqual } from "alchemy/Util/equal";
 import { reveal } from "alchemy/Util/Redaction";
+import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { getAppByName } from "./App.ts";
 import { resolveOrgSlug } from "./Environment.ts";
 import {
   createFlyResourceName,
@@ -36,11 +35,66 @@ import type { Providers } from "./Providers.ts";
 export { stripSslQueryParams } from "./PostgresMigrations.ts";
 
 export const DEFAULT_POSTGRES_PLAN = "basic";
-export const DEFAULT_VOLUME_GB = 10;
+export const DEFAULT_POSTGRES_USER = "fly-user";
+export const DEFAULT_POSTGRES_DATABASE = "fly-db";
 export const DATABASE_URL_SECRET = "DATABASE_URL";
 export const DIRECT_DATABASE_URL_SECRET = "DIRECT_DATABASE_URL";
 
-export type PostgresPlan = "basic" | "starter" | "launch" | "scale" | "performance" | (string & {});
+export type PostgresPlan =
+  | "dev-256"
+  | "basic"
+  | "starter"
+  | "launch"
+  | "scale"
+  | "performance"
+  | (string & {});
+
+export type PostgresPoolMode = machines.CreatePostgresRequestPoolMode | (string & {});
+
+export type PostgresMaintenanceDay =
+  | machines.UpdatePostgresMaintenanceWindowRequestDay
+  | (string & {});
+
+export interface PostgresMaintenanceWindowProps {
+  /** Day of the week the maintenance window starts on. */
+  day?: PostgresMaintenanceDay;
+  /** Hour of the day (0-23) in the cluster's region timezone. */
+  startHour?: number;
+  /** Length of the maintenance window in hours (3-8). */
+  durationHours?: number;
+}
+
+export interface PostgresMaintenanceWindow {
+  /** Day of the week the maintenance window starts on. */
+  day: string | undefined;
+  /** Hour of the day (0-23) in the cluster's region timezone. */
+  startHour: number | undefined;
+  /** Length of the maintenance window in hours. */
+  durationHours: number | undefined;
+  /** IANA timezone derived from the cluster's region. */
+  timezone: string | undefined;
+}
+
+export interface PostgresEndpoint {
+  /** Hostname to connect to. */
+  host: string | undefined;
+  /** TCP port. */
+  port: number | undefined;
+}
+
+export interface PostgresNodeEndpoints {
+  /** Direct (unpooled) connection endpoint. */
+  direct?: PostgresEndpoint | undefined;
+  /** Pooled (PgBouncer) connection endpoint. */
+  pooler?: PostgresEndpoint | undefined;
+}
+
+export interface PostgresEndpoints {
+  /** Primary node connection endpoints. */
+  primary?: PostgresNodeEndpoints | undefined;
+  /** Read replica connection endpoints, when present. */
+  read?: PostgresNodeEndpoints | undefined;
+}
 
 export interface PostgresProps {
   /**
@@ -50,15 +104,16 @@ export interface PostgresProps {
    */
   region: string;
   /**
-   * Hardware plan. `basic` is 2 shared vCPUs / 1 GB RAM.
+   * Hardware plan (`dev-256`, `basic`, `starter`, `launch`, `scale`,
+   * `Performance`). `dev-256` is 1 shared vCPU / 256 MB RAM / 1 GB disk;
+   * `basic` is 2 shared vCPUs / 1 GB RAM / 10 GB disk.
    *
    * @default "basic"
    */
   plan?: PostgresPlan;
   /**
-   * Cluster name. Unique in the organization. If omitted, a unique
-   * name is generated from the stack, stage and logical ID. Changing
-   * it replaces the cluster.
+   * Cluster name. If omitted, a unique name is generated from the stack,
+   * stage and logical ID. Changing it replaces the cluster.
    */
   name?: string;
   /**
@@ -67,23 +122,33 @@ export interface PostgresProps {
    */
   orgSlug?: string;
   /**
-   * Initial volume size in GB. Fly defaults to 10. Create-only.
-   *
-   * @default 10
+   * Initial volume size in GB. Defaults to the plan's starting size
+   * (`1` for `dev-256`, `10` for all other plans). Create-only.
    */
   volumeSizeGb?: number;
   /**
-   * Enable PostGIS. Create-only.
+   * Enable PostGIS support so PostGIS extensions can be installed.
+   * Create-only.
    *
    * @default false
    */
   postgis?: boolean;
   /**
-   * Postgres major version (`16` or `17`). Create-only.
-   *
-   * @default 16
+   * Postgres major version (`16`, `17`, or `18`). Defaults to Fly's current
+   * default version when omitted. Create-only.
    */
   pgMajorVersion?: number | string;
+  /**
+   * PgBouncer connection pooler mode (`session` or `transaction`).
+   * Create-only.
+   */
+  poolMode?: PostgresPoolMode;
+  /**
+   * Weekly maintenance window for plans that support one (`basic` and above).
+   * Updated in place via `PATCH /v1/postgres/{id}/maintenance_window`.
+   * Plans without a window (such as `dev-256`) reject updates with `422`.
+   */
+  maintenanceWindow?: PostgresMaintenanceWindowProps;
   /**
    * SQL migrations to apply against the cluster. Accepts a directory
    * path, a `Drizzle.Schema` resource, or `{ dir, table? }`.
@@ -121,9 +186,9 @@ export type Postgres = Resource<
   {
     /** Fly Managed Postgres cluster id. */
     clusterId: string;
-    /** Cluster name (unique in the org). */
+    /** Cluster name. */
     name: string;
-    /** Observed status (`creating`, `ready`, `error`, `deleted`, …). */
+    /** Observed status (`creating`, `initializing`, `ready`, `deleting`, `deleted`, `failed`). */
     status: string | undefined;
     /** Region the cluster lives in. */
     region: string;
@@ -135,12 +200,24 @@ export type Postgres = Resource<
     disk: number | undefined;
     /** Whether PostGIS is enabled. */
     postgisEnabled: boolean | undefined;
-    /** Observed engine string, if the API returned one. */
+    /** Observed Postgres major version (`"16"`, `"17"`, `"18"`, …). */
+    pgMajorVersion: string | undefined;
+    /** Observed CPU class (`shared` or `performance`). */
+    cpuKind: string | undefined;
+    /** Observed vCPUs per node. */
+    cpus: number | undefined;
+    /** Observed memory per node in MB. */
+    memoryMb: number | undefined;
+    /** RFC 3339 creation timestamp. */
+    createdAt: string | undefined;
+    /** Observed engine string. */
     engine: string | undefined;
     /** Observed replica count. */
     replicas: number | undefined;
-    /** Internal MPG cluster hash id, if the API returned one. */
-    mpgdClusterId: string | undefined;
+    /** Structured direct and pooled connection endpoints returned by Fly. */
+    endpoints: PostgresEndpoints | undefined;
+    /** Weekly maintenance window when managed or observed. */
+    maintenanceWindow: PostgresMaintenanceWindow | undefined;
     /**
      * Redacted direct (non-PgBouncer) Postgres URI. Use this for
      * migrations and session-scoped features. Pass to `Drizzle.Postgres`
@@ -155,6 +232,11 @@ export type Postgres = Resource<
      * clusters found by `list`.
      */
     pooledConnectionUri: Redacted.Redacted<string>;
+    /**
+     * Redacted read-replica pooled PgBouncer URI, when Fly publishes a read
+     * pooler endpoint for the cluster.
+     */
+    readPooledConnectionUri: Redacted.Redacted<string> | undefined;
     migrationsDir: string | undefined;
     migrationsTable: string | undefined;
     migrationsHashes: Record<string, string>;
@@ -170,7 +252,7 @@ export type Postgres = Resource<
  * this stack doesn't manage by its name.
  */
 export interface PostgresLookup {
-  /** Cluster name (unique in the org). */
+  /** Cluster name. */
   name: string;
   /**
    * Organization slug.
@@ -180,8 +262,9 @@ export interface PostgresLookup {
 }
 
 /**
- * A Fly.Postgres is a Managed Postgres (MPG) cluster. It is billed.
- * Do not wrap unmanaged `fly postgres`.
+ * A Fly.Postgres is a Managed Postgres (MPG) cluster managed through
+ * Fly's `/v1/postgres` Machines API. It is billed. Do not wrap unmanaged
+ * `fly postgres`.
  *
  * @see https://fly.io/docs/mpg/create-and-connect/
  *
@@ -197,23 +280,28 @@ export interface PostgresLookup {
  * ```
  *
  * :::caution[Billed]
- * Managed Postgres is billed. Basic is about $38 per month.
+ * Managed Postgres is billed. `dev-256` is about $4 per month and `basic`
+ * is about $38 per month.
  * :::
  *
- * ### Plan
- * `plan` is the hardware size: `basic`, `starter`, `launch`,
- * `scale`, `performance`. Default is `basic`.
+ * ### Plan and Postgres version
+ * `plan` selects the hardware size: `dev-256`, `basic`, `starter`,
+ * `launch`, `scale`, or `Performance`. Default is `basic`.
+ * `pgMajorVersion` accepts `16`, `17`, or `18`.
  *
- * **Example:** Starter
+ * **Example:** Dev cluster on Postgres 18
  * ```typescript
  * const db = yield* Fly.Postgres("Db", {
  *   region: "iad",
- *   plan: "starter",
+ *   plan: "dev-256",
+ *   pgMajorVersion: 18,
+ *   poolMode: "transaction",
  * });
  * ```
  *
  * :::note[Create-only]
- * Changing `plan` later is ignored. Fly has no cluster update API.
+ * Changing `plan`, `volumeSizeGb`, `postgis`, `pgMajorVersion`, or
+ * `poolMode` later is ignored. Fly has no cluster resize API.
  * :::
  *
  * ### Region
@@ -233,7 +321,8 @@ export interface PostgresLookup {
  * :::
  *
  * ### Volume size
- * `volumeSizeGb` is the initial disk. Fly defaults to 10 GB.
+ * `volumeSizeGb` is the initial disk. When omitted, Fly defaults to
+ * 1 GB on `dev-256` and 10 GB on other plans.
  *
  * **Example:** 20 GB
  * ```typescript
@@ -243,24 +332,35 @@ export interface PostgresLookup {
  * });
  * ```
  *
- * :::note[Create-only]
- * Changing `volumeSizeGb` later is ignored.
- * :::
- *
  * ### PostGIS
- * `postgis: true` enables PostGIS at create.
+ * `postgis: true` installs PostGIS packages at create time so PostGIS
+ * extensions can be enabled in any database on the cluster.
  *
  * **Example:** Enable PostGIS
  * ```typescript
  * const db = yield* Fly.Postgres("Db", {
  *   region: "iad",
+ *   plan: "dev-256",
  *   postgis: true,
  * });
  * ```
  *
- * :::note[Create-only]
- * Flipping `postgis` later is ignored.
- * :::
+ * ### Maintenance window
+ * Plans with a scheduled maintenance window (`basic` and above) can
+ * update the weekly window in place.
+ *
+ * **Example:** Pin a weekly window
+ * ```typescript
+ * const db = yield* Fly.Postgres("Db", {
+ *   region: "iad",
+ *   plan: "basic",
+ *   maintenanceWindow: {
+ *     day: "sunday",
+ *     startHour: 3,
+ *     durationHours: 4,
+ *   },
+ * });
+ * ```
  *
  * ### Connect from a Service
  * Yield `ConnectPostgres` inside init. Provide
@@ -289,12 +389,12 @@ export interface PostgresLookup {
  * ```
  *
  * ### Connection URIs are Redacted
- * `connectionUri` and `pooledConnectionUri` are `Redacted<string>`, so
- * state encryption seals them and logs print `<redacted>`. Bound into a
- * {@link Service} that owns its App (directly or through
- * {@link ConnectPostgres}), they are stored as App secrets rather than
- * plain Machine env vars. Anywhere a plain string is expected, unwrap
- * them with `Redacted.value`.
+ * `connectionUri`, `pooledConnectionUri`, and `readPooledConnectionUri`
+ * are `Redacted<string>`, so state encryption seals them and logs print
+ * `<redacted>`. Bound into a {@link Service} that owns its App (directly
+ * or through {@link ConnectPostgres}), they are stored as App secrets
+ * rather than plain Machine env vars. Anywhere a plain string is expected,
+ * unwrap them with `Redacted.value`.
  *
  * **Example:** Bind the URI into env
  * ```typescript
@@ -375,18 +475,23 @@ export class PostgresAttachmentFailed extends Data.TaggedError("Fly.PostgresAtta
   appName: string;
 }> {}
 
-class PostgresPending extends Data.TaggedError("Fly.PostgresPending")<{
-  clusterId: string;
-  status: string;
-}> {}
+interface PostgresClusterObservation {
+  data: machines.PostgresCluster;
+  credentials: machines.PostgresUserCredentials | undefined;
+}
 
 const backoff = Schedule.min([
   Schedule.exponential(Duration.millis(500), 1.5),
   Schedule.spaced(Duration.seconds(5)),
 ]);
 
-export const isLiveCluster = (cluster: ManagedCluster | undefined): cluster is ManagedCluster =>
-  cluster !== undefined && (cluster.id ?? "").length > 0 && cluster.status !== "deleted";
+const readySchedule = Schedule.min([
+  Schedule.exponential(Duration.seconds(1), 1.5),
+  Schedule.spaced(Duration.seconds(4)),
+]);
+
+const isFailedStatus = (status: string | undefined): status is "failed" | "error" =>
+  status === "failed" || status === "error";
 
 /** Redacts a URI the Fly API returned; an empty one counts as missing. */
 const redact = (uri: string | undefined): Redacted.Redacted<string> | undefined =>
@@ -400,11 +505,116 @@ const reseal = (
   uri: Redacted.Redacted<string> | undefined,
 ): Redacted.Redacted<string> | undefined => redact(uri === undefined ? undefined : reveal(uri));
 
+const isLiveCluster = <T extends { id?: string; status?: string }>(
+  cluster: T | undefined,
+): cluster is T =>
+  cluster !== undefined && (cluster.id ?? "").length > 0 && cluster.status !== "deleted";
+
+const buildPostgresUri = (
+  endpoint: machines.PostgresEndpoint | undefined,
+  credentials: machines.PostgresUserCredentials | undefined,
+  database: string = DEFAULT_POSTGRES_DATABASE,
+): string | undefined => {
+  const host = endpoint?.host;
+  const username = credentials?.username;
+  const password = reveal(credentials?.password);
+  if (
+    host === undefined ||
+    host.length === 0 ||
+    username === undefined ||
+    username.length === 0 ||
+    password === undefined ||
+    password.length === 0
+  ) {
+    return undefined;
+  }
+  const port = endpoint?.port ?? 5432;
+  return `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}?sslmode=require`;
+};
+
+const getLiveCluster = (clusterId: string) =>
+  machines.getPostgres({ postgres_cluster_id: clusterId }).pipe(
+    Effect.map((res) => (isLiveCluster(res.data) ? res.data : undefined)),
+    Effect.catchTag("NotFound", () => Effect.undefined),
+  );
+
+const credentialsUri = (observation: PostgresClusterObservation | undefined): string | undefined =>
+  buildPostgresUri(observation?.data.endpoints?.primary?.pooler, observation?.credentials);
+
+const directUri = (
+  cluster: machines.PostgresCluster | undefined,
+  credentials: machines.PostgresUserCredentials | undefined,
+): string | undefined => buildPostgresUri(cluster?.endpoints?.primary?.direct, credentials);
+
+const readPooledUri = (
+  cluster: machines.PostgresCluster | undefined,
+  credentials: machines.PostgresUserCredentials | undefined,
+): string | undefined => buildPostgresUri(cluster?.endpoints?.read?.pooler, credentials);
+
+const mapNodeEndpoints = (
+  node: machines.PostgresNodeEndpoints | undefined,
+): PostgresNodeEndpoints | undefined => {
+  if (node === undefined) return undefined;
+  return {
+    ...(node.direct !== undefined
+      ? { direct: { host: node.direct.host, port: node.direct.port } }
+      : {}),
+    ...(node.pooler !== undefined
+      ? { pooler: { host: node.pooler.host, port: node.pooler.port } }
+      : {}),
+  };
+};
+
+const mapEndpoints = (
+  endpoints: machines.PostgresClusterEndpoints | undefined,
+): PostgresEndpoints | undefined => {
+  if (endpoints === undefined) return undefined;
+  return {
+    ...(endpoints.primary !== undefined ? { primary: mapNodeEndpoints(endpoints.primary) } : {}),
+    ...(endpoints.read !== undefined ? { read: mapNodeEndpoints(endpoints.read) } : {}),
+  };
+};
+
+const mapMaintenanceWindow = (
+  window: machines.ShowPostgresMaintenanceWindowResponseData | null | undefined,
+): PostgresMaintenanceWindow | undefined => {
+  if (window === null || window === undefined) return undefined;
+  return {
+    day: window.day,
+    startHour: window.start_hour,
+    durationHours: window.duration_hours,
+    timezone: window.timezone,
+  };
+};
+
+const maintenanceWindowChanged = (
+  desired: PostgresMaintenanceWindowProps | undefined,
+  current: PostgresMaintenanceWindow | undefined,
+): boolean => {
+  if (desired === undefined) return false;
+  if (
+    desired.day === undefined &&
+    desired.startHour === undefined &&
+    desired.durationHours === undefined
+  ) {
+    return false;
+  }
+  if (current === undefined) return true;
+  if (desired.day !== undefined && desired.day !== current.day) return true;
+  if (desired.startHour !== undefined && desired.startHour !== current.startHour) return true;
+  if (desired.durationHours !== undefined && desired.durationHours !== current.durationHours) {
+    return true;
+  }
+  return false;
+};
+
 type AttrFallback = {
   name?: string;
   orgSlug?: string;
   connectionUri?: Redacted.Redacted<string>;
   pooledConnectionUri?: Redacted.Redacted<string>;
+  readPooledConnectionUri?: Redacted.Redacted<string> | undefined;
+  maintenanceWindow?: PostgresMaintenanceWindow | undefined;
   migrationsDir?: string | undefined;
   migrationsTable?: string | undefined;
   migrationsHashes?: Record<string, string>;
@@ -412,9 +622,10 @@ type AttrFallback = {
 };
 
 const toAttrs = (
-  cluster: ManagedCluster,
+  cluster: machines.PostgresCluster,
   fallback?: AttrFallback,
-  credentials?: ClusterCredentials,
+  credentials?: machines.PostgresUserCredentials,
+  maintenanceWindow?: PostgresMaintenanceWindow,
 ): Postgres["Attributes"] => ({
   clusterId: cluster.id ?? "",
   name: cluster.name ?? fallback?.name ?? "",
@@ -422,17 +633,25 @@ const toAttrs = (
   region: cluster.region ?? "",
   plan: cluster.plan,
   orgSlug: cluster.organization?.slug ?? fallback?.orgSlug,
-  disk: cluster.disk,
+  disk: cluster.disk_size_gb,
   postgisEnabled: cluster.postgis_enabled,
-  engine: cluster.engine,
+  pgMajorVersion: cluster.pg_major_version,
+  cpuKind: cluster.cpu_kind,
+  cpus: cluster.cpus,
+  memoryMb: cluster.memory_mb,
+  createdAt: cluster.created_at,
+  engine: "postgres",
   replicas: cluster.replicas,
-  mpgdClusterId: cluster.mpgd_cluster_id,
+  endpoints: mapEndpoints(cluster.endpoints),
+  maintenanceWindow: maintenanceWindow ?? fallback?.maintenanceWindow,
   connectionUri:
     redact(directUri(cluster, credentials)) ?? reseal(fallback?.connectionUri) ?? Redacted.make(""),
   pooledConnectionUri:
-    redact(credentialsUri(credentials)) ??
+    redact(buildPostgresUri(cluster.endpoints?.primary?.pooler, credentials)) ??
     reseal(fallback?.pooledConnectionUri) ??
     Redacted.make(""),
+  readPooledConnectionUri:
+    redact(readPooledUri(cluster, credentials)) ?? reseal(fallback?.readPooledConnectionUri),
   migrationsDir: fallback?.migrationsDir,
   migrationsTable: fallback?.migrationsTable,
   migrationsHashes: fallback?.migrationsHashes ?? {},
@@ -446,84 +665,108 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
     return yield* createFlyResourceName(id);
   });
 
-export const getLiveCluster = (clusterId: string) =>
-  mpg.getClusterById({ id: clusterId }).pipe(
-    Effect.map((res) => (isLiveCluster(res.data) ? res.data : undefined)),
+const getDefaultCredentials = (clusterId: string) =>
+  machines
+    .postgresUsersCredentials({
+      postgres_cluster_id: clusterId,
+      username: DEFAULT_POSTGRES_USER,
+    })
+    .pipe(
+      Effect.map((res) => res.data),
+      Effect.catchTag(["NotFound", "BadRequest", "Gone"], () => Effect.undefined),
+    );
+
+const getClusterResponse = (clusterId: string) =>
+  Effect.gen(function* () {
+    const cluster = yield* getLiveCluster(clusterId);
+    if (cluster === undefined) return undefined;
+    const credentials =
+      cluster.status === "ready" || cluster.endpoints?.primary !== undefined
+        ? yield* getDefaultCredentials(clusterId)
+        : undefined;
+    return { data: cluster, credentials } satisfies PostgresClusterObservation;
+  });
+
+const getMaintenanceWindow = (clusterId: string) =>
+  machines.getPostgresMaintenanceWindow({ postgres_cluster_id: clusterId }).pipe(
+    Effect.map((res) => mapMaintenanceWindow(res.data)),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
-export const getClusterResponse = (clusterId: string) =>
-  mpg.getClusterById({ id: clusterId }).pipe(
-    Effect.map((res): GetClusterResponse | undefined =>
-      isLiveCluster(res.data) ? res : undefined,
-    ),
-    Effect.catchTag("NotFound", () => Effect.undefined),
-  );
+const syncMaintenanceWindow = Effect.fn(function* (
+  clusterId: string,
+  desired: PostgresMaintenanceWindowProps,
+) {
+  const current = yield* getMaintenanceWindow(clusterId);
+  if (!maintenanceWindowChanged(desired, current)) {
+    return current;
+  }
+  const updated = yield* machines.updatePostgresMaintenanceWindow({
+    postgres_cluster_id: clusterId,
+    ...(desired.day !== undefined ? { day: desired.day } : {}),
+    ...(desired.startHour !== undefined ? { start_hour: desired.startHour } : {}),
+    ...(desired.durationHours !== undefined ? { duration_hours: desired.durationHours } : {}),
+  });
+  return mapMaintenanceWindow(updated.data);
+});
 
 const listOrgClusters = (orgSlug: string) =>
-  mpg.listClusters({ org_slug: orgSlug }).pipe(
+  machines.listPostgres({ org_slug: orgSlug }).pipe(
     Effect.map((res) => (res.data ?? []).filter((row) => isLiveCluster(row))),
-    Effect.catchTag(["NotFound", "Forbidden"], () => Effect.succeed([] as ManagedCluster[])),
+    Effect.catchTag("NotFound", () => Effect.succeed([] as machines.PostgresClusterSummary[])),
   );
 
-const findByName = (orgSlug: string, name: string) =>
-  listOrgClusters(orgSlug).pipe(Effect.map((rows) => rows.find((row) => row.name === name)));
+const findByName = (orgSlug: string, name: string, options?: { region?: string }) =>
+  listOrgClusters(orgSlug).pipe(
+    Effect.map((rows) =>
+      rows.find(
+        (row) =>
+          row.name === name && (options?.region === undefined || row.region === options.region),
+      ),
+    ),
+  );
 
-const waitUntilReady = (clusterId: string) =>
-  getLiveCluster(clusterId).pipe(
-    Effect.flatMap(
-      (cluster): Effect.Effect<ManagedCluster, PostgresPending | PostgresCreateFailed> => {
-        if (cluster === undefined) {
-          return Effect.fail(new PostgresPending({ clusterId, status: "missing" }));
-        }
-        if (cluster.status === "ready") return Effect.succeed(cluster);
-        if (cluster.status === "error") {
-          return Effect.fail(
-            new PostgresCreateFailed({
-              clusterId,
-              status: cluster.status,
-            }),
-          );
-        }
+const isReadyWithCredentials = (
+  res: PostgresClusterObservation | undefined,
+): res is PostgresClusterObservation => {
+  if (res?.data.status !== "ready") return false;
+  const pooled = credentialsUri(res);
+  const direct = directUri(res.data, res.credentials);
+  return pooled !== undefined && pooled.length > 0 && direct !== undefined && direct.length > 0;
+};
+
+const waitUntilReadyWithCredentials = (clusterId: string, initial?: PostgresClusterObservation) => {
+  if (isReadyWithCredentials(initial)) {
+    return Effect.succeed<PostgresClusterObservation | undefined>(initial);
+  }
+  return getClusterResponse(clusterId).pipe(
+    Effect.flatMap((res) => {
+      const status = res?.data.status;
+      if (isFailedStatus(status)) {
         return Effect.fail(
-          new PostgresPending({
+          new PostgresCreateFailed({
             clusterId,
-            status: cluster.status ?? "creating",
+            status,
           }),
         );
-      },
-    ),
-    Effect.retry({
-      while: (e) => e._tag === "Fly.PostgresPending",
-      times: 10,
-      schedule: backoff,
-    }),
-    Effect.catchTag("Fly.PostgresPending", () => getLiveCluster(clusterId)),
-  );
-
-const waitForCredentials = (clusterId: string) =>
-  getClusterResponse(clusterId).pipe(
-    Effect.flatMap((res) => {
-      const uri = credentialsUri(res?.credentials);
-      if (uri !== undefined && uri.length > 0) {
-        return Effect.succeed(res);
       }
-      return Effect.fail(new PostgresCredentialsPending({ clusterId }));
+      return Effect.succeed(res);
     }),
-    Effect.retry({
-      while: (e) => e._tag === "Fly.PostgresCredentialsPending",
-      times: 16,
-      schedule: backoff,
+    // Fly Managed Postgres provisioning takes 50-130s under concurrent load.
+    Effect.repeat({
+      schedule: readySchedule,
+      until: (res) => isReadyWithCredentials(res),
+      times: 45,
     }),
-    Effect.catchTag("Fly.PostgresCredentialsPending", () => getClusterResponse(clusterId)),
   );
+};
 
 const waitUntilGone = (clusterId: string) =>
-  mpg.getClusterById({ id: clusterId }).pipe(
+  machines.getPostgres({ postgres_cluster_id: clusterId }).pipe(
     Effect.map((res) => res.data === undefined || res.data.status === "deleted"),
     Effect.catchTag("NotFound", () => Effect.succeed(true)),
     Effect.repeat({
-      schedule: Schedule.spaced("2 seconds"),
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("2 seconds")]),
       until: (gone) => gone,
       times: 10,
     }),
@@ -531,58 +774,19 @@ const waitUntilGone = (clusterId: string) =>
 
 const desiredPlan = (plan: PostgresPlan | undefined) => plan ?? DEFAULT_POSTGRES_PLAN;
 
-const desiredDisk = (size: number | undefined) =>
-  size === undefined ? DEFAULT_VOLUME_GB : Math.max(1, size);
-
 const pgMajor = (value: number | string | undefined) =>
   value === undefined ? undefined : String(value);
-
-export const credentialsUri = (credentials: ClusterCredentials | undefined): string | undefined =>
-  reveal(credentials?.pgbouncer_uri);
-
-export const directUri = (
-  _cluster: ManagedCluster | undefined,
-  credentials: ClusterCredentials | undefined,
-): string | undefined => {
-  // Derive the direct host from the server-provided PgBouncer URI:
-  // `pgbouncer.<hash>.flympg.net` → `direct.<hash>.flympg.net`. The `<hash>`
-  // is the cluster's DNS hash, which is NOT any id the cluster API returns —
-  // `mpgd_cluster_id` is the `fly-mpg-…` cluster id, and a host synthesized
-  // from it does not resolve. Rewriting the observed pooled host is the only
-  // reliable derivation.
-  const pooled = reveal(credentials?.pgbouncer_uri);
-  if (pooled === undefined || pooled.length === 0) return undefined;
-  try {
-    const url = new URL(pooled);
-    if (!url.hostname.startsWith("pgbouncer.")) return undefined;
-    url.hostname = url.hostname.replace(/^pgbouncer\./, "direct.");
-    return url.toString();
-  } catch {
-    return undefined;
-  }
-};
 
 const secretVersion = (res: { version?: number; Version?: number } | undefined) =>
   res?.version ?? res?.Version;
 
-const putSecret = (appName: string, name: string, value: string) =>
+const putSecretValues = (appName: string, values: Record<string, Redacted.Redacted<string>>) =>
   machines
-    .createSecret({
+    .updateSecrets({
       app_name: appName,
-      secret_name: name,
-      value: Redacted.make(value),
+      values,
     })
-    .pipe(
-      Effect.map(secretVersion),
-      Effect.catchTag("Conflict", () =>
-        machines
-          .updateSecrets({
-            app_name: appName,
-            values: { [name]: Redacted.make(value) },
-          })
-          .pipe(Effect.map(secretVersion)),
-      ),
-    );
+    .pipe(Effect.map(secretVersion));
 
 class PostgresCredentialsPending extends Data.TaggedError("Fly.PostgresCredentialsPending")<{
   clusterId: string;
@@ -590,7 +794,8 @@ class PostgresCredentialsPending extends Data.TaggedError("Fly.PostgresCredentia
 
 /**
  * Write `DATABASE_URL` (and `DIRECT_DATABASE_URL` if present) onto an
- * App and record the MPG attachment. Called from {@link Service}
+ * App and record the Managed Postgres attachment via
+ * `POST /v1/postgres/{id}/attachments`. Called from {@link Service}
  * reconcile when {@link ConnectPostgres} binds a cluster.
  */
 export const attachPostgresSecrets = Effect.fn(function* (
@@ -601,7 +806,7 @@ export const attachPostgresSecrets = Effect.fn(function* (
   if (appName.length === 0 || clusterId.length === 0) return undefined;
   const creds = yield* getClusterResponse(clusterId).pipe(
     Effect.flatMap((res) => {
-      const uri = credentialsUri(res?.credentials);
+      const uri = credentialsUri(res);
       if (uri !== undefined && uri.length > 0) {
         return Effect.succeed({
           uri,
@@ -620,21 +825,21 @@ export const attachPostgresSecrets = Effect.fn(function* (
   if (creds === undefined) {
     return yield* new PostgresCredentialsMissing({ clusterId });
   }
-  const versions: number[] = [];
-  const pooledVersion = yield* putSecret(appName, variableName, creds.uri);
-  if (pooledVersion !== undefined) versions.push(pooledVersion);
-  if (creds.direct !== undefined) {
-    const directVersion = yield* putSecret(appName, DIRECT_DATABASE_URL_SECRET, creds.direct);
-    if (directVersion !== undefined) versions.push(directVersion);
+  const values: Record<string, Redacted.Redacted<string>> = {
+    [variableName]: Redacted.make(creds.uri),
+  };
+  if (creds.direct !== undefined && variableName !== DIRECT_DATABASE_URL_SECRET) {
+    values[DIRECT_DATABASE_URL_SECRET] = Redacted.make(creds.direct);
   }
-  yield* mpg
-    .createAttachment({
-      id: clusterId,
+  const version = yield* putSecretValues(appName, values);
+  yield* machines
+    .createPostgresAttachment({
+      postgres_cluster_id: clusterId,
       app_name: appName,
     })
     .pipe(
       Effect.asVoid,
-      Effect.catchTag("Conflict", () => Effect.void),
+      // New apps can take a moment to propagate before attachment lookup sees them.
       Effect.retry({
         while: (e) => e._tag === "NotFound",
         times: 8,
@@ -650,7 +855,7 @@ export const attachPostgresSecrets = Effect.fn(function* (
           }),
       ),
     );
-  return versions.length > 0 ? Math.max(...versions) : undefined;
+  return version;
 });
 
 const rootDir = Effect.sync(() => process.cwd());
@@ -661,13 +866,29 @@ export const PostgresProvider = () =>
     nuke: { dependsOn: ["Fly.App"] },
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const desiredName = news.name !== undefined ? sanitizeFlyAppName(news.name) : output.name;
-      const nameChanged = desiredName !== output.name;
-      const regionChanged = news.region !== output.region;
-      const orgChanged = news.orgSlug !== undefined && news.orgSlug !== output.orgSlug;
-      if (nameChanged || regionChanged || orgChanged) {
+      if (
+        news === undefined ||
+        output === undefined ||
+        Output.isExpr(news) ||
+        Config.isConfig(news)
+      ) {
+        return undefined;
+      }
+      // TypeScript cannot narrow Input<PostgresProps> to per-field Inputs after Output.isExpr / Config.isConfig.
+      const fields = news as { [K in keyof PostgresProps]?: Input<PostgresProps[K]> };
+      const nextName =
+        fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
+      if (nextName !== undefined && sanitizeFlyAppName(nextName) !== output.name) {
+        return { action: "replace" as const };
+      }
+      const nextRegion =
+        fields.region !== undefined && isResolved(fields.region) ? fields.region : undefined;
+      if (nextRegion !== undefined && nextRegion !== output.region) {
+        return { action: "replace" as const };
+      }
+      const nextOrgSlug =
+        fields.orgSlug !== undefined && isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
+      if (nextOrgSlug !== undefined && nextOrgSlug !== output.orgSlug) {
         return { action: "replace" as const };
       }
       // State written before the URIs were Redacted holds them as plain
@@ -676,6 +897,10 @@ export const PostgresProvider = () =>
         !Redacted.isRedacted(output.connectionUri) ||
         !Redacted.isRedacted(output.pooledConnectionUri)
       ) {
+        return { action: "update" as const };
+      }
+      if (!isResolved(news)) return undefined;
+      if (maintenanceWindowChanged(news.maintenanceWindow, output.maintenanceWindow)) {
         return { action: "update" as const };
       }
       if (yield* diffMigrations({ news, output })) {
@@ -699,24 +924,31 @@ export const PostgresProvider = () =>
     }),
 
     read: Effect.fn(function* ({ id, olds, output }) {
-      const found =
-        output?.clusterId !== undefined && output.clusterId.length > 0
-          ? yield* getClusterResponse(output.clusterId)
-          : undefined;
-      if (found?.data !== undefined) {
-        return toAttrs(found.data, output, found.credentials);
+      if (output?.clusterId !== undefined && output.clusterId.length > 0) {
+        const found = yield* getClusterResponse(output.clusterId);
+        if (found === undefined) return undefined;
+        const maintenanceWindow =
+          olds?.maintenanceWindow !== undefined || output.maintenanceWindow !== undefined
+            ? yield* getMaintenanceWindow(output.clusterId)
+            : undefined;
+        return toAttrs(found.data, output, found.credentials, maintenanceWindow);
       }
       const name = yield* resolveName(id, olds?.name, output?.name);
       const orgSlug = olds?.orgSlug ?? output?.orgSlug ?? (yield* resolveOrgSlug());
-      const byName = yield* findByName(orgSlug, name);
+      const byName = yield* findByName(orgSlug, name, { region: olds?.region });
       if (byName === undefined) return undefined;
       const hydrated = byName.id !== undefined ? yield* getClusterResponse(byName.id) : undefined;
+      const cluster = hydrated?.data ?? byName;
+      const maintenanceWindow =
+        olds?.maintenanceWindow !== undefined && cluster.id !== undefined
+          ? yield* getMaintenanceWindow(cluster.id)
+          : undefined;
       const attrs = toAttrs(
-        hydrated?.data ?? byName,
+        cluster,
         { ...output, name, orgSlug },
         hydrated?.credentials,
+        maintenanceWindow,
       );
-      if (output !== undefined) return attrs;
       return matchesAlchemyPhysicalName(name) ? attrs : Unowned(attrs);
     }),
 
@@ -743,60 +975,75 @@ export const PostgresProvider = () =>
       const orgSlug = props.orgSlug ?? (yield* resolveOrgSlug());
       const region = props.region ?? output?.region;
 
-      let current =
+      const initialResponse: PostgresClusterObservation | undefined =
         output?.clusterId !== undefined && output.clusterId.length > 0
-          ? yield* getLiveCluster(output.clusterId)
+          ? yield* getClusterResponse(output.clusterId)
           : undefined;
-      if (
-        current === undefined &&
-        (output === undefined || output.name !== name || output.orgSlug !== orgSlug)
-      ) {
-        current = yield* findByName(orgSlug, name);
+      let current: machines.PostgresCluster | undefined = initialResponse?.data;
+      if (current === undefined && (output === undefined || output.clusterId.length === 0)) {
+        current = yield* findByName(orgSlug, name, { region });
+      }
+      if (output === undefined && current !== undefined && !matchesAlchemyPhysicalName(name)) {
+        return yield* new OwnedBySomeoneElse({
+          resourceType: "Fly.Postgres",
+          logicalId: id,
+          physicalName: `${orgSlug}/${name}`,
+          message: `Fly Postgres cluster '${name}' in org '${orgSlug}' already exists. Re-run with --adopt to take it over.`,
+        });
       }
 
       if (current === undefined) {
         if (region === undefined || region.length === 0) {
           return yield* new PostgresNotCreated({ resourceName: name, orgSlug });
         }
-        const created = yield* mpg
-          .createCluster({
+        // POST /v1/postgres enforces no name uniqueness, so never auto-retry a timeout into a duplicate cluster.
+        const created = yield* machines
+          .createPostgres({
             org_slug: orgSlug,
             name,
             region,
             plan: desiredPlan(props.plan),
-            storage_in_gb: desiredDisk(props.volumeSizeGb),
-            postgis_enabled: props.postgis,
-            pg_major_version: pgMajor(props.pgMajorVersion),
+            ...(props.volumeSizeGb !== undefined
+              ? { disk_size_gb: Math.max(1, props.volumeSizeGb) }
+              : {}),
+            ...(props.postgis !== undefined ? { postgis_enabled: props.postgis } : {}),
+            ...(props.pgMajorVersion !== undefined
+              ? { pg_major_version: pgMajor(props.pgMajorVersion) }
+              : {}),
+            ...(props.poolMode !== undefined ? { pool_mode: props.poolMode } : {}),
           })
           .pipe(
+            Retry.none,
             Effect.map((res) => res.data),
-            Effect.catchTag("Conflict", () => Effect.undefined),
           );
-        current = isLiveCluster(created) ? created : yield* findByName(orgSlug, name);
+        current = isLiveCluster(created) ? created : yield* findByName(orgSlug, name, { region });
       }
 
       if (current === undefined || current.id === undefined) {
         return yield* new PostgresNotCreated({ resourceName: name, orgSlug });
       }
-      // `current` is reassigned below; the id is stable across the waits.
       const clusterId = current.id;
 
-      if (current.status !== "ready") {
-        current =
-          (yield* waitUntilReady(clusterId)) ?? (yield* getLiveCluster(clusterId)) ?? current;
-      }
-
-      if (current.status === "error") {
+      const currentStatus = current.status;
+      if (isFailedStatus(currentStatus)) {
         return yield* new PostgresCreateFailed({
           clusterId,
-          status: current.status,
+          status: currentStatus,
         });
       }
 
-      const observed = yield* waitForCredentials(clusterId);
+      const observed = yield* waitUntilReadyWithCredentials(clusterId, initialResponse);
       const cluster = observed?.data ?? current;
       const credentials = observed?.credentials;
-      const migrationUri = directUri(cluster, credentials) ?? credentialsUri(credentials);
+
+      const maintenanceWindow =
+        props.maintenanceWindow !== undefined
+          ? yield* syncMaintenanceWindow(clusterId, props.maintenanceWindow)
+          : output?.maintenanceWindow;
+
+      const migrationUri =
+        directUri(cluster, credentials) ??
+        buildPostgresUri(cluster.endpoints?.primary?.pooler, credentials);
 
       const migrationsInput = migrationsInputOf(props);
       if (migrationsInput && (migrationUri === undefined || migrationUri.length === 0)) {
@@ -822,7 +1069,7 @@ export const PostgresProvider = () =>
           : (output?.importHashes ?? {});
 
       return {
-        ...toAttrs(cluster, { name, orgSlug, ...output }, credentials),
+        ...toAttrs(cluster, { name, orgSlug, ...output }, credentials, maintenanceWindow),
         ...migrationsAttrs({
           input: migrationsInput,
           run: migrations,
@@ -835,9 +1082,8 @@ export const PostgresProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       const clusterId = output.clusterId;
       if (clusterId.length === 0) return;
-      const orgSlug = output.orgSlug ?? (yield* resolveOrgSlug());
-      const observed = yield* getClusterResponse(clusterId);
-      const apps = observed?.data?.attached_apps ?? [];
+      const observed = yield* getLiveCluster(clusterId);
+      const apps = observed?.attached_apps ?? [];
       yield* Effect.forEach(
         apps,
         (app) => {
@@ -846,28 +1092,32 @@ export const PostgresProvider = () =>
             return Effect.void;
           }
           return Effect.gen(function* () {
-            yield* mpg
-              .deleteAttachment({ id: clusterId, app_name: appName })
-              .pipe(Effect.catchTag("NotFound", () => Effect.void));
+            const liveApp = yield* getAppByName(appName);
             yield* machines
-              .deleteSecret({
+              .deletePostgresAttachment({
+                postgres_cluster_id: clusterId,
                 app_name: appName,
-                secret_name: DATABASE_URL_SECRET,
               })
-              .pipe(Effect.catchTag("NotFound", () => Effect.void));
-            yield* machines
-              .deleteSecret({
-                app_name: appName,
-                secret_name: DIRECT_DATABASE_URL_SECRET,
-              })
-              .pipe(Effect.catchTag("NotFound", () => Effect.void));
+              .pipe(Effect.catchTag(["NotFound", "Gone"], () => Effect.void));
+            if (liveApp === undefined) return;
+            yield* Effect.forEach(
+              [DATABASE_URL_SECRET, DIRECT_DATABASE_URL_SECRET],
+              (secretName) =>
+                machines
+                  .deleteSecret({
+                    app_name: appName,
+                    secret_name: secretName,
+                  })
+                  .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+              { concurrency: 2 },
+            );
           });
         },
         { concurrency: 4 },
       );
-      yield* mpg
-        .destroyCluster({ org_slug: orgSlug, id: clusterId })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+      yield* machines
+        .deletePostgres({ postgres_cluster_id: clusterId })
+        .pipe(Effect.catchTag(["NotFound", "Gone"], () => Effect.void));
       yield* waitUntilGone(clusterId);
     }),
   });

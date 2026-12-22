@@ -9,8 +9,8 @@ export const POSTGRES_PORT = 3000;
 
 export const Db = Fly.Postgres("Db", {
   region: "iad",
-  plan: "basic",
-  volumeSizeGb: 10,
+  plan: "dev-256",
+  pgMajorVersion: 18,
 });
 
 /**
@@ -33,7 +33,8 @@ export default class PostgresApi extends Fly.Service<PostgresApi>()(
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
-        const path = new URL(request.url, "http://service").pathname;
+        const parsedUrl = new URL(request.url, "http://service");
+        const path = parsedUrl.pathname;
         if (path === "/ping") {
           return yield* HttpServerResponse.json({ ok: true });
         }

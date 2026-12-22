@@ -2,7 +2,7 @@ import * as Fly from "@alchemy.run/fly";
 import { assert, expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
-import * as mpg from "@distilled.cloud/fly-io/mpg";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { isResourceState, State } from "alchemy/State/State";
@@ -13,10 +13,13 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../names.ts";
 import PostgresApi, { Db } from "./fixtures/postgres-api.ts";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { waitUntilClusterGone } from "./postgres.ts";
 
 const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
@@ -85,29 +88,13 @@ const writeLegacyRow = Effect.fn(function* (
   }
 });
 
-const waitUntilClusterGone = (clusterId: string) =>
-  mpg.getClusterById({ id: clusterId }).pipe(
-    Effect.map((res) =>
-      res.data === undefined || res.data.status === "deleted"
-        ? ("gone" as const)
-        : ("found" as const),
-    ),
-    Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
-    Effect.repeat({
-      schedule: Schedule.spaced("2 seconds"),
-      until: (status) => status === "gone",
-      times: 10,
-    }),
-  );
-
 const waitUntilReady = (clusterId: string) =>
-  mpg.getClusterById({ id: clusterId }).pipe(
-    Effect.map((res) => res.data?.status),
-    Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+  machines.getPostgres({ postgres_cluster_id: clusterId }).pipe(
+    Effect.catchTag("NotFound", () => Effect.undefined),
     Effect.repeat({
-      schedule: Schedule.spaced("5 seconds"),
-      until: (status) => status === "ready" || status === "error",
-      times: 24,
+      schedule: Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("3 seconds")]),
+      until: (res) => res?.data?.status === "ready" || res?.data?.status === "failed",
+      times: 42,
     }),
   );
 
@@ -139,23 +126,22 @@ const secretNames = (appName: string) =>
 // caps the load on Fly.
 describe.concurrent("Postgres", () => {
   test.provider(
-    "createCluster with an invalid region is a typed BadRequest",
+    "createPostgres with an invalid region is a typed UnprocessableEntity",
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
 
         const orgSlug = yield* Fly.currentOrgSlug();
-        const error = yield* mpg
-          .createCluster({
+        const error = yield* machines
+          .createPostgres({
             org_slug: orgSlug,
             name: "alchemy-mpg-invalid-region",
             region: "not-a-region",
-            plan: "basic",
-            storage_in_gb: 10,
+            plan: "dev-256",
           })
           .pipe(Effect.flip);
 
-        expect(error._tag).toEqual("BadRequest");
+        expect(error._tag).toEqual("UnprocessableEntity");
         expect(error.message).toEqual("region is invalid");
 
         yield* stack.destroy();
@@ -164,31 +150,44 @@ describe.concurrent("Postgres", () => {
   );
 
   test.provider(
-    "create, attach, list, and destroy a managed postgres cluster",
+    "create, lookup, reseal, list, and destroy a dev-256 PG 18 cluster",
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
 
         const program = Effect.gen(function* () {
-          const app = yield* Fly.App("MpgSite");
           const db = yield* Fly.Postgres("Db", {
             region: "iad",
-            plan: "basic",
-            volumeSizeGb: 10,
+            plan: "dev-256",
+            pgMajorVersion: 18,
+            postgis: true,
+            poolMode: "transaction",
           });
-          return { app, db };
+          return { db };
         });
         const created = yield* stack.deploy(program);
         yield* expectFound(Fly.Postgres.lookup({ name: created.db.name }), created.db, {
-          // Migrations are this stack's record, not Fly's.
-          ignore: ["migrationsDir", "migrationsTable", "migrationsHashes", "importHashes"],
+          // Migrations are this stack's record; read.pooler can appear asynchronously after ready.
+          ignore: [
+            "migrationsDir",
+            "migrationsTable",
+            "migrationsHashes",
+            "importHashes",
+            "endpoints",
+            "readPooledConnectionUri",
+          ],
         });
 
         expect(created.db.clusterId).toEqual(expect.any(String));
         expect(created.db.clusterId.length).toBeGreaterThan(0);
         expect(created.db.name).toEqual(expect.any(String));
         expect(created.db.region).toEqual("iad");
-        expect(created.db.plan).toEqual("basic");
+        expect(created.db.plan).toEqual("dev-256");
+        expect(created.db.disk).toEqual(1);
+        expect(created.db.pgMajorVersion).toEqual("18");
+        expect(created.db.postgisEnabled).toBe(true);
+        expect(created.db.endpoints?.primary?.direct?.host).toMatch(/^direct\./);
+        expect(created.db.endpoints?.primary?.pooler?.host).toMatch(/^pgbouncer\./);
         expect(Redacted.isRedacted(created.db.connectionUri)).toBe(true);
         expect(Redacted.isRedacted(created.db.pooledConnectionUri)).toBe(true);
         expect(hostOf(created.db.connectionUri)).toMatch(/^direct\./);
@@ -198,16 +197,14 @@ describe.concurrent("Postgres", () => {
         assert(password.length > 0);
         yield* expectSealedRow(stack, "Db", password);
 
-        const status = yield* waitUntilReady(created.db.clusterId);
-        expect(status).toEqual("ready");
-
-        const fetched = yield* mpg.getClusterById({
-          id: created.db.clusterId,
-        });
-        expect(fetched.data?.id).toEqual(created.db.clusterId);
-        expect(fetched.data?.name).toEqual(created.db.name);
-        expect(fetched.data?.region).toEqual("iad");
-        expect(fetched.data?.status).toEqual("ready");
+        const fetched = yield* waitUntilReady(created.db.clusterId);
+        expect(fetched).toBeDefined();
+        expect(fetched?.data?.id).toEqual(created.db.clusterId);
+        expect(fetched?.data?.name).toEqual(created.db.name);
+        expect(fetched?.data?.region).toEqual("iad");
+        expect(fetched?.data?.status).toEqual("ready");
+        expect(fetched?.data?.pg_major_version).toEqual("18");
+        expect(fetched?.data?.postgis_enabled).toBe(true);
 
         const noopPlan = yield* stack.plan(program);
         expect(noopPlan.resources["Db"]?.action).toEqual("noop");
@@ -253,19 +250,135 @@ describe.concurrent("Postgres", () => {
 
         const clusterGone = yield* waitUntilClusterGone(created.db.clusterId);
         expect(clusterGone).toEqual("gone");
-        const appGone = yield* waitUntilAppGone(created.app.appName);
-        expect(appGone).toEqual("gone");
+
+        // Deleting an already-deleted cluster returns either 202 or typed 410 Gone,
+        // both of which destroy tolerates.
+        const repeatDelete = yield* Effect.result(
+          machines.deletePostgres({ postgres_cluster_id: created.db.clusterId }),
+        );
+        if (Result.isFailure(repeatDelete)) {
+          expect(repeatDelete.failure._tag).toEqual("Gone");
+        }
       }).pipe(logLevel),
     {
-      tags: [
-        "provider:fly",
-        "provider:fly:app",
-        "provider:fly:machine",
-        "provider:fly:postgres",
-        "live",
-      ],
+      tags: ["provider:fly", "provider:fly:postgres", "live"],
       timeout: 180_000,
     },
+  );
+
+  test.provider(
+    "refuses unowned named cluster until adopted and updates maintenanceWindow in place",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const orgSlug = yield* Fly.currentOrgSlug();
+        const existingName = testName("pg-adopt");
+        let existingId: string | undefined;
+
+        yield* Effect.gen(function* () {
+          const outOfBand = yield* machines.createPostgres({
+            org_slug: orgSlug,
+            name: existingName,
+            region: "iad",
+            plan: "basic",
+          });
+          existingId = outOfBand.data?.id;
+          assert(existingId !== undefined);
+          const ready = yield* waitUntilReady(existingId);
+          expect(ready?.data?.status).toEqual("ready");
+
+          const unownedProgram = Effect.gen(function* () {
+            const db = yield* Fly.Postgres("AdoptedDb", {
+              name: existingName,
+              region: "iad",
+              plan: "basic",
+            });
+            return { db };
+          });
+
+          const refused = yield* stack.deploy(unownedProgram).pipe(Effect.flip);
+          expect(refused._tag).toEqual("OwnedBySomeoneElse");
+
+          const adopted = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const db = yield* Fly.Postgres("AdoptedDb", {
+                  name: existingName,
+                  region: "iad",
+                  plan: "basic",
+                  maintenanceWindow: {
+                    day: "sunday",
+                    startHour: 3,
+                    durationHours: 4,
+                  },
+                });
+                return { db };
+              }),
+            )
+            .pipe(adopt(true));
+
+          expect(adopted.db.clusterId).toEqual(existingId);
+          expect(adopted.db.maintenanceWindow?.day).toEqual("sunday");
+          expect(adopted.db.maintenanceWindow?.startHour).toEqual(3);
+          expect(adopted.db.maintenanceWindow?.durationHours).toEqual(4);
+
+          const liveWindow = yield* machines.getPostgresMaintenanceWindow({
+            postgres_cluster_id: existingId,
+          });
+          expect(liveWindow.data?.day).toEqual("sunday");
+          expect(liveWindow.data?.start_hour).toEqual(3);
+          expect(liveWindow.data?.duration_hours).toEqual(4);
+
+          const updatedWindowProgram = Effect.gen(function* () {
+            const db = yield* Fly.Postgres("AdoptedDb", {
+              name: existingName,
+              region: "iad",
+              plan: "basic",
+              maintenanceWindow: {
+                day: "monday",
+                startHour: 5,
+                durationHours: 4,
+              },
+            });
+            return { db };
+          });
+          const updatedWindow = yield* stack.deploy(updatedWindowProgram);
+          expect(updatedWindow.db.clusterId).toEqual(existingId);
+          expect(updatedWindow.db.maintenanceWindow?.day).toEqual("monday");
+          expect(updatedWindow.db.maintenanceWindow?.startHour).toEqual(5);
+
+          const windowNoopPlan = yield* stack.plan(updatedWindowProgram);
+          expect(windowNoopPlan.resources["AdoptedDb"]?.action).toEqual("noop");
+
+          // Changing region on a named cluster plans replace.
+          const regionReplacePlan = yield* stack.plan(
+            Effect.gen(function* () {
+              const db = yield* Fly.Postgres("AdoptedDb", {
+                name: existingName,
+                region: "fra",
+                plan: "basic",
+              });
+              return { db };
+            }),
+          );
+          expect(regionReplacePlan.resources["AdoptedDb"]?.action).toEqual("replace");
+
+          yield* stack.destroy();
+          const gone = yield* waitUntilClusterGone(existingId);
+          expect(gone).toEqual("gone");
+          existingId = undefined;
+        }).pipe(
+          Effect.ensuring(
+            Effect.suspend(() =>
+              existingId !== undefined
+                ? machines.deletePostgres({ postgres_cluster_id: existingId }).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          ),
+        );
+      }).pipe(logLevel),
+    { tags: ["provider:fly", "provider:fly:postgres", "live"], timeout: 180_000 },
   );
 
   test.provider(
@@ -286,9 +399,22 @@ describe.concurrent("Postgres", () => {
         expect(deployed.api.ownsApp).toBe(true);
         expect(deployed.api.url).toEqual(`https://${deployed.api.appName}.fly.dev`);
 
-        const names = yield* secretNames(deployed.api.appName);
+        const [names, machine, liveCluster] = yield* Effect.all(
+          [
+            secretNames(deployed.api.appName),
+            machines.getMachine({
+              app_name: deployed.api.appName,
+              machine_id: deployed.api.machineId,
+            }),
+            machines.getPostgres({ postgres_cluster_id: deployed.db.clusterId }),
+          ],
+          { concurrency: 3 },
+        );
         expect(names).toContain("DATABASE_URL");
         expect(names).toContain("DIRECT_DATABASE_URL");
+        expect((liveCluster.data?.attached_apps ?? []).map((a) => a.name)).toContain(
+          deployed.api.appName,
+        );
 
         const directSecret = deployed.api.secrets?.Db_connectionUri?.name;
         const pooledSecret = deployed.api.secrets?.Db_pooledConnectionUri?.name;
@@ -296,10 +422,6 @@ describe.concurrent("Postgres", () => {
         expect(pooledSecret).toMatch(/^ALCHEMY_[0-9A-F]{8}_Db_pooledConnectionUri$/);
         expect(names).toEqual(expect.arrayContaining([directSecret, pooledSecret]));
 
-        const machine = yield* machines.getMachine({
-          app_name: deployed.api.appName,
-          machine_id: deployed.api.machineId,
-        });
         expect(machine.config?.env?.Db_connectionUri).toBeUndefined();
         expect(machine.config?.env?.Db_pooledConnectionUri).toBeUndefined();
         const password = new URL(Redacted.value(deployed.db.pooledConnectionUri)).password;
@@ -403,19 +525,23 @@ describe.concurrent("Postgres", () => {
               while: (e) =>
                 e._tag === "NotReady" &&
                 (e.status === 0 || e.status === 404 || e.status === 502 || e.status === 503),
-              schedule: Schedule.spaced("3 seconds"),
+              schedule: Schedule.min([
+                Schedule.exponential("500 millis"),
+                Schedule.spaced("3 seconds"),
+              ]),
               times: 8,
             }),
             Effect.timeout("60 seconds"),
-            Effect.tapError(() => diagnose),
           );
 
-        const ping = yield* getJson("/ping");
+        const ping = yield* getJson("/ping").pipe(Effect.tapError(() => diagnose));
         expect(ping.ok).toEqual(true);
 
-        for (const path of ["/health", "/direct"]) {
-          const health = yield* getJson(path);
-          const executed = health.rows;
+        const [health, directHealth] = yield* Effect.all([getJson("/health"), getJson("/direct")], {
+          concurrency: 2,
+        }).pipe(Effect.tapError(() => diagnose));
+        for (const check of [health, directHealth]) {
+          const executed = check.rows;
           const list = Array.isArray(executed)
             ? executed
             : executed !== null &&
@@ -429,9 +555,11 @@ describe.concurrent("Postgres", () => {
 
         yield* stack.destroy();
 
-        const clusterGone = yield* waitUntilClusterGone(deployed.db.clusterId);
+        const [clusterGone, appGone] = yield* Effect.all(
+          [waitUntilClusterGone(deployed.db.clusterId), waitUntilAppGone(deployed.api.appName)],
+          { concurrency: 2 },
+        );
         expect(clusterGone).toEqual("gone");
-        const appGone = yield* waitUntilAppGone(deployed.api.appName);
         expect(appGone).toEqual("gone");
       }).pipe(logLevel),
     {
