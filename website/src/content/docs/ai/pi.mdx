@@ -299,6 +299,14 @@ yield* harness.configure("review", { extensions: { remove: [House] } });
 
 Cloudflare can evict a Durable Object at any moment: after a deploy, on a hardware fault, or when it has been idle. A Pi harness keeps the object's alarm set for as long as there is work, and the alarm wakes a fresh instance that continues every unfinished run from its last stored step. You write no alarm handler.
 
+The alarm is set before a submission is stored. `submit` fails when it can't be, and the input is not taken, so an input `submit` accepted always runs.
+
+One alarm works for up to ten minutes and hands off to the next. The object's other [callbacks](/cloudflare/compute/durable-objects/#register-a-durable-callback) run between alarms, so set `alarmSlice` when they can't wait that long for a turn to end:
+
+```typescript
+const harness = yield* Pi.Harness({ models: [Fast], alarmSlice: "30 seconds" });
+```
+
 <Timeline
   end={10}
   lanes={[
