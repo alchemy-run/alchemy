@@ -95,6 +95,28 @@ const run = <A, E>(
   });
 
 describe("AI.Process", { tags: ["unit"] }, () => {
+  it.effect("refuses processes whose session names would overlap", () => {
+    class Desk extends (AI.Process<Desk>()("Desk", { description: "Greet." })`Greet.`) {}
+    class Night extends (AI.Process<Night>()("Desk/Night", { description: "Greet." })`Greet.`) {}
+    class Desks extends (AI.Process<Desks>()("Desks", { description: "Greet." })`Greet.`) {}
+    const added = <E, R>(both: Effect.Effect<unknown, E, R>) =>
+      Effect.suspend(() =>
+        both.pipe(
+          Effect.catchDefect((defect) => Effect.succeed(String(defect))),
+          Effect.provide(
+            Layer.mergeAll(recording().layer, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(ModelsLive),
+            ),
+          ),
+        ),
+      );
+    return Effect.gen(function* () {
+      expect(yield* added(Effect.andThen(Desk, Night))).toContain("would overlap");
+      expect(yield* added(Effect.andThen(Night, Desk))).toContain("would overlap");
+      expect(yield* added(Effect.as(Effect.andThen(Desk, Desks), "apart"))).toBe("apart");
+    });
+  });
+
   it.effect("steers and interrupts the session it names", () =>
     run((harness) =>
       Effect.gen(function* () {

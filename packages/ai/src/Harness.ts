@@ -308,6 +308,21 @@ export const makeHarness = <R>(
                 }),
               );
             }
+            // A session's name must lead back to the one registration that owns it.
+            const prefix = registration.sessions?.prefix;
+            const other = registrations.find(
+              ({ sessions }) =>
+                prefix !== undefined &&
+                sessions !== undefined &&
+                (prefix.startsWith(sessions.prefix) || sessions.prefix.startsWith(prefix)),
+            );
+            if (other !== undefined) {
+              return Effect.die(
+                new HarnessError({
+                  message: `Sessions named "${prefix}…" and "${other.sessions!.prefix}…" would overlap on one harness. Give each process a name that is not the start of another's.`,
+                }),
+              );
+            }
             registrations.push(registration);
             return Effect.void;
           }),
