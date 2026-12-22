@@ -267,7 +267,32 @@ export class Guard extends Pi.Extension<Guard>()(
 ) {}
 ```
 
-Returning `{ arguments }` runs the call with those arguments instead. `afterTool` replaces a call's result, `beforeRequest` replaces the messages of one model request, `afterResponse` sees each answer, and `onYield` can keep a run going with another message when the model stops. A section can also be an Effect, computed before each model request.
+Returning `{ arguments }` runs the call with those arguments instead. `afterTool` replaces a call's result, `beforeRequest` replaces the messages of one model request, `afterResponse` sees each answer, and `onYield` can keep a run going with another message when the model stops. `beforeCompact` declines a summary of older entries or writes it, and `onRunEnd` sees how each run ended.
+
+A section can also be an Effect, computed before each model request. Pi puts a section's text between tags named by its key; `{ text, tag: false }`, or `{ render, tag: false }` for an Effect, leaves them out.
+
+### Stop a run before it asks the model
+
+`Pi.stop` ends the run from `beforeRequest`, and its request is never sent. The run's submissions settle `unanswered`, and the reason is logged:
+
+```typescript
+hooks: {
+  beforeRequest: Effect.fn(function* () {
+    const { left } = yield* Budget;
+    return left > 0 ? undefined : Pi.stop("The budget is spent.");
+  }),
+},
+```
+
+A hook that dies doesn't stop anything: Pi reports it and carries on without its answer. `onReport` on the harness receives what Pi reports:
+
+```typescript
+const harness = yield* Pi.Harness({
+  models: [Fast],
+  extensions: [Guard],
+  onReport: ({ kind, error }) => Effect.logError("Pi", { kind, error }),
+});
+```
 
 ### Read a conversation's state
 

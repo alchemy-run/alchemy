@@ -43,6 +43,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { PiError } from "../Errors.ts";
 import { ModelRequest } from "../ModelRequest.ts";
 
 export const API = "alchemy-effect-ai";
@@ -54,6 +55,9 @@ export const API = "alchemy-effect-ai";
 export type RoundModel = (
   sessionId: string | undefined,
 ) => <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, unknown, RuntimeContext>;
+
+/** Whether a hook refused the request sent with this signal (`Pi.stop`). */
+export type Refused = (signal: AbortSignal | undefined) => boolean;
 
 /** Runs the model's Effect where the harness was yielded. */
 export type RunModel = <A, E>(
@@ -450,7 +454,12 @@ export const makeAssistant = (
  * Stream one answer from an Effect `LanguageModel` as Pi's events.
  */
 const streamWith =
-  (languageModel: LanguageModel.LanguageModel, run: RunModel, round: RoundModel | undefined) =>
+  (
+    languageModel: LanguageModel.LanguageModel,
+    run: RunModel,
+    round: RoundModel | undefined,
+    refused: Refused | undefined,
+  ) =>
   (
     model: Model<string>,
     context: TranscriptContext,
@@ -474,13 +483,17 @@ const streamWith =
           Effect.sync(() => onPart(part as unknown as Response.StreamPartEncoded)),
         ),
       ) as Effect.Effect<void, unknown>;
-    const request = (round === undefined ? streamed : round(options?.sessionId)(streamed)).pipe(
+    const asked = (round === undefined ? streamed : round(options?.sessionId)(streamed)).pipe(
       Effect.provideService(ThinkingLevel, options?.reasoning),
       Effect.provideService(ModelRequest, {
         sessionId: options?.sessionId,
         messages: context.messages,
       }),
     );
+    const request = refused?.(options?.signal)
+      ? // Worded so that Pi does not take it for an error to try again.
+        Effect.fail(new PiError({ message: "An extension stopped the run before this request." }))
+      : asked;
 
     push({ type: "start", partial });
     void run(request, options?.signal).then((exit) => {
@@ -510,8 +523,9 @@ export const makeProvider = (
   run: RunModel,
   options: ModelOptions = {},
   round?: RoundModel,
+  refused?: Refused,
 ): Provider => {
-  const stream = streamWith(languageModel, run, round);
+  const stream = streamWith(languageModel, run, round, refused);
   return createProvider({
     id: name,
     name,

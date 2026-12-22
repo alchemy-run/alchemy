@@ -264,4 +264,141 @@ describe("Pi harness", { tags: ["unit", "provider:pi"] }, () => {
       expect(summarized.length).toBe(count);
     }).pipe(Effect.provide(RuntimeContext.phantom)),
   );
+
+  it.effect("ends a run a hook stops before its request, with what is queued behind it", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      let stopping = true;
+      const ends: Array<unknown> = [];
+      class Budget extends Pi.Extension<Budget>()(
+        "budget",
+        {},
+        Effect.succeed({
+          hooks: {
+            beforeRequest: () => Effect.sync(() => (stopping ? Pi.stop("over budget") : undefined)),
+            onRunEnd: (end) => Effect.sync(() => void ends.push(end)),
+          },
+        }),
+      ) {}
+      const model = answering(() => Effect.sync(() => (requests++, says("Done."))));
+      const harness = yield* Pi.Harness({ models: [Writer], extensions: [Budget] }).pipe(
+        Effect.provide(Layer.mergeAll(model, Pi.MemoryStorage)),
+      );
+      const conversation = yield* harness.root();
+      const first = yield* conversation.submit({ type: "input", content: "One" });
+      const queued = yield* conversation.submit({
+        type: "input",
+        content: "Two",
+        whenBusy: "followUp",
+      });
+      const aborted = { status: "unanswered", reason: "aborted" };
+      expect(yield* first.wait).toMatchObject(aborted);
+      expect(yield* queued.wait).toMatchObject(aborted);
+      yield* conversation.waitForIdle;
+      expect(requests).toBe(0);
+
+      stopping = false;
+      expect((yield* ask(conversation, "Three")).status).toBe("done");
+      yield* conversation.waitForIdle;
+      expect(requests).toBe(1);
+      expect(ends).toMatchObject([{ kind: "unanswered", reason: "aborted" }, { kind: "answered" }]);
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
+
+  it.effect("never sends the request of a run it could not abort", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      let refusals = 0;
+      const reports: Array<Pi.Report> = [];
+      let failing = true;
+      class Budget extends Pi.Extension<Budget>()(
+        "budget",
+        {},
+        Effect.succeed({
+          hooks: {
+            beforeRequest: () =>
+              // A reason Pi would try again, were it the model's error.
+              Effect.sync(() => (failing ? (refusals++, Pi.stop("rate limit, 429")) : undefined)),
+          },
+        }),
+      ) {}
+      const model = answering(() => Effect.sync(() => (requests++, says("Done."))));
+      const harness = yield* Pi.Harness({
+        models: [Writer],
+        extensions: [Budget],
+        onReport: (report) => Effect.sync(() => void reports.push(report)),
+      }).pipe(Effect.provide(Layer.mergeAll(model, Pi.MemoryStorage)));
+      const conversation = yield* harness.root();
+      // Everything else is Pi's own: only the abort of the run fails.
+      const raw = yield* harness.raw;
+      const find = raw.conversation.bind(raw);
+      raw.conversation = async (id, context) => {
+        const found = await find(id, context);
+        if (found !== undefined) {
+          found.abort = () => Promise.reject(new Error("storage unavailable"));
+        }
+        return found;
+      };
+
+      expect(yield* ask(conversation, "One")).toMatchObject({
+        status: "unanswered",
+        reason: "model_error",
+      });
+      yield* conversation.waitForIdle;
+      expect(requests).toBe(0);
+      expect(refusals).toBe(1);
+      expect(reports.map(({ error }) => String(error)).join()).toContain("storage unavailable");
+
+      // The refusal was that request's alone.
+      failing = false;
+      expect((yield* ask(conversation, "Two")).status).toBe("done");
+      expect(requests).toBe(1);
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
+
+  it.effect("renders a section without its tag, and lets a hook write the summary", () =>
+    Effect.gen(function* () {
+      const prompts: Array<string> = [];
+      let decision: "decline" | "summary" = "decline";
+      class House extends Pi.Extension<House>()(
+        "house",
+        { sections: { plain: { text: "Plain text.", tag: false }, tagged: "Tagged text." } },
+        Effect.succeed({
+          sections: { rendered: { render: () => Effect.succeed("Rendered text."), tag: false } },
+          hooks: {
+            beforeCompact: () =>
+              Effect.sync(() =>
+                decision === "decline"
+                  ? ({ kind: "decline" } as const)
+                  : ({ kind: "summary", summary: "We agreed on a title." } as const),
+              ),
+          },
+        }),
+      ) {}
+      const model = answering((prompt) => Effect.sync(() => (prompts.push(prompt), says("Done."))));
+      const harness = yield* Pi.Harness({ models: [Writer], extensions: [House] }).pipe(
+        Effect.provide(Layer.mergeAll(model, Pi.MemoryStorage)),
+      );
+      const conversation = yield* harness.createConversation({
+        compaction: { keepRecentTokens: 1 },
+      });
+      yield* ask(conversation, "One");
+      yield* ask(conversation, "Two");
+      expect(prompts[0]).toContain("Plain text.");
+      expect(prompts[0]).toContain("Rendered text.");
+      expect(prompts[0]).toContain("<tagged>");
+      expect(prompts[0]).not.toMatch(/<plain>|<rendered>/);
+
+      const compacted = Effect.gen(function* () {
+        yield* conversation.compact();
+        yield* conversation.waitForIdle;
+        return JSON.stringify((yield* conversation.context).messages);
+      });
+      expect(yield* compacted).not.toContain("We agreed on a title.");
+      decision = "summary";
+      expect(yield* compacted).toContain("We agreed on a title.");
+      // Neither asked the model.
+      expect(prompts.length).toBe(2);
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
 });

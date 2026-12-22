@@ -19,6 +19,7 @@ import { ToolCall, type ToolSpec, type ToolTagService } from "@alchemy.run/ai/To
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
+  CompactionTask,
   createRegistry,
   defineDoc,
   GenerationTask,
@@ -44,6 +45,7 @@ import {
   type EntryRecord,
   type HarnessInspection,
   type HarnessSettings,
+  type Report,
   type SettledSubmissionRecord,
   type Submission as PiSubmission,
   type SubmissionRecord,
@@ -148,6 +150,11 @@ export interface HarnessOptions<
   readonly extensions?: Extensions;
   /** Pi's run policy: retries, compaction, tool execution, queue modes. */
   readonly settings?: Omit<HarnessSettings, "extensions">;
+  /**
+   * What Pi reports instead of failing the call that met it: a hook that
+   * died, a task that could not run, a session whose storage failed.
+   */
+  readonly onReport?: (report: Report) => Effect.Effect<void, never, RuntimeContext>;
   /**
    * In a Durable Object, how long one alarm keeps working while Pi has work
    * before it hands off to the next. The object's other callbacks run
@@ -770,6 +777,7 @@ export const Harness = <
                 runModel,
                 languageModel.options,
                 roundOf(languageModel),
+                (signal) => signal !== undefined && stopped.has(signal),
               ),
             );
           }
@@ -795,6 +803,40 @@ export const Harness = <
             ),
           )(within(effect, conversationId));
 
+        // Pi sends the request of a hook that throws, unless the run is
+        // aborted by then. The signal is the run's own, and the one its
+        // request is sent with, so a request refused here is refused by the
+        // model's provider too if the abort fails.
+        const stopped = new WeakSet<AbortSignal>();
+        const stopRun = async (
+          signal: AbortSignal | undefined,
+          conversationId: ConversationId,
+          extension: string,
+          reason: string,
+        ) => {
+          if (signal === undefined) throw new PiError({ message: "Pi gave the run no signal" });
+          stopped.add(signal);
+          await runHook(
+            Effect.logInfo("An extension stopped the run").pipe(
+              Effect.annotateLogs({ extension, reason }),
+            ),
+            conversationId,
+          );
+          const harness = await opened!;
+          // An abort resolves once this run has ended, so it is not awaited: its signal is.
+          const aborting = Effect.runPromiseWith(base)(
+            fromPi(async (context) =>
+              (await harness.conversation(conversationId, context))!.abort(context),
+            ),
+          );
+          await new Promise<void>((resolve, reject) => {
+            aborting.then(() => resolve(), reject);
+            if (signal.aborted) return resolve();
+            signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          throw new PiError({ message: `${extension} stopped the run: ${reason}` });
+        };
+
         const baseExtension: PiExtension = {
           name: BASE_EXTENSION,
           tools: tools.map((entry) => ({
@@ -805,13 +847,19 @@ export const Harness = <
         const piExtensions: PiExtension[] = extensions.map(({ extension, impl, tools }) => {
           const sections: PromptSection[] = [
             ...Object.entries(extension.spec.sections ?? {}).map(([key, text]) =>
-              section(key, () => text),
+              typeof text === "string"
+                ? section(key, () => text)
+                : section(key, () => text.text, { tag: text.tag }),
             ),
-            ...Object.entries(impl?.sections ?? {}).map(([key, render]) =>
-              section(key, (input) =>
-                runHook(render({ conversationId: input.conversationId }), input.conversationId),
-              ),
-            ),
+            ...Object.entries(impl?.sections ?? {}).map(([key, dynamic]) => {
+              const { render, tag } = typeof dynamic === "function" ? { render: dynamic } : dynamic;
+              return section(
+                key,
+                (input) =>
+                  runHook(render({ conversationId: input.conversationId }), input.conversationId),
+                { tag },
+              );
+            }),
           ];
           const hooks: HookRegistration[] = [];
           const toolHooks = impl?.hooks;
@@ -833,13 +881,38 @@ export const Harness = <
               }),
             );
           }
-          if (toolHooks?.beforeRequest || toolHooks?.afterResponse || toolHooks?.onYield) {
+          if (toolHooks?.beforeCompact) {
+            hooks.push(
+              hook(CompactionTask, {
+                beforeCompact: (compaction, api) =>
+                  runHook(toolHooks.beforeCompact!(compaction), api.conversationId),
+              }),
+            );
+          }
+          if (
+            toolHooks?.beforeRequest ||
+            toolHooks?.afterResponse ||
+            toolHooks?.onYield ||
+            toolHooks?.onRunEnd
+          ) {
             hooks.push(
               hook(GenerationTask, {
                 ...(toolHooks.beforeRequest
                   ? {
-                      beforeRequest: (request, api) =>
-                        runHook(toolHooks.beforeRequest!(request), api.conversationId) as never,
+                      beforeRequest: async (request, api, context) => {
+                        const result = await runHook(
+                          toolHooks.beforeRequest!(request),
+                          api.conversationId,
+                        );
+                        return result !== undefined && "stop" in result
+                          ? stopRun(
+                              context.abortSignal,
+                              api.conversationId,
+                              extension.extensionName,
+                              result.stop,
+                            )
+                          : result;
+                      },
                     }
                   : {}),
                 ...(toolHooks.afterResponse
@@ -859,6 +932,11 @@ export const Harness = <
                           ? undefined
                           : { kind: "continue", continue: decision.continue };
                       },
+                    }
+                  : {}),
+                ...(toolHooks.onRunEnd
+                  ? {
+                      onRunEnd: (end, api) => runHook(toolHooks.onRunEnd!(end), api.conversationId),
                     }
                   : {}),
               }),
@@ -1004,6 +1082,18 @@ export const Harness = <
                               ),
                               Effect.catch((error) => Effect.die(new Error(error.message))),
                               Effect.runPromiseWith(base),
+                            ),
+                        }),
+                    ...(options.onReport === undefined
+                      ? {}
+                      : {
+                          onReport: (report: Report) =>
+                            void Effect.runPromiseWith(base)(
+                              options.onReport!(report).pipe(
+                                Effect.catchCause((cause) =>
+                                  Effect.logError("onReport died on a report from Pi", cause),
+                                ),
+                              ),
                             ),
                         }),
                     // With `onWake`, Pi arms no timers of its own: the
