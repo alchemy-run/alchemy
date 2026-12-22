@@ -741,7 +741,7 @@ The Railway hub: overview, What is Railway? (workspaces, projects, environments,
 - [Railway](https://alchemy.run/railway) — Run Effect programs on Railway with Alchemy. Declare Projects, Services, Functions, Postgres, MySQL, Redis, Volumes and Buckets in one TypeScript program.
 - [What is Railway?](https://alchemy.run/railway/what-is-railway) — The concepts behind Railway — workspaces, projects, environments, services, deployments, databases, volumes, variables, private networking and domains — and how @alchemy.run/railway models each of them.
 - [Workspaces and tokens](https://alchemy.run/railway/workspaces-and-tokens) — How a Railway workspace holds your projects and billing, which tokens Alchemy can deploy with, and how to keep production apart.
-- [Setup](https://alchemy.run/railway/setup) — Create a Railway workspace, generate an account API token, and store it in a profile.
+- [Setup](https://alchemy.run/railway/setup) — Create a Railway workspace, generate a workspace token, and store it in a profile.
 - [Custom domains, TCP & private networks](https://alchemy.run/railway/networking) — Reach a Railway Service on your own hostname, expose databases over public TCP, and name private-mesh DNS.
 
 ## Railway — Tutorial

@@ -17,7 +17,7 @@ Everything you run on Railway belongs to a **workspace**: your personal account,
     { id: "pg2", label: "Postgres", type: "database", parent: "pr" },
   ]}
   scopes={[{ on: "ws", label: "workspace or account token" }]}
-  caption="A workspace holds a project per stage, and each project its services and databases on a private network. Alchemy needs a token that reaches the workspace, because it creates the projects."
+  caption="A workspace holds a project per stage, and each project its services and databases on a private network. To create the projects, Alchemy needs a token that reaches the workspace."
 />
 
 ## Sign in with a profile
@@ -28,7 +28,9 @@ Alchemy reaches a workspace through a [profile](/environments/profiles):
 alchemy profile edit --add Railway
 ```
 
-**OAuth** pairs Alchemy with your Railway account in the browser, with no token to create. Or paste an **account** or **workspace token**, made under **Account Settings → Tokens**. A **project token** won't work: it reaches one project, and Alchemy creates projects.
+**OAuth** pairs Alchemy with your Railway account in the browser, with no token to create. Or paste an **account** or **workspace token**, made under **Account Settings → Tokens**.
+
+A **project token** reaches one environment of one project, so it cannot create a `Railway.Project`. Set it in `RAILWAY_TOKEN`. Setting `RAILWAY_TOKEN` or `RAILWAY_API_TOKEN` in the environment takes precedence over a stored or OAuth profile, and when both are set `RAILWAY_TOKEN` takes precedence as a project token over `RAILWAY_API_TOKEN` (matching the Railway CLI).
 
 A Project is created in your token's workspace, or, for an account token or OAuth, in your first workspace. To pin it to another workspace your token can reach, set `workspaceId`:
 
@@ -50,7 +52,7 @@ alchemy deploy --stage prod --profile prod
 
 ## In CI
 
-With `CI=true`, Alchemy skips the profile and reads `RAILWAY_API_TOKEN` from the environment. See [CI](/environments/ci).
+With `CI=true`, Alchemy skips the profile and reads the token from the environment: a project token in `RAILWAY_TOKEN`, or a workspace or account token in `RAILWAY_API_TOKEN`. When both are set, `RAILWAY_TOKEN` takes precedence as a project token over `RAILWAY_API_TOKEN` (matching the Railway CLI). See [CI](/environments/ci).
 
 ## Next
 

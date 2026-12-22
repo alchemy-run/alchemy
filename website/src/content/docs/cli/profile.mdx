@@ -155,7 +155,7 @@ properties. `stored` is the pasted-credential method every provider shares:
 | Planetscale | `stored`   | `tokenId`, `token`, `organization`                                   |
 | Prisma      | `stored`   | `serviceToken`                                                       |
 | Railway     | `stored`   | `token`, optional `apiBaseUrl`                                       |
-| Railway     | `env`      | none (reads `RAILWAY_API_TOKEN` on every run)                        |
+| Railway     | `env`      | none (reads `RAILWAY_TOKEN` or `RAILWAY_API_TOKEN` on every run)     |
 
 In a non-interactive session (no terminal, CI, coding agents), the menu can't
 open. The command prints its usage and exits non-zero. Use the action flags.
