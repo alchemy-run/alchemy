@@ -115,7 +115,9 @@ export const createVolume = Effect.fn(function* (input: {
   region: string;
   disk: DiskSpec;
 }) {
-  const sizeGb = Math.max(input.disk.sizeGb, MIN_SIZE_GB);
+  // Fly rejects size_gb when forking from source_volume_id.
+  const sizeGb =
+    input.disk.sourceVolumeId !== undefined ? undefined : Math.max(input.disk.sizeGb, MIN_SIZE_GB);
   // The volumes this group held before the create: a storage host that fails
   // with an unknown outcome may still have made one.
   const before = new Set(
@@ -126,8 +128,7 @@ export const createVolume = Effect.fn(function* (input: {
       app_name: input.appName,
       name: input.name,
       region: input.region,
-      // Fly rejects size_gb when forking from source_volume_id.
-      size_gb: input.disk.sourceVolumeId !== undefined ? undefined : sizeGb,
+      size_gb: sizeGb,
       encrypted: input.disk.encrypted,
       fstype: input.disk.fstype,
       auto_backup_enabled: input.disk.autoBackupEnabled,
