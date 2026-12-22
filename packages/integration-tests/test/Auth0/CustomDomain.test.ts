@@ -91,7 +91,10 @@ test.provider.skipIf(!entitled)(
       expect(first.type).toEqual("auth0_managed_certs");
       expect(first.status).toEqual("pending_verification");
       expect(first.metadata).toEqual({ team: "identity", env: "test" });
-      expect(first.verificationRecords.length).toBeGreaterThan(0);
+      // Auth0 answers the method as `CNAME`, not the `cname` its schema says.
+      expect(first.verificationRecords).toEqual([
+        { type: "CNAME", name: domain, value: expect.any(String) },
+      ]);
       expect(first.verificationRecords[0]!.value.length).toBeGreaterThan(0);
 
       const fetched = yield* auth0.getCustomDomain({ id: customDomainId });

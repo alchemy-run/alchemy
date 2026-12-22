@@ -255,7 +255,8 @@ const DEFAULT_TYPE: CustomDomainType = "auth0_managed_certs";
 
 const verificationRecordsOf = (domain: ObservedDomain): CustomDomainVerificationRecord[] =>
   (domain.verification?.methods ?? []).map((method) =>
-    method.name === "cname"
+    // Auth0's schema says `cname` and `txt`, but it answers `CNAME` and `TXT`.
+    method.name.toLowerCase() === "cname"
       ? { type: "CNAME" as const, name: domain.domain, value: method.record }
       : { type: "TXT" as const, name: method.domain ?? domain.domain, value: method.record },
   );
