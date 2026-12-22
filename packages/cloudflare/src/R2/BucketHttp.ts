@@ -1,6 +1,8 @@
+import type * as r2 from "@distilled.cloud/cloudflare/r2";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { Credentials } from "../Credentials.ts";
 import { R2Error, type R2Object } from "./BucketTypes.ts";
@@ -147,3 +149,38 @@ export const toBody = (
     const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
     return { body: bytes, contentLength: bytes.byteLength };
   });
+
+/**
+ * Matches a Cloudflare R2 bulk-delete error envelope whose `errors` array is
+ * non-empty and contains only code `10007` (`NoSuchKey`).
+ *
+ * `CloudflareProtocol` matches error tags against `errors[0]`, so a mixed batch
+ * containing a missing key (`10007`) alongside another failure (such as a locked
+ * object) still decodes as `NoSuchKey`. Checking every entry ensures non-`10007`
+ * failures are never swallowed.
+ */
+const isOnlyMissingKeyErrors = Schema.is(
+  Schema.Struct({
+    errors: Schema.NonEmptyArray(
+      Schema.Struct({
+        code: Schema.Literal(10007),
+      }),
+    ),
+  }),
+);
+
+/**
+ * Ignore `NoSuchKey` from `r2.bulkDeleteObjects` when every error entry in the
+ * response envelope is code `10007` (key not found), re-failing on any mixed
+ * batch or unexpected body shape.
+ *
+ * @internal
+ */
+export const ignoreMissingKeys = <A, R>(
+  effect: Effect.Effect<A, r2.BulkDeleteObjectsError, R>,
+): Effect.Effect<A | void, r2.BulkDeleteObjectsError, R> =>
+  effect.pipe(
+    Effect.catchTag("NoSuchKey", (err) =>
+      isOnlyMissingKeyErrors(err.body) ? Effect.void : Effect.fail(err),
+    ),
+  );

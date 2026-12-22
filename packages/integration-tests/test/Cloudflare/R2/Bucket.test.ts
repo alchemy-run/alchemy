@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import type * as CloudflareCredentials from "@distilled.cloud/cloudflare/Credentials";
 import * as r2 from "@distilled.cloud/cloudflare/r2";
 import * as r2Unstable from "@distilled.cloud/cloudflare/unstable/r2";
 import * as Drift from "alchemy/Drift";
@@ -10,6 +11,7 @@ import { findProviderByType } from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { type ResourceState, State } from "alchemy/State";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,7 +25,43 @@ import * as Stream from "effect/Stream";
 import { stageSuffix, testName } from "../../names.ts";
 import MultipartWorker, { MultipartBucket } from "./fixtures/multipart-worker.ts";
 
-const { test } = Test.make({ providers: Cloudflare.providers() });
+const missingKeyRaceTargets = new Map<string, { key: string; fired: boolean }>();
+
+const { test } = Test.make({
+  providers: Cloudflare.R2.BucketProvider().pipe(
+    Layer.provideMerge(
+      Layer.effect(
+        HttpClient.HttpClient,
+        Effect.gen(function* () {
+          const ctx = yield* Effect.context<
+            HttpClient.HttpClient | CloudflareEnvironment | CloudflareCredentials.Credentials
+          >();
+          const realHttp = Context.get(ctx, HttpClient.HttpClient);
+          return HttpClient.tapRequest(realHttp, (req) => {
+            if (missingKeyRaceTargets.size === 0 || req.method !== "DELETE") {
+              return Effect.void;
+            }
+            const match = /\/r2\/buckets\/([^/]+)\/objects$/.exec(new URL(req.url).pathname);
+            const bucketName = match ? decodeURIComponent(match[1]) : undefined;
+            const target = bucketName ? missingKeyRaceTargets.get(bucketName) : undefined;
+            if (!bucketName || !target || target.fired) {
+              return Effect.void;
+            }
+            target.fired = true;
+            return Effect.gen(function* () {
+              const { accountId } = yield* yield* CloudflareEnvironment;
+              yield* r2.deleteObject({
+                accountId,
+                bucketName,
+                objectName: target.key,
+              });
+            }).pipe(Effect.provideContext(ctx), Effect.asVoid, Effect.orDie);
+          });
+        }),
+      ).pipe(Layer.provideMerge(Cloudflare.providers())),
+    ),
+  ),
+});
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -181,6 +219,38 @@ test.provider(
 
       yield* stack.destroy();
 
+      yield* waitForBucketToBeDeleted(bucket.bucketName, accountId);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:r2", "live"] },
+);
+
+test.provider(
+  "destroying a bucket with forceDestroy succeeds when a listed key disappears before bulkDeleteObjects",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      const bucket = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Cloudflare.R2.Bucket("BucketWithVanishingKey", { forceDestroy: true });
+        }),
+      );
+
+      yield* putObject(accountId, bucket.bucketName, "vanished.txt", "gone");
+      yield* putObject(accountId, bucket.bucketName, "surviving.txt", "here");
+
+      const before = yield* listKeysWhenReady(accountId, bucket.bucketName, 2);
+      expect(before.sort()).toEqual(["surviving.txt", "vanished.txt"]);
+
+      const target = { key: "vanished.txt", fired: false };
+      missingKeyRaceTargets.set(bucket.bucketName, target);
+      yield* stack
+        .destroy()
+        .pipe(Effect.ensuring(Effect.sync(() => missingKeyRaceTargets.delete(bucket.bucketName))));
+
+      expect(target.fired).toBe(true);
       yield* waitForBucketToBeDeleted(bucket.bucketName, accountId);
     }).pipe(logLevel),
   { tags: ["provider:cloudflare", "provider:cloudflare:r2", "live"] },
