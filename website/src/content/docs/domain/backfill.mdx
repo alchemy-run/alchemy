@@ -22,7 +22,7 @@ When the deploy finishes, `history` is already `complete`. A deploy that changes
 
 Every instance lists itself in a directory just after its first commit: a tree of Durable Objects, one subtree per aggregate and view, where each node lists up to 256 instances and splits into 16 children when it fills. The commit doesn't wait for the directory. It records that the instance still has to be listed, in the same write, and the instance lists itself once the call has returned, trying again until it does, even if it is evicted or restarted meanwhile. If a consumer was deployed in between, so that its run read the directory before the instance was listed, the instance asks for that consumer's history when it is listed. The directory is only an index. A backfill reads it and does its work elsewhere.
 
-The work belongs to the run, and every part of the run is an object of a class the deploy adds. A new view's class exists only in the code that adds it, and a rebuilt view gets a new class too (`DepositsViewV1`), so none of these objects can start on the code from before the deploy while Cloudflare rolls it out.
+The work belongs to the run, and only the code that adds a view, or a new version of one, hosts its run. Right after an upload, Cloudflare can still start an object on the code from before it, so no run starts until the deployed code answers for every consumer.
 
 The run's root lists the directory into a few hundred subtrees and hands them to relays. Each relay splits its share six ways, the most calls one Durable Object makes at once, so a million instances are reached in about eight levels of calls. At the bottom, each instance's history goes to its keys:
 
@@ -35,9 +35,10 @@ An instance hands over its stored events whatever code it runs, so the deploy ne
 
 A backfill is a run on Cloudflare, not a step on your machine. Each consumer has one run per generation, held by one Durable Object, and the first deploy to reach it starts it; a deploy that reaches it later finds it started. The deploy starts the runs its model needs, waits for them, and reports how far they have got. It holds none of their state, so you can repeat a deploy, let it time out or stop it, and nothing is lost or done twice.
 
-While it waits, the deploy reports each run's phase and how far through the directory it is:
+While it waits, the deploy reports how many runs it has started, then each run's phase and how far through the directory it is:
 
 ```sh
+[DomainBackfillRun] Backfilling view:Deposits: 0/1 started (1s) ...
 [DomainBackfillRun] Backfilling view:Deposits reading history 41% (1,690/4,096 subtrees, 410,211 instances) (48s) ...
 [DomainBackfillRun] Backfilled view:Deposits (112.4s)
 ```
@@ -53,6 +54,8 @@ const BankLive = Bank.layer(BankPolicies).pipe(
 ```
 
 Past it, the deploy fails with `BackfillStillRunning`, naming how far each run got, and the runs keep going on Cloudflare. Deploy again and it waits on the same runs from where they are, or returns at once if they finished meanwhile. Stopping a deploy with Ctrl-C works the same way.
+
+If the uploaded code doesn't answer for a consumer, the deploy asks again every 15 seconds, six times in all, then fails and names it. That deploy started no run; deploy again to start them. This can happen when traffic keeps the consumer's new object busy on the code from before the deploy.
 
 A run reads the sources its consumer read when the run started. If you change what a view reads, say it now reads a journal as well as accounts, its history would miss the new source unless you bump its version, so the deploy fails and says so:
 

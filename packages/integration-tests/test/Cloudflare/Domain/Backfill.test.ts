@@ -4,6 +4,7 @@ import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 import { progressOf } from "@alchemy.run/domain/Cloudflare/Backfill";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as workflows from "@distilled.cloud/cloudflare/workflows";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { requestWorker } from "../Utils/WorkerRequest.ts";
 import BenchV1 from "./fixtures/bench/v1.ts";
+import BenchV2Code from "./fixtures/bench/v2-code.ts";
 import BenchV2Short from "./fixtures/bench/v2-short.ts";
 import BenchV2 from "./fixtures/bench/v2.ts";
 import BenchV3 from "./fixtures/bench/v3.ts";
@@ -177,6 +179,41 @@ describe.sequential(
           );
           expect(plan.resources["Ledger.DomainBackfillRun"]?.action).toBe("noop");
 
+          yield* stack.destroy();
+        }),
+      { timeout: 900_000 },
+    );
+
+    test.provider(
+      "an update starts its backfill after the upload, and one that changes no consumer starts none (#4147)",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const { workerName } = yield* seeded(stack);
+          const { worker } = yield* deployOf(stack, BenchV2);
+
+          // The instance the deploy waited through ran the code that was just uploaded, and
+          // found the view in it before it started the view's run.
+          const version = yield* workers.getLegacyScriptVersion({
+            accountId,
+            scriptName: workerName,
+            versionId: worker.versionId!,
+          });
+          const wait = yield* lastWait(workerName);
+          const uploaded = Date.parse(version.metadata!.createdOn!);
+          expect(Date.parse(wait.queued)).toBeGreaterThan(uploaded);
+          const names = (wait.steps ?? []).flatMap((step) => ("name" in step ? [step.name] : []));
+          expect(names[0]).toMatch(/^confirm-0/);
+          // Well short of the five minutes an object that is kept busy stays on older code.
+          expect(Date.parse(wait.end!) - uploaded).toBeLessThan(150_000);
+
+          const plan = yield* stack.plan(
+            Effect.gen(function* () {
+              return { worker: yield* BenchV2Code };
+            }),
+          );
+          expect(plan.resources["DomainBenchWorker"]?.action).toBe("update");
+          expect(plan.resources["Ledger.DomainBackfillRun"]?.action).toBe("noop");
           yield* stack.destroy();
         }),
       { timeout: 900_000 },

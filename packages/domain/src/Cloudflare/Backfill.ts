@@ -1,9 +1,11 @@
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import * as workflows from "@distilled.cloud/cloudflare/workflows";
-import { isResolved } from "alchemy/Diff";
+import { havePropsChanged, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { DefectTag, unwrapDefects } from "alchemy/Workers/ObjectHost";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -13,6 +15,11 @@ import type { Progress } from "../Backfill.ts";
 export interface BackfillProps {
   /** The Domain's Worker: a run starts once the Worker carrying its Workflow is deployed. */
   scriptName: string;
+  /**
+   * The version the Worker's deploy uploaded: the backfill starts after that
+   * upload. A new version with the same consumers starts no backfill.
+   */
+  workerVersion?: string | undefined;
   /** The Workflow, hosted by the Domain's Worker, that starts the runs and waits for them. */
   workflowName: string;
   /**
@@ -71,8 +78,14 @@ const BackfillTypeId = "Cloudflare.Domain.Backfill";
  *
  * ### Progress <!-- api-prose -->
  *
- * While it waits, the deploy notes each run's phase and how far through the
- * directory it is:
+ * The deploy first asks the uploaded code for every consumer, and starts no
+ * run before all of them answer: right after an upload, an object can still
+ * run the code before it. An object asked without a rest would stay there for
+ * minutes, so the deploy leaves it alone for 15 seconds between asks. After
+ * six, it fails and names the consumers no code answered for.
+ *
+ * While it waits, the deploy notes how many runs it has started, then each
+ * run's phase and how far through the directory it is:
  *
  * ```sh
  * Backfilling view:Deposits reading history 41% (1,690/4,096 subtrees, 410,211 instances) (48s) ...
@@ -113,6 +126,53 @@ export class BackfillFailed extends Data.TaggedError("BackfillFailed")<{
   readonly instanceId: string;
   readonly status: string;
 }> {}
+
+/** How many times the backfill asks for a consumer the code that answers doesn't host. */
+export const CONFIRM_ASKS = 6;
+/** How long it rests in between: past the ~10s idle that moves an object to the deployed code. */
+export const CONFIRM_REST_SECONDS = 15;
+
+/** The deployed Worker doesn't host a consumer of the model: no run was started. */
+export class BackfillNotDeployed extends Data.TaggedError("BackfillNotDeployed")<{
+  readonly message: string;
+}> {
+  static of(targets: ReadonlyArray<string>) {
+    return new BackfillNotDeployed({
+      message: `The deployed Worker doesn't answer for ${targets.join(", ")}: asked ${CONFIRM_ASKS} times over ${(CONFIRM_ASKS - 1) * CONFIRM_REST_SECONDS}s. This deploy started no backfill. Deploy again to start it.`,
+    });
+  }
+}
+
+/** What code answers for a consumer it doesn't host: see `Router.ts`. */
+const NOT_HOSTED = /isn't in the code this (?:object )?runs yet/;
+
+/**
+ * Call a run's root, trying again when the call fails in transit or doesn't
+ * come back. Code without the consumer is never asked again here: its object
+ * moves to the deployed code only once idle, or minutes after the upload.
+ */
+export const askRun = <A>(call: Effect.Effect<unknown, unknown>): Effect.Effect<A> =>
+  unwrapDefects<A>(
+    call.pipe(
+      // The root answers at once.
+      Effect.timeout("15 seconds"),
+      Effect.catchCause((cause) => {
+        const message = Cause.pretty(cause);
+        return NOT_HOSTED.test(message)
+          ? Effect.succeed({ [DefectTag]: message })
+          : Effect.failCause(cause);
+      }),
+    ),
+  );
+
+/** Whether the code that answered `ask` doesn't host its consumer. */
+export const notHosted = (ask: Effect.Effect<unknown>): Effect.Effect<boolean> =>
+  ask.pipe(
+    Effect.as(false),
+    Effect.catchDefect((defect) =>
+      NOT_HOSTED.test(String(defect)) ? Effect.succeed(true) : Effect.die(defect),
+    ),
+  );
 
 /** The Workflow instance for one deploy's wait: named after the targets, and new each time. */
 const instanceIdOf = (targets: ReadonlyArray<string>, resource: string, attempt: string) => {
@@ -223,6 +283,17 @@ const isProgress = (value: unknown): value is Progress =>
   "phase" in value &&
   "subtrees" in value;
 
+/** How many runs the instance has started, from its steps: before the first check, all there is to report. */
+export const startedOf = (steps: ReadonlyArray<object>) =>
+  steps.filter(
+    (step) =>
+      "name" in step &&
+      typeof step.name === "string" &&
+      step.name.startsWith("begin-") &&
+      "success" in step &&
+      step.success === true,
+  ).length;
+
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** One run's progress, as the deploy notes it. */
@@ -239,11 +310,13 @@ const BackfillLive = () =>
   Provider.succeed(Backfill, {
     stables: ["accountId", "workflowName"],
     diff: Effect.fn(function* ({ olds, news }) {
-      if (!isResolved(news)) return { action: "update" } as const;
-      const changed =
-        olds.workflowName !== news.workflowName ||
-        [...olds.targets].sort().join("|") !== [...(news.targets ?? [])].sort().join("|");
-      if (changed) return { action: "update" } as const;
+      // The version only orders the apply: an upload that changes no consumer plans
+      // nothing here, though its version isn't known yet.
+      const { workerVersion: _uploaded, ...wanted } = news as BackfillProps;
+      const { workerVersion: _deployed, ...current } = olds;
+      return {
+        action: !isResolved(wanted) || havePropsChanged(current, wanted) ? "update" : "noop",
+      } as const;
     }),
     // The runs are the state, and they live on Cloudflare: what was recorded stands
     // until a deploy changes the targets (an instance Workflows has since dropped
@@ -321,9 +394,12 @@ const BackfillLive = () =>
       let attempt = 0;
       let id = yield* start(attempt);
       let progress: ReadonlyArray<Progress> | undefined;
+      let begun = 0;
       const attrs = () => ({ accountId, workflowName: news.workflowName, targets: news.targets });
       const where = () =>
-        progress === undefined ? label : progress.map((run) => describeProgress(run)).join("; ");
+        progress === undefined
+          ? `${label}: ${begun}/${news.targets.length} started`
+          : progress.map((run) => describeProgress(run)).join("; ");
 
       for (let poll = 0; ; poll++) {
         const elapsed = (yield* Clock.currentTimeMillis) - started;
@@ -338,7 +414,10 @@ const BackfillLive = () =>
               simple: true,
             })
             .pipe(Effect.retry(retryInternal)));
-        if (status !== undefined) progress = progressOf(status.steps ?? []) ?? progress;
+        if (status !== undefined) {
+          progress = progressOf(status.steps ?? []) ?? progress;
+          begun = startedOf(status.steps ?? []);
+        }
 
         if (current.status === "complete") {
           yield* session.note(`Backfilled ${label}`, { kind: "status" });
@@ -357,8 +436,9 @@ const BackfillLive = () =>
             id = yield* start(attempt);
             continue;
           }
-          // A consumer that reads other sources than its run: the reason is the whole message.
-          const changed = /BackfillPlanChanged: (.*)$/s.exec(message)?.[1];
+          // A consumer that reads other sources than its run, or that the Worker doesn't host:
+          // the reason is the whole message.
+          const changed = /Backfill(?:PlanChanged|NotDeployed): (.*)$/s.exec(message)?.[1];
           const reason = message
             ? `: ${failed.error?.name ?? "Error"}: ${message.replace(/\.$/, "")}`
             : "";
