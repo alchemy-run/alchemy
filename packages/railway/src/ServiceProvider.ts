@@ -866,7 +866,7 @@ const serviceInstanceDeploy = Query.fn((environmentId: string, serviceId: string
 const ensureInstance = (input: {
   environmentId: string;
   serviceId: string;
-  source: { image: string } | { repo: string };
+  source: { image: string } | { repo: string } | undefined;
 }) =>
   Effect.gen(function* () {
     const existing = yield* getInstance(input.environmentId, input.serviceId);
@@ -876,7 +876,7 @@ const ensureInstance = (input: {
       environmentPatchCommit({
         environmentId: input.environmentId,
         commitMessage: "Add service instance",
-        patch: { services: { [input.serviceId]: { source: input.source } } },
+        patch: { services: { [input.serviceId]: input.source ? { source: input.source } : {} } },
       }),
     );
     // A new environment materializes every added instance at once, which can
@@ -1312,8 +1312,12 @@ export const ServiceProvider = () =>
             codeHash = localPrepared.codeHash;
           } else if (source.mode === "image") {
             sourceImage = source.image;
-          } else {
+          } else if (source.mode === "repo") {
             sourceRepo = source.repo;
+          } else {
+            // A later switch back to a managed upload must send the bundle
+            // even if its hash matches the last pre-handoff deployment.
+            codeHash = "";
           }
 
           let current: CloudService | undefined =
@@ -1325,9 +1329,11 @@ export const ServiceProvider = () =>
           }
 
           const initialSource =
-            sourceRepo !== undefined
-              ? { repo: sourceRepo }
-              : { image: sourceImage ?? "hashicorp/http-echo" };
+            source.mode === "external"
+              ? undefined
+              : sourceRepo !== undefined
+                ? { repo: sourceRepo }
+                : { image: sourceImage ?? "hashicorp/http-echo" };
           const existed = current !== undefined;
           // The recorded fingerprint only describes the service it was written
           // to: a recreated or newly adopted service gets the credentials again.
@@ -1344,7 +1350,7 @@ export const ServiceProvider = () =>
               projectId,
               environmentId,
               name,
-              source: initialSource,
+              ...(initialSource === undefined ? {} : { source: initialSource }),
               ...(registry.write !== undefined ? { registryCredentials: registry.write } : {}),
               ...(sourceRepo !== undefined && props.branch !== undefined
                 ? { branch: props.branch }
@@ -1372,10 +1378,6 @@ export const ServiceProvider = () =>
             });
           }
 
-          if (current.name !== name) {
-            current = yield* serviceUpdate(current.id, name);
-          }
-
           // The service instance must exist in this environment before a
           // domain can be generated (`railway domain` / Terraform both
           // operate on a live service instance). A fresh `serviceCreate`
@@ -1387,7 +1389,18 @@ export const ServiceProvider = () =>
                 serviceId: current.id,
                 source: initialSource,
               })
-            : yield* waitForInstance(environmentId, current.id);
+            : source.mode === "external"
+              ? yield* awaitInstance(environmentId, current.id, 10)
+              : yield* waitForInstance(environmentId, current.id);
+
+          if (source.mode === "external" && (instance?.source?.repo || instance?.source?.image)) {
+            return yield* new ServiceSourceInvalid({
+              message: "Disconnect the Railway image or repository before enabling externalDeploy.",
+            });
+          }
+          if (current.name !== name) {
+            current = yield* serviceUpdate(current.id, name);
+          }
 
           const publicDomain = props.publicDomain !== false;
           // Adopting a service takes its generated domain with it, the way
@@ -1661,7 +1674,11 @@ export const ServiceProvider = () =>
                 serviceId: current.id,
                 environmentId,
               })) ?? instance;
-          } else if (!uploadSource && (needsDeploy || instance?.latestDeployment == null)) {
+          } else if (
+            source.mode !== "external" &&
+            !uploadSource &&
+            (needsDeploy || instance?.latestDeployment == null)
+          ) {
             yield* serviceInstanceDeploy(environmentId, current.id).pipe(
               Effect.catchTag("RailwayValidationError", () => Effect.void),
             );

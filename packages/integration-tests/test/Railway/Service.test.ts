@@ -490,6 +490,48 @@ test.provider(
 );
 
 test.provider(
+  "provision and update a service without starting a deployment",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const service = (port: number) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const web = yield* Railway.Service("Web", {
+            project,
+            environment,
+            port,
+            publicDomain: false,
+            externalDeploy: true,
+          });
+          return { web };
+        });
+      const { web } = yield* stack.deploy(service(3000));
+      const { serviceId, environmentId } = web;
+      const instance = yield* readServiceInstance(environmentId, serviceId);
+      expect(instance.source?.image ?? null).toBeNull();
+      expect(instance.source?.repo ?? null).toBeNull();
+      expect((yield* readLatestDeployment(environmentId, serviceId)) ?? null).toBeNull();
+      const updated = yield* stack.deploy(service(3001));
+      expect(updated.web.serviceId).toEqual(serviceId);
+      expect((yield* readLatestDeployment(environmentId, serviceId)) ?? null).toBeNull();
+      expect((yield* stack.plan(service(3001))).resources.Web?.action).toEqual("noop");
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(serviceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 120_000,
+  },
+);
+
+test.provider(
   "create, read, and delete a private image service",
   (stack) =>
     Effect.gen(function* () {
