@@ -88,8 +88,7 @@ export interface User extends Resource<
  *
  * SurrealDB never shows a password again, so Alchemy keeps it in its state,
  * redacted. When a user is updated, Alchemy signs in with that password and
- * sets it again if it no longer works. Like {@link Database}, a user can be
- * deployed with a personal access token.
+ * sets it again if it no longer works.
  *
  * :::caution
  * Changing `database` or `name` replaces the user, and applications that

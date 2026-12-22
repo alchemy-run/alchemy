@@ -36,9 +36,8 @@ export const SURREALDB_AUTH_PROVIDER_NAME = "Surrealdb";
  * - `cli`: the SurrealDB CLI's own login (`surreal cloud auth login`). It can
  *   do what your role allows. The CLI keeps and renews the tokens; the Alchemy
  *   profile stores none.
- * - `stored`: a personal access token (`sdbp_…`). SurrealDB lets it read the
- *   Cloud API and open a cluster's database, but not create, change or delete
- *   a cluster.
+ * - `stored`: a personal access token (`sdbp_…`). Its scopes decide what it
+ *   may do; `write:cloud-spectron` is the one that covers clusters.
  *
  * Either may name the `organization` (an id or a name) clusters are created
  * in. It is needed only when the login belongs to several.
@@ -62,7 +61,7 @@ type CliConfig = Extract<SurrealdbAuthConfig, { method: "cli" }>;
 export interface SurrealdbResolvedCredentials {
   /** A login's access token, or a personal access token. */
   token: Redacted.Redacted<string>;
-  /** The Cloud session that goes with a login. Without one, the token can only read. */
+  /** The Cloud session that goes with a login. A personal access token has none. */
   sessionToken: Redacted.Redacted<string> | undefined;
   apiBaseUrl: string;
   /** Organization id or name. */
@@ -93,7 +92,7 @@ const storedFields: ReadonlyArray<ConfigureField> = [
     name: "token",
     label: "SurrealDB Cloud personal access token",
     description:
-      "Create one with `surreal cloud token create`. It can't create, change or delete clusters.",
+      "Create one with `surreal cloud token create`. Clusters need the `write:cloud-spectron` scope.",
     secret: true,
     validate: (value) =>
       value.trim().startsWith("sdbp_") ? undefined : "Expected an sdbp_… token",
@@ -303,12 +302,12 @@ const configure = Effect.fn(function* (profileName: string) {
       {
         value: "cli" as const,
         label: "SurrealDB CLI login",
-        description: "Sign in with `surreal cloud auth login`; can create and change clusters",
+        description: "Sign in with `surreal cloud auth login`; the CLI renews it",
       },
       {
         value: "stored" as const,
         label: "Personal access token",
-        description: "Databases and users on an existing cluster; can't change clusters",
+        description: "For CI; its scopes decide what it can deploy",
       },
     ],
   }).pipe(mapPromptCancellation);

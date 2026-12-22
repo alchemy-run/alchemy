@@ -123,9 +123,8 @@ export interface Cluster extends Resource<
  * holds any number of namespaces and databases, and has no root password.
  * Create a {@link Database} on it and a {@link User} to sign in with.
  *
- * Creating, changing and deleting a cluster needs a SurrealDB login. A
- * personal access token can only read clusters; it can still deploy databases
- * and users on a cluster that exists.
+ * A personal access token needs the `write:cloud-spectron` scope to create,
+ * change or delete a cluster.
  * @see https://surrealdb.com/docs/operate/instances/earth
  *
  * :::caution
@@ -476,7 +475,7 @@ export const ClusterProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       const key = { orgID: output.organization, clusterID: output.clusterId };
-      // Observe first: a credential that can only read is refused with a 403
+      // Observe first: a token without the cluster scope is refused with a 403
       // even for a cluster that is already gone.
       const cluster = yield* findById(key);
       if (cluster === undefined) return;
