@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 
 /**
  * Deploy the SDK's private PDF converter for Effect models that cannot read
- * PDFs. Pass it to `AgentSessions` as `pdfPages`. A PDF the agent is given
- * or reads then reaches a model without `pdfs` as the text of each page and,
+ * PDFs. Pass it to `AgentSessions` as `pdfPages`. A PDF an MCP tool returns
+ * then reaches a model without `pdfs` as the text of each page and,
  * when the model takes `images`, a PNG of each page. Models with `pdfs` still
  * get the PDF itself.
  *

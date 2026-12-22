@@ -60,7 +60,8 @@ Both `send` and `prompt` persist image inputs with the queued message. A PDF
 is written to the turn's own directory under `uploads/` in the session workspace and referenced in the prompt,
 except on Antigravity without a workspace, where it is sent inline. The SDK
 formats file references as prompt text. A reference does not upload data or
-grant file access. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
+grant file access. Of the native backends only Pi's read tool opens a PDF today;
+give the others a tool or shell command that can. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
 `{ snapshot: false }` when no checkpoint is due. If it returns
 `{ busy: true }`, wait until the turn finishes before trying again.
 
@@ -129,7 +130,9 @@ whoever calls your Worker, pass `{ credential }`: an Effect the client runs on
 every call to read the caller's token, failing with `AuthorizationError`. Reads
 are resent while the runner is busy, after its `retry-after`. Writes are never
 resent. `attachHand` opens a hand's WebSocket with the token `createHandToken`
-returned and gives you the runner's raw upgrade response.
+returned and gives you the runner's raw upgrade response. It needs
+`ReadWriteSessionsBinding`. From another host, pass that token and the runner's
+public URL to the SDK's `Hand.connect`.
 
 For a separate API Worker that uses the same Alchemy sessions, bind
 `AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.

@@ -80,7 +80,7 @@ export function AgentSessions<
     recover?: Recover<unknown>;
     /**
      * The `PdfPages` converter. With it, an Effect model without `pdfs`
-     * reads a PDF as page text and page images instead of a notice.
+     * reads a PDF an MCP tool returns as page text and page images instead of a notice.
      */
     pdfPages?: Worker | Effect.Effect<Worker, never, Providers>;
   },

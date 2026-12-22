@@ -276,7 +276,7 @@ const sessions = yield* Nanocode.ReadWriteSessions(Cloudflare.Worker.ref("Assist
 });
 ```
 
-`attachHand` opens a hand's WebSocket. Pass the token `createHandToken` returned, not the bearer. The result is the runner's raw upgrade response, and its socket is yours to accept and close.
+`attachHand` opens a hand's WebSocket. Pass the token `createHandToken` returned, not the bearer. The result is the runner's raw upgrade response, and its socket is yours to accept and close. It needs `ReadWriteSessionsBinding`. From another host, pass that token and the runner's public URL to the SDK's `Hand.connect`.
 
 To enable Python in a private shell, import `Python` from `@alchemy.run/nanocode/Cloudflare`, create a Worker with `const python = yield* Python("Python")`, and pass `workspace: { python }` to `Agent`. The Worker serves the SDK's matching data file through its private assets binding.
 
@@ -363,7 +363,7 @@ const reply = yield* session.prompt("Describe this screenshot.", {
 const result = yield* session.snapshot;
 ```
 
-Both `prompt` and `send` accept PNG, JPEG, GIF, WebP and PDF bytes as a `Uint8Array`, shaped like an Effect AI file part: `mediaType`, `data` and an optional `fileName`. Images need a model layer with `images: true`, PDFs one with `pdfs: true`; any other attachment fails with `HarnessError` whose cause is `UnsupportedAttachment`. Images go into the prompt. A PDF is written to `uploads/` in the session workspace and named in the prompt, so the model reads it with its own tool. Antigravity without a workspace takes a PDF of up to 5 MB inline. Other sessions without a workspace refuse PDFs. You can also pass an SDK file reference with `name`, `path`, `type` and `size` for files already in the workspace. The model needs a permitted tool to read the file. A snapshot writes to the session’s storage and returns `{ snapshot: false }` when no new checkpoint is due. If the result is `{ busy: true }`, try again after the turn finishes.
+Both `prompt` and `send` accept PNG, JPEG, GIF, WebP and PDF bytes as a `Uint8Array`, shaped like an Effect AI file part: `mediaType`, `data` and an optional `fileName`. Images need a model layer with `images: true`, PDFs one with `pdfs: true`; any other attachment fails with `HarnessError` whose cause is `UnsupportedAttachment`. Images go into the prompt. A PDF is written to `uploads/` in the session workspace and named in the prompt, so the model reads it with a tool. Of the native backends only Pi's read tool opens a PDF today; give the others a tool or shell command that can. Antigravity without a workspace takes a PDF of up to 5 MB inline. Other sessions without a workspace refuse PDFs. You can also pass an SDK file reference with `name`, `path`, `type` and `size` for files already in the workspace. The model needs a permitted tool to read the file. A snapshot writes to the session’s storage and returns `{ snapshot: false }` when no new checkpoint is due. If the result is `{ busy: true }`, try again after the turn finishes.
 
 
 For a native model, set thinking effort or service tier before you submit the first turn. The session stores these settings when it reopens. The pinned runtime can acknowledge a later settings change while continuing to send the old value, so the managed session rejects late changes with `HarnessError`.
