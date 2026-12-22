@@ -1775,8 +1775,17 @@ export const sessionUpgrade = Effect.fn(function* (
   const after = options?.after ?? asked("after");
   const tail = options?.tail ?? asked("tail");
   if (after !== undefined || !tail) return after ?? 0;
-  const page = yield* history({ order: "desc", take: tail });
-  return page.next === undefined ? 0 : (page.items.at(-1)?.seq ?? 1) - 1;
+  // A harness may serve fewer items than asked, so read back until there are enough.
+  let left = tail;
+  let before: number | undefined;
+  while (true) {
+    const page = yield* history({ order: "desc", take: left, after: before });
+    const oldest = page.items.at(-1)?.seq;
+    if (page.next === undefined || oldest === undefined) return 0;
+    left -= page.items.length;
+    if (left <= 0) return oldest - 1;
+    before = page.next;
+  }
 });
 
 /** Apply a session socket’s command permissions before dispatch. @internal */
