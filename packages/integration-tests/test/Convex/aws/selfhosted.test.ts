@@ -1,5 +1,6 @@
 import { refuseProtected } from "@alchemy.run/convex/aws/StageDatabase";
 import {
+  assertComputeUnchanged,
   assertInstanceNameUnchanged,
   assertNoReservedEnv,
   assertPinnedImage,
@@ -12,9 +13,11 @@ import {
   hostLabelOf,
   backendEnv,
   backendTuning,
+  caddyfile,
   type BackendEnv,
   databaseName,
   databaseUrl,
+  instanceBackendSize,
   instanceNameOf,
   isStagePrefix,
   stageHosts,
@@ -159,6 +162,61 @@ test(
     expect(error._tag).toBe("InstanceNameChanged");
     await Effect.runPromise(assertInstanceNameUnchanged("a", "a"));
     await Effect.runPromise(assertInstanceNameUnchanged(undefined, "b"));
+  },
+  { tags: ["unit", "provider:convex", "local"] },
+);
+
+test(
+  "assertComputeUnchanged takes a backend from before compute as Fargate",
+  async () => {
+    await Effect.runPromise(assertComputeUnchanged(undefined, undefined));
+    await Effect.runPromise(assertComputeUnchanged(undefined, "fargate"));
+    await Effect.runPromise(assertComputeUnchanged("ec2", "ec2"));
+    for (const [old, next] of [
+      [undefined, "ec2"],
+      ["ec2", undefined],
+    ] as const) {
+      const error = await assertComputeUnchanged(old, next).pipe(Effect.flip, Effect.runPromise);
+      expect(error._tag).toBe("ComputeChanged");
+    }
+  },
+  { tags: ["unit", "provider:convex", "local"] },
+);
+
+test(
+  "instanceBackendSize gives the backend what the instance has to spare",
+  async () => {
+    const medium = { type: "t4g.medium", vcpus: 2, memory: 4096 };
+    expect(await Effect.runPromise(instanceBackendSize(medium, {}))).toEqual({
+      cpu: 2048,
+      memory: 3072,
+    });
+    expect(await Effect.runPromise(instanceBackendSize(medium, { memory: 2048 }))).toEqual({
+      cpu: 2048,
+      memory: 2048,
+    });
+    for (const [instance, requested] of [
+      [{ type: "t4g.micro", vcpus: 2, memory: 1024 }, {}],
+      [medium, { memory: 4096 }],
+      [medium, { cpu: 4096 }],
+    ] as const) {
+      const error = await instanceBackendSize(instance, requested).pipe(
+        Effect.flip,
+        Effect.runPromise,
+      );
+      expect(error._tag).toBe("InstanceTooSmall");
+      expect(error.message).toContain(instance.type);
+    }
+  },
+  { tags: ["unit", "provider:convex", "local"] },
+);
+
+test(
+  "caddyfile sends each host to its port",
+  () => {
+    const config = caddyfile({ cloud: "cloud.example.com", site: "site.example.com" });
+    expect(config).toMatch(/^cloud\.example\.com \{\n\treverse_proxy backend:3210\n\}/m);
+    expect(config).toMatch(/^site\.example\.com \{\n\treverse_proxy backend:3211\n\}/m);
   },
   { tags: ["unit", "provider:convex", "local"] },
 );

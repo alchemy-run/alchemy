@@ -69,6 +69,17 @@ export class InvalidHosts extends Data.TaggedError("InvalidHosts")<{
   readonly message: string;
 }> {}
 
+/** How `Convex.Backend` runs the backend. */
+export type ComputeType = "fargate" | "ec2";
+
+export class ComputeChanged extends Data.TaggedError("ComputeChanged")<{
+  readonly message: string;
+}> {}
+
+export class InstanceTooSmall extends Data.TaggedError("InstanceTooSmall")<{
+  readonly message: string;
+}> {}
+
 const MAX_INSTANCE_NAME = 48;
 /** A stage is one hostname label, which holds at most 63 characters. */
 const MAX_STAGE_LENGTH = 63;
@@ -100,7 +111,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 export const isStagePrefix = (instance: string, key: string) =>
   key.startsWith(`${instance}-`) && new RegExp(`^${UUID}/`).test(key.slice(instance.length + 1));
 
-/** Settings that follow the task's size. Ported from sentia's `backendTuning()`. */
+/** Settings that follow the backend's size. Ported from sentia's `backendTuning()`. */
 export const backendTuning = ({ cpu, memory }: BackendSize): Record<string, string> => {
   const vcpu = cpu / 1024;
   const atLeast = (min: number, n: number) => String(Math.max(min, Math.ceil(n)));
@@ -172,6 +183,74 @@ export const assertInstanceNameUnchanged = Effect.fn(function* (
     });
   }
 });
+
+/**
+ * Moving a backend would run two of them against one database for a while, and
+ * its hosts would change record type under live traffic.
+ */
+export const assertComputeUnchanged = Effect.fn(function* (
+  old: ComputeType | undefined,
+  next: ComputeType | undefined,
+) {
+  const [from, to] = [old ?? "fargate", next ?? "fargate"];
+  if (from !== to) {
+    return yield* new ComputeChanged({
+      message: `This backend runs on ${from}, and moving it to ${to} isn't supported. Deploy a second backend with its own hosts, copy the data with \`convex export\` and \`convex import\`, then destroy this one.`,
+    });
+  }
+});
+
+/** Memory in MiB set aside for Caddy beside the backend. */
+export const CADDY_MEMORY = 256;
+
+/**
+ * What the backend gets of an EC2 instance. It runs alone there, so unless told
+ * otherwise it takes every vCPU, and the memory left after the system, the ECS
+ * agent and Caddy.
+ */
+export const instanceBackendSize = Effect.fn(function* (
+  instance: { type: string; vcpus: number; memory: number },
+  requested: Partial<BackendSize>,
+) {
+  const available = {
+    cpu: instance.vcpus * 1024,
+    memory: instance.memory - Math.max(1024, Math.ceil(instance.memory / 10)),
+  };
+  const size = {
+    cpu: requested.cpu ?? available.cpu,
+    memory: requested.memory ?? available.memory,
+  };
+  // ECS would wait for room that never comes, so say so instead.
+  if (
+    size.memory < 512 ||
+    size.cpu > available.cpu ||
+    size.memory + CADDY_MEMORY >= instance.memory
+  ) {
+    return yield* new InstanceTooSmall({
+      message: `${instance.type} has ${available.cpu} CPU units and ${instance.memory} MiB of memory, too little for a backend with cpu ${size.cpu} and memory ${size.memory} beside Caddy and the system. Use a larger instanceType, or lower cpu and memory.`,
+    });
+  }
+  return size;
+});
+
+/**
+ * Caddy's config: TLS for both hosts, forwarded to the backend container beside
+ * it. HTTP/3 is off because only TCP is open to the instance.
+ */
+export const caddyfile = (hosts: { cloud: string; site: string }) => `{
+	servers {
+		protocols h1 h2
+	}
+}
+
+${hosts.cloud} {
+	reverse_proxy backend:3210
+}
+
+${hosts.site} {
+	reverse_proxy backend:3211
+}
+`;
 
 /**
  * The backend adds its own database name and query string to its URL. The error

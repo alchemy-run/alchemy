@@ -4,7 +4,11 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { mintAdminKey } from "../internal/adminKey.ts";
-import { assertInstanceNameUnchanged } from "../internal/selfhosted.ts";
+import {
+  assertComputeUnchanged,
+  assertInstanceNameUnchanged,
+  type ComputeType,
+} from "../internal/selfhosted.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface AdminKeyProps {
@@ -12,6 +16,11 @@ export interface AdminKeyProps {
   instanceName: string;
   /** The backend's `INSTANCE_SECRET`. Changing it replaces the key. */
   instanceSecret: Redacted.Redacted<string>;
+  /**
+   * How the backend runs. Changing it fails, because a backend can't move.
+   * @default "fargate"
+   */
+  compute?: ComputeType;
 }
 
 export interface AdminKeyAttributes {
@@ -41,7 +50,8 @@ export type AdminKey = Resource<
  * ### Safety
  * This is also what guards the data: a changed `instanceName` fails the plan
  * with `InstanceNameChanged`, before anything touches the service, because a
- * new name points the backend at a new, empty database.
+ * new name points the backend at a new, empty database. A changed `compute`
+ * fails the same way, with `ComputeChanged`.
  *
  * @resource
  * @product AdminKey
@@ -55,6 +65,7 @@ export const AdminKeyProvider = () =>
       diff: Effect.fn(function* ({ news, olds }) {
         if (!isResolved(news)) return undefined;
         yield* assertInstanceNameUnchanged(olds?.instanceName, news.instanceName);
+        if (olds !== undefined) yield* assertComputeUnchanged(olds.compute, news.compute);
         if (
           olds !== undefined &&
           Redacted.value(olds.instanceSecret) !== Redacted.value(news.instanceSecret)
