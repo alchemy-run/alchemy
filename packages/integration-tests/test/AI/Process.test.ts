@@ -389,6 +389,42 @@ describe("AI.Process", { tags: ["unit"] }, () => {
     ),
   );
 
+  it.effect("takes only the models its own prose or a process that starts it mentions", () => {
+    class Slow extends AI.Model<Slow>()("slow") {}
+    class Writer extends (AI.Process<Writer>()("Writer", {
+      description: "Write it up.",
+    })`Write on ${Slow}.`) {}
+    class Editor extends (AI.Process<Editor>()("Editor", {
+      description: "Edit it.",
+    })`Start a ${Writer} on ${Fast} for each page.`) {}
+    return run((harness) =>
+      Effect.gen(function* () {
+        const editor = yield* Editor;
+        const writer = yield* Writer;
+        const research = yield* Research;
+        const refused = [
+          research.start("q1", { model: Slow }),
+          research.get("q1").send("x", { model: Slow }),
+          research.get("q1").steer("x", { model: Slow }),
+          research.get("q1").prompt("x", { model: Slow }),
+        ];
+        for (const each of refused) {
+          expect((yield* Effect.flip(each)).message).toBe(
+            "Research does not mention the model slow.",
+          );
+        }
+        expect(harness.sessions.has("Research/q1")).toBe(false);
+
+        yield* writer.start("w1", { model: Slow });
+        expect(harness.sessions.get("Writer/w1")!.model).toBe("slow");
+        // Writer's prose does not mention it: Editor's grants it.
+        yield* editor.get("e1").send("x");
+        yield* harness.call("start_writer", { text: "Page 1.", session: "w2", model: "fast" });
+        expect(harness.sessions.get("Writer/w2")!.model).toBe("fast");
+      }).pipe(Effect.provide(Slow.layer(never))),
+    );
+  });
+
   it.effect("sends a message to a session it started", () =>
     run((harness) =>
       Effect.gen(function* () {

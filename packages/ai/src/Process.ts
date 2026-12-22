@@ -115,7 +115,8 @@ export interface Mentionable<R = never, As = never> {
 /** What a session acts as, as it is stored. */
 export type Stored = Readonly<Record<string, unknown>>;
 
-const isMentionable = (u: unknown): u is Mentionable<unknown> =>
+/** @internal */
+export const isMentionable = (u: unknown): u is Mentionable<unknown> =>
   (typeof u === "object" || typeof u === "function") && u !== null && MentionTypeId in u;
 
 /**
@@ -783,6 +784,8 @@ interface Child {
 interface Known {
   readonly services: Map<Definition, ProcessService<any>>;
   readonly models: Map<string, AnyModel>;
+  /** The models each process may be started on by the processes that mention it, by its name. */
+  readonly granted: Map<string, Set<AnyModel>>;
   readonly tools: Map<string, ReadonlyArray<AnyTool>>;
   /** Each tool that lists middleware, as the tool that runs it. */
   readonly guarded: WeakMap<object, unknown>;
@@ -1055,6 +1058,12 @@ const prepare = (
     }
 
     for (const model of models) state.models.set(model.modelName, model);
+    // A process this one starts may run on any model this one mentions.
+    for (const name of children.keys()) {
+      const granted = state.granted.get(name) ?? new Set();
+      for (const model of models) granted.add(model);
+      state.granted.set(name, granted);
+    }
     const followable = [...children.values()].filter((child) => child.definition !== undefined);
 
     /** What the model reads for a mention. */
@@ -1196,6 +1205,7 @@ export const prepareRemote = <S, Name extends string, As, Refs extends readonly 
       const state: Known = {
         services: new Map(),
         models: new Map(),
+        granted: new Map(),
         tools: new Map(),
         guarded: new WeakMap(),
       };
@@ -1233,7 +1243,13 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     const harness = yield* Harness;
     let known = knownBy.get(harness);
     if (known === undefined) {
-      known = { services: new Map(), models: new Map(), tools: new Map(), guarded: new WeakMap() };
+      known = {
+        services: new Map(),
+        models: new Map(),
+        granted: new Map(),
+        tools: new Map(),
+        guarded: new WeakMap(),
+      };
       knownBy.set(harness, known);
     }
     const state = known;
@@ -1268,6 +1284,17 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       ...(grants.length === 0 ? {} : { sandbox: { sessions: `${definition.name}/`, grants } }),
     });
 
+    /** The models a session may be given: other processes of the harness may use more. */
+    const allowed = () => [...models, ...(state.granted.get(definition.name) ?? [])];
+    const checkModel = (model: AnyModel | undefined) =>
+      model === undefined || allowed().includes(model)
+        ? Effect.void
+        : Effect.fail(
+            new HarnessError({
+              message: `${definition.name} does not mention the model ${model.modelName}.`,
+            }),
+          );
+
     /** Whether a session has to be started before it is sent anything: it acts as someone. */
     const needsStart = () => encoders.length > 0;
     const started = (key: string) =>
@@ -1280,6 +1307,9 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
                 : Effect.fail(new NotStarted({ process: definition.name, key })),
             ),
       );
+
+    const startedOn = (key: string, options: SendOptions | undefined) =>
+      Effect.andThen(checkModel(options?.model), started(key));
 
     /** Where the session `key` keeps its state: the store its tool calls are given. */
     const storeOf = (key: string) =>
@@ -1294,7 +1324,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       "~definition": definition,
       "~state": storeOf,
       "~exists": (key: string) => Effect.flatMap(sessionOf(key), (session) => session.exists),
-      "~model": (name: string) => state.models.get(name),
+      "~model": (name: string) => allowed().find((model) => model.modelName === name),
       "~stored": (as: Context.Context<never>) =>
         encoders.length === 0
           ? Effect.succeed(undefined)
@@ -1304,6 +1334,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             ),
       start: (key: string, options?: StartWith) =>
         Effect.gen(function* () {
+          yield* checkModel(options?.model);
           const engine = yield* harness.open;
           const session = yield* sessionOf(key);
           if (yield* session.exists) return;
@@ -1345,9 +1376,9 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
         }),
       get: (key: string): Session => ({
         send: (text, options) =>
-          Effect.flatMap(started(key), (session) => session.send(text, options)),
+          Effect.flatMap(startedOn(key, options), (session) => session.send(text, options)),
         steer: (text, options) =>
-          Effect.flatMap(started(key), (session) => session.steer(text, options)),
+          Effect.flatMap(startedOn(key, options), (session) => session.steer(text, options)),
         withdraw: (id) => Effect.flatMap(sessionOf(key), (session) => session.withdraw(id)),
         interrupt: Effect.flatMap(sessionOf(key), (session) => session.interrupt),
         events: (options) =>
@@ -1371,7 +1402,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
         }),
         history: (options) => Effect.flatMap(sessionOf(key), (session) => session.history(options)),
         prompt: (text, options) =>
-          Effect.flatMap(started(key), (session) => session.prompt(text, options)),
+          Effect.flatMap(startedOn(key, options), (session) => session.prompt(text, options)),
         state: (declared) => stateIn(declared, storeOf(key)),
         serve: notServed,
       }),
