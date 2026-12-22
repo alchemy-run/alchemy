@@ -1,8 +1,8 @@
-import { fromCredentials, type Credentials } from "@distilled.cloud/aws/Credentials";
-import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
-import type { RegionName } from "@distilled.cloud/aws/Region";
-import * as S3 from "@distilled.cloud/aws/s3";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import * as S3 from "@distilled.cloud/s3";
+import { Credentials } from "@distilled.cloud/s3/Credentials";
+import { Endpoint } from "@distilled.cloud/s3/Endpoint";
+import type { RegionName } from "@distilled.cloud/s3/Region";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
@@ -535,11 +535,16 @@ const withTigrisKeys = <A, E>(
   operation.pipe(
     Effect.provide(
       Layer.mergeAll(
-        fromCredentials(
-          { accessKeyId: keys.accessKeyId, secretAccessKey: keys.secretAccessKey },
-          "auto" as RegionName,
+        Layer.succeed(
+          Credentials,
+          Effect.succeed({
+            accessKeyId: keys.accessKeyId,
+            secretAccessKey: keys.secretAccessKey,
+            sessionToken: undefined,
+            region: "auto" as RegionName,
+          }),
         ),
-        AwsEndpoint.of(keys.endpoint),
+        Layer.succeed(Endpoint, Effect.succeed(keys.endpoint)),
         FetchHttpClient.layer,
       ),
     ),

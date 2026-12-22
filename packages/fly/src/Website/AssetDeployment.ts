@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { Credentials, fromCredentials } from "@distilled.cloud/aws/Credentials";
-import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
-import type { RegionName } from "@distilled.cloud/aws/Region";
-import * as s3 from "@distilled.cloud/aws/s3";
+import * as s3 from "@distilled.cloud/s3";
+import { Credentials } from "@distilled.cloud/s3/Credentials";
+import { Endpoint } from "@distilled.cloud/s3/Endpoint";
+import type { RegionName } from "@distilled.cloud/s3/Region";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -127,14 +127,16 @@ const withTigris = <A, E>(
   operation.pipe(
     Effect.provide(
       Layer.mergeAll(
-        fromCredentials(
-          {
+        Layer.succeed(
+          Credentials,
+          Effect.succeed({
             accessKeyId: Redacted.make(scope.accessKeyId),
             secretAccessKey: Redacted.make(scope.secretAccessKey),
-          },
-          scope.region,
+            sessionToken: undefined,
+            region: scope.region,
+          }),
         ),
-        AwsEndpoint.of(scope.endpoint),
+        Layer.succeed(Endpoint, Effect.succeed(scope.endpoint)),
         FetchHttpClient.layer,
       ),
     ),

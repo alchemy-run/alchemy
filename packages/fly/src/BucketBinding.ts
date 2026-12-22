@@ -1,6 +1,6 @@
-import { Credentials, fromCredentials } from "@distilled.cloud/aws/Credentials";
-import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
-import type { RegionName } from "@distilled.cloud/aws/Region";
+import { Credentials } from "@distilled.cloud/s3/Credentials";
+import { Endpoint } from "@distilled.cloud/s3/Endpoint";
+import type { RegionName } from "@distilled.cloud/s3/Region";
 import * as Binding from "alchemy/Binding";
 import type { Resource } from "alchemy/Resource";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -21,7 +21,7 @@ import type { ServiceBinding } from "./MountVolume.ts";
  * - registers the bucket on the host so Service reconcile can wait for
  *   it and attach Tigris App secrets
  * - `yield*`s credential Outputs so RuntimeContext.set runs
- * - calls `@distilled.cloud/aws/s3` with those credentials and endpoint
+ * - calls `@distilled.cloud/s3` with those credentials and endpoint
  *
  * NOT exported from `index.ts`.
  */
@@ -52,14 +52,16 @@ const authorizeS3 = <A, E>(
   operation.pipe(
     Effect.provide(
       Layer.mergeAll(
-        fromCredentials(
-          {
+        Layer.succeed(
+          Credentials,
+          Effect.succeed({
             accessKeyId: Redacted.make(scope.accessKeyId),
             secretAccessKey: Redacted.make(scope.secretAccessKey),
-          },
-          scope.region,
+            sessionToken: undefined,
+            region: scope.region,
+          }),
         ),
-        AwsEndpoint.of(scope.endpoint),
+        Layer.succeed(Endpoint, Effect.succeed(scope.endpoint)),
         FetchHttpClient.layer,
       ),
     ),
