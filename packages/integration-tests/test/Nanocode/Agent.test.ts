@@ -407,6 +407,40 @@ test(
 );
 
 test(
+  "no runner isolate answers from a deleted session",
+  Effect.gen(function* () {
+    const { url } = yield* deployed;
+    // Another isolate than the one that deleted a session can still hold it, so ask many times.
+    const reuse = Effect.fn(function* (session: string) {
+      yield* runTurn(session, "check-file-write");
+      const removed = yield* requestWorker(
+        HttpClientRequest.delete(`${url}/sessions/${session}?reuse=1`).pipe(
+          HttpClientRequest.bearerToken(token),
+        ),
+      );
+      expect(removed.status).toBe(204);
+      const events = requestWorker(
+        HttpClientRequest.get(`${url}/sessions/${session}/events?after=0`).pipe(
+          HttpClientRequest.bearerToken(token),
+        ),
+      ).pipe(Effect.flatMap((response) => response.text));
+      const emptied = yield* Effect.replicateEffect(events, 6, { concurrency: 6 });
+      expect(emptied.filter((page) => page.includes("left-behind"))).toEqual([]);
+      yield* runTurn(session, "check-file-read");
+      const turn = Api.getTurn({ session, request_id: session + "-turn" });
+      const reports = yield* Effect.replicateEffect(turn, 6, { concurrency: 6 });
+      for (const report of reports) expect(report).toMatchObject({ ok: { message: "missing" } });
+    });
+    yield* Effect.forEach(
+      Array.from({ length: 24 }, (_, i) => `reused-${i}`),
+      reuse,
+      { concurrency: 8, discard: true },
+    ).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
+  }),
+  { timeout: 120_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
   "MCP tool discovery is reused within an account and repeated for another",
   Effect.gen(function* () {
     const { url, accountId, bucketName } = yield* deployed;

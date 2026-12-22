@@ -195,8 +195,20 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
 
 // Cache only a completed runner. Cloudflare promises tied to an in-flight
 // service binding request cannot be shared with another request.
-let cached: { runner: Runner; limits: Catalog["limits"] } | undefined;
-const load = (config: Catalog) => ({ runner: createRunner(config), limits: config.limits });
+let cached: { runner: Runner; reader: Runner; limits: Catalog["limits"] } | undefined;
+// The SDK answers a read from the session a runner holds in memory, and a delete
+// clears only the isolate that served it. `reader` runs no turns, so it holds no
+// session and always reads the session's object.
+const load = (config: Catalog) => ({
+  runner: createRunner(config),
+  reader: createRunner(config),
+  limits: config.limits,
+});
+const reads = (request: Request) =>
+  request.method === "GET" || new URL(request.url).pathname.endsWith("/side_question");
+// A read of an orphaned turn resumes it. When `SELF` is set, which the SDK only
+// tests for here, the session's object resumes it, not this isolate.
+const readEnv = (bindings: Env): Env => ({ ...bindings, SELF: {} as Env["SELF"] });
 async function runnerFor(bindings: Env) {
   if (cached) return cached;
   if (!settings.process) return (cached = load(settings));
@@ -212,11 +224,15 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     const { runner } = await runnerFor(this.env);
     return new runner.SessionRunner(this.ctx, this.env);
   }
+  async #reader() {
+    const { reader } = await runnerFor(this.env);
+    return new reader.SessionRunner(this.ctx, readEnv(this.env));
+  }
   async cancel(...args: Parameters<Entry["cancel"]>) {
     return (await this.#entry()).cancel(...args);
   }
   async events(...args: Parameters<Entry["events"]>) {
-    return (await this.#entry()).events(...args);
+    return (await this.#reader()).events(...args);
   }
   async evict(...args: Parameters<Entry["evict"]>) {
     return (await this.#entry()).evict(...args);
@@ -225,16 +241,16 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     return (await this.#entry()).files(...args);
   }
   async readTurn(...args: Parameters<Entry["readTurn"]>) {
-    return (await this.#entry()).readTurn(...args);
+    return (await this.#reader()).readTurn(...args);
   }
   async resume(...args: Parameters<Entry["resume"]>) {
     return (await this.#entry()).resume(...args);
   }
   async sideQuestion(...args: Parameters<Entry["sideQuestion"]>) {
-    return (await this.#entry()).sideQuestion(...args);
+    return (await this.#reader()).sideQuestion(...args);
   }
   async subagents(...args: Parameters<Entry["subagents"]>) {
-    return (await this.#entry()).subagents(...args);
+    return (await (reads(args[1]) ? this.#reader() : this.#entry())).subagents(...args);
   }
   async turn(...args: Parameters<Entry["turn"]>) {
     return (await this.#entry()).turn(...args);
@@ -248,18 +264,21 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
 }
 export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
-    const { runner, limits } = await runnerFor(bindings);
+    const { runner, reader, limits } = await runnerFor(bindings);
     const path = new URL(request.url).pathname;
     const state =
       (request.method === "POST" || request.method === "GET") &&
       /^\/sessions\/[^/]+\/alchemy$/.test(path);
     const readModel = state && request.method === "GET";
     if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
+      const read = reads(request);
+      const serving = read ? reader : runner;
+      const bound = read ? readEnv(bindings) : bindings;
       try {
-        if (!bindings.AUTH) return await runner.fetch(request, bindings, ctx);
+        if (!bindings.AUTH) return await serving.fetch(request, bound, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.
         const stream: NonNullable<Env["stream"]> = {};
-        const response = await runner.fetch(request, { ...bindings, stream }, ctx);
+        const response = await serving.fetch(request, { ...bound, stream }, ctx);
         return stream.principal ? guardEvents(response, stream.principal, bindings.AUTH) : response;
       } catch (error) {
         // RPC reads throw on deletion while the object fetch routes return 410.
@@ -305,7 +324,7 @@ export default {
         for (;;) {
           url.search = "?after=" + head.cursor;
           const stream: NonNullable<Env["stream"]> = {};
-          const response = await runner.fetch(
+          const response = await reader.fetch(
             new Request(url, {
               headers: {
                 authorization: request.headers.get("authorization")!,
@@ -313,7 +332,7 @@ export default {
               },
               signal: request.signal,
             }),
-            { ...bindings, stream },
+            { ...readEnv(bindings), stream },
             ctx,
           );
           if (!response.ok) return response;
