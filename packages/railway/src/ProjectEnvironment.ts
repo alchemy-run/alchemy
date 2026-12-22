@@ -1,13 +1,13 @@
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import { Railway, type Environment as RailwayEnvironment } from "@distilled.cloud/railway";
-import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { waitUntilDeleted } from "./GraphQL.ts";
+import { recoverDeletedProject, waitUntilDeleted } from "./GraphQL.ts";
 import {
   createRailwayEnvironmentName,
   matchesAlchemyPhysicalName,
@@ -15,7 +15,11 @@ import {
 } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
-import { waitOutCreateRateLimit } from "./transient.ts";
+import {
+  deleteWithGatewayRetry,
+  retryShortRateLimit,
+  waitOutCreateRateLimit,
+} from "./transient.ts";
 
 const environmentFields = <E>(env: Query<RailwayEnvironment, E>) => ({
   id: env.id,
@@ -257,27 +261,40 @@ const environmentRename = Query.fn((id: string, name: string) =>
   environmentFields(Railway.environmentRename({ id, input: { name } })),
 );
 
-const environmentDelete = Query.fn((id: string) => Railway.environmentDelete({ id }));
+const environmentDelete = retryShortRateLimit(
+  Query.fn((id: string) => Railway.environmentDelete({ id })),
+);
 
 const getById = (environmentId: string, projectId?: string) =>
   readEnvironment(environmentId, projectId).pipe(
     Effect.map((env) => (isGone(env) ? undefined : env)),
-    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
+    Effect.catchTags({
+      RailwayNotFound: () => Effect.undefined,
+      RailwayForbidden: (error) =>
+        projectId !== undefined && projectId.length > 0
+          ? recoverDeletedProject(projectId, error, undefined)
+          : Effect.fail(error),
+    }),
+  );
+
+const listProjectEnvironments = (projectId: string, workspaceId?: string) =>
+  projectEnvironments(projectId).pipe(
+    Stream.filter((env) => !isGone(env)),
+    Stream.runCollect,
+    Effect.map((chunk) => Array.from(chunk)),
+    Effect.catchTags({
+      RailwayNotFound: () => Effect.succeed([] as Array<CloudEnvironment>),
+      RailwayForbidden: (error) =>
+        recoverDeletedProject(projectId, error, [] as Array<CloudEnvironment>, workspaceId),
+    }),
   );
 
 const findByName = (projectId: string, name: string) =>
-  projectEnvironments(projectId).pipe(
-    Stream.filter((env) => !isGone(env) && env.name === name),
-    Stream.take(1),
-    Stream.runHead,
-    Effect.map((option) => (option._tag === "Some" ? option.value : undefined)),
-    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
+  listProjectEnvironments(projectId).pipe(
+    Effect.map((envs) => envs.find((env) => env.name === name)),
   );
 
-/**
- * Observe a Environment from its last known attributes or its props. `lookup`
- * passes the ids it was given as a partial `output`, as a refresh would.
- */
+/** Observe an Environment from its last known attributes or its props. */
 const readEnvironmentAttributes = Effect.fn(function* ({
   id,
   olds,
@@ -316,15 +333,11 @@ export const EnvironmentProvider = () =>
     }),
 
     lookup: ({ projectId, environmentId }) =>
-      // The ids find it; an empty name only stops `read` deriving a physical
-      // name, which needs a deploy's resource context. Railway answers an id
-      // it doesn't know with Not Authorized, so that is a miss too.
-      readEnvironmentAttributes({
-        id: environmentId,
-        output: { projectId, environmentId, name: "" },
-      }).pipe(
-        Effect.map((attrs) => (attrs === undefined ? undefined : stripUnowned(attrs))),
-        Effect.catchTag("RailwayForbidden", () => Effect.undefined),
+      // Railway answers an environment id it doesn't know with Not Authorized,
+      // so map RailwayForbidden directly to a miss without scanning the workspace.
+      readEnvironment(environmentId, projectId).pipe(
+        Effect.map((env) => (isGone(env) ? undefined : toAttrs(env, { projectId }))),
+        Effect.catchTag(["RailwayNotFound", "RailwayForbidden"], () => Effect.undefined),
       ),
 
     read: readEnvironmentAttributes,
@@ -332,23 +345,20 @@ export const EnvironmentProvider = () =>
     list: Effect.fn(function* () {
       const projects = yield* ownedProjects();
       const rows = yield* Effect.forEach(projects, (project) =>
-        projectEnvironments(project.projectId).pipe(
-          Stream.filter((env) => env.deletedAt == null && matchesAlchemyPhysicalName(env.name)),
-          Stream.runCollect,
-          Effect.map((chunk) =>
-            Array.from(chunk).map((env) => {
-              const projectId = env.projectId || project.projectId;
-              return {
-                environmentId: env.id,
-                name: env.name,
-                projectId,
-                isEphemeral: env.isEphemeral,
-                url: `https://railway.com/project/${projectId}?environmentId=${env.id}`,
-              };
-            }),
-          ),
-          Effect.catchTag("RailwayNotFound", () =>
-            Effect.succeed([] as Environment["Attributes"][]),
+        listProjectEnvironments(project.projectId, project.workspaceId).pipe(
+          Effect.map((envs) =>
+            envs
+              .filter((env) => matchesAlchemyPhysicalName(env.name))
+              .map((env) => {
+                const projectId = env.projectId || project.projectId;
+                return {
+                  environmentId: env.id,
+                  name: env.name,
+                  projectId,
+                  isEphemeral: env.isEphemeral,
+                  url: `https://railway.com/project/${projectId}?environmentId=${env.id}`,
+                };
+              }),
           ),
         ),
       );
@@ -383,6 +393,7 @@ export const EnvironmentProvider = () =>
               ? { sourceEnvironmentId: props.sourceEnvironmentId }
               : {}),
           }),
+          "environment",
         ).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }
@@ -401,13 +412,24 @@ export const EnvironmentProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       const environmentId = output.environmentId;
       if (environmentId.length === 0) return;
-      yield* environmentDelete(environmentId).pipe(
-        Effect.catchTag("RailwayNotFound", () => Effect.void),
+      const gone = getById(environmentId, output.projectId).pipe(
+        Effect.map((env) => env === undefined),
       );
-      yield* waitUntilDeleted(
-        "Environment",
-        environmentId,
-        getById(environmentId, output.projectId).pipe(Effect.map((env) => env === undefined)),
+      const deleteResult = yield* deleteWithGatewayRetry(
+        environmentDelete(environmentId).pipe(
+          Effect.as("pending" as const),
+          Effect.catchTags({
+            RailwayNotFound: () => Effect.succeed("gone" as const),
+            RailwayForbidden: (error) =>
+              output.projectId.length > 0
+                ? recoverDeletedProject(output.projectId, error, "gone" as const)
+                : Effect.fail(error),
+          }),
+        ),
+        gone,
       );
+      if (deleteResult === "pending") {
+        yield* waitUntilDeleted("Environment", environmentId, gone);
+      }
     }),
   });

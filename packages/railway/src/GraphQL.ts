@@ -3,6 +3,7 @@ import {
   Railway,
   type Bucket,
   type EnvironmentConfig,
+  type GqlTransport,
   type Group,
   type Service,
   type ServiceInstance,
@@ -10,9 +11,10 @@ import {
 } from "@distilled.cloud/railway";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { withEnvironmentConfigLock } from "./transient.ts";
+import { resolveAmbientWorkspaceId, withEnvironmentConfigLock } from "./transient.ts";
 
 /**
  * Collect every node of a connection. `select` projects one node, e.g.
@@ -134,11 +136,56 @@ export const environmentServiceInstances = <Mapped>(
     );
   });
 
+export const workspaceProjectStatuses = (workspaceId: string) =>
+  collect(
+    Railway.projects({ workspaceId, first: 50, includeDeleted: false }).pipe(
+      Query.map((project) => ({
+        id: project.id,
+        deletedAt: project.deletedAt,
+      })),
+    ),
+  );
+
+const isDeletedProjectForbidden = (
+  projectId: string,
+  workspaceId?: string,
+): Effect.Effect<boolean, never, GqlTransport> =>
+  Effect.gen(function* () {
+    const resolvedWorkspaceId = yield* resolveAmbientWorkspaceId(workspaceId);
+    if (resolvedWorkspaceId === undefined) return false;
+    const projects = yield* Effect.result(workspaceProjectStatuses(resolvedWorkspaceId));
+    if (Result.isFailure(projects)) return false;
+    return !projects.success.some(
+      (project) => project.id === projectId && project.deletedAt == null,
+    );
+  });
+
+/**
+ * Railway now answers `RailwayForbidden` (`Not Authorized`) for deleted or
+ * non-existent projects on `project(id)`, `projectDelete(id)`,
+ * `environment(id)`, `environmentDelete(id)`, and `environments(projectId)`.
+ * Recover with `fallback` only after confirming the project is absent from
+ * the workspace's live projects; otherwise re-fail with `error`.
+ */
+export const recoverDeletedProject = <A, E>(
+  projectId: string,
+  error: E,
+  fallback: A,
+  workspaceId?: string,
+): Effect.Effect<A, E, GqlTransport> =>
+  isDeletedProjectForbidden(projectId, workspaceId).pipe(
+    Effect.flatMap((deleted) => (deleted ? Effect.succeed(fallback) : Effect.fail(error))),
+  );
+
 /** A delete remains pending until its read path confirms absence. */
 export class ResourceDeletionPending extends Data.TaggedError("Railway.ResourceDeletionPending")<{
   resourceType: string;
   resourceId: string;
-}> {}
+}> {
+  override get message(): string {
+    return `${this.resourceType} ${this.resourceId} is still present after deletion`;
+  }
+}
 
 export const waitUntilDeleted = <E, R>(
   resourceType: string,
