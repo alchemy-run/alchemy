@@ -30,6 +30,11 @@ function scopedStatement(
   ];
 }
 
+/** How a turn ended. Nanocode's log can compact away its own record of an older turn. */
+export type Outcome = Pick<Contracts.TurnReport, "request_id" | "status"> & {
+  error?: unknown;
+};
+
 export function store(sql: Contracts.SqlHost, entity = "") {
   const postgres = sql.dialect === "postgres";
   const run = async (...statements: Contracts.Statement[]) => {
@@ -148,6 +153,11 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       };
     }
     const historyRows = rows("history", "seq INTEGER PRIMARY KEY, item TEXT NOT NULL");
+    // The last history entry before a turn's own, and how many it added.
+    const turns = rows(
+      "turns",
+      "id TEXT PRIMARY KEY, outcome TEXT NOT NULL, start INTEGER NOT NULL, size INTEGER NOT NULL",
+    );
     const messages = rows("inbox", "id TEXT UNIQUE, prompt TEXT, model TEXT, images TEXT");
     const receipts = rows(
       "calls",
@@ -174,6 +184,7 @@ export function store(sql: Contracts.SqlHost, entity = "") {
         if (postgres) {
           drops.push(
             historyRows.remove(),
+            turns.remove(),
             messages.remove(),
             receipts.remove(),
             ["DELETE FROM alchemy_nc_gate WHERE id=?", session],
@@ -200,51 +211,73 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       },
     };
     function history() {
+      const page = async (
+        after: number | undefined,
+        limit: number,
+        desc: boolean,
+      ): Promise<SessionEntry[]> => {
+        const [rows] = await sql.transaction(
+          "store",
+          "history",
+          [
+            historyRows.select(
+              "seq,item",
+              desc ? "seq < ?" : "seq > ?",
+              desc ? " ORDER BY seq DESC LIMIT ?" : " ORDER BY seq ASC LIMIT ?",
+              after ?? (desc ? Number.MAX_SAFE_INTEGER : 0),
+              limit,
+            ),
+          ],
+          "read",
+        );
+        return rows!.map(([seq, item]) => ({
+          seq: Number(seq),
+          item: JSON.parse(item as string) as SessionItem,
+        }));
+      };
       return {
         // A turn and its checkpoint commit together. GateLog offsets can change after reopening.
         commit: async (
           entries: SessionEntry[],
           key: string,
           checkpoint: string,
-          turn?: string,
-          recover = false,
+          size: number,
+          { request_id, status, error }: Outcome,
+          recover: boolean,
         ) => {
           const statements: Contracts.Statement[] = [
             ...historyRows.init,
-            ...(entries[0]?.seq === 1 || turn === undefined ? [historyRows.remove()] : []),
+            ...turns.init,
+            ...(entries[0]?.seq === 1 ? [historyRows.remove()] : []),
             ...entries.map(({ seq, item }) =>
               historyRows.insert("seq,item", "", seq, JSON.stringify(item)),
             ),
+            turns.insert(
+              "id,outcome,start,size",
+              "",
+              request_id,
+              JSON.stringify({ request_id, status, error } satisfies Outcome),
+              size,
+              entries.length,
+            ),
             ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, entity + key],
+            messages.remove("id=?", request_id),
           ];
-          if (turn !== undefined) statements.push(messages.remove("id=?", turn));
-          if (recover && turn !== undefined)
-            statements.push(receipts.remove("turn=? AND receipt IS NULL", turn));
+          if (recover) statements.push(receipts.remove("turn=? AND receipt IS NULL", request_id));
           await sql.transaction("store", "checkpoint", statements);
         },
-        page: async (
-          after: number | undefined,
-          limit: number,
-          desc: boolean,
-        ): Promise<SessionEntry[]> => {
-          const [rows] = await sql.transaction(
-            "store",
+        page,
+        /** A committed turn, whether or not Nanocode's log still has it. */
+        turn: async (id: string) => {
+          const [row] = await turns.execute(
             "history",
-            [
-              historyRows.select(
-                "seq,item",
-                desc ? "seq < ?" : "seq > ?",
-                desc ? " ORDER BY seq DESC LIMIT ?" : " ORDER BY seq ASC LIMIT ?",
-                after ?? (desc ? Number.MAX_SAFE_INTEGER : 0),
-                limit,
-              ),
-            ],
-            "read",
+            turns.select("outcome,start,size", "id=?", "", id),
           );
-          return rows!.map(([seq, item]) => ({
-            seq: Number(seq),
-            item: JSON.parse(item as string) as SessionItem,
-          }));
+          if (!row) return;
+          return {
+            outcome: JSON.parse(row[0] as string) as Outcome,
+            entries: await page(Number(row[1]), Number(row[2]), false),
+          };
         },
       };
     }

@@ -143,7 +143,7 @@ export const Harness = <
       new Set(options.models.map((m) => m.modelName)).size !== options.models.length
     )
       return yield* Effect.die(new Error("Duplicate Nanocode model or tool"));
-    const prefix = "standalone/" + encodeURIComponent(options.name ?? "default") + "/";
+    const prefix = "nanocode:standalone/" + encodeURIComponent(options.name ?? "default") + "/";
     const names = registered.get(registry) ?? new Set<string>();
     if (names.has(prefix))
       return yield* Effect.die(new Error("Give each Nanocode harness a distinct name"));

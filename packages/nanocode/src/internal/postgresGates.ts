@@ -179,6 +179,9 @@ async function postgresHarness(sql: Contracts.SqlHost, prefix: string) {
         "CREATE TABLE IF NOT EXISTS alchemy_nc_history (session TEXT NOT NULL, seq BIGINT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(session,seq))",
       ],
       [
+        "CREATE TABLE IF NOT EXISTS alchemy_nc_turns (session TEXT NOT NULL, id TEXT NOT NULL, outcome TEXT NOT NULL, start BIGINT NOT NULL, size BIGINT NOT NULL, PRIMARY KEY(session,id))",
+      ],
+      [
         "CREATE TABLE IF NOT EXISTS alchemy_nc_calls (session TEXT NOT NULL, id TEXT NOT NULL, turn TEXT, name TEXT, context TEXT, receipt TEXT, PRIMARY KEY(session,id))",
       ],
       [

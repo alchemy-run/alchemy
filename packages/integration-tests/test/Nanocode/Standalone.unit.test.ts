@@ -135,6 +135,84 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(live()));
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   );
+  test.effect("answers a retried request after its turn was compacted away", () => {
+    let calls = 0;
+    return Effect.gen(function* () {
+      const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+      const model = nativeModel(Canned, {
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        code_mode: false,
+        claude_orchestration: "direct",
+        dispatch: async (request) => {
+          const body = await new globalThis.Response(
+            request.body instanceof Uint8Array ? request.body.slice() : request.body,
+          ).text();
+          calls++;
+          if (body.includes("reject-turn"))
+            return globalThis.Response.json(
+              { error: { type: "invalid_request_error", message: "Invalid input" } },
+              { status: 400 },
+            );
+          return modelWorker.fetch(new Request("https://model", { method: "POST", body }));
+        },
+      });
+      const live = () =>
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom, model).pipe(
+          Layer.provide(SqliteStorage(path)),
+        );
+      const open = Effect.map(Harness({ models: [Canned] }), (harness) => ({
+        session: harness.session("retried"),
+        failing: harness.session("failing"),
+      }));
+      yield* Effect.gen(function* () {
+        const { session, failing } = yield* open;
+        const first = yield* session.prompt("revision-one", { requestId: "first" });
+        expect(first.text).toBe("one");
+        expect(yield* session.compact).toEqual({ compacted: true });
+        for (const requestId of ["b", "c", "d", "e"]) yield* session.prompt("next", { requestId });
+        yield* session.compact;
+        yield* Effect.flip(failing.prompt("reject-turn", { requestId: "bad" }));
+      }).pipe(Effect.provide(live()));
+      yield* Effect.gen(function* () {
+        const { session, failing } = yield* open;
+        const before = calls;
+        const history = yield* session.history();
+        const retried = yield* session
+          .prompt("revision-one", { requestId: "first" })
+          .pipe(Effect.timeout("5 seconds"));
+        expect(retried.text).toBe("one");
+        yield* session.send("revision-one", { requestId: "first" });
+        const failed = yield* Effect.flip(failing.prompt("reject-turn", { requestId: "bad" }));
+        expect(failed.message).toContain("Invalid input");
+        expect(calls).toBe(before);
+        expect(yield* session.history()).toEqual(history);
+      }).pipe(Effect.provide(live()));
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer));
+  });
+  test.effect("keeps its sessions apart from a process named like them", () => {
+    class Same extends (AI.Process<Same>()("standalone", { description: "Notes" })`Note it.`) {}
+    return Effect.gen(function* () {
+      const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+      const live = () =>
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom, AI.DefaultModel(Canned)).pipe(
+          Layer.provideMerge(Layer.mergeAll(cannedLive(Effect.void), SqliteStorage(path))),
+        );
+      yield* Effect.gen(function* () {
+        const session = (yield* Harness({ models: [Canned] })).session("demo");
+        const process = (yield* Same).get("default/demo");
+        yield* session.prompt("first-marker");
+        expect((yield* process.history()).items).toHaveLength(0);
+        yield* process.prompt("second-marker");
+      }).pipe(Effect.provide(live()));
+      yield* Effect.gen(function* () {
+        const process = (yield* Same).get("default/demo");
+        const session = (yield* Harness({ models: [Canned] })).session("demo");
+        expect((yield* process.history()).items[0]?.item).toMatchObject({ text: "second-marker" });
+        expect((yield* session.history()).items[0]?.item).toMatchObject({ text: "first-marker" });
+      }).pipe(Effect.provide(live()));
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer));
+  });
   test.effect("reports busy controls while the model owns the runtime", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();

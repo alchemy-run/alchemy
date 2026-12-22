@@ -43,7 +43,7 @@ import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
 import * as Retry from "./internal/retry.ts";
-import { store } from "./internal/store.ts";
+import { store, type Outcome } from "./internal/store.ts";
 import { modelCall, timings, type SessionMetric, type Metric } from "./internal/telemetry.ts";
 import { toolset } from "./internal/tools.ts";
 import { Native, ToolSession } from "./Native.ts";
@@ -696,7 +696,7 @@ function makeEngine(
             delivery: "queue" as const,
           }));
       const reply = (
-        report: Contracts.TurnReport,
+        report: Outcome,
         entries: readonly SessionEntry[],
       ): Effect.Effect<Reply, HarnessError> =>
         report.status !== "completed"
@@ -754,7 +754,8 @@ function makeEngine(
             entries,
             key,
             JSON.stringify({ ...entry, ...checkpoint }),
-            report.request_id,
+            entry.size,
+            report,
             receipts,
           ),
         );
@@ -936,6 +937,9 @@ function makeEngine(
               });
             const session = yield* open(sent.model);
             const { runtime, entry, inbox } = session;
+            const saved = yield* attempt(() => tables(entry.id).history.turn(id));
+            if (saved)
+              return delivery === "prompt" ? reply(saved.outcome, saved.entries) : accepted;
             const existing = yield* attempt(() => runtime.turn(name, id));
             if (existing?.last_seq != null) {
               if (entry.active === id && !driving)

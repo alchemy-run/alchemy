@@ -34,7 +34,7 @@ const session = Effect.map(Harness({ models: [Direct] }), (h) => h.session("work
 await Effect.runPromise(
   Effect.gen(function* () {
     const previous = yield* session;
-    assert.equal((yield* previous.prompt("one")).text, "split-ok");
+    assert.equal((yield* previous.prompt("one", { requestId: "one" })).text, "split-ok");
     assert.ok("snapshot" in (yield* previous.snapshot));
     assert.deepEqual(yield* previous.snapshot, { snapshot: false });
     const replay = yield* previous.events().pipe(Stream.take(3), Stream.runCollect);
@@ -46,6 +46,8 @@ await Effect.runPromise(
       const next = yield* session;
       assert.equal((yield* next.history()).items.length, 2);
       assert.equal((yield* next.prompt("two")).text, "split-ok");
+      // PostgreSQL keeps how a turn ended, so a retry is answered, not run again.
+      assert.equal((yield* next.prompt("one", { requestId: "one" })).text, "split-ok");
       assert.match((yield* Effect.flip(previous.delete)).message, /Stale Nanocode harness writer/);
       assert.equal((yield* next.history()).items.length, 4);
       yield* next.delete;
@@ -91,6 +93,7 @@ await Effect.runPromise(
     }).pipe(Effect.provide(entity("a")));
     for (const table of [
       "alchemy_nc_history",
+      "alchemy_nc_turns",
       "alchemy_nc_inbox",
       "alchemy_nc_calls",
       "alchemy_nc_head",
