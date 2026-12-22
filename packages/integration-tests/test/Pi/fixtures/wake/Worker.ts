@@ -7,6 +7,7 @@
  *
  * - `GET /create/:key` creates the conversation
  * - `GET /send/:key?fault=` gives it a message, without waiting for the answer
+ * - `GET /schedule/:key` has every answer schedule the other callback itself
  * - `GET /read/:key` reads what is stored, and leaves the harness closed
  * - `GET /tick/:key` schedules another callback on the object's alarm
  * - `GET /crash/:key` ends this copy of the object
@@ -61,6 +62,7 @@ export class WakeSession extends Cloudflare.DurableObject<WakeSession>()(
 
     let fault: Fault | undefined;
     let pi: { wake(): { active: boolean } } | undefined;
+    let tick: Callback<null> | undefined;
 
     /** Arming a wake, cut off as `fault` says. */
     const cut = (store: ReturnType<Callback<any>["schedule"]>) =>
@@ -115,6 +117,9 @@ export class WakeSession extends Cloudflare.DurableObject<WakeSession>()(
             Stream.fromEffect(
               Effect.gen(function* () {
                 yield* Effect.sleep("2 seconds");
+                if (yield* storage.get<boolean>("schedules")) {
+                  yield* Effect.orDie(tick!.schedule("tick", { after: 0, payload: null }));
+                }
                 yield* storage.put("answers", (yield* answers) + 1);
               }).pipe(Effect.provide(RuntimeContext.phantom)),
             ).pipe(
@@ -136,12 +141,13 @@ export class WakeSession extends Cloudflare.DurableObject<WakeSession>()(
     );
 
     return Effect.gen(function* () {
-      const tick = yield* Alchemy.makeCallback(
+      const other = yield* Alchemy.makeCallback(
         "tick",
         Effect.fn(function* () {
           yield* storage.put("ticked", yield* answers);
         }),
       );
+      tick = other;
       return {
         create: Effect.fn(function* () {
           yield* harness.createConversation({ name: "a" });
@@ -154,7 +160,10 @@ export class WakeSession extends Cloudflare.DurableObject<WakeSession>()(
           fault = next;
         }),
         tick: Effect.fn(function* () {
-          yield* tick.schedule("tick", { after: 0, payload: null });
+          yield* other.schedule("tick", { after: 0, payload: null });
+        }),
+        schedule: Effect.fn(function* () {
+          yield* storage.put("schedules", true);
         }),
         read: Effect.fn(function* () {
           return {
@@ -191,6 +200,9 @@ export default class WakeWorker extends Cloudflare.Worker<WakeWorker>()(
             return yield* HttpServerResponse.json({});
           case "tick":
             yield* session.tick();
+            return yield* HttpServerResponse.json({});
+          case "schedule":
+            yield* session.schedule();
             return yield* HttpServerResponse.json({});
           case "crash":
             yield* Effect.exit(session.crash());

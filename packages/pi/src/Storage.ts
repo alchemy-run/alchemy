@@ -42,6 +42,12 @@ export interface InstanceStorage {
    */
   readonly callbacks?: Layer.Layer<Callbacks>;
   /**
+   * Run an Effect apart from the callback invocation it is in. The harness
+   * may be opened by its wake-up, and what it runs outlives that invocation,
+   * which refuses schedules once it is over.
+   */
+  readonly detached?: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /**
    * Small values kept beside the sessions (who each acts as). Without it
    * they are kept for the life of the instance.
    */

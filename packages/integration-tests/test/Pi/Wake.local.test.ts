@@ -116,3 +116,18 @@ test(
   }),
   { timeout: 60_000, tags },
 );
+
+test(
+  "a turn schedules callbacks after the alarm that opened the harness is over",
+  Effect.gen(function* () {
+    const key = yield* conversation;
+    yield* ok(`/schedule/${key}`);
+    yield* ok(`/send/${key}`);
+    // The next copy of the object is started by its alarm, which opens the harness.
+    yield* ok(`/crash/${key}`);
+    const read = yield* readUntil(key, (read) => read.answers > 0 && read.ticked !== null);
+    expect(read).toMatchObject({ answers: 1 });
+    expect(read.ticked).not.toBeNull();
+  }),
+  { timeout: 60_000, tags },
+);

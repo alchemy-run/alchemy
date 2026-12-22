@@ -751,8 +751,10 @@ export const Harness = <
     const open = Effect.gen(function* () {
       if (opened === undefined) {
         // Run tools and models with what the harness was yielded with, plus
-        // this instance's runtime context (never a call's Scope).
-        const call = yield* Effect.context<RuntimeContext>();
+        // this instance's runtime context (never a call's Scope, nor the
+        // alarm that opened the harness: they run on after it).
+        const context = Effect.context<RuntimeContext>();
+        const call = yield* storage.detached?.(context) ?? context;
         const base = Context.merge(captured, call).pipe(
           Context.omit(Scope.Scope),
         ) as Context.Context<RuntimeContext>;
