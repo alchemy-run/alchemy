@@ -58,5 +58,9 @@ export const convertsReport = (stack: Test.ScratchStack, url: RegExp) =>
     expect(broken.status).toBe(400);
     expect(broken.json).toMatchObject({ error: expect.stringContaining("unreadable PDF") });
 
+    const oversized = yield* post(deployed.url, new Uint8Array(10 * 1024 * 1024 + 1));
+    expect(oversized.status).toBe(413);
+    expect(oversized.json).toMatchObject({ error: expect.stringContaining("PDF is larger than") });
+
     yield* stack.destroy();
   });

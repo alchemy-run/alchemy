@@ -1,7 +1,10 @@
 import { PDFiumLibrary } from "@hyzyla/pdfium";
 import module from "@hyzyla/pdfium/pdfium.wasm";
 import { bytesToBase64 } from "alchemy/Util/base64";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import { limits, PdfConversionError, type PdfPages } from "../internal/pdfPages.ts";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -98,12 +101,11 @@ const convert = (bytes: Uint8Array, images: boolean) =>
 const handle = (request: Request) =>
   Effect.gen(function* () {
     if (request.method !== "POST") return Response.json({ error: "POST a PDF" }, { status: 405 });
-    const bytes = yield* Effect.promise(() => request.bytes());
-    if (bytes.length > limits.bytes)
-      return Response.json(
-        { error: "PDF is larger than " + limits.bytes + " bytes" },
-        { status: 413 },
-      );
+    const bytes = new Uint8Array(
+      yield* HttpServerRequest.fromWeb(request).arrayBuffer.pipe(
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limits.bytes)),
+      ),
+    );
     const images = new URL(request.url).searchParams.get("images") === "1";
     return yield* convert(bytes, images).pipe(
       Effect.map((pages) => Response.json(pages)),
@@ -111,7 +113,18 @@ const handle = (request: Request) =>
         Effect.succeed(Response.json({ error: message }, { status: 400 })),
       ),
     );
-  });
+  }).pipe(
+    Effect.catchTag("HttpServerError", ({ message, reason }) =>
+      Effect.succeed(
+        reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge"
+          ? Response.json(
+              { error: "PDF is larger than " + limits.bytes + " bytes" },
+              { status: 413 },
+            )
+          : Response.json({ error: message }, { status: 400 }),
+      ),
+    ),
+  );
 
 /** Turns a PDF into page text and page PNGs for models that cannot read PDFs. */
 export default {
