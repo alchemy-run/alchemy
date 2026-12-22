@@ -8,7 +8,7 @@ export type Operation =
   | { op: "get"; name: string }
   | { op: "put"; name: string; value: string }
   | { op: "swap"; name: string; expected?: string; value: string }
-  | { op: "select" | "change"; model: string }
+  | { op: "select"; model: string }
   | { op: "model" };
 
 type Result = string | boolean | undefined;
@@ -40,8 +40,7 @@ export const stateStore = (
 export function validOperation(input: unknown): input is Operation {
   if (typeof input !== "object" || input === null || !("op" in input)) return false;
   if (input.op === "model") return true;
-  if (input.op === "select" || input.op === "change")
-    return "model" in input && typeof input.model === "string";
+  if (input.op === "select") return "model" in input && typeof input.model === "string";
   if (!("name" in input) || typeof input.name !== "string" || input.name.length > 256) return false;
   if (input.op === "get") return true;
   if (!("value" in input) || typeof input.value !== "string") return false;

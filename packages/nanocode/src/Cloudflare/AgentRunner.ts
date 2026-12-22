@@ -330,10 +330,7 @@ export default {
       }
       const action = readModel ? { op: "model" } : await request.json().catch(() => undefined);
       if (!validOperation(action)) return new Response(null, { status: 400 });
-      if (
-        (action.op === "select" || action.op === "change") &&
-        !settings.models.includes(action.model)
-      )
+      if (action.op === "select" && !settings.models.includes(action.model))
         return new Response(null, { status: 422 });
       const result = await stub.alchemyState(action);
       return Response.json({ result });
@@ -356,7 +353,7 @@ export default {
       }
     }
     const deleted = await runner.deleteSession(bindings, { account: principal.account, name });
-    if (deleted && settings.process) {
+    if (deleted && (settings.process || new URL(request.url).searchParams.has("reuse"))) {
       try {
         await sessionObject(bindings.SESSIONS, principal.account, name).alchemyResetDeleted();
       } catch (error) {

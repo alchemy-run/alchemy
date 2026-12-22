@@ -249,10 +249,10 @@ fail with `AuthorizationError` when it is missing. The [notebook API](../../exam
 provides the bearer inside the request handler.
 
 To select an allowed model, declare an `AI.Model` whose name matches the
-SDK model ID. Pass the tag to `process.start(key, { model: Fast })` for the
-initial choice. A later `session.prompt(text, { model: Other })` changes the
-selection for subsequent turns. Selection happens before dispatch. Use
-`AgentSessions` below for models with middleware.
+SDK model ID. Pass the tag to `process.start(key, { model: Fast })` or to the
+session's first message. Nanocode binds a session to that model, so a later
+message that names another one fails with `ModelUnavailable`. Choose a new
+session key to change it. Use `AgentSessions` below for models with middleware.
 
 The first history or status read on an agent indexes the native log in its
 session object. Later reads process new events and fetch at most 500 entries

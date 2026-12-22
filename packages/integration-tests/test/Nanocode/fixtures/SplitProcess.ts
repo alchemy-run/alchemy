@@ -23,6 +23,7 @@ class Notes extends AI.Process<Notes>()("SplitNotes", {}) {}
 class Access extends RequestContext.make<Access>()("Test/Access", Schema.String) {}
 class Dynamic extends AI.Process<Dynamic>()("Dynamic", {}) {}
 class Other extends AI.Model<Other>()("claude-sonnet-4-6") {}
+class First extends AI.Model<First>()("claude-haiku-5-5") {}
 class Denied extends AI.Model<Denied>()("unlisted") {}
 class Count extends AI.ThreadState("count", { schema: Schema.Number, initial: 0 }) {}
 class Chat extends AI.Process<Chat>()("Chat", {}) {}
@@ -31,6 +32,7 @@ export const assistant = Agent("Assistant", {
   model: Models.claude["claude-haiku-5-5"],
   thinking: "low",
   models: [Models.claude["claude-sonnet-4-6"]],
+  deleteSessions: true,
   egress: { type: "service", worker: Worker.ref("Model") },
 });
 const ChatLive = assistant.sessions(Chat, { turn: { claude_orchestration: "direct" } });
@@ -76,6 +78,7 @@ export default class SplitProcess extends Worker<SplitProcess>()(
           const session = interview.get(key);
           return yield* Effect.gen(function* () {
             const missing = yield* Effect.flip(session.prompt("too early"));
+            const absent = { ...(yield* session.history()), ...(yield* session.status) };
             yield* interview.start(key, { as: Owner.context("alice") });
             yield* interview.start(key, { as: Owner.context("alice") });
             const conflict = yield* Effect.flip(interview.start(key, { as: Owner.context("bob") }));
@@ -90,6 +93,7 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             const denied = yield* Effect.result(interview.get(other).prompt("who"));
             return yield* HttpServerResponse.json({
               missing: missing._tag,
+              absent,
               conflict: conflict._tag,
               reply: reply.text,
               denied: denied._tag,
@@ -127,6 +131,27 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             size: status.usage?.size,
             tags: [denied, missing, model].map((error) => (error.cause as { _tag: string })._tag),
           });
+        }
+        if (path === "/lifecycle") {
+          const bearer = yield* Config.Redacted("SPLIT_PROCESS_TOKEN");
+          const key = crypto.randomUUID();
+          const session = dynamic.get(key);
+          return yield* Effect.gen(function* () {
+            yield* session.prompt("one", { requestId: "a", model: Other });
+            const changed = yield* Effect.flip(session.prompt("two", { model: First }));
+            yield* session.prompt("three");
+            const before = (yield* session.history()).items.length;
+            yield* dynamic.delete(key);
+            const after = { ...(yield* session.history()), ...(yield* session.status) };
+            yield* session.prompt("fresh", { requestId: "a", model: First });
+            const { items } = yield* session.history();
+            return yield* HttpServerResponse.json({
+              changed: (changed.cause as { _tag: string })._tag,
+              before,
+              after,
+              reused: items.map(({ item }) => ("text" in item ? item.text : item.type)),
+            });
+          }).pipe(Effect.provideService(Access, Redacted.value(bearer)));
         }
         if (path === "/control") {
           const session = notes.get("control");

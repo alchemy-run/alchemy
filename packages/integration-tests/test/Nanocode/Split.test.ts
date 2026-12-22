@@ -234,12 +234,28 @@ test(
 );
 
 test(
+  "a refused model change leaves the session usable, and a deleted key starts over",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const response = yield* requestWorker(HttpClientRequest.get(client + "/lifecycle"));
+    expect(yield* response.json).toEqual({
+      changed: "ModelUnavailable",
+      before: 4,
+      after: { items: [], status: "idle", queued: [] },
+      reused: ["fresh", "split-ok"],
+    });
+  }),
+  { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
   "a declared process pins its owner and guards native model rounds and tools",
   Effect.gen(function* () {
     const { client } = yield* deployed;
     const response = yield* requestWorker(HttpClientRequest.get(client + "/declared"));
     expect(yield* response.json).toEqual({
       missing: "NotStarted",
+      absent: { items: [], status: "idle", queued: [] },
       conflict: "HarnessError",
       reply: "verified",
       denied: "Failure",

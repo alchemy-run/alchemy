@@ -97,9 +97,6 @@ export class AgentSession extends Base {
         case "model":
         case "get":
           return current;
-        case "change":
-          await tx.put(key, action.model);
-          return action.model;
         case "select":
           if (current === undefined) await tx.put(key, action.model);
           return current ?? action.model;

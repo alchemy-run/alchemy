@@ -85,6 +85,7 @@ export const runnerClient = Effect.fn(function* (
     // Only the private SessionStart entrypoint may set or compare an actor.
     start: (session: string, body: SessionStart) =>
       request(session, "POST", { body, send: fetchStart }),
-    remove: (session: string) => request(session, "DELETE"),
+    // A process key is usable again after its delete. The runner's own DELETE answers 410 from then on.
+    remove: (session: string) => request(session, "DELETE", { query: "reuse=1" }),
   };
 });

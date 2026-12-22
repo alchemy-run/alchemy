@@ -272,11 +272,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             return yield* harnessError(new ModelUnavailable({ model }));
           return model;
         });
-      const select = (key: string, tag?: AnyModel, change = false) =>
+      const select = (key: string, tag?: AnyModel) =>
         Effect.gen(function* () {
           const model = yield* validate(tag);
           if (!options.models || options.models.length === 1) return model;
-          const chosen = yield* state(key, { op: change ? "change" : "select", model });
+          const chosen = yield* state(key, { op: "select", model });
           if (typeof chosen !== "string" || !options.models.includes(chosen))
             return yield* harnessError(new ModelUnavailable({ model: String(chosen) }));
           return chosen;
@@ -318,14 +318,6 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
 
       const snapshot = (key: string, history: HistoryOptions = { take: 0 }) =>
         Effect.gen(function* () {
-          const model =
-            options.models && options.models.length > 1
-              ? yield* state(key, { op: "model" })
-              : undefined;
-          const size = contextWindow(
-            options.provider,
-            typeof model === "string" ? model : options.model,
-          );
           if (options.models) {
             const query = new URLSearchParams({
               history: "1",
@@ -334,11 +326,25 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             });
             if (history.after !== undefined) query.set("after", String(history.after));
             const response = yield* runner.read(nameOf(key), query.toString());
+            // The runner answers 412 for a session that was never started as someone.
+            if (response.status === 412)
+              return {
+                log: new SplitLog(undefined),
+                entries: [] as SessionEntry[],
+                next: undefined,
+                absent: true,
+              };
             if (response.status !== 200) return yield* refused(response.status, response.text);
             const { checkpoint, entries, next } = response.json as Snapshot;
+            const model =
+              options.models.length > 1 ? yield* state(key, { op: "model" }) : undefined;
+            const size = contextWindow(
+              options.provider,
+              typeof model === "string" ? model : options.model,
+            );
             return { log: new SplitLog(size, checkpoint), entries, next };
           }
-          const log = new SplitLog(size);
+          const log = new SplitLog(contextWindow(options.provider, options.model));
           const entries: SessionEntry[] = [];
           yield* replay(key, log).pipe(
             Stream.runForEach((update) =>
@@ -485,7 +491,15 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       ) =>
         Effect.gen(function* () {
           yield* started(key);
-          const model = yield* select(key, given?.model, !!given?.model);
+          const model = yield* select(key, given?.model);
+          // Nanocode binds a session to the model of its first turn.
+          if (given?.model && model !== (yield* validate(given.model)))
+            return yield* harnessError(
+              new ModelUnavailable({
+                model: given.model.modelName,
+                detail: "Choose a new session key to change the Nanocode model",
+              }),
+            );
           const requestId = given?.requestId ?? SecureRandom.uuidV4Unsafe();
           // The SDK accepts steers for an idle session while its lease is warm.
           const steer = delivery === "steer" && (yield* snapshot(key)).log.active !== undefined;
@@ -564,6 +578,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           Stream.unwrap(
             Effect.gen(function* () {
               let page = yield* snapshot(key, { after, take: 500 });
+              if (page.absent) return yield* refused(412, "the session was never started");
               const entries = page.entries;
               while (page.next !== undefined) {
                 page = yield* snapshot(key, { after: page.next, take: 500 });
