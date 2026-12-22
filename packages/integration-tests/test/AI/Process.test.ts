@@ -1173,6 +1173,57 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
   );
 });
 
+describe("AI.MemorySessions: a model granted to a hosted process", { tags: ["unit"] }, () => {
+  it.effect("acts as whoever started it, now and on a later message", () =>
+    Effect.gen(function* () {
+      const rounds: Array<string> = [];
+      const MeterLive = Layer.succeed(Meter, (effect) =>
+        Effect.flatMap(Effect.service(Customer), (customer) =>
+          Effect.andThen(
+            Effect.sync(() => void rounds.push(customer)),
+            effect,
+          ),
+        ),
+      );
+      // Its own prose reads nobody's identity: only the model it is granted does.
+      class Leaf extends AI.Process<Leaf>()("Leaf", { as: [Customer] }) {}
+      class Binder extends AI.Process<Binder>()("Binder", { as: [Customer] }) {}
+      const models = Layer.merge(
+        Smart.layer(Replies),
+        Metered.layer(Replies).pipe(Layer.provide(MeterLive)),
+      );
+      const Hosted = AI.MemorySessions(
+        Layer.merge(
+          Leaf.toLayer({ description: "Write a page." })`Write one page.`,
+          Binder.toLayer({ description: "Bind a book." })`
+            Start a ${Leaf} on ${Metered} for each page.
+          `,
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart)).pipe(
+              Layer.provideMerge(models),
+              Layer.provide(Pi.MemoryStorage),
+            ),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const leaf = yield* Leaf;
+        const ada = { as: Customer.context("ada") };
+        yield* leaf.start("one", { ...ada, model: Metered });
+        expect((yield* leaf.get("one").prompt("Write.")).text).toBe("ok");
+        expect(rounds).toEqual(["ada"]);
+
+        yield* leaf.start("two", ada);
+        expect((yield* leaf.get("two").prompt("Write.")).text).toBe("ok");
+        expect(rounds).toEqual(["ada"]);
+        expect((yield* leaf.get("two").prompt("More.", { model: Metered })).text).toBe("ok");
+        expect(rounds).toEqual(["ada", "ada"]);
+      }).pipe(Effect.provide([Hosted, RuntimeContext.phantom]));
+    }),
+  );
+});
+
 /** What `deleting` must leave, on any storage. */
 const expectDeleted = (report: Effect.Success<ReturnType<typeof deleting>>) => {
   /** Only the session nobody deleted is stored. */

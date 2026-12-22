@@ -4,6 +4,7 @@ import { Api } from "@alchemy.run/nanocode";
 import { Split } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -14,6 +15,7 @@ import * as Stream from "effect/Stream";
 import { cuttable } from "../AI/fixtures/cuttable.ts";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
 import declared from "./fixtures/Declared.ts";
+import * as HeldSandbox from "./fixtures/HeldSandbox.ts";
 import { token as revisionToken } from "./fixtures/Revision.ts";
 import RevisionOne from "./fixtures/RevisionOne.ts";
 import RevisionTwo from "./fixtures/RevisionTwo.ts";
@@ -37,6 +39,8 @@ const stack = Alchemy.Stack(
     });
     const native = yield* assistant;
     yield* declared.agent;
+    const held = yield* HeldSandbox.default.agent;
+    const ledger = yield* HeldSandbox.Ledger;
     const revised = yield* RevisionOne.agent;
     const client = yield* SplitProcess;
     return {
@@ -44,12 +48,14 @@ const stack = Alchemy.Stack(
       client: client.url.as<string>(),
       native: native.runner.url.as<string>(),
       revision: revised.runner.url.as<string>(),
+      held: held.runner.url.as<string>(),
+      ledger: { accountId: ledger.accountId, databaseId: ledger.databaseId },
     };
   }),
 );
 const deployed = beforeAll(
   Effect.andThen(destroy(stack), deploy(stack)).pipe(
-    Effect.tap((out) => serving(out.url, out.client, out.native, out.revision)),
+    Effect.tap((out) => serving(out.url, out.client, out.native, out.revision, out.held)),
   ),
   { timeout: 180_000 },
 );
@@ -291,6 +297,58 @@ const nativeTurn = Effect.fn(function* (
 });
 const api = (baseUrl: string, bearer: Redacted.Redacted<string>) =>
   Effect.provide(Api.fromToken({ baseUrl, token: bearer }));
+
+test.provider(
+  "a sandbox still being opened when its session is deleted is removed",
+  () =>
+    Effect.gen(function* () {
+      const { held, ledger } = yield* deployed;
+      const queryDb = yield* d1.queryD1;
+      const query = (sql: string) =>
+        queryDb({ ...ledger, sql }).pipe(
+          Effect.map(({ result }) =>
+            (result[0]?.results ?? []).map((row) => (row as { event: string }).event),
+          ),
+        );
+      const events = query("SELECT event FROM events ORDER BY id");
+      const until = (done: (seen: string[]) => boolean) =>
+        events.pipe(
+          Effect.repeat({ until: done, schedule: Schedule.spaced("1 second"), times: 10 }),
+        );
+      yield* query("DROP TABLE IF EXISTS events");
+      yield* query("CREATE TABLE events (id INTEGER PRIMARY KEY, event TEXT NOT NULL)");
+      const session = "Held/late";
+      const bearer = HeldSandbox.token;
+      yield* Api.createTurn({
+        session,
+        provider: "claude",
+        model: "held",
+        request_id: "one",
+        prompt: "Run it.",
+        claude_orchestration: "direct",
+      }).pipe(
+        Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }),
+        api(held, bearer),
+      );
+      expect(yield* until((seen) => seen.length > 0)).toEqual(["opening"]);
+      const deleted = yield* requestWorker(
+        HttpClientRequest.delete(`${held}/sessions/${encodeURIComponent(session)}`).pipe(
+          HttpClientRequest.bearerToken(bearer),
+        ),
+      );
+      expect(deleted.status).toBe(204);
+      expect(yield* events).toEqual(["opening", "removed"]);
+      yield* query("INSERT INTO events (event) VALUES ('release')");
+      expect(yield* until((seen) => seen.length === 5)).toEqual([
+        "opening",
+        "removed",
+        "release",
+        "created",
+        "removed",
+      ]);
+    }),
+  { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
 
 test(
   "a process continues a session a native client started, on that session's model",

@@ -177,24 +177,18 @@ export const make = <A, E, R, R2>(
         clients = Context.add(
           clients,
           process,
-          process[HostedTypeId].client(
-            {
-              call: (key, method, ...args) => {
-                const hosted = instances.get(process.processName);
-                return hosted === undefined
-                  ? Effect.die(new Error(`${process.processName} is not hosted here.`))
-                  : hosted.call(key, method, args);
-              },
-              // Read when a session is served: the instances are declared by then.
-              get connect() {
-                return instances.get(process.processName)?.connect;
-              },
+          process[HostedTypeId].client({
+            call: (key, method, ...args) => {
+              const hosted = instances.get(process.processName);
+              return hosted === undefined
+                ? Effect.die(new Error(`${process.processName} is not hosted here.`))
+                : hosted.call(key, method, args);
             },
-            () =>
-              local === undefined
-                ? undefined
-                : Context.getUnsafe(local, process as Context.Key<unknown, unknown>),
-          ) as never,
+            // Read when a session is served: the instances are declared by then.
+            get connect() {
+              return instances.get(process.processName)?.connect;
+            },
+          }) as never,
         );
       }
       const services = Context.merge(given, clients);

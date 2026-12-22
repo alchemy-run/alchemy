@@ -353,7 +353,7 @@ export default {
         bindings.SESSIONS,
         principal.account,
         name,
-      ).alchemySessionId();
+      ).alchemyDeleting();
       if (session_id) {
         const removed = await post(bindings.TOOLS!, "remove", {
           account_id: principal.account,

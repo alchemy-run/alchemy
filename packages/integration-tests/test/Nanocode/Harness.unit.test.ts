@@ -14,7 +14,7 @@ import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
-import type { Response } from "effect/ai";
+import { Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -199,6 +199,44 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(live));
       }).pipe(Effect.provide(SqliteStorage(":memory:"))),
     { timeout: 10000 },
+  );
+  test.effect("an Effect model's cached input is metered and priced apart from the rest", () =>
+    Effect.gen(function* () {
+      const cases = [
+        // As Effect's Anthropic provider reports it, and as its OpenAI provider does.
+        { total: 1000, uncached: 100, cacheRead: 700, cacheWrite: 200 },
+        { total: 1000, uncached: 300, cacheRead: 700, cacheWrite: 200 },
+        { total: undefined, uncached: 300, cacheRead: 700, cacheWrite: undefined },
+      ];
+      for (const inputTokens of cases) {
+        const metrics: SessionMetric[] = [];
+        const used = Response.Usage.make({
+          inputTokens,
+          outputTokens: { total: 10, text: 10, reasoning: undefined },
+        });
+        yield* Effect.gen(function* () {
+          yield* (yield* Notes).get("cached").prompt("first-marker");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              harness({
+                pricing: { canned: { input: 10, cached: 1, output: 20 } },
+                onMetric: (event) => void metrics.push(event),
+              }),
+              AI.DefaultModel(Canned),
+              RuntimeContext.phantom,
+            ).pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(cannedLive(Effect.void, used), SqliteStorage(":memory:")),
+              ),
+            ),
+          ),
+        );
+        expect(metrics.filter((metric) => metric.type === "model")).toMatchObject([
+          { inputTokens: 1000, cachedTokens: 700, outputTokens: 10, estimatedCost: 0.0039 },
+        ]);
+      }
+    }),
   );
   test.effect(
     "native sessions accept and cancel work on every backend",

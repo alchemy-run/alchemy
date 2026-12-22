@@ -13,7 +13,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { App } from "nanocode-ts/cloudflare";
 import type { AuthorizationError } from "../Errors.ts";
-import { retryTransient } from "./retry.ts";
+import { retryStart, retryTransient } from "./retry.ts";
 
 /** The runner's read-only principals may only send these: GETs that open no socket. */
 export type ReadOperations = Pick<
@@ -195,7 +195,8 @@ export const bind = <Operations extends Record<string, Operation>, E>(
       name,
       (input: never) => {
         const sent = operation(input);
-        if (Stream.isStream(sent)) return stream(sent);
+        if (Stream.isStream(sent))
+          return reads.includes(name) ? retryStart(stream(sent)) : stream(sent);
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- generic over the operation table; Bound<Operations> types each method with its own errors
         return reads.includes(name) ? retryTransient(call(sent)) : call(sent);
       },

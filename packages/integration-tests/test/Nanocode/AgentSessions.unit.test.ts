@@ -1,5 +1,9 @@
 import * as AI from "@alchemy.run/ai";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import {
+  fromExecutionContext,
+  WorkerExecutionContext,
+} from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
 import { makeToolService } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
@@ -40,17 +44,21 @@ class Guide extends (AI.Process<Guide>()("Guide", {
 interface Push extends Binding.Service<Push, "Test.Push", () => Effect.Effect<SandboxGrantable>> {}
 const Push = Binding.Service<Push>("Test.Push");
 
-test.effect(
+test.live(
   "Split processes resolve grants privately, follow inline prose, and recover without repeating writes",
   () => {
     const commands: string[] = [];
     const removed: string[] = [];
     const opened: string[] = [];
     let leases = 0;
+    /** The session is deleted while its sandbox is still being opened. */
+    let deleting = false;
+    let checks = 0;
     const sandboxes = Layer.succeed(AI.Sandboxes, {
       open: (key) =>
         Effect.sync(() => {
           opened.push(key);
+          if (key.includes("deleted")) deleting = true;
           return {
             start: () => Effect.die("unexpected"),
             exec: (_, options) =>
@@ -143,6 +151,18 @@ test.effect(
       expect(opened).toHaveLength(1);
       expect(leases).toBe(2);
       expect(removed).toEqual(opened);
+
+      // The delete's own removal ran before the sandbox existed, so the call removes it.
+      const late = yield* request("call", {
+        ...call,
+        authority: { ...authority, session_id: "deleted" },
+      });
+      expect(late.status).toBe(422);
+      expect(yield* Effect.promise(() => late.text())).toContain("Nanocode session was deleted");
+      expect(opened).toHaveLength(2);
+      expect(removed).toEqual(opened);
+      expect(checks).toBe(3);
+      expect(commands).toEqual(["private"]);
     }).pipe(
       Effect.provideService(WorkerEnvironment, {
         [declaration.binding]: {
@@ -153,9 +173,18 @@ test.effect(
               if (id === "expired") throw new Error("Inactive Nanocode workspace");
               return leases;
             },
+            alchemyDeleted: async () => {
+              checks++;
+              if (checks === 2) throw new Error("Network connection lost");
+              return deleting;
+            },
           }),
         },
       }),
+      Effect.provideService(
+        WorkerExecutionContext,
+        fromExecutionContext({ waitUntil: () => {} } as unknown as ExecutionContext),
+      ),
       Effect.provide(RuntimeContext.phantom),
     );
   },

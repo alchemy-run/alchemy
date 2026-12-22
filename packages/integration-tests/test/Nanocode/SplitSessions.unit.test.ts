@@ -715,6 +715,36 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("a prompt whose session moves to another runner is resumed by its request ID", () => {
+    const ids: string[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const answer = yield* session.prompt("test", { requestId: "a" }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(answer)).toEqual({ text: "done" });
+      expect(ids).toEqual(["a", "a"]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const { request_id } = (await request.json()) as { request_id: string };
+          ids.push(request_id);
+          // As the deployed runner sends it: the 409 is inside the frame.
+          const moved = {
+            body: JSON.stringify({ code: "lease_moved", request_id }),
+            code: "lease_moved",
+            status: 409,
+          };
+          const result = { type: "result", status: "completed", ok: { message: "done" } };
+          return sse(
+            ids.length === 1
+              ? `event: error\ndata: ${JSON.stringify(moved)}\n\n`
+              : `data: ${JSON.stringify({ seq: 200, request_id, created_at: 0, event: result })}\n\n`,
+          );
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
   test.effect(
     "a streamed prompt reads the persisted answer even when replay emits no frames",
     () => {

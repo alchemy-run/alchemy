@@ -10,9 +10,7 @@ import {
   type ObjectHostOptions,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
 import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
-import * as RequestContext from "alchemy/RequestContext";
 import { ObjectHost, unwrapDefects } from "alchemy/Workers/ObjectHost";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ObjectSessions, processBinding } from "../Host.ts";
@@ -173,16 +171,10 @@ export const RemoteDurableObjectSessions = <Service, Name extends string, As, R>
       const namespace = (yield* ObjectHost).lookup?.(name);
       if (globalThis.__ALCHEMY_RUNTIME__ && !namespace)
         return yield* Effect.die(new Error(`Missing Durable Object binding ${name}`));
-      return process[HostedTypeId].client(
-        {
-          call: (key, method, ...args) =>
-            unwrapDefects(namespace!.getByName(key).call!(key, method, args)),
-          connect: (key, attachment) => connectObject(namespace!, key, attachment),
-        },
-        () => ({
-          "~stored": (as: Context.Context<never>) =>
-            RequestContext.capture.pipe(Effect.provideContext(as)),
-        }),
-      ) as ProcessService<As>;
+      return process[HostedTypeId].client({
+        call: (key, method, ...args) =>
+          unwrapDefects(namespace!.getByName(key).call!(key, method, args)),
+        connect: (key, attachment) => connectObject(namespace!, key, attachment),
+      }) as ProcessService<As>;
     }),
   ).pipe(Layer.provide(layerObjectHost(options)));

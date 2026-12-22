@@ -340,8 +340,6 @@ export type ProcessService<As = never> = ProcessClient<As> & {
   readonly "~exists"?: (key: string) => Effect.Effect<boolean, HarnessError, RuntimeContext>;
   /** @internal A model the process may run on, by name. */
   readonly "~model"?: (name: string) => AnyModel | undefined;
-  /** @internal What a session started with `as` acts as, in the form that is stored. */
-  readonly "~stored"?: (as: Context.Context<never>) => Effect.Effect<Stored | undefined>;
   /** @internal Where the session with this key keeps its state. */
   readonly "~state"?: (
     key: string,
@@ -399,7 +397,7 @@ export interface Hosted {
   >;
   /** One session inside its instance, as itself: what its socket follows and acts on. */
   readonly session: (service: unknown, key: string) => Session;
-  readonly client: (remote: Remote, local: () => unknown) => unknown;
+  readonly client: (remote: Remote) => unknown;
 }
 
 // A group's members may be Domain mentions, so each is asked as prose would ask it.
@@ -1345,13 +1343,6 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       "~state": storeOf,
       "~exists": (key: string) => Effect.flatMap(sessionOf(key), (session) => session.exists),
       "~model": findModel,
-      "~stored": (as: Context.Context<never>) =>
-        encoders.length === 0
-          ? Effect.succeed(undefined)
-          : Effect.map(
-              Effect.forEach(encoders, (encode) => encode(as)),
-              (stored): Stored => Object.assign({}, ...stored),
-            ),
       start: (key: string, options?: StartWith) =>
         Effect.gen(function* () {
           yield* checkModel(options?.model);
@@ -1546,7 +1537,7 @@ const hostedAs = (name: string): Hosted => {
         delete: () => answer(service.delete(key)),
       };
     },
-    client: (remote, local): ProcessService<any> => {
+    client: (remote): ProcessService<any> => {
       const call = <A>(
         key: string,
         method: string,
@@ -1574,13 +1565,7 @@ const hostedAs = (name: string): Hosted => {
           Effect.gen(function* () {
             const as =
               options?.[STORED] ??
-              (options?.as === undefined
-                ? undefined
-                : yield* (
-                    // A caller of sessions that run elsewhere has no Layer to store with.
-                    (local() as ProcessService<any> | undefined)?.["~stored"]?.(options.as) ??
-                    Effect.succeed(undefined)
-                  ));
+              (options?.as === undefined ? undefined : yield* captureAs(options.as));
             yield* sure(
               call<void>(key, "start", {
                 ...(options?.model === undefined ? {} : { model: options.model.modelName }),

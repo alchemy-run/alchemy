@@ -240,8 +240,12 @@ const writeMessages = (
     let index = 0,
       writing: "text" | "thinking" | undefined,
       reason = "end_turn",
-      input_tokens = 0,
-      output_tokens = 0;
+      usage = {
+        input_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        output_tokens: 0,
+      };
     const stop = Effect.gen(function* () {
       if (writing) {
         yield* emit("content_block_stop", { index: index++ });
@@ -293,9 +297,22 @@ const writeMessages = (
                 yield* emit("content_block_stop", { index: index++ });
                 reason = "tool_use";
                 break;
-              case "finish":
-                input_tokens = part.usage.inputTokens.total ?? 0;
-                output_tokens = part.usage.outputTokens.total ?? 0;
+              case "finish": {
+                const {
+                  total,
+                  uncached = 0,
+                  cacheRead = 0,
+                  cacheWrite = 0,
+                } = part.usage.inputTokens;
+                // This protocol counts cached tokens apart from the input. Providers
+                // differ on whether `uncached` holds the cache writes, so use the total.
+                usage = {
+                  input_tokens:
+                    total === undefined ? uncached : Math.max(0, total - cacheRead - cacheWrite),
+                  cache_read_input_tokens: cacheRead,
+                  cache_creation_input_tokens: cacheWrite,
+                  output_tokens: part.usage.outputTokens.total ?? 0,
+                };
                 if (part.reason === "length") reason = "max_tokens";
                 // What was written before is not an answer.
                 if (part.reason === "content-filter")
@@ -307,6 +324,7 @@ const writeMessages = (
                     description: "The model provider failed before the answer was complete",
                   });
                 break;
+              }
               case "error":
                 return yield* Effect.fail(part.error);
             }
@@ -316,6 +334,6 @@ const writeMessages = (
     yield* stop;
     return {
       delta: { stop_reason: reason },
-      usage: { input_tokens, output_tokens },
+      usage,
     };
   });

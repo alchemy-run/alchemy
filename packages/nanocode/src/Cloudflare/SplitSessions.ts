@@ -398,6 +398,17 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const streamed = stream(
             Remote.streamTurn({ session, accept: "text/event-stream", ...body }),
           ).pipe(
+            // Another runner can take the session after the stream opened. Distilled
+            // types that answer on a response, not on a frame of the stream.
+            Stream.mapError((error) =>
+              error._tag === "UnknownNanocodeError" && error.code === "lease_moved"
+                ? new Remote.RunnerLeaseMoved({
+                    message: error.message,
+                    code: error.code,
+                    request_id: body.request_id,
+                  })
+                : error,
+            ),
             Stream.filter(({ event }) => event !== "live"),
             Stream.mapEffect(({ data }) => Schema.decodeEffect(LoggedEvent)(data)),
             Stream.map(reportOf(body.request_id)),

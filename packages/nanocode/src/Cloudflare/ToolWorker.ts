@@ -42,9 +42,9 @@ import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, stateStore, type Result } from "../internal/sessionState.ts";
 import {
   CurrentWorkspace,
+  externalSandboxes,
   sessionSandboxes,
   workspaceForTool,
-  workspaceRequest,
 } from "../internal/toolSandbox.ts";
 
 export type ToolWorker = Effect.Effect<Worker, never, Providers> & {
@@ -369,10 +369,12 @@ export function makeToolService<R>(
           if (options.sandboxes && declaration && session_name) {
             const namespace = env[declaration.binding] as App.Env["SESSIONS"];
             const key = sandboxKey(namespace, call.authority);
-            const lease = workspaceRequest(() =>
-              sessionObject(namespace, account_id, session_name).alchemyWorkspace(session_id),
+            const session = () => sessionObject(namespace, account_id, session_name);
+            sandbox = yield* sessionSandbox(
+              externalSandboxes(sandboxes, session, session_id),
+              key,
+              prepared?.grants ?? [],
             );
-            sandbox = yield* sessionSandbox(sandboxes, key, prepared?.grants ?? [], lease);
           } else if (workspace) {
             sandbox = yield* sessionSandbox(sandboxes, session_id, []).pipe(
               Effect.provideService(CurrentWorkspace, workspace),

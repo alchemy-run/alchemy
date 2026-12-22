@@ -74,6 +74,11 @@ export function memoryRunner() {
       const turn = turns.get(`${session}/${id}`);
       return turn ? Response.json(turn) : Response.json({ error: "not found" }, { status: 404 });
     }
+    if (resource === "events" && request.headers.get("accept")?.includes("text/event-stream"))
+      return new Response(
+        `id: 1\ndata: ${JSON.stringify({ seq: 1, request_id: "first", created_at: 0, event: {} })}\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
     if (resource === "events") {
       const after = Number(url.searchParams.get("after") ?? 0);
       return Response.json({

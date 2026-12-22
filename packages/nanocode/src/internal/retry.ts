@@ -2,6 +2,7 @@ import * as Remote from "@distilled.cloud/nanocode";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { Retry } from "nanocode-ts/client";
 
 /** Retries after the first attempt, for a turn the runtime defers and for a runner call. */
@@ -42,3 +43,13 @@ export const schedule = Schedule.recurs(retries).pipe(
 /** Resend a runner call while it fails with a transient answer. */
 export const retryTransient = <A, E, R>(call: Effect.Effect<A, E, R>) =>
   Effect.retry(call, { schedule, while: resendable });
+
+/** Reopen a runner stream that fails with a transient answer before its first element. */
+export const retryStart = <A, E, R>(stream: Stream.Stream<A, E, R>) =>
+  Stream.suspend(() => {
+    let started = false;
+    return stream.pipe(
+      Stream.tap(() => Effect.sync(() => void (started = true))),
+      Stream.retry(schedule.pipe(Schedule.while(({ input }) => !started && resendable(input)))),
+    );
+  });

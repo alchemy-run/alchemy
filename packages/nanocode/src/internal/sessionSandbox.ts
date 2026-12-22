@@ -13,13 +13,11 @@ export const sessionSandbox = Effect.fn(function* (
   sandboxes: Sandboxes["Service"] | undefined,
   key: string,
   grants: readonly SandboxGrantEnv[],
-  beforeOpen?: Effect.Effect<unknown, string>,
 ) {
   const context = yield* Effect.context<RuntimeContext>();
   const open = yield* Effect.cached(
     Effect.gen(function* () {
       if (!sandboxes) return yield* Effect.fail("Provide AI.Sandboxes to use this tool");
-      if (beforeOpen) yield* beforeOpen;
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- AI.Sandboxes leaves provider errors unknown. Map them to SandboxError below.
       return sandboxOf(yield* sandboxes.open(key));
     }).pipe(

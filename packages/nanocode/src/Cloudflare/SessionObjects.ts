@@ -89,6 +89,20 @@ export class AgentSession extends Base {
       };
     };
   }
+  /**
+   * Refuse new sandboxes for the session, and return its id to remove the one it
+   * has. The mark goes with the object's storage once the session is deleted.
+   */
+  async alchemyDeleting() {
+    const id = await this.alchemySessionId();
+    if (id !== undefined) await this.storage.put("alchemy:deleting", id);
+    return id;
+  }
+  /** Whether a session was deleted, or its delete has begun. */
+  async alchemyDeleted(sessionId: string) {
+    const deleting = await this.storage.get<string>("alchemy:deleting");
+    return deleting === sessionId || (await this.alchemySessionId()) !== sessionId;
+  }
   async alchemySessionId() {
     const session = this.#workspaceLease();
     return session.deleted ? undefined : session.describeRead({ scope: "owner" }).session_id;
@@ -102,6 +116,8 @@ export class AgentSession extends Base {
     );
   }
   async alchemyWorkspace(sessionId: string) {
+    if ((await this.storage.get("alchemy:deleting")) === sessionId)
+      throw new Error("Nanocode session was deleted");
     // The pinned SDK owns the lease. Its sandbox checks this epoch on SQL writes.
     const session = this.#workspaceLease();
     const meta = session.describeRead({ scope: "owner" });

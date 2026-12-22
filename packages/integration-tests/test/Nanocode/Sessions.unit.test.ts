@@ -9,12 +9,15 @@ import {
   ReadWriteSessionsHttp,
 } from "@alchemy.run/nanocode/Cloudflare";
 import { describe, expect, test } from "@alchemy.run/test";
+import * as Remote from "@distilled.cloud/nanocode";
 import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+import { retryStart } from "../../../nanocode/src/internal/retry.ts";
 import { memoryRunner } from "./fixtures/MemoryRunner.ts";
 
 /** The bearer of the request a Worker is serving, as its handler would provide it. */
@@ -185,6 +188,48 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
       expect(runner.sentAt[1]! - runner.sentAt[0]!).toBeGreaterThanOrEqual(1000);
     }).pipe(Effect.provide(ReadSessionsBinding), Effect.provide(layer));
   });
+
+  test.live("an event stream the runner refuses as busy is opened again, once", () => {
+    const runner = memoryRunner();
+    const { layer } = workerHost(runner);
+    return Effect.gen(function* () {
+      const sessions = yield* ReadWriteSessions(runnerAt(), owner);
+      const opened = sessions.streamEvents({ session: "busy" });
+      const first = yield* Stream.runHead(opened);
+      expect(first).toMatchObject({ value: { data: { seq: 1 } } });
+      expect(runner.requests).toEqual(["GET /sessions/busy/events", "GET /sessions/busy/events"]);
+      expect(runner.sentAt[1]! - runner.sentAt[0]!).toBeGreaterThanOrEqual(1000);
+      const refused = yield* Stream.runDrain(sessions.streamEvents({ session: "overloaded" })).pipe(
+        Effect.flip,
+      );
+      expect(refused._tag).toBe("ServiceUnavailable");
+      const write = yield* Stream.runDrain(
+        sessions.streamTurn({ session: "overloaded", ...turn("hello") }),
+      ).pipe(Effect.flip);
+      expect(write._tag).toBe("ServiceUnavailable");
+      expect(runner.requests).toHaveLength(4);
+    }).pipe(Effect.provide(ReadWriteSessionsBinding), Effect.provide(layer));
+  });
+
+  test.effect("a stream that delivered an element is not opened again", () =>
+    Effect.gen(function* () {
+      let opens = 0;
+      const cut = Stream.suspend(() => {
+        opens++;
+        return Stream.concat(
+          Stream.make(1),
+          Stream.fail(new Remote.ServiceUnavailable({ message: "busy" })),
+        );
+      });
+      const seen: number[] = [];
+      const error = yield* retryStart(cut).pipe(
+        Stream.runForEach((n) => Effect.sync(() => void seen.push(n))),
+        Effect.flip,
+      );
+      expect(error._tag).toBe("ServiceUnavailable");
+      expect([opens, seen]).toEqual([1, [1]]);
+    }),
+  );
 
   test.effect("writes and waits longer than the SDK allows are not resent", () => {
     const runner = memoryRunner();

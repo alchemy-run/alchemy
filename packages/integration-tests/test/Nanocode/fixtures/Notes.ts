@@ -6,12 +6,12 @@ import * as Stream from "effect/Stream";
 
 export class Canned extends AI.Model<Canned>()("canned") {}
 
-const usage = Response.Usage.make({
+const once = Response.Usage.make({
   inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 });
 
-export const cannedLive = (wait: Effect.Effect<void>) =>
+export const cannedLive = (wait: Effect.Effect<void>, usage = once) =>
   Canned.layer(
     Layer.effect(
       LanguageModel.LanguageModel,
