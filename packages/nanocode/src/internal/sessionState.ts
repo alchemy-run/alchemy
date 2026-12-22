@@ -25,6 +25,12 @@ export interface SessionStart {
   check?: boolean;
 }
 
+/** Whether a session started earlier has everything its process acts as now. */
+export const hasActor = (
+  actor: Record<string, unknown> | undefined,
+  keys: readonly string[],
+): actor is Record<string, unknown> => !!actor && keys.every((key) => Object.hasOwn(actor, key));
+
 export function sessionObject(namespace: App.Env["SESSIONS"], account: string, name: string) {
   // Same object identity as App.sessionObject in nanocode-ts.
   const sessions = namespace as DurableObjectNamespace<AgentSession>;

@@ -19,7 +19,7 @@ import * as HeldSandbox from "./fixtures/HeldSandbox.ts";
 import { token as revisionToken } from "./fixtures/Revision.ts";
 import RevisionOne from "./fixtures/RevisionOne.ts";
 import RevisionTwo from "./fixtures/RevisionTwo.ts";
-import { deployedApi, serving } from "./fixtures/serving.ts";
+import { api, nativeTurn, serving } from "./fixtures/serving.ts";
 import SplitProcess, { token, assistant } from "./fixtures/SplitProcess.ts";
 
 const providers = Cloudflare.providers();
@@ -269,34 +269,6 @@ test(
   }),
   { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
-
-/** Runs a turn through the runner's own API and returns its report once it settles. */
-const nativeTurn = Effect.fn(function* (
-  baseUrl: string,
-  bearer: Redacted.Redacted<string>,
-  session: string,
-  model: string,
-  settings: { claude_orchestration?: "direct" } = { claude_orchestration: "direct" },
-) {
-  yield* Api.createTurn({
-    session,
-    provider: "claude",
-    model,
-    request_id: "one",
-    prompt: "one",
-    ...settings,
-  }).pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }), api(baseUrl, bearer));
-  return yield* Api.getTurn({ session, request_id: "one" }).pipe(
-    Effect.repeat({
-      until: ({ status }) => status === "completed",
-      schedule: Schedule.spaced("1 second"),
-      times: 8,
-    }),
-    api(baseUrl, bearer),
-  );
-});
-const api = (baseUrl: string, bearer: Redacted.Redacted<string>) =>
-  Effect.provide(deployedApi({ baseUrl, token: bearer }));
 
 test.provider(
   "a sandbox still being opened when its session is deleted is removed",

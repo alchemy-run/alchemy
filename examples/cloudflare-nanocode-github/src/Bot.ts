@@ -31,8 +31,13 @@ export default class Bot extends Cloudflare.Worker<Bot>()(
           return;
         }
         const { action, comment } = event.payload;
-        // The bot's own comments arrive here too.
-        if (action === "created" && !comment.body.includes(MARKER)) {
+        // The bot's own comments arrive here too, and those on pull requests and closed issues.
+        if (
+          action === "created" &&
+          event.payload.issue.state === "open" &&
+          !event.payload.issue.pull_request &&
+          !comment.body.includes(MARKER)
+        ) {
           yield* issue.ask(number, comment.body, event.id);
         }
       }, Effect.orDie),

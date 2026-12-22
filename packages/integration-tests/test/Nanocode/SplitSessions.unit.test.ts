@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import { RemoteDurableObjectSessions } from "@alchemy.run/ai/Cloudflare";
+import { processBinding } from "@alchemy.run/ai/Host";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Domain from "@alchemy.run/domain";
 import { ReadSessions, ReadSessionsBinding } from "@alchemy.run/nanocode/Cloudflare";
@@ -75,6 +76,7 @@ test.effect(
     class Dashed extends AI.Process<Dashed>()("team-a", {}) {}
     class Scored extends AI.Process<Scored>()("team_a", {}) {}
     class Nanocode extends AI.Process<Nanocode>()("Nanocode", {}) {}
+    class Orders extends AI.Process<Orders>()("OrdersProcess", {}) {}
     const bound: { name: string; className?: string }[] = [];
     const host = {
       bind: () => (binding: { bindings: typeof bound }) =>
@@ -87,6 +89,7 @@ test.effect(
         Layer.mergeAll(
           RemoteDurableObjectSessions(Dashed, Effect.succeed(other("a"))),
           RemoteDurableObjectSessions(Scored, Effect.succeed(other("b"))),
+          RemoteDurableObjectSessions(Orders, Effect.succeed(other("d"))),
           SplitSessions(Nanocode, {
             runner: Effect.succeed(other("c")),
             provider: "claude",
@@ -98,12 +101,15 @@ test.effect(
       yield* ReadSessions(other("NanocodeRunner"), Redacted.make("token")).pipe(
         Effect.provide(ReadSessionsBinding),
       );
-      expect(bound).toHaveLength(4);
-      expect(new Set(bound.map(({ name }) => name)).size).toBe(4);
+      expect(bound).toHaveLength(5);
+      // A process hosted on this Worker takes a binding of this form.
+      const hosted = processBinding("RemoteProcess_Orders");
+      expect(new Set([hosted, ...bound.map(({ name }) => name)]).size).toBe(6);
       // The class keeps the name its host declares it under.
       expect(bound.map(({ className }) => className).filter(Boolean)).toEqual([
         "team_aProcess",
         "team_aProcess",
+        "OrdersProcessProcess",
       ]);
     }).pipe(
       Effect.scoped,

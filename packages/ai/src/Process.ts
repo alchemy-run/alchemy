@@ -37,6 +37,7 @@ import {
   asSession,
   type Checks,
   failureWith,
+  identified,
   needsAs,
   type Provides,
 } from "./Middleware.ts";
@@ -142,11 +143,13 @@ const define = (
   description: string,
   strings: ReadonlyArray<string>,
   refs: ReadonlyArray<unknown>,
+  actorKeys: ReadonlyArray<string>,
 ): Definition => {
   let read: ReadonlyArray<unknown> | undefined;
   return {
     name,
     description,
+    actorKeys,
     strings: [...strings],
     get refs() {
       return (read ??= refs.map((ref) => (isThunk(ref) ? ref() : ref)));
@@ -328,6 +331,8 @@ export interface ProcessClient<As = never> {
 interface Definition {
   readonly name: string;
   readonly description: string;
+  /** The keys of the request context its sessions act as. */
+  readonly actorKeys: ReadonlyArray<string>;
   readonly strings: ReadonlyArray<string>;
   readonly refs: ReadonlyArray<unknown>;
 }
@@ -1290,6 +1295,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           tools: every,
           model: defaultModel,
           findModel,
+          identity: { keys: definition.actorKeys, required: needsIdentity },
         }),
       );
     yield* harness.add({
@@ -1322,18 +1328,21 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
 
     /** A model another process grants can need an identity that this process does not. */
     const unidentified = (model: AnyModel | undefined, as: Stored | undefined) =>
-      model !== undefined && state.acting.has(model) && Object.keys(as ?? {}).length === 0;
+      (needsIdentity || (model !== undefined && state.acting.has(model))) &&
+      !identified(as, definition.actorKeys);
     const startedOn = (key: string, options: SendOptions | undefined) =>
       Effect.gen(function* () {
         yield* checkModel(options?.model);
         const session = yield* started(key);
         if (!unidentified(options?.model, undefined)) return session;
-        const { values } = yield* harness.open;
-        const as = (yield* session.exists)
-          ? yield* storedAs(values, yield* session.open())
-          : undefined;
-        if (unidentified(options?.model, as))
+        if (!(yield* session.exists))
           return yield* new NotStarted({ process: definition.name, key });
+        const { values } = yield* harness.open;
+        // Starting a session that exists changes nothing, so one without its identity is started anew.
+        if (unidentified(options?.model, yield* storedAs(values, yield* session.open())))
+          return yield* new HarnessError({
+            message: `A session of ${definition.name} acts as someone, and ${key} was started without all of it. Delete it and start it with \`as\`.`,
+          });
         return session;
       });
 
@@ -1361,7 +1370,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           const as =
             options?.[STORED] ??
             (options?.as === undefined ? undefined : yield* captureAs(options.as));
-          if ((needsIdentity && as === undefined) || unidentified(options?.model, as)) {
+          if (unidentified(options?.model, as)) {
             return yield* new HarnessError({
               message: `A session of ${definition.name} acts as someone: start it with \`as\`.`,
             });
@@ -1764,9 +1773,10 @@ export const Process = (() =>
   ) => {
     // oxlint-disable-next-line effecttsgo/service-not-as-class -- one tag per declared process, extended by the user's class
     const key = Context.Service<unknown, ProcessService<any>>(`AI.Process/${name}`);
+    const actorKeys = (options.as ?? []).map((tag) => tag.key);
     /** Called as a template tag, it is the inline form; extended, it is the tag. */
     function Declared(strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) {
-      const definition = define(name, options.description ?? name, strings, refs);
+      const definition = define(name, options.description ?? name, strings, refs, actorKeys);
       function Inline() {}
       Object.assign(Inline, { [ProcessTypeId]: "inline", processName: name, definition });
       // Yielding the class compiles its prose where it is yielded.
@@ -1780,14 +1790,14 @@ export const Process = (() =>
       [HostedTypeId]: hostedAs(name),
       processName: name,
       description: options.description,
-      "~actsAs": (options.as ?? []).length > 0,
+      "~actsAs": actorKeys.length > 0,
       toLayer(layer: { readonly description: string }) {
         return (strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) => {
-          const definition = define(name, layer.description, strings, refs);
+          const definition = define(name, layer.description, strings, refs, actorKeys);
           return Object.assign(Layer.effect(key, compile(definition)), {
             process: this,
             definition,
-            actorKeys: (options.as ?? []).map((tag) => tag.key),
+            actorKeys,
           });
         };
       },

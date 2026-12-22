@@ -1,5 +1,5 @@
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
-import { AuthorizationError } from "@alchemy.run/nanocode";
+import { Api, AuthorizationError } from "@alchemy.run/nanocode";
 import {
   ReadSessions,
   ReadSessionsBinding,
@@ -9,7 +9,6 @@ import {
   ReadWriteSessionsHttp,
 } from "@alchemy.run/nanocode/Cloudflare";
 import { describe, expect, test } from "@alchemy.run/test";
-import * as Remote from "@distilled.cloud/nanocode";
 import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
@@ -26,6 +25,7 @@ const CallerToken = Context.Reference<Redacted.Redacted<string> | undefined>("Ca
 });
 const asCaller = (token: string) => Effect.provideService(CallerToken, Redacted.make(token));
 
+const live = { accept: "text/event-stream", live: "1" };
 const owner = Redacted.make("owner");
 const reader = Redacted.make("reader");
 const turn = (prompt: string) => ({
@@ -262,17 +262,21 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
     const { layer } = workerHost(runner);
     return Effect.gen(function* () {
       const sessions = yield* ReadWriteSessions(runnerAt(), owner);
-      const opened = sessions.streamEvents({ session: "busy" });
+      const opened = sessions.streamEvents({ session: "busy", ...live });
       const first = yield* Stream.runHead(opened);
       expect(first).toMatchObject({ value: { data: { seq: 1 } } });
       expect(runner.requests).toEqual(["GET /sessions/busy/events", "GET /sessions/busy/events"]);
       expect(runner.sentAt[1]! - runner.sentAt[0]!).toBeGreaterThanOrEqual(1000);
-      const refused = yield* Stream.runDrain(sessions.streamEvents({ session: "overloaded" })).pipe(
-        Effect.flip,
-      );
+      const refused = yield* Stream.runDrain(
+        sessions.streamEvents({ session: "overloaded", ...live }),
+      ).pipe(Effect.flip);
       expect(refused._tag).toBe("ServiceUnavailable");
       const write = yield* Stream.runDrain(
-        sessions.streamTurn({ session: "overloaded", ...turn("hello") }),
+        sessions.streamTurn({
+          session: "overloaded",
+          accept: live.accept,
+          ...turn("hello"),
+        }),
       ).pipe(Effect.flip);
       expect(write._tag).toBe("ServiceUnavailable");
       expect(runner.requests).toHaveLength(4);
@@ -286,7 +290,7 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
         opens++;
         return Stream.concat(
           Stream.make(1),
-          Stream.fail(new Remote.ServiceUnavailable({ message: "busy" })),
+          Stream.fail(new Api.ServiceUnavailable({ message: "busy" })),
         );
       });
       const seen: number[] = [];
@@ -324,7 +328,7 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
       const sessions = yield* ReadSessions(runnerAt(), reader);
       const session = "demo";
       const child = { session, agent_id: 1 };
-      for (const [name, read] of Object.entries({
+      const read: Record<string, Effect.Effect<unknown, { _tag: string }, RuntimeContext>> = {
         getSessionMetrics: sessions.getSessionMetrics({ session }),
         getTurn: sessions.getTurn({ session, request_id: "first" }),
         listEvents: sessions.listEvents({ session }),
@@ -334,8 +338,9 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
         listSubagents: sessions.listSubagents({ session }),
         getSubagent: sessions.getSubagent(child),
         listSubagentEvents: sessions.listSubagentEvents(child),
-      })) {
-        const error = yield* Effect.flip(read).pipe(Effect.catch(() => Effect.succeed(undefined)));
+      };
+      for (const [name, sent] of Object.entries(read)) {
+        const error = yield* Effect.flip(sent).pipe(Effect.catch(() => Effect.succeed(undefined)));
         expect(error?._tag, name).not.toBe("Unauthorized");
       }
       const writes = yield* ReadWriteSessions(runnerAt(), reader);

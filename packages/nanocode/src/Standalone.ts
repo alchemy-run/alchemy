@@ -1,6 +1,7 @@
 import { isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import { Harness as Registry, HarnessError, type EngineSession } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer } from "@alchemy.run/ai/McpServer";
+import { identified } from "@alchemy.run/ai/Middleware";
 import type { AnyModel } from "@alchemy.run/ai/Model";
 import {
   actingIn,
@@ -211,7 +212,7 @@ export const Harness = <
           Context.get(context, model).needsAs ||
           selected.tools.some((key) => needsIdentity.has(key))
         ) {
-          if (!Object.keys(identity ?? given ?? {}).length)
+          if (!identified(identity ?? given))
             return yield* harnessError(
               new AuthorizationError({
                 message: "Open this Nanocode session with an acting identity (as)",

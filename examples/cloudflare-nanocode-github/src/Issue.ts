@@ -17,6 +17,7 @@ const HarnessLive = Layer.mergeAll(
   Nanocode.CodingTools,
   Nanocode.HarnessLive.pipe(Layer.provide(NanocodeCloudflare.DurableObjectStorage())),
   GitHub.CreateIssueCommentHttp,
+  GitHub.GetIssueHttp,
   GitHub.ListIssueCommentsHttp,
   // The coding tools work in the issue's sandbox.
 ).pipe(Layer.provideMerge(Sandbox));
@@ -42,6 +43,7 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
       tools: [AI.CodingTools, SearchIssues],
     });
     const repo = yield* Repo;
+    const getIssue = yield* GitHub.GetIssue(repo);
     const createComment = yield* GitHub.CreateIssueComment(repo);
     const listComments = yield* GitHub.ListIssueComments(repo);
 
@@ -53,6 +55,8 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
       const answer = yield* Alchemy.makeCallback(
         "answer",
         Effect.fn(function* (job: Job) {
+          // Closing the issue deleted its session, and this job must not make a new one.
+          if ((yield* getIssue({ issue_number: job.issue })).state !== "open") return;
           // A failed turn stays failed under its ID, so say so instead of running the job again.
           const text = yield* Effect.gen(function* () {
             if (!(yield* session.exists)) yield* harness.session("issue", { instructions }).open();

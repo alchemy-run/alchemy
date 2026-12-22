@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import type * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import { requestWorker, waitUntilStable } from "../../Cloudflare/Utils/WorkerRequest.ts";
 
 /**
@@ -54,3 +56,33 @@ export const edgeClient = Layer.effect(
 /** The typed API of a deployed runner, over {@link edgeClient}. */
 export const deployedApi = (options: Parameters<typeof Api.fromToken>[0]) =>
   Layer.merge(Api.fromToken(options), edgeClient);
+
+/** Provides {@link deployedApi} for one runner. */
+export const api = (baseUrl: string, bearer: Redacted.Redacted<string>) =>
+  Effect.provide(deployedApi({ baseUrl, token: bearer }));
+
+/** Runs a turn through the runner's own API and returns its report once it settles. */
+export const nativeTurn = Effect.fn(function* (
+  baseUrl: string,
+  bearer: Redacted.Redacted<string>,
+  session: string,
+  model: string,
+  settings: { claude_orchestration?: "direct" } = { claude_orchestration: "direct" },
+) {
+  yield* Api.createTurn({
+    session,
+    provider: "claude",
+    model,
+    request_id: "one",
+    prompt: "one",
+    ...settings,
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }), api(baseUrl, bearer));
+  return yield* Api.getTurn({ session, request_id: "one" }).pipe(
+    Effect.repeat({
+      until: ({ status }) => status === "completed",
+      schedule: Schedule.spaced("1 second"),
+      times: 8,
+    }),
+    api(baseUrl, bearer),
+  );
+});

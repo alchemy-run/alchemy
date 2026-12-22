@@ -10,6 +10,7 @@ import { declaredBackend, httpsOnly, outbound } from "../internal/endpoints.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
 import {
+  hasActor,
   sessionObject,
   type SessionStart as StartRequest,
   validOperation,
@@ -112,7 +113,7 @@ export class SessionStart extends WorkerEntrypoint<Env> {
     const principal = await authenticate(request, this.env);
     if (!name || !principal || principal.read_only) return new Response(null, { status: 403 });
     const { actor, model, check } = (await request.json()) as StartRequest;
-    if (!settings.models.includes(model) || !actor || keys.some((k) => !Object.hasOwn(actor, k)))
+    if (!settings.models.includes(model) || !hasActor(actor, keys))
       return new Response(null, { status: 400 });
     const stub = sessionObject(this.env.SESSIONS, principal.account, name);
     const selected = Object.fromEntries(keys.map((k) => [k, actor[k]]));
@@ -128,7 +129,10 @@ async function started(bindings: Env, principal: App.Principal, name: string) {
   if (!name.startsWith(settings.process.name + "/")) return false;
   return (
     !settings.process.actorKeys.length ||
-    !!(await sessionObject(bindings.SESSIONS, principal.account, name).alchemyActor())
+    hasActor(
+      await sessionObject(bindings.SESSIONS, principal.account, name).alchemyActor(),
+      settings.process.actorKeys,
+    )
   );
 }
 

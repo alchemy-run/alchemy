@@ -183,7 +183,7 @@ test.live(
       }),
       Effect.provideService(
         WorkerExecutionContext,
-        fromExecutionContext({ waitUntil: () => {} } as unknown as ExecutionContext),
+        fromExecutionContext({ waitUntil: () => {} } as never),
       ),
       Effect.provide(RuntimeContext.phantom),
     );
@@ -198,6 +198,7 @@ test.effect(
     const process = Coder.toLayer({ description: "Edit" })`Work with ${AI.CodingTools}.`;
     const sandboxes = Layer.succeed(AI.Sandboxes, {
       open: () => Effect.die("unexpected"),
+      suspend: () => Effect.void,
       remove: () => Effect.void,
     });
     const options = {

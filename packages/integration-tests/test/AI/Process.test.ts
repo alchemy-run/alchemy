@@ -460,7 +460,6 @@ describe("AI.Process", { tags: ["unit"] }, () => {
         const refused = [
           research.start("q1", { model: Slow }),
           research.get("q1").send("x", { model: Slow }),
-          research.get("q1").steer("x", { model: Slow }),
           research.get("q1").prompt("x", { model: Slow }),
         ];
         for (const each of refused) {
@@ -856,6 +855,8 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
           }),
         );
       expect(yield* Effect.flip(call(undefined))).toMatchObject({ _tag: "HarnessError" });
+      // What a restored session with no stored identity is given.
+      expect(yield* Effect.flip(call({}))).toMatchObject({ _tag: "HarnessError" });
       expect(calls).toBe(0);
       yield* call({ "Test/Customer": "ada" });
       expect(calls).toBe(1);
@@ -1207,7 +1208,7 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
         });
         expect((yield* page.get("two").prompt("On my own model.")).text).toBe("ok");
         expect(yield* Effect.flip(page.get("two").send("x", metered))).toMatchObject({
-          _tag: "NotStarted",
+          _tag: "HarnessError",
         });
         expect(rounds).toHaveLength(2);
       }).pipe(Effect.provide(instance()));

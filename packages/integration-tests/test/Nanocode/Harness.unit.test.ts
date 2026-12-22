@@ -460,7 +460,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         const drawing = Desk.toLayer({ description: "Desk" })`Draw with ${Vision}.`;
         const writing = Desk.toLayer({ description: "Desk" })`Take notes.`;
         const studio = Studio.toLayer({ description: "Studio" })`Draw with ${Vision}.`;
-        const live = (desk: typeof drawing) =>
+        const live = (desk: typeof drawing | typeof writing) =>
           Layer.merge(desk, studio).pipe(
             Layer.provideMerge(layer(path)),
             Layer.provideMerge(counted),
@@ -545,6 +545,102 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(
           Effect.provide(
             live(Guarded, Guarded.layer(answering(Effect.void)) as unknown as Layer.Layer<never>),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 20000 },
+  );
+  test.effect(
+    "a session started before its tool needed an identity never runs that tool",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+        class Tenant extends RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
+        class Identity extends RpcMiddleware.Service<Identity, { provides: Owner | Tenant }>()(
+          "ToolId",
+        ) {}
+        const spec = {
+          description: "File the note.",
+          parameters: Schema.Struct({}),
+          success: Schema.String,
+        };
+        class Open extends AI.Tool<Open>()("file_note", spec) {}
+        class Guarded extends AI.Tool<Guarded>()("file_note", {
+          ...spec,
+          middleware: [Identity],
+        }) {}
+        class Before extends AI.Process<Before>()("Filer", { as: [Owner] }) {}
+        class After extends AI.Process<After>()("Filer", { as: [Owner, Tenant] }) {}
+        const entered = yield* Deferred.make<void>();
+        let rounds = 0;
+        let filed = 0;
+        const filing = Effect.sync(() => {
+          filed++;
+          return "filed";
+        });
+        const answering = (hold: Effect.Effect<void>) =>
+          Canned.layer(
+            Layer.effect(
+              LanguageModel.LanguageModel,
+              LanguageModel.make({
+                generateText: () => Effect.die("not used"),
+                streamText: () =>
+                  Stream.unwrap(
+                    Effect.sync(() => ++rounds).pipe(
+                      Effect.tap(hold),
+                      Effect.map((round) =>
+                        Stream.make<Array<Response.StreamPartEncoded>>(
+                          {
+                            type: "tool-call",
+                            id: "call-" + round,
+                            name: "file_note",
+                            params: {},
+                          },
+                          { type: "finish", reason: "tool-calls", usage },
+                        ),
+                      ),
+                    ),
+                  ),
+              }),
+            ),
+          );
+        const base = (hold: Effect.Effect<void>) =>
+          Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
+            Layer.provideMerge(Layer.mergeAll(answering(hold), SqliteStorage(path))),
+          );
+        // "queued" stops while its turn waits for the model; the others only started.
+        yield* Effect.gen(function* () {
+          const filer = yield* Before;
+          yield* filer.start("partial", { as: Owner.context("ada") });
+          yield* filer.start("queued", { as: Owner.context("ada") });
+          yield* filer.get("queued").send("File it.", { requestId: "left" });
+          yield* filer.get("nobody").send("File it.", { requestId: "left" });
+          yield* Deferred.await(entered);
+        }).pipe(
+          Effect.provide(
+            Before.toLayer({ description: "Filer" })`File notes with ${Open}.`.pipe(
+              Layer.provideMerge(Open.make(() => filing)),
+              Layer.provideMerge(
+                base(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never)),
+              ),
+            ),
+          ),
+        );
+        rounds = 0;
+        yield* Effect.gen(function* () {
+          const filer = yield* After;
+          for (const key of ["partial", "queued", "nobody"])
+            yield* Effect.flip(filer.get(key).prompt("Again."));
+          const refused = yield* Effect.flip(filer.get("partial").prompt("Again."));
+          expect(refused).toMatchObject({ _tag: "HarnessError" });
+          expect(refused.message).toContain("started without all of it");
+          expect({ rounds, filed }).toEqual({ rounds: 0, filed: 0 });
+        }).pipe(
+          Effect.provide(
+            After.toLayer({ description: "Filer" })`File notes with ${Guarded}.`.pipe(
+              Layer.provideMerge(Guarded.make(() => filing)),
+              Layer.provideMerge(base(Effect.void)),
+            ),
           ),
         );
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),

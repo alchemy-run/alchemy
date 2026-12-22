@@ -67,6 +67,11 @@ export interface EngineSessionOptions {
    * harness has is allowed.
    */
   readonly findModel?: (name: string) => AnyModel | undefined;
+  /**
+   * The request context a session of this process acts as, by key, and whether
+   * its tools or models need it. A stored session can be older than either.
+   */
+  readonly identity?: { readonly keys: ReadonlyArray<string>; readonly required: boolean };
 }
 
 /** One session, as a harness runs it. */

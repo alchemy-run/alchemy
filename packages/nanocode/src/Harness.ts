@@ -12,6 +12,7 @@ import {
   type SessionState,
   type SessionEvent,
 } from "@alchemy.run/ai/Harness";
+import { identified } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { storedAs } from "@alchemy.run/ai/Process";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
@@ -525,10 +526,14 @@ function makeEngine(
         const { model, native } = yield* resolveModel(entry.model, entry);
         const { host, inbox, calls } = tables(entry.id);
         const acting = yield* storedAs(values, name);
-        // The model may need an identity only since a deploy after the session was started.
-        if (model.needsAs && !Object.keys(acting ?? {}).length)
+        // They may be needed only since a deploy after the session was started.
+        if (
+          (model.needsAs || options.identity?.required) &&
+          !identified(acting, options.identity?.keys)
+        )
           return yield* new AuthorizationError({
-            message: `The model ${entry.model} needs a session that acts as someone. Delete this one and start it with \`as\`.`,
+            message:
+              "This session needs to act as someone and was started without all of it. Delete it and start it with `as`.",
           });
         const { specs, tools, codeMode, workspace } = yield* toolset(
           options.tools,

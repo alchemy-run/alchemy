@@ -337,7 +337,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
         })),
       ).pipe(Layer.provide(SqliteStorage(":memory:")));
       const pdf = (bytes: number) => ({
-        mediaType: "application/pdf",
+        mediaType: "application/pdf" as const,
         data: new Uint8Array(bytes),
       });
       return Effect.gen(function* () {
@@ -345,7 +345,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
         for (const attachments of [
           // Base64 takes this one past the limit, though its bytes are within it.
           [pdf(1_600_000)],
-          [pdf(800_000), { mediaType: "image/png", data: new Uint8Array(800_000) }],
+          [pdf(800_000), { mediaType: "image/png" as const, data: new Uint8Array(800_000) }],
         ]) {
           const refused = yield* Effect.flip(session.prompt("Read it.", { attachments }));
           expect(refused.cause).toMatchObject({

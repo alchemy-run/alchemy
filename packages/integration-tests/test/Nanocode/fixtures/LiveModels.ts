@@ -1,4 +1,4 @@
-import type { Egress } from "@alchemy.run/nanocode";
+import type { KeyedEgress } from "@alchemy.run/nanocode";
 import * as Config from "effect/Config";
 
 // The provider models and routes the live suites use, read through Config so
@@ -12,7 +12,7 @@ export const geminiModel = text("GEMINI_MODEL", "gemini-3.1-flash-lite");
 export const bedrockModel = text("BEDROCK_MODEL", "us.anthropic.claude-sonnet-5-5");
 export const azureModel = text("AZURE_OPENAI_MODEL", "gpt-5.4-mini");
 
-type Route = Config.Config<Egress>;
+type Route = Config.Config<KeyedEgress>;
 
 export const direct = (name: string): Route =>
   Config.map(Config.Redacted(name), (apiKey) => ({ type: "direct", apiKey }));

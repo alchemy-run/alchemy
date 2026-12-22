@@ -57,7 +57,10 @@ export const answerModel = Effect.fnUntraced(function* <B extends keyof Operatio
  */
 export const serveEgress = <B extends keyof Operations>(backend: B, client: Client<B>) =>
   Effect.gen(function* () {
-    const request = yield* HttpServerRequest.toWeb(yield* HttpServerRequest.HttpServerRequest);
+    const request = yield* Effect.option(
+      HttpServerRequest.toWeb(yield* HttpServerRequest.HttpServerRequest),
+    );
+    if (request._tag === "None") return refused(400, "Unreadable model request");
     const context = yield* Effect.context<RuntimeContext>();
     // Resolves only in workerd; deploys and other hosts load this module too.
     const { Forward } = yield* Effect.promise(() => import("nanocode-ts/cloudflare"));
@@ -68,5 +71,5 @@ export const serveEgress = <B extends keyof Operations>(backend: B, client: Clie
           (answer) => Effect.runPromiseWith(context)(answer, { signal: request.signal }),
         ),
     });
-    return HttpServerResponse.fromWeb(yield* Effect.promise(() => forward.fetch(request)));
+    return HttpServerResponse.fromWeb(yield* Effect.promise(() => forward.fetch(request.value)));
   });

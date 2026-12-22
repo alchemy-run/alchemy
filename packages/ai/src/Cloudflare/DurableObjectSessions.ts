@@ -155,7 +155,8 @@ export const RemoteDurableObjectSessions = <Service, Name extends string, As, R>
     Effect.gen(function* () {
       const className = processBinding(process.processName);
       // Two processes on two hosts can have one class name, so the binding has its own.
-      const name = "RemoteProcess_" + escapeKey(process.processName);
+      // A process hosted here has a binding that ends in `Process`, never in `_`.
+      const name = "RemoteProcess_" + escapeKey(process.processName) + "_";
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
         const scriptName = (yield* host).workerName;

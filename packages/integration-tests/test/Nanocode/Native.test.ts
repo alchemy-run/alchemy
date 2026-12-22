@@ -134,7 +134,7 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
               provider,
               max_tokens,
               ...settings,
-              fetch: async (request) => {
+              fetch: async (request: Request) => {
                 const response = await fetch(request);
                 status = response.status;
                 if (response.status === 400)

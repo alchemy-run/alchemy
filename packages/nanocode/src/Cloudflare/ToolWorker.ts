@@ -40,7 +40,7 @@ import { describe, hostTools, mixedTools, resolveHostTool } from "../internal/ho
 import { limitsOf } from "../internal/model.ts";
 import { pdfPagesClient } from "../internal/pdfPages.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
-import { sessionObject, stateStore, type Result } from "../internal/sessionState.ts";
+import { hasActor, sessionObject, stateStore, type Result } from "../internal/sessionState.ts";
 import {
   CurrentWorkspace,
   externalSandboxes,
@@ -234,7 +234,7 @@ export function makeToolService<R>(
           const actor = yield* Effect.promise(() =>
             sessionObject(namespace, account_id, session_name).alchemyActor(session_id),
           );
-          if (!actor)
+          if (!hasActor(actor, declaration.actorKeys))
             return yield* Effect.die(
               new AuthorizationError({ message: "Missing Nanocode identity", status: 403 }),
             );

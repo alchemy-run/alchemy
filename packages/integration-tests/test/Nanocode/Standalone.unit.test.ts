@@ -1,8 +1,8 @@
 import * as AI from "@alchemy.run/ai";
+import type { HarnessError } from "@alchemy.run/ai/Harness";
 import {
   type Contracts,
   Harness,
-  type HarnessError,
   HarnessLive,
   nativeModel,
   Storage,

@@ -107,9 +107,9 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
             ),
           );
         expect(yield* ask(HarnessLive)).toContain("Cell fetch disabled");
-        expect(yield* ask(harness({ fetch: async (url) => new Response(url) }))).toContain(
-          "https://example.invalid/ticket-123",
-        );
+        expect(
+          yield* ask(harness({ fetch: async (url) => new globalThis.Response(url) })),
+        ).toContain("https://example.invalid/ticket-123");
       }),
     { timeout: 10000 },
   );
@@ -153,7 +153,13 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     () =>
       Effect.gen(function* () {
         const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-        const asked = (process: ReturnType<typeof Editor.toLayer>) => {
+        const asked = (
+          process: Layer.Layer<
+            Editor,
+            never,
+            AI.Harness | AI.DefaultModel | Layer.Success<typeof CodingTools>
+          >,
+        ) => {
           const seen: Array<{ system: string; tools: ReadonlyArray<string> }> = [];
           const model = Scripted.layer(
             Layer.effect(
@@ -233,11 +239,11 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
                   provider,
                   model,
                   dispatch: async ({ body }) => {
-                    const text = await new Response(
+                    const text = await new globalThis.Response(
                       body instanceof Uint8Array ? body.slice() : body,
                     ).text();
                     Deferred.doneUnsafe(asked, Effect.succeed(text));
-                    return new Response(null, { status: 400 });
+                    return new globalThis.Response(null, { status: 400 });
                   },
                 }),
                 localSandboxes(root),

@@ -1,6 +1,7 @@
 import { sessionUpgrade } from "@alchemy.run/ai/Process";
 import type { HistoryOptions } from "@alchemy.run/ai/Session";
 import { describe, expect, test } from "@alchemy.run/test";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
@@ -34,6 +35,6 @@ describe("Session socket replay", { tags: ["unit"] }, () => {
       expect(yield* cursor("?tail=1200")).toBe(0);
       expect(yield* cursor("?tail=5000")).toBe(0);
       expect(yield* cursor("?tail=700&after=9")).toBe(9);
-    });
+    }).pipe(Effect.provide(RuntimeContext.phantom));
   });
 });
