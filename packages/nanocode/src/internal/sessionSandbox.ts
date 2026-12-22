@@ -1,12 +1,12 @@
 import {
   SandboxError,
-  sandboxErrorMessage,
   sandboxOf,
   granting,
   type SandboxGrantEnv,
   type Sandboxes,
 } from "@alchemy.run/ai/Sandbox";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import * as Effect from "effect/Effect";
 
 export const sessionSandbox = Effect.fn(function* (
@@ -29,7 +29,7 @@ export const sessionSandbox = Effect.fn(function* (
           new SandboxError({
             operation: "open",
             code: "unknown",
-            message: sandboxErrorMessage(cause),
+            message: messageOf(cause),
           }),
       ),
     ),

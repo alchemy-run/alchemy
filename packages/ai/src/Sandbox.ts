@@ -2,6 +2,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
 import type { SandboxGranted } from "alchemy/Sandbox";
 import { base64ToBytes } from "alchemy/Util/base64";
+import { messageOf } from "alchemy/Util/error";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -218,12 +219,6 @@ export class Sandboxes extends Context.Service<
 /** Bytes per write command: its base64 stays far below the 128 KiB Linux allows one argument. */
 const WRITE_BYTES = 30 * 1024;
 
-/** @internal */
-export const sandboxErrorMessage = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String((cause as { message: unknown }).message)
-    : String(cause);
-
 /**
  * A platform's sandbox handle as the `AI.Sandbox` a tool call uses, built
  * from the one call every platform has: a command run to completion. Files
@@ -253,7 +248,7 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
             new SandboxError({
               operation,
               code: "unknown",
-              message: sandboxErrorMessage(cause),
+              message: messageOf(cause),
               ...(path !== undefined ? { path } : {}),
             }),
         ),
@@ -285,7 +280,7 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
           new SandboxError({
             operation,
             code: "unknown",
-            message: sandboxErrorMessage(cause),
+            message: messageOf(cause),
             path,
           }),
       ),

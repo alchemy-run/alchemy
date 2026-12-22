@@ -1,10 +1,11 @@
 import {
   SandboxError,
-  sandboxErrorMessage,
   Sandboxes,
   type SandboxHandle,
   type ExecOptions,
 } from "@alchemy.run/ai/Sandbox";
+import { messageOf } from "alchemy/Util/error";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
 import * as Effect from "effect/Effect";
@@ -41,7 +42,7 @@ export const sessionSandboxes = Layer.succeed(Sandboxes, {
 export const workspaceRequest = <A>(run: (signal: AbortSignal) => Promise<A>) =>
   Effect.tryPromise({
     try: run,
-    catch: sandboxErrorMessage,
+    catch: messageOf,
   });
 
 export function workspaceForTool(
@@ -76,7 +77,6 @@ export function workspaceForTool(
           };
           signal.addEventListener("abort", cancel, { once: true });
           try {
-            const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
             const variables = Object.entries(options?.env ?? {}).map(([name, value]) => {
               if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
                 throw new SandboxError({
@@ -84,9 +84,9 @@ export function workspaceForTool(
                   code: "invalid",
                   message: "Invalid environment variable",
                 });
-              return "export " + name + "=" + quote(value) + "\n";
+              return "export " + name + "=" + shellQuote(value) + "\n";
             });
-            const line = typeof command === "string" ? command : command.map(quote).join(" ");
+            const line = typeof command === "string" ? command : command.map(shellQuote).join(" ");
             const result = await sandbox.run(
               { ...call, runId },
               {

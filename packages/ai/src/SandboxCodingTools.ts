@@ -1,8 +1,9 @@
+import { messageOf } from "alchemy/Util/error";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as AI from "./CodingTools.ts";
-import { Sandbox, Sandboxes, sandboxErrorMessage, type SandboxError } from "./Sandbox.ts";
+import { Sandbox, Sandboxes, type SandboxError } from "./Sandbox.ts";
 
 /**
  * A tool whose calls run in the session's sandbox. Its handler asks for the
@@ -13,7 +14,7 @@ const inSandbox = <Input, Output>(
   handler: (input: Input) => Effect.Effect<Output, SandboxError | string, Sandbox>,
 ) =>
   Effect.as(Effect.serviceOption(Sandboxes), (input: Input) =>
-    handler(input).pipe(Effect.mapError(sandboxErrorMessage)),
+    handler(input).pipe(Effect.mapError(messageOf)),
   );
 
 /** The most of a command's output or a file the model is given. */
