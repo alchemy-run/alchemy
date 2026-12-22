@@ -116,26 +116,6 @@ files in R2 under `nanocode/<encoded account>/`. The bucket retains shared
 content after session deletion. Set `workerLoader: true` to isolate JavaScript
 cells in dynamic Workers.
 
-For native packages such as PyMuPDF and Pillow, use the
-[Daytona v2 example](../../examples/cloudflare-nanocode/daytona/README.md).
-Set `workspace: { storage: "r2", bucket, runner }` to share one R2 prefix
-between the session file API, Bash in WASM and a private Python command Worker.
-The Worker can use `PythonCommand` from
-`@alchemy.run/nanocode/Cloudflare/PythonCommand` to acquire a disposable
-sandbox per invocation. Both environments have network access disabled by
-default. Set `network: true` in the workspace to enable it.
-
-Upload to `POST /sessions/{name}/files?name=plan.pdf` with a known length.
-Put the returned path in the prompt. Python can read the original in place.
-For Claude, set `workspace.pdf: true` with a `PythonCommand` image containing
-`poppler-utils` and a Nanocode SDK supporting `WorkspaceHost.readPdf`.
-Claude's `Read` returns the first ten pages of long PDFs as images and
-accepts `pages` for later ranges. Short documents up to 2 MiB and ten
-pages stay native. Older SDKs ignore this setting.
-The R2 route accepts PDFs up to 20 MiB and other files up to 5 MiB. Inline
-attachment limits remain model-specific. Session deletion removes that
-prefix. Switching the backend does not migrate files from existing sessions.
-
 To run Python in the shell, deploy the SDK's private Python Worker in the same stack.
 It loads the matching standard library from its own static assets. Only the sandbox
 receives the service binding.

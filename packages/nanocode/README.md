@@ -57,7 +57,7 @@ const checkpoint = yield* session.snapshot;
 ```
 
 Both `send` and `prompt` persist image inputs with the queued message. A PDF
-is written to `uploads/` in the session workspace and referenced in the prompt,
+is written to the turn's own directory under `uploads/` in the session workspace and referenced in the prompt,
 except on Antigravity without a workspace, where it is sent inline. The SDK
 formats file references as prompt text. A reference does not upload data or
 grant file access. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
@@ -231,11 +231,6 @@ in the current schema. Entities share tables for history, queued messages,
 tool calls and gates. Each entity has its own writer. When a runner takes
 over, the old runner loses write access to that entity. A persisted alarm
 resumes an interrupted turn even if no client reconnects.
-
-For a shared task board, `Postgres.open(url, { scope, actor })` returns the SDK
-board and its `wake` subscription. Pass `wake` in the options to
-`Postgres.pool(board, options)` to receive notifications. Run both effects
-in the same scope so workers stop before the connection pool closes.
 
 ## Measure a local session
 
