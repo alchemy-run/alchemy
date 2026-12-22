@@ -39,7 +39,7 @@ import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import { describe, hostTools, mixedTools, resolveHostTool } from "../internal/hostTools.ts";
 import { pdfPagesClient } from "../internal/pdfPages.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
-import { sessionObject, stateStore } from "../internal/sessionState.ts";
+import { sessionObject, stateStore, type Result } from "../internal/sessionState.ts";
 import {
   CurrentWorkspace,
   sessionSandboxes,
@@ -327,7 +327,7 @@ export function makeToolService<R>(
                 return Effect.die(
                   new ConfigurationError({ message: "Missing Nanocode session binding" }),
                 );
-              return Effect.promise((): Promise<string | boolean | undefined> =>
+              return Effect.promise((): Promise<Result> =>
                 sessionObject(env[stateBinding], account_id, session_name).alchemyState(action),
               );
             }),

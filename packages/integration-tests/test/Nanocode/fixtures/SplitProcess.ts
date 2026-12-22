@@ -15,6 +15,8 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import declared, { Interview, Owner, Restricted } from "./Declared.ts";
+import { Revision } from "./Revision.ts";
+import revision from "./RevisionOne.ts";
 
 export const token = Redacted.make(globalThis.__ALCHEMY_RUNTIME__ ? "" : crypto.randomUUID());
 
@@ -63,6 +65,7 @@ export default class SplitProcess extends Worker<SplitProcess>()(
     const interview = yield* Interview;
     const notes = yield* Notes;
     const chat = yield* Chat;
+    const revised = yield* Revision;
     const dynamic = yield* Dynamic;
     return {
       fetch: Effect.gen(function* () {
@@ -166,6 +169,10 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             size: (yield* session.status).usage?.size,
           });
         }
+        if (path === "/native-orchestration") {
+          const reply = yield* revised.get("native").prompt("two", { requestId: "two" });
+          return HttpServerResponse.text(reply.text);
+        }
         if (path === "/control") {
           const session = notes.get("control");
           const stream = yield* session.events().pipe(
@@ -215,6 +222,7 @@ export default class SplitProcess extends Worker<SplitProcess>()(
       ChatLive,
       DynamicLive,
       declared.sessions({ turn: { claude_orchestration: "direct" } }),
+      revision.sessions(),
     ]),
   ),
 ) {}

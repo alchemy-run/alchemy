@@ -11,7 +11,13 @@ export type Operation =
   | { op: "select"; model: string }
   | { op: "model" };
 
-type Result = string | boolean | undefined;
+/** The session's model, and whether a first turn already bound its settings. */
+export interface Selected {
+  model: string;
+  bound: boolean;
+}
+
+export type Result = string | boolean | Selected | undefined;
 
 export interface SessionStart {
   actor: Record<string, unknown>;

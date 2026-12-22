@@ -1,4 +1,3 @@
-import { copyFileSync } from "node:fs";
 import * as AI from "@alchemy.run/ai";
 import type { ModelOptions } from "@alchemy.run/ai/Model";
 import { HarnessLive, Storage } from "@alchemy.run/nanocode";
@@ -12,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { localArt } from "./fixtures/LocalArt.ts";
 import { reportBase64 } from "./fixtures/Pdf.ts";
@@ -167,9 +167,11 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
     "interrupt survives eviction before a paused turn starts draining",
     () =>
       Effect.gen(function* () {
-        const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-        const path = dir + "/session.db";
-        const snapshot = dir + "/evicted.db";
+        const fs = yield* FileSystem.FileSystem;
+        const { join } = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const path = join(dir, "session.db");
+        const snapshot = join(dir, "evicted.db");
         const storage = yield* Layer.build(SqliteStorage(path)).pipe(
           Effect.map(Context.get(Storage)),
         );
@@ -177,6 +179,8 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
         let fault: "write" | "reopen" | undefined = "write";
         let work = Promise.resolve();
         let interrupting = false;
+        // The database is copied before the interrupted turn writes anything more.
+        let copied = Promise.resolve();
         const live = Layer.succeed(Storage, {
           module() {
             if (fault === "reopen") {
@@ -187,7 +191,10 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
           },
           sql: {
             ...host,
-            transaction(kind, op, ...args) {
+            async transaction(kind, op, ...args) {
+              // The turn starts just before waitUntil hears of it, so look after that.
+              await Promise.resolve();
+              await copied;
               if (fault === "write" && op === "mws_gate") {
                 fault = "reopen";
                 throw new Error("gate unavailable");
@@ -197,7 +204,7 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
           },
           waitUntil(pending) {
             work = pending;
-            if (interrupting) copyFileSync(path, snapshot);
+            if (interrupting) copied = Effect.runPromise(fs.copyFile(path, snapshot));
           },
         });
         const calls: string[] = [];

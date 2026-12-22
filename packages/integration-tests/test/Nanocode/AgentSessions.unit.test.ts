@@ -198,7 +198,10 @@ test.effect(
       NotesNanocodeRunner: {
         fetch: async (request: globalThis.Request) => {
           if (request.method === "GET") return globalThis.Response.json({ result: "vision" });
-          turns.push(await request.json());
+          const body = await request.json();
+          if (request.url.endsWith("/alchemy"))
+            return globalThis.Response.json({ result: { model: "vision", bound: false } });
+          turns.push(body);
           return globalThis.Response.json(
             { request_id: "child", status: "queued" },
             { status: 202 },

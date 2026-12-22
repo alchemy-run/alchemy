@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import * as PgClient from "@effect/sql-pg/PgClient";
@@ -6,6 +5,7 @@ import * as Config from "effect/Config";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Redacted from "effect/Redacted";
 import { SqlClient } from "effect/sql/SqlClient";
@@ -32,7 +32,8 @@ const services = Effect.provide(
 /** Runs a fixture under Node, which the PostgreSQL storage needs, on the same database. */
 const node = Effect.fn(function* (fixture: string, args: string[], timeout: Duration.Input) {
   const url = yield* databaseUrl;
-  const script = fileURLToPath(new URL("./fixtures/" + fixture, import.meta.url));
+  const path = yield* Path.Path;
+  const script = yield* path.fromFileUrl(new URL("./fixtures/" + fixture, import.meta.url));
   const child = yield* ChildProcess.make("node", [script, ...args], {
     env: { NANOCODE_POSTGRES_URL: Redacted.value(url) },
     extendEnv: true,

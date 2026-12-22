@@ -560,6 +560,50 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       );
     },
   );
+  test.effect("a streamed prompt takes its answer from the stream without reading it again", () => {
+    const methods: string[] = [];
+    const frame = (event: { request_id: string }, name?: string) =>
+      (name ? `event: ${name}\n` : "") + `data: ${JSON.stringify(event)}\n\n`;
+    const result = (request_id: string, event: object) => ({
+      seq: 200,
+      request_id,
+      created_at: 0,
+      event: { type: "result", ...event },
+    });
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      expect(yield* session.prompt("test", { requestId: "a" })).toEqual({ text: "done" });
+      const failed = yield* Effect.flip(session.prompt("test", { requestId: "b" }));
+      expect(failed.message).toBe('Turn b failed: {"code":"refused"}');
+      expect(methods).toEqual(["POST", "POST"]);
+      // The runner failed to store the turn after it sent the result.
+      const unstored = yield* Effect.flip(session.prompt("test", { requestId: "c" }));
+      expect(unstored.message).toContain("the stream failed");
+      expect(methods).toEqual(["POST", "POST", "POST"]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          methods.push(request.method);
+          const { request_id } = (await request.json()) as { request_id: string };
+          const { seq: _, ...live } = { ...running[1]!, request_id };
+          return sse(
+            frame(live, "live") +
+              frame({ ...running[1]!, request_id }) +
+              frame(result("other", { status: "completed", ok: { message: "not mine" } })) +
+              frame(
+                result(
+                  request_id,
+                  request_id === "b"
+                    ? { status: "failed", error: { code: "refused" } }
+                    : { status: "completed", ok: { message: "done" } },
+                ),
+              ) +
+              (request_id === "c" ? `event: error\ndata: {"status":500}\n\n` : ""),
+          );
+        }),
+      ),
+    );
+  });
   test.effect(
     "a streamed prompt reads the persisted answer even when replay emits no frames",
     () => {

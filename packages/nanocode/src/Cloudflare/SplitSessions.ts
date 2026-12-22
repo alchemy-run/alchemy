@@ -29,12 +29,13 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
+import { LiveEvent as NativeEvent } from "nanocode-ts/client";
 import { ConfigurationError } from "../ConfigurationError.ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import * as Retry from "../internal/retry.ts";
 import { refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
-import { stateStore, type Operation } from "../internal/sessionState.ts";
+import { stateStore, type Operation, type Result } from "../internal/sessionState.ts";
 import type { Snapshot } from "../internal/splitIndex.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
 import { serveSession } from "../internal/splitSocket.ts";
@@ -123,6 +124,16 @@ const decodeReport = Schema.decodeUnknownEffect(TurnReport);
 type TurnInput = Omit<Remote.CreateTurnRequest, "session">;
 
 const pending = (request_id: string): TurnReport => ({ request_id, status: "running" });
+/** The report a logged event carries, when it is the end of this request. */
+const reportOf =
+  (request_id: string) =>
+  (event: typeof LoggedEvent.Type): TurnReport | undefined => {
+    const frame = NativeEvent.fromLogged(event as Contracts.LoggedEvent);
+    if (frame?.type !== "turn" || frame.request_id !== request_id) return;
+    const { status, message, error } = frame;
+    if (typeof status !== "string") return;
+    return { request_id, status, ok: typeof message === "string" ? { message } : null, error };
+  };
 
 const unfinished = new Set(["queued", "running", "waiting"]);
 
@@ -228,17 +239,18 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         ? Effect.mapError(options.credential, harnessError)
         : Effect.succeed(token);
       const timeout = options.timeout ?? "5 minutes";
+      const direct = declaration !== undefined && !declaration.codeMode;
+      // Nanocode binds orchestration at a session's first turn, whoever sent it.
+      // Later turns leave it out, to run with what the session has.
+      const first = !direct
+        ? {}
+        : options.provider === "claude"
+          ? { claude_orchestration: "direct" as const }
+          : options.provider === "codex"
+            ? { codex_orchestration: "direct" as const }
+            : {};
       const turn = {
-        ...(declaration && !declaration.codeMode
-          ? {
-              web_search: false,
-              ...(options.provider === "claude"
-                ? { claude_orchestration: "direct" as const }
-                : options.provider === "codex"
-                  ? { codex_orchestration: "direct" as const }
-                  : {}),
-            }
-          : {}),
+        ...(direct ? { web_search: false } : {}),
         provider: options.provider,
         model: options.model,
         ...options.turn,
@@ -259,7 +271,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           if (response.status >= 500)
             return yield* storageError(new Error("Nanocode session storage unavailable"));
           if (response.status !== 200) return yield* refused(response.status, response.text);
-          return response.json.result as string | boolean | undefined;
+          return response.json.result as Result;
         });
       const validate = (tag?: AnyModel) =>
         Effect.gen(function* () {
@@ -275,10 +287,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       const select = (key: string, tag?: AnyModel) =>
         Effect.gen(function* () {
           const model = yield* validate(tag);
-          if (!options.models || options.models.length === 1) return model;
+          if (!options.models || (options.models.length === 1 && !direct))
+            return { model, bound: false };
           const chosen = yield* state(key, { op: "select", model });
-          if (typeof chosen !== "string" || !options.models.includes(chosen))
-            return yield* harnessError(new ModelUnavailable({ model: String(chosen) }));
+          if (typeof chosen !== "object" || !options.models.includes(chosen.model))
+            return yield* harnessError(new ModelUnavailable({ model: JSON.stringify(chosen) }));
           return chosen;
         });
 
@@ -387,14 +400,17 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       const promptTurn = (session: string, body: TurnInput) =>
         Effect.gen(function* () {
           const persisted = settle(session, body.request_id);
-          const streamed = Stream.runLast(
-            stream(Remote.streamTurn({ session, accept: "text/event-stream", ...body })),
+          const streamed = stream(
+            Remote.streamTurn({ session, accept: "text/event-stream", ...body }),
           ).pipe(
-            Effect.flatMap((last) =>
-              Option.isSome(last) && last.value.event === "report"
-                ? decodeReport(last.value.data)
-                : Effect.succeed(pending(body.request_id)),
-            ),
+            Stream.filter(({ event }) => event !== "live"),
+            Stream.mapEffect(({ data }) => Schema.decodeEffect(LoggedEvent)(data)),
+            Stream.map(reportOf(body.request_id)),
+            Stream.filter((report) => report !== undefined),
+            // The runner sends a turn's result before it commits the turn, and closes
+            // the stream after. Until then the turn can still fail or be missing from history.
+            Stream.runLast,
+            Effect.map(Option.getOrElse(() => pending(body.request_id))),
           );
           // Cancellation can reach the turn endpoint before the response stream closes.
           const backgroundPoll = Effect.delay(persisted, "5 seconds");
@@ -492,7 +508,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       ) =>
         Effect.gen(function* () {
           yield* started(key);
-          const model = yield* select(key, given?.model);
+          const { model, bound } = yield* select(key, given?.model);
           // Nanocode binds a session to the model of its first turn.
           if (given?.model && model !== (yield* validate(given.model)))
             return yield* harnessError(
@@ -505,6 +521,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           // The SDK accepts steers for an idle session while its lease is warm.
           const steer = delivery === "steer" && (yield* snapshot(key)).log.active !== undefined;
           const body = {
+            ...(bound ? {} : first),
             ...turn,
             model,
             prompt: text,

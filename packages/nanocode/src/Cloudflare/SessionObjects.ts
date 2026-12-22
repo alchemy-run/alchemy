@@ -4,7 +4,7 @@ import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import * as Objects from "nanocode-ts/cloudflare/objects";
 import { active } from "../internal/authority.ts";
-import type { Operation } from "../internal/sessionState.ts";
+import type { Operation, Result } from "../internal/sessionState.ts";
 import { index, type Append } from "../internal/splitIndex.ts";
 
 const { AgentSession: Base } = Objects.create<{
@@ -90,7 +90,7 @@ export class AgentSession extends Base {
   async alchemyIndex(page?: Append) {
     return index(this.storage, page);
   }
-  async alchemyState(action: Operation) {
+  async alchemyState(action: Operation): Promise<Result> {
     const key =
       action.op === "get" || action.op === "put" || action.op === "swap"
         ? "alchemy:state:" + action.name
@@ -109,7 +109,7 @@ export class AgentSession extends Base {
           return current;
         case "select":
           if (current === undefined) await tx.put(key, action.model);
-          return current ?? action.model;
+          return { model: current ?? action.model, bound: bound !== undefined };
         case "swap":
           if (current !== action.expected) return false;
           await tx.put(key, action.value);

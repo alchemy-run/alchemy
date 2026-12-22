@@ -37,17 +37,19 @@ const stack = Alchemy.Stack(
     });
     const native = yield* assistant;
     yield* declared.agent;
+    const revised = yield* RevisionOne.agent;
     const client = yield* SplitProcess;
     return {
       url: runner.url.as<string>(),
       client: client.url.as<string>(),
       native: native.runner.url.as<string>(),
+      revision: revised.runner.url.as<string>(),
     };
   }),
 );
 const deployed = beforeAll(
   Effect.andThen(destroy(stack), deploy(stack)).pipe(
-    Effect.tap((out) => serving(out.url, out.client, out.native)),
+    Effect.tap((out) => serving(out.url, out.client, out.native, out.revision)),
   ),
   { timeout: 180_000 },
 );
@@ -268,6 +270,7 @@ const nativeTurn = Effect.fn(function* (
   bearer: Redacted.Redacted<string>,
   session: string,
   model: string,
+  settings: { claude_orchestration?: "direct" } = { claude_orchestration: "direct" },
 ) {
   yield* Api.createTurn({
     session,
@@ -275,7 +278,7 @@ const nativeTurn = Effect.fn(function* (
     model,
     request_id: "one",
     prompt: "one",
-    claude_orchestration: "direct",
+    ...settings,
   }).pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }), api(baseUrl, bearer));
   return yield* Api.getTurn({ session, request_id: "one" }).pipe(
     Effect.repeat({
@@ -302,6 +305,24 @@ test(
       changed: "ModelUnavailable",
       size: 200000,
     });
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "a declared process continues a session whose native first turn chose no orchestration",
+  Effect.gen(function* () {
+    const { client, revision } = yield* deployed;
+    const first = yield* nativeTurn(
+      revision,
+      revisionToken,
+      "Revision/native",
+      "claude-haiku-5-5",
+      {},
+    );
+    expect(first).toMatchObject({ status: "completed" });
+    const response = yield* requestWorker(HttpClientRequest.get(client + "/native-orchestration"));
+    expect(yield* response.text).toBe("one");
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
