@@ -1,0 +1,81 @@
+---
+title: Databases & migrations
+description: Create SurrealDB databases and run SurrealQL migrations on every deploy.
+---
+
+import Records from "../../../components/diagrams/Records.astro";
+
+A database holds tables and records. It lives in a namespace on a [cluster](/surrealdb/clusters).
+
+## Create a database
+
+```typescript
+const cluster = yield* Surrealdb.Cluster("Cluster");
+const db = yield* Surrealdb.Database("Db", { cluster, namespace: "app" });
+```
+
+The deploy creates the namespace if it isn't there.
+
+## Name it
+
+```typescript
+const db = yield* Surrealdb.Database("Db", { cluster, namespace: "app", name: "main" });
+```
+
+Without `name`, Alchemy picks one for each stage. Changing the name, the namespace or the cluster creates a new, empty database and deletes the old one.
+
+## Apply migrations
+
+Point `migrations` at a folder of `.surql` files. Each deploy runs the new ones, in order.
+
+```typescript
+const db = yield* Surrealdb.Database("Db", {
+  cluster,
+  namespace: "app",
+  migrations: "./migrations",
+});
+```
+
+```sql
+-- migrations/0001_notes.surql
+DEFINE TABLE note SCHEMAFULL;
+DEFINE FIELD body ON note TYPE string;
+```
+
+If any statement in a file fails, none of that file's changes are kept and the deploy fails.
+
+<Records
+  title="./migrations · against __alchemy_migrations"
+  columns={["file", "in __alchemy_migrations"]}
+  rows={[
+    ["0001_notes.surql", "applied · hash a41f…"],
+    ["0002_tags.surql", "applied · hash 9c07…"],
+    ["0003_index.surql", "new"],
+  ]}
+  query={{ label: "this deploy runs", rows: [2] }}
+  caption="Each deploy compares the folder with the history table in the database and runs only the new files."
+/>
+
+## Leave transactions to the deploy
+
+Each file already runs in one transaction. You can wrap a whole file in one `BEGIN` … `COMMIT`. Any other `BEGIN`, `COMMIT`, `CANCEL` or `USE` outside a block fails the deploy before a file runs.
+
+## Use a different history table
+
+```typescript
+migrations: { dir: "./migrations", table: "schema_migrations" },
+```
+
+## Don't edit old migrations
+
+Changing or deleting a file that already ran makes the deploy fail. Add a new file instead.
+
+## Delete a database
+
+Destroying a database deletes its data. Its namespace stays, because other databases may use it.
+
+## Where next
+
+- [Users & connections](/surrealdb/users)
+- [SQL migrations](/sql/effect-sql/migrations) — how migrations work for every database
+- [Database reference](/providers/surrealdb/reference/database)

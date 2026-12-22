@@ -1,0 +1,41 @@
+---
+title: Setup
+description: Connect your SurrealDB account and deploy your first cluster.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Sign up at [surrealdb.com](https://surrealdb.com), then install the [SurrealDB CLI](https://surrealdb.com/install) and sign in:
+
+```sh
+surreal cloud auth login
+```
+
+## Add the provider
+
+Install `@alchemy.run/surrealdb`:
+
+<PackageManagers add="@alchemy.run/surrealdb" />
+
+Then add `Surrealdb.providers()` next to your cloud's providers:
+
+```typescript
+// alchemy.run.ts
+import * as Surrealdb from "@alchemy.run/surrealdb";
+
+providers: Layer.mergeAll(Cloudflare.providers(), Surrealdb.providers()),
+```
+
+## Connect your profile
+
+<PackageManagers run="alchemy profile edit --add Surrealdb" />
+
+Choose **SurrealDB CLI login**. If you belong to more than one organization, pick the one to deploy into.
+
+See [Profiles](/environments/profiles) to learn how profiles work.
+
+## Next steps
+
+- [Credentials & CI](/surrealdb/credentials)
+- [Clusters](/surrealdb/clusters)
+- [Users & connections](/surrealdb/users)

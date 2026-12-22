@@ -974,6 +974,18 @@ Turso SQLite databases as Stack resources: groups, databases, migrations, connec
 - [Tokens](https://alchemy.run/turso/tokens) — Create tokens for apps that run outside your Stack.
 - [Team & organization](https://alchemy.run/turso/organization) — Invite teammates and change your Turso organization's settings.
 
+## SurrealDB
+
+SurrealDB Earth as Stack resources: clusters, databases with SurrealQL migrations, users and their roles, and what a login or a personal access token can deploy.
+
+- [SurrealDB](https://alchemy.run/surrealdb) — Create SurrealDB Earth clusters, databases and users, and query them from your Workers.
+- [What is SurrealDB?](https://alchemy.run/surrealdb/what-is-surrealdb) — The concepts behind SurrealDB — organizations, Earth clusters, namespaces, databases, users, roles and SurrealQL — and how @alchemy.run/surrealdb models each of them.
+- [Setup](https://alchemy.run/surrealdb/setup) — Connect your SurrealDB account and deploy your first cluster.
+- [Credentials & CI](https://alchemy.run/surrealdb/credentials) — Choose between a SurrealDB login and a personal access token, and deploy databases from CI.
+- [Clusters](https://alchemy.run/surrealdb/clusters) — Create, place, limit and share SurrealDB Earth clusters.
+- [Databases & migrations](https://alchemy.run/surrealdb/databases) — Create SurrealDB databases and run SurrealQL migrations on every deploy.
+- [Users & connections](https://alchemy.run/surrealdb/users) — Create a database user and query SurrealDB from a Worker.
+
 ## E2B
 
 E2B sandboxes for agents: what E2B is, team and API keys, network rules and egress secrets, templates, sandboxes from any Worker, warm snapshots and forks, programs baked into templates, volumes, and lifecycle events.
@@ -1649,4 +1661,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~371 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~373 KB) — only fetch it when you need to locate a specific resource's reference page.

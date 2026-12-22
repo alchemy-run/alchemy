@@ -1,0 +1,95 @@
+---
+title: Users & connections
+description: Create a database user and query SurrealDB from a Worker.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+import Tree from "../../../components/diagrams/Tree.astro";
+
+An app signs in to SurrealDB as a user of one database.
+
+## Create a user
+
+```typescript
+const user = yield* Surrealdb.User("App", { database: db, roles: ["EDITOR"] });
+```
+
+Alchemy generates the password. `user.password` is `Redacted`, so it doesn't show up in logs.
+
+## Choose a role
+
+| Role | Can |
+| --- | --- |
+| `VIEWER` | read records |
+| `EDITOR` | also write records and change tables |
+| `OWNER` | also manage the database's users |
+
+SurrealDB doesn't fail a `VIEWER`'s write. It answers with success and an empty result, and nothing is written.
+
+You can change the role later. The password stays the same.
+
+## Bind the user to a Worker
+
+Each `yield*` in the Worker's setup binds one value, and the password becomes a secret:
+
+```typescript title="src/Api.ts"
+const user = yield* NotesUser;
+const endpoint = yield* user.httpEndpoint;
+const namespace = yield* user.namespace;
+const database = yield* user.database;
+const username = yield* user.name;
+const password = yield* user.password;
+```
+
+<Tree
+  nodes={[
+    { id: "api", label: "Api", type: "Worker", icon: "square-function", specs: [["NotesUser", "name + password"]] },
+    { id: "cluster", label: "Cluster", type: "Earth cluster", icon: "server-cog" },
+    { id: "notes", label: "notes", type: "database", parent: "cluster", tone: "accent", icon: "database" },
+  ]}
+  links={[{ from: "api", to: "notes", label: "signs in" }]}
+  caption="The Worker holds one user's name and password. Your own SurrealDB login stays on your machine."
+/>
+
+## Query with the SurrealDB SDK
+
+<PackageManagers add="surrealdb" />
+
+Connect inside a request, not when the Worker starts:
+
+```typescript title="src/Api.ts"
+const scope = { namespace: yield* namespace, database: yield* database };
+const login = { username: yield* username, password: Redacted.value(yield* password) };
+const url = yield* endpoint;
+
+const client = new Surreal();
+yield* Effect.tryPromise(() =>
+  client.connect(url, { ...scope, authentication: { ...scope, ...login } }),
+);
+const notes = yield* Effect.tryPromise(() => client.select(new Table("note")));
+```
+
+`user.httpEndpoint` sends each query as an HTTPS request, which suits a Worker. Use `user.endpoint`, the WebSocket URL, in a server that keeps its connection open or runs live queries.
+
+The [cloudflare-surrealdb example](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-surrealdb) has the whole Worker.
+
+## Set your own password
+
+```typescript
+const user = yield* Surrealdb.User("App", {
+  database: db,
+  roles: ["EDITOR"],
+  password: yield* Config.Redacted("DB_PASSWORD"),
+});
+```
+
+Change the value and deploy to change the password. If you remove `password`, the user keeps the one it has.
+
+## Sign in over HTTP
+
+SurrealDB Earth signs users in through `/rpc`, which the SDKs do for you. Its `/signin` endpoint and Basic authentication refuse every user.
+
+## Where next
+
+- [Credentials & CI](/surrealdb/credentials)
+- [User reference](/providers/surrealdb/reference/user)

@@ -667,6 +667,9 @@ catalogs:
     starlight-blog:
       specifier: ^0.29.0
       version: 0.29.0
+    surrealdb:
+      specifier: ^2.2.2
+      version: 2.2.2
     svelte:
       specifier: ^5.61.1
       version: 5.61.1
@@ -4780,6 +4783,34 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
 
+  examples/cloudflare-surrealdb:
+    dependencies:
+      '@alchemy.run/cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/cloudflare
+      '@alchemy.run/surrealdb':
+        specifier: workspace:*
+        version: link:../../packages/surrealdb
+      '@effect/platform-bun':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      surrealdb:
+        specifier: 'catalog:'
+        version: 2.2.2(tslib@2.8.1)(typescript@7.1.0-beta)
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
   examples/cloudflare-tanstack-rpc-drizzle:
     dependencies:
       '@alchemy.run/cloudflare':
@@ -8205,7 +8236,7 @@ importers:
         version: 0.11.0(hono@4.13.27)
       '@neondatabase/neon-js':
         specifier: 0.7.0-beta
-        version: 0.7.0-beta(ca47c42128e482d2f1c08c299b8528ac)
+        version: 0.7.0-beta(d930ac8e0c0491e29672c4291e026093)
       '@neondatabase/serverless':
         specifier: 1.1.0
         version: 1.1.0
@@ -12838,6 +12869,9 @@ importers:
       '@alchemy.run/stripe':
         specifier: workspace:*
         version: link:../stripe
+      '@alchemy.run/surrealdb':
+        specifier: workspace:*
+        version: link:../surrealdb
       '@alchemy.run/test':
         specifier: workspace:*
         version: link:../alchemy-test
@@ -12955,6 +12989,9 @@ importers:
       '@distilled.cloud/stripe':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/stripe
+      '@distilled.cloud/surrealdb-cloud':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/surrealdb-cloud
       '@distilled.cloud/turso':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/turso
@@ -13201,6 +13238,9 @@ importers:
       solid-js:
         specifier: 'catalog:'
         version: 1.9.21
+      surrealdb:
+        specifier: 'catalog:'
+        version: 2.2.2(tslib@2.8.1)(typescript@7.1.0-beta)
       svelte:
         specifier: 'catalog:'
         version: 5.61.1
@@ -13818,6 +13858,31 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
 
+  packages/surrealdb:
+    dependencies:
+      '@alchemy.run/sql':
+        specifier: workspace:*
+        version: link:../sql
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
+      '@distilled.cloud/surrealdb-cloud':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/surrealdb-cloud
+    devDependencies:
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
   packages/symbolic:
     dependencies:
       oxc-parser:
@@ -14044,6 +14109,9 @@ importers:
       '@alchemy.run/stripe':
         specifier: workspace:*
         version: link:../packages/stripe
+      '@alchemy.run/surrealdb':
+        specifier: workspace:*
+        version: link:../packages/surrealdb
       '@alchemy.run/turso':
         specifier: workspace:*
         version: link:../packages/turso
@@ -16448,6 +16516,25 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.5
+
+  submodules/distilled/packages/surrealdb-cloud:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
 
   submodules/distilled/packages/tailscale:
     dependencies:
@@ -25981,6 +26068,16 @@ packages:
     resolution: {integrity: sha512-2i8EFm3/49ecjt6dk/TGVROBbtOmhryiC4NL3u0FBIrm2hqj+FvbELv1jjM6r+a6abnh+uzIV/bFsWHAa/k3/w==}
     engines: {node: '>=20.0.0'}
 
+  '@surrealdb/cbor@2.0.0-alpha.4':
+    resolution: {integrity: sha512-l/hNZ3ZCOJq8rzwx1y5ZV/8b2bYCWdhGqRVY33Pu50NAHyAW5qLsMn3ZBkZow77mAKwNCsbDsRGnyYEuU95mjw==}
+    engines: {node: '>=18.0.0'}
+
+  '@surrealdb/sqon@0.2.1':
+    resolution: {integrity: sha512-syLKHRHMoyzbimUAOni3Jn8oeEIGXpsHJjIOaZ5qJ17BQHXQvlvlhqRL5/r83YKWz7ptgt2lVNyoU857lOfvAQ==}
+    peerDependencies:
+      tslib: ^2.6.3
+      typescript: ^5.0.0
+
   '@sveltejs/acorn-typescript@1.0.13':
     resolution: {integrity: sha512-wgKggnhZVL9Bfx1OaKKTrYY9BFRk6C8UAkQNUcIv1+llzYrIqy+RZm5HPKzn0NpEBvTVhTqB4kQyllZywsRBRQ==}
     peerDependencies:
@@ -34360,6 +34457,12 @@ packages:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
     engines: {node: '>= 0.4'}
 
+  surrealdb@2.2.2:
+    resolution: {integrity: sha512-AYgr3NlNAeTO0HHe4TIVTXJbTEOJUeEuffMuHzq7VmHdcwy5YKWizADpM+R7rQODNYJXEOaGTx92nsaAXOL29Q==}
+    peerDependencies:
+      tslib: ^2.6.3
+      typescript: ^5.0.0 || ^6.0.0
+
   svelte@5.61.1:
     resolution: {integrity: sha512-2YU/U7NOZETqZwyug2CM/tGF361yMEq6XwRvs1pArKGUixpLTbPKUN8oFuDi26Vtzj0QDuullT3NEAuRW4j0FQ==}
     engines: {node: '>=18'}
@@ -35223,6 +35326,10 @@ packages:
 
   uuid@14.0.3:
     resolution: {integrity: sha512-Sc5u1VVln93y1Xnz4R+CunOZc7R9LUcTmhj7Rc7Eg3HVcf7rVn2FOoa812fe0W8p3jD7xeoGSYbfqCGGH2B6xw==}
+    hasBin: true
+
+  uuidv7@1.2.1:
+    resolution: {integrity: sha512-4kPkK3/XTQW9Hbm4CaqfICn+kY9LJtDVEOfgsRRra/+n2Ofg4NqzRFceAkxvQ/Ud/6BpHOPzj8cirqM7TzTN5Q==}
     hasBin: true
 
   valibot@1.2.0:
@@ -38848,7 +38955,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@daveyplate/better-auth-ui@3.4.0(d94272a9d33e709c740e69037c4cd74d)':
+  '@daveyplate/better-auth-ui@3.4.0(1dbf7e753b8d83f68edf61bd2946c035)':
     dependencies:
       '@better-auth/api-key': 1.7.7(@better-auth/core@1.7.7(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.10.0)(better-call@2.0.2(zod@4.5.4))(jose@6.2.8)(kysely@0.29.6)(nanostores@1.4.2))(@better-auth/utils@0.4.2)(better-auth@1.6.23(76437657e03872f186b2babab7b9f4f6))(better-call@2.0.2(zod@4.5.4))
       '@better-auth/passkey': 1.6.23(@better-auth/core@1.7.7(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.10.0)(better-call@2.0.2(zod@4.5.4))(jose@6.2.8)(kysely@0.29.6)(nanostores@1.4.2))(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(better-auth@1.6.23(76437657e03872f186b2babab7b9f4f6))(better-call@1.3.7(zod@4.5.4))(nanostores@1.4.2)
@@ -38876,8 +38983,8 @@ snapshots:
       '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.0)(react@19.3.1)
       '@react-email/components': 1.0.12(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-query': 5.103.1(react@19.3.1)
-      '@triplit/client': 1.0.50(typescript@7.1.0-beta)
-      '@triplit/react': 1.0.51(react@19.3.1)(typescript@7.1.0-beta)
+      '@triplit/client': 1.0.50(typescript@7.1.0-beta)(uuidv7@1.2.1)
+      '@triplit/react': 1.0.51(react@19.3.1)(typescript@7.1.0-beta)(uuidv7@1.2.1)
       '@wojtekmaj/react-recaptcha-v3': 0.1.4(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       better-auth: 1.6.23(76437657e03872f186b2babab7b9f4f6)
       better-call: 2.0.2(zod@4.5.4)
@@ -41142,15 +41249,15 @@ snapshots:
 
   '@neon/sdk@6.0.0': {}
 
-  '@neondatabase/auth-ui@0.3.0-beta(04af60dfa6e70f92fa9390381317d4ef)':
+  '@neondatabase/auth-ui@0.3.0-beta(a8661d9c17a5c6daa12b09e4fa3e4b5f)':
     dependencies:
       '@better-auth/passkey': 1.6.23(@better-auth/core@1.7.7(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(@opentelemetry/api@1.10.0)(better-call@2.0.2(zod@4.5.4))(jose@6.2.8)(kysely@0.29.6)(nanostores@1.4.2))(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.1)(better-auth@1.6.23(76437657e03872f186b2babab7b9f4f6))(better-call@1.3.7(zod@4.5.4))(nanostores@1.4.2)
       '@captchafox/react': 1.13.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@daveyplate/better-auth-ui': 3.4.0(d94272a9d33e709c740e69037c4cd74d)
+      '@daveyplate/better-auth-ui': 3.4.0(1dbf7e753b8d83f68edf61bd2946c035)
       '@hcaptcha/react-hcaptcha': 1.17.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@hookform/resolvers': 5.9.1(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(arktype@2.2.8)(effect@4.2.0)(react-hook-form@7.88.0(react@19.3.1))(typanion@3.14.0)(valibot@1.4.2(typescript@7.1.0-beta))(zod@4.5.4)
       '@marsidev/react-turnstile': 1.6.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@neondatabase/auth': 0.5.0-beta(d9e1ccf58dd15684f9e34db74c4f3c8c)
+      '@neondatabase/auth': 0.5.0-beta(90185277319556d26413ad2fd900bbc7)
       '@radix-ui/react-avatar': 1.2.6(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@radix-ui/react-checkbox': 1.3.11(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@radix-ui/react-context': 1.2.2(@types/react@19.3.0)(react@19.3.1)
@@ -41240,10 +41347,10 @@ snapshots:
       - vue
       - yup
 
-  '@neondatabase/auth@0.5.0-beta(d9e1ccf58dd15684f9e34db74c4f3c8c)':
+  '@neondatabase/auth@0.5.0-beta(90185277319556d26413ad2fd900bbc7)':
     dependencies:
       '@better-fetch/fetch': 1.3.1
-      '@neondatabase/auth-ui': 0.3.0-beta(04af60dfa6e70f92fa9390381317d4ef)
+      '@neondatabase/auth-ui': 0.3.0-beta(a8661d9c17a5c6daa12b09e4fa3e4b5f)
       '@supabase/auth-js': 2.79.0
       better-auth: 1.6.23(76437657e03872f186b2babab7b9f4f6)
       jose: 6.2.5
@@ -41306,9 +41413,9 @@ snapshots:
       - vue
       - yup
 
-  '@neondatabase/neon-js@0.7.0-beta(ca47c42128e482d2f1c08c299b8528ac)':
+  '@neondatabase/neon-js@0.7.0-beta(d930ac8e0c0491e29672c4291e026093)':
     dependencies:
-      '@neondatabase/auth': 0.5.0-beta(d9e1ccf58dd15684f9e34db74c4f3c8c)
+      '@neondatabase/auth': 0.5.0-beta(90185277319556d26413ad2fd900bbc7)
       '@neondatabase/postgrest-js': 0.2.0-beta
       meow: 14.0.0
       pg: 8.23.1
@@ -49725,6 +49832,15 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
+  '@surrealdb/cbor@2.0.0-alpha.4': {}
+
+  '@surrealdb/sqon@0.2.1(tslib@2.8.1)(typescript@7.1.0-beta)':
+    dependencies:
+      '@surrealdb/cbor': 2.0.0-alpha.4
+      tslib: 2.8.1
+      typescript: 7.1.0-beta
+      uuidv7: 1.2.1
+
   '@sveltejs/acorn-typescript@1.0.13(acorn@8.18.0)':
     dependencies:
       acorn: 8.18.0
@@ -50844,9 +50960,9 @@ snapshots:
 
   '@tootallnate/quickjs-emscripten@0.23.0': {}
 
-  '@triplit/client@1.0.50(typescript@7.1.0-beta)':
+  '@triplit/client@1.0.50(typescript@7.1.0-beta)(uuidv7@1.2.1)':
     dependencies:
-      '@triplit/db': 1.1.10(typescript@7.1.0-beta)
+      '@triplit/db': 1.1.10(typescript@7.1.0-beta)(uuidv7@1.2.1)
       '@triplit/logger': 0.0.3(typescript@7.1.0-beta)
       comlink: 4.4.2
       superjson: 2.2.6
@@ -50857,7 +50973,7 @@ snapshots:
       - typescript
       - uuidv7
 
-  '@triplit/db@1.1.10(typescript@7.1.0-beta)':
+  '@triplit/db@1.1.10(typescript@7.1.0-beta)(uuidv7@1.2.1)':
     dependencies:
       '@triplit/logger': 0.0.3(typescript@7.1.0-beta)
       core-js: 3.50.0
@@ -50865,6 +50981,8 @@ snapshots:
       nanoid: 5.1.16
       sorted-btree: 1.8.1
       web-worker: 1.5.0
+    optionalDependencies:
+      uuidv7: 1.2.1
     transitivePeerDependencies:
       - typescript
 
@@ -50872,9 +50990,9 @@ snapshots:
     dependencies:
       typescript: 7.1.0-beta
 
-  '@triplit/react@1.0.51(react@19.3.1)(typescript@7.1.0-beta)':
+  '@triplit/react@1.0.51(react@19.3.1)(typescript@7.1.0-beta)(uuidv7@1.2.1)':
     dependencies:
-      '@triplit/client': 1.0.50(typescript@7.1.0-beta)
+      '@triplit/client': 1.0.50(typescript@7.1.0-beta)(uuidv7@1.2.1)
       react: 19.3.1
     transitivePeerDependencies:
       - better-sqlite3
@@ -62250,6 +62368,12 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
+  surrealdb@2.2.2(tslib@2.8.1)(typescript@7.1.0-beta):
+    dependencies:
+      '@surrealdb/sqon': 0.2.1(tslib@2.8.1)(typescript@7.1.0-beta)
+      tslib: 2.8.1
+      typescript: 7.1.0-beta
+
   svelte@5.61.1:
     dependencies:
       '@jridgewell/remapping': 2.3.5
@@ -63636,6 +63760,8 @@ snapshots:
   uuid@12.0.1: {}
 
   uuid@14.0.3: {}
+
+  uuidv7@1.2.1: {}
 
   valibot@1.2.0(typescript@7.1.0-beta):
     optionalDependencies:

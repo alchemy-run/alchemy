@@ -1,5 +1,6 @@
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import type { Connection, ConnectionOptions } from "mysql2/promise";
 import type { Client, ClientConfig } from "pg";
@@ -182,9 +183,31 @@ export const withTsqlExecutor = <A, E, R>(
 export type Rows = Array<Record<string, unknown>>;
 
 /** Each statement ends with exactly one `;`, so several share one request. */
-const terminated = (statement: string) => {
+const terminated = (statement: string, dialect: MigrationDialect) => {
+  // A SurrealQL migration keeps its comments: one that ends the statement must
+  // not swallow the `;`. SurrealDB ignores an empty statement.
+  if (dialect === "surrealql") return `${statement}\n;`;
   const trimmed = statement.trim();
   return trimmed.endsWith(";") ? trimmed : `${trimmed};`;
+};
+
+/**
+ * SurrealDB can refuse every transaction in a conflict, not just the later one.
+ * On Earth an index build takes most of a second, and two deploys that build
+ * one at the same time both fail, as when both create the history table. Each
+ * wait is picked from the whole interval: with near-equal waits, two deploys
+ * kept meeting for up to 20 seconds.
+ */
+const resendConflicts = {
+  while: (error: MigrationError) => error.conflict === true,
+  schedule: Schedule.exponential("500 millis").pipe(
+    Schedule.modifyDelay(({ duration }) =>
+      Effect.map(Random.next, (random) =>
+        Duration.times(Duration.min(duration, Duration.seconds(8)), random),
+      ),
+    ),
+  ),
+  times: 8,
 };
 
 /**
@@ -192,23 +215,28 @@ const terminated = (statement: string) => {
  * the Cloud SQL and AlloyDB Data APIs, or any HTTP SQL endpoint. The provider
  * supplies only `execute`, which must fail when the database reports an
  * error (Data APIs return SQL errors inside a 200). Params are inlined, since
- * these APIs bind none.
+ * these APIs bind none. For SurrealQL, `execute` marks a `TransactionConflict`
+ * with `conflict: true`, and the batch is sent again.
  *
  * `batch` sets how a migration and its bookkeeping row commit together:
  * - `"transaction"` — one request wrapped in `BEGIN`/`COMMIT`
  *   (`START TRANSACTION` on MySQL).
- * - `"atomic"` — one request the API already commits as a unit.
+ * - `"atomic"` — one request the API already commits as a unit. Not for
+ *   SurrealQL: SurrealDB commits each statement of a request on its own.
  */
-export const makeStatementExecutor = (options: {
-  dialect: MigrationDialect;
-  execute: (sql: string) => Effect.Effect<Rows, MigrationError>;
-  batch: "transaction" | "atomic";
-}): SqlExecutor => ({
+export const makeStatementExecutor = (
+  options: {
+    execute: (sql: string) => Effect.Effect<Rows, MigrationError>;
+  } & (
+    | { dialect: Exclude<MigrationDialect, "surrealql">; batch: "transaction" | "atomic" }
+    | { dialect: "surrealql"; batch: "transaction" }
+  ),
+): SqlExecutor => ({
   dialect: options.dialect,
   query: (sql, params) => options.execute(inlineSqlParams(sql, params ?? [], options.dialect)),
   batch: (statements) => {
-    const body = statements.map(terminated);
-    return options
+    const body = statements.map((statement) => terminated(statement, options.dialect));
+    const sent = options
       .execute(
         (options.batch === "transaction"
           ? [
@@ -224,6 +252,7 @@ export const makeStatementExecutor = (options: {
         ).join("\n"),
       )
       .pipe(Effect.asVoid);
+    return options.dialect === "surrealql" ? sent.pipe(Effect.retry(resendConflicts)) : sent;
   },
 });
 

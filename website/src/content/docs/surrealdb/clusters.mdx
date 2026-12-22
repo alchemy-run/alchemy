@@ -1,0 +1,115 @@
+---
+title: Clusters
+description: Create, place, limit and share SurrealDB Earth clusters.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A cluster is a serverless SurrealDB with its own hostname. It holds any number of namespaces and databases.
+
+## Create a cluster
+
+```typescript
+const cluster = yield* Surrealdb.Cluster("Cluster");
+```
+
+`cluster.endpoint` is its WebSocket URL and `cluster.httpEndpoint` its HTTPS URL.
+
+## Choose where the data stays
+
+```typescript
+const cluster = yield* Surrealdb.Cluster("Cluster", {
+  region: "cloudflare-eu",
+  locationHint: "weur",
+});
+```
+
+`region` is where the data must stay. `locationHint` asks for a place inside it. Changing either one creates a new, empty cluster and deletes the old one.
+
+## Limit its cells
+
+```typescript
+const cluster = yield* Surrealdb.Cluster("Cluster", { cells: 4 });
+```
+
+SurrealDB runs a cluster in cells and starts more as the load grows, up to this limit. Without `cells`, a new cluster may run 100. When every cell is busy, new connections get a `503`.
+
+## Limit who can connect
+
+```typescript
+const cluster = yield* Surrealdb.Cluster("Cluster", {
+  network: { allow: ["203.0.113.0/24"] },
+});
+```
+
+A deploy connects to the cluster to change its databases and users, so allow the machine that deploys too.
+
+## Keep it when the Stack goes
+
+```typescript
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+
+const cluster = yield* Surrealdb.Cluster("Cluster").pipe(RemovalPolicy.protect());
+```
+
+A protected cluster can't be destroyed or replaced by a deploy.
+
+## One cluster per stage
+
+Every stage gets a cluster of its own. Nothing a `dev` deploy does can reach the data in `prod`.
+
+<Tree
+  nodes={[
+    { id: "prod", label: "my-app-cluster-prod", type: "Earth cluster", icon: "server-cog" },
+    { id: "p", label: "notes", type: "database", parent: "prod", tone: "accent", icon: "database" },
+    { id: "dev", label: "my-app-cluster-dev", type: "Earth cluster", icon: "server-cog" },
+    { id: "d", label: "notes", type: "database", parent: "dev", icon: "database" },
+  ]}
+  caption="Each stage has its own cluster, and its deploys open only that one."
+/>
+
+## Share a cluster between stages
+
+Stages can share one cluster, with a database each:
+
+```typescript title="src/Cluster.ts"
+import * as Surrealdb from "@alchemy.run/surrealdb";
+import * as Alchemy from "alchemy";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import * as Effect from "effect/Effect";
+
+export const Cluster = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
+  if (stage !== "prod") return yield* Surrealdb.Cluster.ref("Cluster", { stage: "prod" });
+  return yield* Surrealdb.Cluster("Cluster").pipe(RemovalPolicy.protect());
+});
+```
+
+:::caution
+Every deploy opens the cluster as its owner. When stages share a cluster, a mistake in a `dev` deploy can reach the data in `prod`.
+:::
+
+Deploy `prod` first, because it creates the cluster.
+
+## Use a cluster you didn't declare
+
+```typescript
+const cluster = Surrealdb.Cluster.lookup({ name: "shared" });
+```
+
+Alchemy reads it and never changes or deletes it.
+
+## Take over a cluster
+
+```typescript
+import { adopt } from "alchemy/AdoptPolicy";
+
+const cluster = yield* Surrealdb.Cluster("Cluster", { name: "app" }).pipe(adopt(true));
+```
+
+Without `adopt`, a deploy refuses a cluster that already has that name. The cluster keeps its region and its data, and gets the settings you declare.
+
+## Where next
+
+- [Databases & migrations](/surrealdb/databases)
+- [Cluster reference](/providers/surrealdb/reference/cluster)

@@ -44,6 +44,7 @@ function providersSidebarEntry() {
       { label: "PlanetScale", link: "/planetscale" },
       { label: "Neon", link: "/neon" },
       { label: "Turso", link: "/turso" },
+      { label: "SurrealDB", link: "/surrealdb" },
       { label: "Convex", link: "/convex" },
       { label: "E2B", link: "/e2b" },
       { label: "Daytona", link: "/daytona" },
@@ -1572,6 +1573,27 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Turso"),
+          ],
+        },
+        {
+          label: "SurrealDB",
+          items: [
+            { label: "Overview", link: "/surrealdb" },
+            { label: "What is SurrealDB?", link: "/surrealdb/what-is-surrealdb" },
+            { label: "Setup", link: "/surrealdb/setup" },
+            {
+              label: "Accounts & access",
+              items: [{ label: "Credentials & CI", link: "/surrealdb/credentials" }],
+            },
+            {
+              label: "Databases",
+              items: [
+                { label: "Clusters", link: "/surrealdb/clusters" },
+                { label: "Databases & migrations", link: "/surrealdb/databases" },
+                { label: "Users & connections", link: "/surrealdb/users" },
+              ],
+            },
+            providerResourcesEntry("Surrealdb"),
           ],
         },
         {

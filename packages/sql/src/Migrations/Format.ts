@@ -5,8 +5,11 @@ import type * as Effect from "effect/Effect";
  * `googlesql` is Cloud Spanner's GoogleSQL dialect. Spanner's PostgreSQL
  * dialect is `postgres` with `migrationTableId: "spanner"` and
  * `defaultSchema: "public"`.
+ *
+ * `surrealql` is SurrealDB's. Its migrations are `.surql` or `.sql` files, so
+ * a provider names the dialect to `diffMigrations` and `runMigrations` too.
  */
-export type MigrationDialect = "postgres" | "mysql" | "sqlite" | "googlesql" | "tsql";
+export type MigrationDialect = "postgres" | "mysql" | "sqlite" | "googlesql" | "tsql" | "surrealql";
 
 /**
  * A single migration read from disk, normalized across directory layouts.
@@ -84,6 +87,12 @@ export class MigrationError extends Data.TaggedError("MigrationError")<{
    * applied-migrations table shows it did not land.
    */
   transient?: boolean;
+  /**
+   * The database refused to commit because of another transaction, so nothing
+   * was applied (SurrealDB's `TransactionConflict`). A SurrealQL batch marked
+   * so is sent again.
+   */
+  conflict?: boolean;
 }> {}
 
 /**

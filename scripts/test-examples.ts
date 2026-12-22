@@ -47,6 +47,9 @@ const examples = [
   "./examples/cloudflare-website-tanstack-start",
   "./examples/cloudflare-tanstack-start-solid",
   "./examples/cloudflare-neon-drizzle",
+  // SurrealDB documents no credential that lets CI create a cluster. Run it
+  // from the example directory with `bun test`.
+  // "./examples/cloudflare-surrealdb",
   "./examples/cloudflare-archil-workspaces",
   "./examples/archil-sandbox",
   "./examples/cloudflare-vue",

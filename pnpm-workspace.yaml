@@ -234,6 +234,7 @@ catalog:
   srvx: "1.0.7"
   starlight-blog: "^0.29.0"
   tinyglobby: "^0.2.17"
+  surrealdb: "^2.2.2"
   svelte: "^5.61.1"
   tailwindcss: "^4.1.18"
   tedious: "^20.4.3"
