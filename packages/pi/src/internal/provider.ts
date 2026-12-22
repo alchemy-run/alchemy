@@ -194,11 +194,30 @@ const optionsOf = (signature: string | undefined): { readonly options?: Prompt.P
     onSome: (kept) => ({ options: kept[API] }),
   });
 
-export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Prompt.RawInput => {
+/**
+ * Pi's messages as a prompt for `model`. Effect AI's tool results are JSON, so
+ * the images of a round's results follow the last of them as one user
+ * message, as Pi sends them to APIs whose results take text alone.
+ */
+export const promptOf = (
+  messages: ReadonlyArray<Message>,
+  model: Pick<Model<string>, "provider" | "input">,
+): Prompt.RawInput => {
+  const seesImages = model.input.includes("image");
+  const images: Array<Prompt.FilePartEncoded> = [];
   const prompt = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
   if (prompt.length > 0) out.push({ role: "system", content: prompt });
+  const flushImages = () => {
+    if (images.length === 0) return;
+    out.push({
+      role: "user",
+      content: [{ type: "text", text: "Attached image(s) from tool result:" }, ...images.splice(0)],
+    });
+  };
   for (const message of messages) {
+    // A system message is not in `out`, so it does not end a round's results.
+    if (message.role !== "toolResult" && message.role !== "system") flushImages();
     switch (message.role) {
       case "system":
         break;
@@ -217,7 +236,7 @@ export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Pr
         break;
       case "assistant": {
         const replay =
-          message.api === API && message.provider === provider ? optionsOf : () => ({});
+          message.api === API && message.provider === model.provider ? optionsOf : () => ({});
         out.push({
           role: "assistant",
           content: message.content.map((part) =>
@@ -240,7 +259,13 @@ export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Pr
         });
         break;
       }
-      case "toolResult":
+      case "toolResult": {
+        const text: Array<string> = [];
+        for (const part of message.content) {
+          if (part.type === "text") text.push(part.text);
+          else if (!seesImages) text.push(`[image ${part.mimeType}]`);
+          else images.push({ type: "file", mediaType: part.mimeType, data: part.data });
+        }
         out.push({
           role: "tool",
           content: [
@@ -249,15 +274,19 @@ export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Pr
               id: message.toolCallId,
               name: message.toolName,
               isFailure: message.isError,
-              result: message.content
-                .map((part) => (part.type === "text" ? part.text : `[image ${part.mimeType}]`))
-                .join("\n"),
+              // Only images were left out, so a result without text had some.
+              result:
+                text.length === 0 && message.content.length > 0
+                  ? "(see attached image)"
+                  : text.join("\n"),
             },
           ],
         });
         break;
+      }
     }
   }
+  flushImages();
   return out;
 };
 
@@ -473,7 +502,7 @@ const streamWith =
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
     const streamed = languageModel
       .streamText({
-        prompt: promptOf(context.messages, model.provider),
+        prompt: promptOf(context.messages, model),
         toolkit: toolkitOf(tools),
         disableToolCallResolution: true,
         toolCallValidation: "deferred",

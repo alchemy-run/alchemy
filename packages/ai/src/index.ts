@@ -112,10 +112,12 @@ export {
   type ThreadStateSpec,
 } from "./ThreadState.ts";
 export {
+  endRun,
   isTool,
   isToolTag,
   Tool,
   ToolCall,
+  toolDetails,
   ToolGroup,
   type AnyTool,
   type AnyToolTag,
@@ -124,5 +126,6 @@ export {
   type InlineTool,
   type ToolClass,
   type ToolHandler,
+  type ToolOutputLimits,
   type ToolSpec,
 } from "./Tool.ts";

@@ -452,4 +452,78 @@ describe("Pi harness", { tags: ["unit", "provider:pi"] }, () => {
       expect(yield* offered(conversation)).toEqual(["mail", "review"]);
     }).pipe(Effect.provide(RuntimeContext.phantom)),
   );
+
+  it.effect("ends the run a tool answers, and keeps its details from the model", () =>
+    Effect.gen(function* () {
+      const prompts: Array<string> = [];
+      const tool = <const Name extends string>(
+        name: Name,
+        run: Effect.Effect<string, never, AI.ToolCall>,
+      ) =>
+        AI.Tool(
+          name,
+          {
+            description: name,
+            parameters: Schema.Struct({}),
+            success: Schema.String,
+            outputLimits: { maxLines: 2, retain: "tail" },
+          },
+          () => run,
+        );
+      const Send = tool(
+        "send",
+        Effect.gen(function* () {
+          yield* AI.toolDetails({ messageId: "msg_1" });
+          yield* AI.endRun;
+          return "Sent";
+        }),
+      );
+      const Log = tool("log", Effect.succeed("first line\nsecond line\nlast line"));
+      const replies = [calls("send"), [...calls("send"), ...calls("log")], says("Done.")];
+      const model = answering((prompt) =>
+        Effect.sync(() => (prompts.push(prompt), replies.shift()!)),
+      );
+      const harness = yield* Pi.Harness({ models: [Writer], tools: [Send, Log] }).pipe(
+        Effect.provide(Layer.mergeAll(model, Pi.MemoryStorage)),
+      );
+      const conversation = yield* harness.root();
+
+      expect((yield* ask(conversation, "Send it.")).status).toBe("done");
+      yield* conversation.waitForIdle;
+      expect(prompts.length).toBe(1);
+      expect(JSON.stringify(yield* conversation.entries({ limit: 10 }))).toContain("msg_1");
+
+      // One call of the round did not ask, so the model answers it.
+      expect((yield* ask(conversation, "Send it and read the log.")).status).toBe("done");
+      expect(prompts.length).toBe(3);
+      expect(prompts[2]).toContain("last line");
+      expect(prompts[2]).not.toMatch(/first line|msg_1/);
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
+
+  it.effect("gives each call a task of its own, also when a model repeats a call id", () =>
+    Effect.gen(function* () {
+      const seen: Array<{ readonly callId: string; readonly taskId?: string }> = [];
+      const Look = AI.Tool(
+        "look",
+        { description: "Look.", parameters: Schema.Struct({}), success: Schema.Void },
+        () => Effect.map(AI.ToolCall, ({ callId, taskId }) => void seen.push({ callId, taskId })),
+      );
+      const replies = [calls("look"), says("Done."), calls("look"), says("Done.")];
+      const harness = yield* Pi.Harness({ models: [Writer], tools: [Look] }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            answering(() => Effect.sync(() => replies.shift()!)),
+            Pi.MemoryStorage,
+          ),
+        ),
+      );
+      const conversation = yield* harness.root();
+      yield* ask(conversation, "One");
+      yield* ask(conversation, "Two");
+      expect(seen.map(({ callId }) => callId)).toEqual(["look", "look"]);
+      expect(new Set(seen.map(({ taskId }) => taskId)).size).toBe(2);
+      expect(seen.every(({ taskId }) => taskId !== undefined)).toBe(true);
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
 });

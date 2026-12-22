@@ -8,6 +8,7 @@ import {
   ToolCall,
   toolKind,
   type AnyTool as AiTool_,
+  type ToolCallOutcome,
   type AnyToolTag,
   type InlineTool,
   type SandboxesFor,
@@ -114,10 +115,14 @@ export const toRegistration = (
     ...(returns ? { structuredOutputSchema: jsonSchemaOf(spec.success) } : {}),
     ...(declaresFailure(spec) ? { [FAILURE_SCHEMA]: jsonSchemaOf(spec.failure) } : {}),
     ...(spec.replay ? { replay: spec.replay } : {}),
+    ...(spec.outputLimits ? { outputLimits: spec.outputLimits } : {}),
     execute: async (args, api, context): Promise<ToolExecutionResult> => {
+      const outcome: ToolCallOutcome = {};
       const services = Context.make(ToolCall, {
         conversationId: String(api.conversationId),
         callId: api.callId,
+        taskId: String(api.taskId),
+        outcome,
       }).pipe(
         Context.add(Sandbox, makeSandbox(requireEnv(api.env))),
         Context.add(ThreadStateStore, stateOf(String(api.conversationId))),
@@ -126,14 +131,19 @@ export const toRegistration = (
       // A defect or interruption: Pi turns a throw into the model's error result.
       if (!Exit.isSuccess(exit)) throw new Error(messageOf(exit.cause.pipe(Cause.squash)));
       const result = exit.value;
+      const asked = {
+        ...(outcome.details === undefined ? {} : { details: outcome.details as JsonValue }),
+        ...(outcome.terminate === true ? { control: { terminate: true } as const } : {}),
+      };
       // A declared failure has no structured value: a program would read its
       // fields as the success type. Pi hands programs the failure's text (its
       // encoded fields) as the error, and code mode rebuilds it by `_tag`.
       return result.isError
-        ? { isError: true, output: [{ type: "text", text: result.text }] }
+        ? { isError: true, output: [{ type: "text", text: result.text }], ...asked }
         : {
             output: [{ type: "text", text: result.text }],
             ...(returns ? { structuredOutput: result.structured as JsonValue } : {}),
+            ...asked,
           };
     },
   } as ToolRegistration;

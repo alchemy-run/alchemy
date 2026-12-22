@@ -219,6 +219,36 @@ const call = yield* AI.ToolCall;
 yield* Effect.log(`call ${call.callId} in conversation ${call.conversationId}`);
 ```
 
+A model may use the same call id again in a later turn. On [Pi](/ai/pi), `call.taskId` belongs to one call and stays the same when it is replayed, so use it with the conversation to key an effect that must happen once.
+
+## End the run from a tool
+
+Sometimes the call is the answer, such as a tool that sends the reply. `AI.endRun` ends the run once the call's result is stored, so the model isn't asked to add to it. When the model makes several calls at once, the run ends only if each of them asks:
+
+```typescript
+Effect.fn(function* ({ message }) {
+  const { id } = yield* outbox.send(message);
+  yield* AI.toolDetails({ messageId: id });
+  yield* AI.endRun;
+  return "Sent";
+});
+```
+
+`AI.toolDetails` keeps data with the result for whoever reads the transcript. The model isn't shown it. [Pi](/ai/pi) supports both; a harness that doesn't ignores them.
+
+## Limit what the model reads
+
+`outputLimits` cuts a long output before the model reads it, keeping its start or its end:
+
+```typescript
+export class RunTests extends AI.Tool<RunTests>()("run_tests", {
+  description: "Run the test suite and report failures.",
+  parameters: Schema.Struct({}),
+  success: Schema.String,
+  outputLimits: { maxLines: 200, retain: "tail" },
+}) {}
+```
+
 ## Say whether a call may run twice
 
 A harness that resumes after a crash, as [Pi does](/ai/pi#surviving-a-crash), may find a tool call that was cut off. `replay: "safe"` lets it run the call again. Without it the model is told the call was interrupted.
