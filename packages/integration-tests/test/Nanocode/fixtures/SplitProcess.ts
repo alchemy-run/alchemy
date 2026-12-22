@@ -33,6 +33,7 @@ export const assistant = Agent("Assistant", {
   thinking: "low",
   models: [Models.claude["claude-sonnet-4-6"]],
   deleteSessions: true,
+  workersDev: true,
   egress: { type: "service", worker: Worker.ref("Model") },
 });
 const ChatLive = assistant.sessions(Chat, { turn: { claude_orchestration: "direct" } });
@@ -152,6 +153,18 @@ export default class SplitProcess extends Worker<SplitProcess>()(
               reused: items.map(({ item }) => ("text" in item ? item.text : item.type)),
             });
           }).pipe(Effect.provideService(Access, Redacted.value(bearer)));
+        }
+        if (path === "/native") {
+          // The test started this session through the runner's own API, with Sonnet.
+          const session = chat.get("native");
+          const reply = yield* session.prompt("two", { requestId: "two" });
+          const same = yield* session.prompt("three", { requestId: "three", model: Other });
+          const changed = yield* Effect.flip(session.prompt("four", { model: First }));
+          return yield* HttpServerResponse.json({
+            replies: [reply.text, same.text],
+            changed: (changed.cause as { _tag: string })._tag,
+            size: (yield* session.status).usage?.size,
+          });
         }
         if (path === "/control") {
           const session = notes.get("control");

@@ -59,7 +59,11 @@ export class AgentSession extends Base {
     return this as unknown as {
       leaseEpoch: number;
       deleted: boolean;
-      describeRead(request: { scope: string }): { lease_fresh: boolean; session_id?: string };
+      describeRead(request: { scope: string }): {
+        lease_fresh: boolean;
+        metadata: { model?: string };
+        session_id?: string;
+      };
     };
   }
   async alchemySessionId() {
@@ -91,8 +95,14 @@ export class AgentSession extends Base {
       action.op === "get" || action.op === "put" || action.op === "swap"
         ? "alchemy:state:" + action.name
         : "alchemy:model";
+    // Nanocode binds the model at a session's first turn, whoever sent it. The
+    // stored choice counts only until then.
+    const bound =
+      key === "alchemy:model"
+        ? this.#workspaceLease().describeRead({ scope: "owner" }).metadata.model
+        : undefined;
     return this.storage.transaction(async (tx) => {
-      const current = await tx.get<string>(key);
+      const current = bound ?? (await tx.get<string>(key));
       switch (action.op) {
         case "model":
         case "get":

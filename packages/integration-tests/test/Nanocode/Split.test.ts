@@ -1,5 +1,6 @@
 import * as SessionClient from "@alchemy.run/ai/SessionClient";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Api } from "@alchemy.run/nanocode";
 import { Split } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -13,6 +14,9 @@ import * as Stream from "effect/Stream";
 import { cuttable } from "../AI/fixtures/cuttable.ts";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
 import declared from "./fixtures/Declared.ts";
+import { token as revisionToken } from "./fixtures/Revision.ts";
+import RevisionOne from "./fixtures/RevisionOne.ts";
+import RevisionTwo from "./fixtures/RevisionTwo.ts";
 import SplitProcess, { token, assistant } from "./fixtures/SplitProcess.ts";
 
 const providers = Cloudflare.providers();
@@ -30,10 +34,14 @@ const stack = Alchemy.Stack(
       main: new URL("./fixtures/ModelWorker.ts", import.meta.url).href,
       workersDev: false,
     });
-    yield* assistant;
+    const native = yield* assistant;
     yield* declared.agent;
     const client = yield* SplitProcess;
-    return { url: runner.url.as<string>(), client: client.url.as<string>() };
+    return {
+      url: runner.url.as<string>(),
+      client: client.url.as<string>(),
+      native: native.runner.url.as<string>(),
+    };
   }),
 );
 const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
@@ -246,6 +254,87 @@ test(
     });
   }),
   { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+/** Runs a turn through the runner's own API and returns its report once it settles. */
+const nativeTurn = Effect.fn(function* (
+  baseUrl: string,
+  bearer: Redacted.Redacted<string>,
+  session: string,
+  model: string,
+) {
+  yield* Api.createTurn({
+    session,
+    provider: "claude",
+    model,
+    request_id: "one",
+    prompt: "one",
+    claude_orchestration: "direct",
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }), api(baseUrl, bearer));
+  return yield* Api.getTurn({ session, request_id: "one" }).pipe(
+    Effect.repeat({
+      until: ({ status }) => status === "completed",
+      schedule: Schedule.spaced("1 second"),
+      times: 8,
+    }),
+    api(baseUrl, bearer),
+  );
+});
+const api = (baseUrl: string, bearer: Redacted.Redacted<string>) =>
+  Effect.provide(Api.fromToken({ baseUrl, token: bearer }));
+
+test(
+  "a process continues a session a native client started, on that session's model",
+  Effect.gen(function* () {
+    const { client, native } = yield* deployed;
+    expect(yield* nativeTurn(native, token, "Chat/native", "claude-sonnet-4-6")).toMatchObject({
+      status: "completed",
+    });
+    const response = yield* requestWorker(HttpClientRequest.get(client + "/native"));
+    expect(yield* response.json).toEqual({
+      replies: ["split-ok", "split-ok"],
+      changed: "ModelUnavailable",
+      size: 200000,
+    });
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test.provider(
+  "a deploy that only rewords a process reaches its warm runner",
+  (scratch) =>
+    Effect.gen(function* () {
+      yield* scratch.destroy();
+      const program = (declared: typeof RevisionOne) =>
+        Effect.gen(function* () {
+          yield* Cloudflare.Worker("Model", {
+            main: new URL("./fixtures/ModelWorker.ts", import.meta.url).href,
+            workersDev: false,
+          });
+          const { runner } = yield* declared.agent;
+          return { url: runner.url.as<string>(), version: runner.versionId };
+        });
+      const answer = (url: string, session: string) =>
+        nativeTurn(url, revisionToken, "Revision/" + session, "claude-haiku-5-5").pipe(
+          Effect.map(({ ok }) => (ok as { message?: string } | undefined)?.message),
+        );
+      const first = yield* scratch.deploy(program(RevisionOne));
+      expect(yield* answer(first.url, "first")).toBe("one");
+      const second = yield* scratch.deploy(program(RevisionTwo));
+      expect(second.version).not.toBe(first.version);
+      let attempt = 0;
+      expect(
+        yield* Effect.suspend(() => answer(second.url, "second-" + attempt++)).pipe(
+          Effect.repeat({
+            until: (text) => text === "two",
+            schedule: Schedule.spaced("3 seconds"),
+            times: 6,
+          }),
+        ),
+      ).toBe("two");
+      yield* scratch.destroy();
+    }),
+  { timeout: 120_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
 test(

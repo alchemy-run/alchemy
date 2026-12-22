@@ -7,7 +7,7 @@ import { DurableObject, hostNamespaceOf } from "@alchemy.run/cloudflare/Workers/
 import { Worker, type WorkerBindingProps } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
 import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
-import type * as Output from "alchemy/Output";
+import * as Output from "alchemy/Output";
 import { sanitizeKey } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -460,6 +460,13 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
         ...(sandbox ? { SANDBOX: WorkerEntrypoint(sandbox, "SandboxRunner") } : {}),
         ...(stateBinding ? { TOOL_STATE: stateBinding } : {}),
         ...(tools ? { TOOLS: tools.worker } : {}),
+        // A runner keeps the declaration it loads. Naming the version that serves
+        // it replaces the runners when only the instructions or tools change.
+        ...(tools && declaration
+          ? {
+              TOOLS_VERSION: tools.worker.versionId.pipe(Output.map((version) => version ?? "")),
+            }
+          : {}),
       },
     });
     return { ...split, sandbox };

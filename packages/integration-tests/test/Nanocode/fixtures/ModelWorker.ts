@@ -1,5 +1,7 @@
 function reply(body: string): { tool?: string; input?: object; text?: string } {
   const answered = body.includes("tool_result");
+  const revision = /revision-(one|two)/.exec(body);
+  if (revision) return { text: revision[1]! };
   if (body.includes("check-python-runner")) {
     if (answered) return { text: body.includes("109876463") ? "python-ok" : "python-failed" };
     return { tool: "Bash", input: { command: "python -c 'print(1234567 * 89)'" } };
