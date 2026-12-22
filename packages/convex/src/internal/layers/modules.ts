@@ -25,9 +25,10 @@ import {
   isServedFunction,
   type ServedFunction,
 } from "../../Serve.ts";
-import { schema as schemaOf, type SchemaInput } from "../../Table.ts";
+import { schema as schemaOf } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import type { BuildOptions } from "../bundle/projectConfig.ts";
+import { tableNames } from "../server/lists.ts";
 import { type GlueModule, IDENTIFIER, isModuleName, RESERVED_MODULES, splitPath } from "./glue.ts";
 
 /** The source file and the export of a served function or HTTP router. */
@@ -130,9 +131,6 @@ const exportedSchema = (definition: object): string => {
   }
   return exported;
 };
-
-const tableNames = (schema: SchemaInput): ReadonlyArray<string> =>
-  "tables" in schema ? Object.keys(schema.tables) : schema.map((table) => table.name);
 
 /** The variables that `components` read from the app or component that mounts them. */
 const variablesFor = (components: ReadonlyArray<ComponentSpec> = []): ReadonlyArray<string> =>

@@ -13,7 +13,7 @@ import type {
   Scheduler as ConvexScheduler,
   UserIdentity,
 } from "convex/server";
-import { makeFunctionReference } from "convex/server";
+import { getFunctionAddress, makeFunctionReference } from "convex/server";
 import type { GenericId, Value } from "convex/values";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { requireListed } from "./internal/server/lists.ts";
 
 /** A schema Convex functions use: no services needed to encode or decode it. */
 export type Codec = Schema.Codec<any, any, never, never>;
@@ -342,7 +343,15 @@ export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
  * ```
  */
 export const run = <F extends FunctionDeclaration>(fn: F, ...args: CallArgs<F>) =>
-  runAt(fn, referenceTo(fn), args[0] ?? {});
+  Effect.andThen(requireListed("functions", fn.path), runAt(fn, referenceTo(fn), args[0] ?? {}));
+
+/** A reference to a function of a component starts with the mount name. */
+const requireMounted = (reference: FunctionReference<any, any>) =>
+  Effect.suspend(() => {
+    const path = getFunctionAddress(reference).reference;
+    const component = path?.match(/^_reference\/childComponent\/([^/]+)/)?.[1];
+    return component === undefined ? Effect.void : requireListed("components", component);
+  });
 
 /**
  * Call a query by its reference, such as a function of a component. The
@@ -358,7 +367,10 @@ export const callQuery = <Reference extends FunctionReference<"query", "public" 
   reference: Reference,
   ...args: OptionalRestArgs<Reference>
 ): Effect.Effect<FunctionReturnType<Reference>, never, QueryRunner> =>
-  QueryRunner.use((runQuery) => Effect.promise(() => runQuery(reference, ...args)));
+  Effect.andThen(
+    requireMounted(reference),
+    QueryRunner.use((runQuery) => Effect.promise(() => runQuery(reference, ...args))),
+  );
 
 /**
  * Call a mutation by its reference, from a mutation or an action. See
@@ -370,16 +382,22 @@ export const callMutation = <
   reference: Reference,
   ...args: OptionalRestArgs<Reference>
 ): Effect.Effect<FunctionReturnType<Reference>, never, MutationRunner> =>
-  MutationRunner.use((runMutation) => Effect.promise(() => runMutation(reference, ...args)));
+  Effect.andThen(
+    requireMounted(reference),
+    MutationRunner.use((runMutation) => Effect.promise(() => runMutation(reference, ...args))),
+  );
 
 /** Call an action by its reference, from an action. See {@link callQuery}. */
 export const callAction = <Reference extends FunctionReference<"action", "public" | "internal">>(
   reference: Reference,
   ...args: OptionalRestArgs<Reference>
 ): Effect.Effect<FunctionReturnType<Reference>, never, Runner> =>
-  Runner.use((runner) =>
-    Effect.promise(
-      () => runner.runAction(reference, args[0] ?? {}) as Promise<FunctionReturnType<Reference>>,
+  Effect.andThen(
+    requireMounted(reference),
+    Runner.use((runner) =>
+      Effect.promise(
+        () => runner.runAction(reference, args[0] ?? {}) as Promise<FunctionReturnType<Reference>>,
+      ),
     ),
   );
 
@@ -405,6 +423,7 @@ export const schedule = Effect.fn(function* <F extends FunctionDeclaration<"muta
   args: Args<F> = {},
   options: ScheduleOptions = {},
 ) {
+  yield* requireListed("functions", fn.path);
   const scheduler = yield* Scheduler;
   const encoded = yield* encodeArgs(fn, args);
   const reference = referenceTo(fn) as FunctionReference<"mutation" | "action">;

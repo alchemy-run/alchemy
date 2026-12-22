@@ -15,6 +15,7 @@ import PressLive, { Press } from "./fixtures/server/Backend.ts";
 import HttpOnlyLive, { HttpOnly } from "./fixtures/server/HttpOnly.ts";
 import LibraryLive, { Library } from "./fixtures/server/Library.ts";
 import TablesLive, { TablesOnly } from "./fixtures/server/TablesOnly.ts";
+import UnlistedLive, { Backend as Unlisted } from "./fixtures/server/Unlisted.ts";
 import { containerFor, makeSiteBackend, options, startBackend } from "./selfhosted.ts";
 
 const { test } = Test.make({
@@ -152,6 +153,46 @@ test.provider(
       );
       // The URL is bound only by a push that succeeded.
       expect(server.url).toBe(backend.url);
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a handler that uses what the server does not list fails and names the list",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "unlisted", backend);
+      const server = yield* stack.deploy(
+        Effect.gen(function* () {
+          const container = yield* containerFor("Backend-unlisted", backend);
+          return yield* Unlisted.deploy({
+            backend: {
+              url: Output.map(container.id, () => backend.url),
+              adminKey: backend.adminKey,
+            },
+          });
+        }).pipe(Effect.provide(UnlistedLive)),
+      );
+      const client = new ConvexHttpClient(server.url);
+      const api = Convex.api<typeof Unlisted>();
+      const missing = (what: string, list: string) =>
+        `The ${what} is not in \`${list}\` of "Unlisted".`;
+      expect(yield* Effect.tryPromise(() => client.mutation(api.unlisted.use, {}))).toEqual([
+        missing('table "headlines"', "schema"),
+        missing('table "headlines"', "schema"),
+        missing('function "press:read"', "functions"),
+        missing('function "press:publish"', "functions"),
+        missing('component "archive"', "components"),
+        missing('component "shardedCounter"', "components"),
+      ]);
+      expect(
+        yield* Effect.tryPromise(async (): Promise<unknown> =>
+          (await fetch(backend.siteUrl + "/use")).json(),
+        ),
+      ).toEqual([missing('function "press:read"', "functions"), "worked"]);
       yield* stack.destroy();
     }),
   options,

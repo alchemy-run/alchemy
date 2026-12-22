@@ -14,7 +14,20 @@ import type {
 const counter = Symbol.for("@alchemy.run/convex/FunctionId");
 const ids = ((globalThis as { [counter]?: { next: number } })[counter] ??= { next: 0 });
 
-export const nextDeclarationId = () => ++ids.next;
+/** The service key of a declaration. It names the list of the server where the declaration belongs. */
+export const declarationKey = <
+  const List extends "functions" | "http" | "components",
+  const Name extends string,
+>(
+  list: List,
+  name: Name,
+) => `Convex.${list}/${++ids.next}/${name}` as const;
+
+/** The list and the name in a key from {@link declarationKey}. */
+export const readDeclarationKey = (key: string) => {
+  const [, list, name] = /^Convex\.(functions|http|components)\/\d+\/(.+)$/s.exec(key) ?? [];
+  return list === undefined || name === undefined ? undefined : { list, name };
+};
 
 const NoArgs = Schema.Struct({});
 
@@ -34,7 +47,7 @@ export const declare =
   ) =>
     Object.assign(
       Context.Service<Self, Implementation<Kind, Args, Returns, Error>>()(
-        `Convex.Function/${nextDeclarationId()}/${path}`,
+        declarationKey("functions", path),
       ),
       {
         kind,

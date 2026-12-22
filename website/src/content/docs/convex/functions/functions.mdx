@@ -73,7 +73,7 @@ export const ListMessagesLive = Layer.succeed(
 );
 ```
 
-Export the server by name and its implementation as the default export of the same module. Its name defaults to the resource ID. If the exported name differs, pass it as `exportName` beside `main`. A push replaces the function set, so list every path you want to keep.
+Export the server by name and its implementation as the default export of the same module. A push replaces the function set, so list every path you want to keep.
 
 ```typescript title="src/Backend.ts"
 import * as Convex from "@alchemy.run/convex";
@@ -95,6 +95,8 @@ export default Backend.make(
   Layer.mergeAll(AddMessageLive, ListMessagesLive),
 );
 ```
+
+If you merge a Layer and forget to list its function, HTTP action or component, the deploy stops and says what to add. It can't see a table that's missing from `schema`, or something you neither listed nor merged. Then the handler that uses it fails, and the error names the list.
 
 ```typescript title="alchemy.run.ts"
 import * as Effect from "effect/Effect";

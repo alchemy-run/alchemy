@@ -11,6 +11,7 @@ import {
   definition,
   type Child,
   type Owner,
+  type Definition,
   type DefinitionProps,
   type Registration,
   type ServerFunction,
@@ -105,7 +106,7 @@ const createRuntimeContext = (id: string): BaseRuntimeContext => {
       }
       return Effect.promise(() => import("./internal/server/deploy.ts")).pipe(
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the stack that yields the server provides what the push needs
-        Effect.flatMap(({ deploy }) => deploy(id, entry.props, entry.registration, env)),
+        Effect.flatMap(({ deploy }) => deploy(entry.server, entry.registration, env)),
       );
     },
     exports: Effect.succeed({}),
@@ -120,7 +121,7 @@ export const ServerPlatform: Platform<Server, any, unknown, BaseRuntimeContext> 
 
 class ServerEntry {
   constructor(
-    readonly props: ServerProps,
+    readonly server: ServerProps & Definition,
     readonly registration: Registration,
   ) {}
 }
@@ -157,7 +158,8 @@ const fromDirectory = (id: string, props: DirectoryProps) => ({
  * declaration by name and the registration Layer as the default export of main.
  * Merge function handlers, HTTP action Layers and local component implementations.
  * For a single implementation pass its Layer directly. Use `Layer.empty`
- * for a server with no handlers or local components.
+ * for a server with no handlers or local components. The deploy stops if a
+ * Layer implements something that the declaration does not list.
  *
  * ```typescript
  * export const Press = Convex.Server("Press", {
@@ -205,7 +207,7 @@ export const Server = Object.assign(
       return ServerPlatform(
         id,
         { main: registration.source.main },
-        Effect.succeed({ entry: new ServerEntry(props, registration) }),
+        Effect.succeed({ entry: new ServerEntry({ ...props, ...declared }, registration) }),
       );
     });
     // The declaration stays a plain value. Only the deployment runs as an Effect.

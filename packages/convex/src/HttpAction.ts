@@ -4,7 +4,7 @@ import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import type * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import type * as Schema from "effect/Schema";
 import type { ServicesOf } from "./Function.ts";
-import { nextDeclarationId } from "./internal/declare.ts";
+import { declarationKey } from "./internal/declare.ts";
 
 type Fields = Schema.Top | Schema.Struct.Fields;
 
@@ -88,9 +88,7 @@ export const HttpAction =
       ServicesOf<"action">
     >;
     return Object.assign(
-      Context.Service<Self, Handler>()(
-        `Convex.HttpAction/${nextDeclarationId()}/${method} ${path}`,
-      ),
+      Context.Service<Self, Handler>()(declarationKey("http", `${method} ${path}`)),
       { method, path, endpoint },
     );
   };

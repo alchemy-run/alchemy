@@ -21,6 +21,7 @@ import {
   type ServerFunction,
   type ServerHttp,
 } from "./internal/server/definition.ts";
+import { requireListed } from "./internal/server/lists.ts";
 import {
   type DeclarationsOf,
   FunctionSource,
@@ -153,7 +154,10 @@ const componentRun =
         ),
       );
     }
-    return runAt(fn, referenceIn(name, fn.path), args[0] ?? {});
+    return Effect.andThen(
+      requireListed("components", name),
+      runAt(fn, referenceIn(name, fn.path), args[0] ?? {}),
+    );
   };
 
 type ComponentRun<Fns extends readonly ServerFunction[]> = ReturnType<

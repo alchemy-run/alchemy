@@ -72,7 +72,10 @@ import BothUsedLive, { BothUsed } from "./fixtures/runtimes/BothUsed.ts";
 import InComponentLive, { InComponent } from "./fixtures/runtimes/InComponent.ts";
 import OneFileLive, { OneFile } from "./fixtures/runtimes/OneFile.ts";
 import SharedPrefixLive, { SharedPrefix } from "./fixtures/runtimes/SharedPrefix.ts";
+import { LatestLive } from "./fixtures/server/http.ts";
 import HttpOnlyLive, { HttpOnly } from "./fixtures/server/HttpOnly.ts";
+import { PublishLive } from "./fixtures/server/publish.ts";
+import VaultLive from "./fixtures/server/Vault.ts";
 
 const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
 
@@ -145,15 +148,43 @@ test.provider(
   local,
 );
 
+/** Why the plan stops. */
+const refusedBy =
+  (stack: Test.ScratchStack) =>
+  <A, E, R>(program: Effect.Effect<A, E, R>) =>
+    stack.plan(program).pipe(
+      Effect.exit,
+      Effect.map((exit) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "planned")),
+    );
+
+test.provider(
+  "a Layer for a function, route or component that is not on the lists stops the plan",
+  (stack) =>
+    Effect.gen(function* () {
+      const refused = refusedBy(stack);
+      const source = { main: import.meta.url };
+      const Box = Convex.Component("box", { functions: [] });
+      const Root = Convex.Server("Root", { functions: [], components: [Box] });
+      const plan = (live: ReturnType<typeof Root.make>) =>
+        refused(Root.deploy({ backend }).pipe(Effect.provide(live)));
+      const BoxLive = Box.make(source, Layer.empty);
+      expect(
+        yield* plan(Root.make(source, Layer.mergeAll(PublishLive, LatestLive, VaultLive, BoxLive))),
+      ).toContain(
+        '"Root" does not list everything that its Layers implement. Add "press:publish" to `functions`, "GET /headlines" to `http`, and "vault" to `components`, or remove the extra Layers.',
+      );
+      expect(yield* plan(Root.make(source, Box.make(source, PublishLive)))).toContain(
+        '"box" does not list everything that its Layers implement. Add "press:publish" to `functions`, or remove the extra Layers.',
+      );
+    }),
+  local,
+);
+
 test.provider(
   "a Node.js action that cannot run where it is stops the plan and names the fix",
   (stack) =>
     Effect.gen(function* () {
-      const refused = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-        stack.plan(program).pipe(
-          Effect.exit,
-          Effect.map((exit) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "planned")),
-        );
+      const refused = refusedBy(stack);
       const target = { backend };
       expect(
         yield* refused(SharedPrefix.deploy(target).pipe(Effect.provide(SharedPrefixLive))),

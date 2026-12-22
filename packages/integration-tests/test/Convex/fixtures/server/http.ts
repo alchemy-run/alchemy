@@ -9,7 +9,7 @@ export class Latest extends Convex.HttpAction<Latest>()({
   path: "/headlines",
   success: Read.returns,
 }) {}
-const LatestLive = Layer.succeed(Latest, () => Convex.run(Read));
+export const LatestLive = Layer.succeed(Latest, () => Convex.run(Read));
 
 export class Post extends Convex.HttpAction<Post>()({
   method: "POST",

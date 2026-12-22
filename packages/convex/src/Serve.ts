@@ -59,6 +59,7 @@ import {
 } from "./Function.ts";
 import { splitPath } from "./internal/layers/glue.ts";
 import { actionServices, deploymentVariables, runtimeContext } from "./internal/runtime.ts";
+import { CurrentLists } from "./internal/server/lists.ts";
 import { fields, validator } from "./Value.ts";
 
 /** One memo map and scope per isolate: a Layer is built once and shared by every function that uses it. */
@@ -365,7 +366,10 @@ export function serve<F extends Declaration>(
       const service = Context.get(context, fn);
       const handler: Handler<K, any, any, any> = isNodeHandler(service) ? service.handler : service;
       const args = yield* Schema.decodeUnknownEffect(fn.args)(rawArgs).pipe(Effect.orDie);
-      const value = yield* handler(args).pipe(Effect.provideContext(services));
+      const lists = Context.get(context, CurrentLists);
+      const value = yield* handler(args).pipe(
+        Effect.provideContext(Context.add(services, CurrentLists, lists)),
+      );
       return fn.returns === undefined
         ? null
         : yield* Schema.encodeEffect(fn.returns)(value).pipe(Effect.orDie);

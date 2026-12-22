@@ -12,12 +12,23 @@ import type {
   Owner,
   ServerFunction,
 } from "./internal/server/definition.ts";
-import { isServedFunction, provideRuntime, serve } from "./Serve.ts";
+import { CurrentLists, tableNames } from "./internal/server/lists.ts";
+import { FunctionSource, isServedFunction, provideRuntime, serve } from "./Serve.ts";
+
+const listsOf = (owner: Omit<Definition, "registration">) =>
+  Layer.succeed(CurrentLists, {
+    owner: owner.name,
+    functions: new Set(
+      owner.functions.map((fn) => (isServedFunction(fn) ? fn[FunctionSource].fn : fn).path),
+    ),
+    schema: new Set(owner.schema && tableNames(owner.schema)),
+    components: new Set(owner.components?.map((child) => child.name)),
+  });
 
 const handlersOf = <R>(owner: Definition<R>, live: Layer.Layer<R>) =>
   Layer.unwrap(
     Effect.map(owner.registration, (entry) => entry.handlers).pipe(Effect.provide(live)),
-  );
+  ).pipe(Layer.merge(listsOf(owner)));
 
 /**
  * The endpoint does not declare a SchemaError, so Effect would report a

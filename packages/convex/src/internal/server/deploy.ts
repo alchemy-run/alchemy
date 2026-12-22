@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import type * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
 import type { AnyComponent } from "../../Component.ts";
@@ -20,15 +21,11 @@ import type { HttpSource } from "../../Http.ts";
 import { FunctionSource, isServedFunction, type ServedFunction } from "../../Serve.ts";
 import { type Server, type ServerProps, ServerTarget } from "../../ServerResource.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
+import { readDeclarationKey } from "../declare.ts";
 import { siteUrlOf } from "../deployment.ts";
 import { mountPath } from "../layers/modules.ts";
 import { push } from "../serverPush.ts";
-import type {
-  DefinitionProps,
-  Registration,
-  DeclaredFunction,
-  ServerFunction,
-} from "./definition.ts";
+import type { Definition, Registration, DeclaredFunction, ServerFunction } from "./definition.ts";
 
 const isDeclaration = (fn: ServerFunction): fn is DeclaredFunction => !isServedFunction(fn);
 
@@ -117,14 +114,37 @@ const RUNTIMES = [
   { name: "node", node: true },
 ] as const;
 
+/** TypeScript accepts a Layer that implements more than the lists have, and Convex would never get the rest. */
+const refuseUnlisted = (owner: Definition, context: Context.Context<unknown>) => {
+  const listed = [
+    ...owner.functions.map((fn) => (isServedFunction(fn) ? fn[FunctionSource].fn : fn)),
+    ...(Array.isArray(owner.http) ? owner.http : []),
+    ...(owner.components ?? []).map((child) =>
+      "from" in child ? undefined : ("definition" in child ? child.definition : child).registration,
+    ),
+  ];
+  const keys = new Set(listed.map((entry) => (Context.isKey(entry) ? entry.key : undefined)));
+  const missing = [...context.mapUnsafe.keys()].flatMap((key) => {
+    const declaration = keys.has(key) ? undefined : readDeclarationKey(key);
+    return declaration ? [`"${declaration.name}" to \`${declaration.list}\``] : [];
+  });
+  return missing.length === 0
+    ? Effect.void
+    : Effect.die(
+        new InvalidConvexProject({
+          path: "make",
+          message: `"${owner.name}" does not list everything that its Layers implement. Add ${new Intl.ListFormat("en").format(missing)}, or remove the extra Layers.`,
+        }),
+      );
+};
+
 // Each component is imported directly, even when two components use the same function paths.
 const bundleOwner = Effect.fn(function* (
   dir: string,
   prefix: string,
-  owner: DefinitionProps,
+  owner: Definition,
   live: Registration,
   context: Context.Context<unknown>,
-  rootExport?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -137,16 +157,16 @@ const bundleOwner = Effect.fn(function* (
   if (!source.main)
     return yield* Effect.die(new Error("A Convex component needs main: import.meta.url."));
   const fileName = fileURLToPath(source.main);
-  // A component's mount name (e.g. "archive") need not be its export ("Archive").
-  const declaration =
-    source.exportName ??
-    rootExport ??
-    Object.entries(yield* Effect.promise(() => import(source.main))).find(
-      ([, value]) => value === owner,
-    )?.[0];
+  // A name (e.g. "archive") need not be the name of the export ("Archive").
+  const declaration = Object.entries(yield* Effect.promise(() => import(source.main))).find(
+    ([, value]) =>
+      Predicate.hasProperty(value, "registration") && value.registration === owner.registration,
+  )?.[0];
   if (!declaration)
     return yield* Effect.die(
-      new Error(`Export the component declaration by name from ${fileName}.`),
+      new Error(
+        `${fileName} does not export "${owner.name}". Export the server or component by name from the file that calls its \`make\`.`,
+      ),
     );
   const nodeFiles = new Map<string, string>();
   const inNode = new Set<DeclaredFunction>();
@@ -210,12 +230,12 @@ const bundleOwner = Effect.fn(function* (
  * has to load its parent to find its handlers.
  */
 export const deploy = (
-  id: string,
-  props: ServerProps,
+  props: ServerProps & Definition,
   registration: Registration,
   env: Record<string, Output.Output<string | Redacted.Redacted<string>>>,
 ): Effect.Effect<void, never, any> =>
   Effect.gen(function* () {
+    const id = props.name;
     const target = yield* Effect.serviceOption(ServerTarget);
     if (Option.isNone(target)) {
       return yield* Effect.die(
@@ -247,7 +267,7 @@ export const deploy = (
         // the mount name, route prefix and env separately for each installation.
         const prepared = new Map<Registration, Part>();
         const collect = (
-          owner: DefinitionProps,
+          owner: Definition,
           live: Registration,
           mount?: string,
         ): Effect.Effect<Part, never, FileSystem.FileSystem | Path.Path> =>
@@ -259,17 +279,13 @@ export const deploy = (
               live.handlers,
               owner.functions.filter(isDeclaration).map((fn) => ({ fn, owner: mount })),
             );
+            yield* refuseUnlisted(owner, context);
             const prefix = mount
               ? createHash("sha256").update(mount).digest("hex").slice(0, 16)
               : "app";
-            const { functions, http } = yield* bundleOwner(
-              dir,
-              prefix,
-              owner,
-              live,
-              context,
-              mount === undefined ? id : undefined,
-            ).pipe(Effect.orDie);
+            const { functions, http } = yield* bundleOwner(dir, prefix, owner, live, context).pipe(
+              Effect.orDie,
+            );
             // Select a stable bundle path when several names use the same implementation.
             const children = (owner.components ?? []).toSorted((a, b) =>
               Order.String(a.name, b.name),

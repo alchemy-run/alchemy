@@ -10,7 +10,7 @@ import type { FunctionDeclaration } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
 import type { DeclarationServices, ServedFunction } from "../../Serve.ts";
 import type { SchemaInput } from "../../Table.ts";
-import { nextDeclarationId } from "../declare.ts";
+import { declarationKey } from "../declare.ts";
 
 export type DeclaredFunction = FunctionDeclaration & Context.Key<any, any>;
 export type ServerFunction = DeclaredFunction | ServedFunction;
@@ -74,8 +74,6 @@ export interface Registration {
 export interface ServerSource {
   /** The module exporting the declaration by name and its registration Layer as default. */
   readonly main: string;
-  /** The declaration's export. Defaults to the server ID or the component's named export. */
-  readonly exportName?: string;
 }
 
 export interface Owner<Name extends string, Fns extends readonly ServerFunction[]> {
@@ -103,9 +101,7 @@ export const definition = <
   type Requires = ChildRequirements<Children[number]>;
   // Multiple components, even siblings imported from different packages, can
   // use the same function paths. Only the declaration's service key identifies it.
-  class Key extends Context.Service<Key, Registration>()(
-    `Convex.Registration/${name}/${nextDeclarationId()}`,
-  ) {
+  class Key extends Context.Service<Key, Registration>()(declarationKey("components", name)) {
     declare readonly owner: Name;
     declare readonly functions: Fns;
   }
