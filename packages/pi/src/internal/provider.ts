@@ -91,13 +91,21 @@ const stopOf = (
   return "stop";
 };
 
-/** Pi uses the message, including HTTP status, to decide whether to retry. */
+/**
+ * Pi decides whether to retry from the error's text alone, and its patterns
+ * miss some errors Effect knows are transient (an HTTP 529, a failure with no
+ * status). They always match this sentence.
+ */
+const retryable = (message: string): string =>
+  `${message.trimEnd().replace(/\.$/, "")}. Please retry your request.`;
+
 const failureMessage = (cause: Cause.Cause<unknown>): string => {
   const error = Cause.squash(cause);
   if (!AiError.isAiError(error)) return messageOf(error);
   const reason = error.reason;
   const status = "http" in reason ? reason.http?.response?.status : undefined;
-  return `${reason._tag}${status === undefined ? "" : ` (HTTP ${status})`}: ${reason.message}`;
+  const message = `${reason._tag}${status === undefined ? "" : ` (HTTP ${status})`}: ${reason.message}`;
+  return error.isRetryable ? retryable(message) : message;
 };
 
 /** Pi's system prompt with the latest version of each named section. */
@@ -382,6 +390,7 @@ export const makeAssistant = (
       case "finish": {
         partial.usage = usageOf(part.usage as Response.Usage);
         partial.stopReason = stopOf(part.reason);
+        // Pi has no stop reason for a model that would not answer: kept as the model said it.
         if (part.reason === "content-filter" || part.reason === "error") {
           partial.rawStopReason = part.reason;
         }
@@ -448,8 +457,8 @@ const streamWith =
       const errorMessage = Exit.isFailure(exit)
         ? failureMessage(exit.cause)
         : reason === "pending"
-          ? "The model stream ended without a finish part"
-          : "The model finished with an error";
+          ? retryable("The model stream ended without a finish part")
+          : retryable("The model finished with an error");
       push({ type: "error", reason: stopReason, error: { ...partial, stopReason, errorMessage } });
     });
     return events;
