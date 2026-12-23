@@ -149,6 +149,7 @@ impl Engine for Walk {
             watched: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
+            samples: Vec::new(),
             reach: None,
             reached: Vec::new(),
         }
