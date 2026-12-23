@@ -154,6 +154,32 @@ describe.sequential(
       );
     });
 
+    describe("GetInventoryInsights", () => {
+      test.provider("returns the requested aggregates", (_stack) =>
+        Effect.gen(function* () {
+          const body = (yield* send(HttpClientRequest.get(`${baseUrl}/inventory-insights`)).pipe(
+            Effect.flatMap((r) => r.json),
+          )) as any;
+
+          // The binding's IAM grant reached the Lambda role: a missing
+          // acm:GetInventoryInsights would fail the call (500 via orDie).
+          expect(typeof body.certificateCount).toBe("number");
+          expect(body.aggregates.map((a: any) => a.aggregate).sort()).toEqual([
+            "KEY_ALGORITHM",
+            "REGION",
+          ]);
+
+          // Out-of-band: the same request through distilled agrees.
+          const direct = yield* withUsEast1(
+            acm.getInventoryInsights({
+              RequestedAggregates: [{ Region: {} }, { KeyAlgorithm: {} }],
+            }),
+          );
+          expect(body.certificateCount).toBe(direct.CertificateCount);
+        }),
+      );
+    });
+
     describe("ExportCertificate", () => {
       test.provider("fails with a typed error on a non-exportable pending certificate", (_stack) =>
         Effect.gen(function* () {
