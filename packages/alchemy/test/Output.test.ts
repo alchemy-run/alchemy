@@ -1343,6 +1343,19 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       const clash = yield* Effect.flip(Effect.sandbox(bind("Token_a", "b")));
       expect(String(clash)).toContain("bound to this host as Token_a");
       expect(yield* Output.evaluate(env.Token_a as Output.Output<string>, {})).toBe("a");
+      // What is bound for a mapped Output is what it maps, and these have one text.
+      const kind = <A>(value: A) =>
+        Output.literal(value)
+          .pipe(
+            Output.map((v) => typeof v),
+            Output.asOutput,
+          )
+          .asEffect();
+      yield* kind(true);
+      yield* kind(true);
+      const alike = yield* Effect.flip(Effect.sandbox(kind("true")));
+      expect(String(alike)).toContain("bound to this host as true");
+      expect(yield* Output.evaluate(env.true as Output.Output<boolean>, {})).toBe(true);
     }).pipe(
       Effect.provideService(RuntimeContext, {
         Type: "Test.Host",

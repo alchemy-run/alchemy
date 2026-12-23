@@ -765,6 +765,41 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(TestClock.layer()),
     );
   });
+  test.effect("a socket is refused when its session is replaced while it finds its place", () => {
+    let live = "first";
+    const pages: Array<string | null> = [];
+    return Effect.gen(function* () {
+      const refused = yield* (yield* Notes)
+        .get("one")
+        .serve(
+          HttpServerRequest.fromWeb(
+            new Request("https://notes/one?tail=3", { headers: { upgrade: "websocket" } }),
+          ),
+          { allow: ["send"] },
+        )
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ cause: { _tag: "SessionDeleted" } });
+      expect(pages).toEqual(["first", "first"]);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const meant = request.headers.get("alchemy-session-generation");
+            const tail = new URL(request.url).searchParams.get("order") === "desc";
+            if (tail) pages.push(meant);
+            if (meant !== null && meant !== live)
+              return Response.json({ error: "session deleted" }, { status: 410 });
+            const page = { entries: [], generation: live };
+            if (!tail) return Response.json(page);
+            live = "second";
+            const item = { type: "user", text: "hi" };
+            return Response.json({ ...page, entries: [{ seq: 9, item }], next: 9 });
+          },
+          ["claude-haiku-5-5"],
+        ),
+      ),
+    );
+  });
   test.effect(
     "a socket whose follower is reconnecting sends nothing to the session that took its key",
     () => {

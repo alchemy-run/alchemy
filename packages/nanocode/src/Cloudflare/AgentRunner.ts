@@ -339,159 +339,162 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     return (await this.#entry()).warmCount(...args);
   }
 }
-export default {
-  async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
-    const { runner, limits } = await runnerFor(bindings);
-    const path = new URL(request.url).pathname;
-    const state =
-      (request.method === "POST" || request.method === "GET") &&
-      /^\/sessions\/[^/]+\/alchemy$/.test(path);
-    const readModel = state && request.method === "GET";
-    const generation = request.headers.get(generationHeader) ?? undefined;
-    if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
-      try {
-        const session = sessionName(request);
-        const held = session !== undefined && generation !== undefined;
-        if (!bindings.AUTH && !held) return await runner.fetch(request, bindings, ctx);
-        // The SDK validates hand tokens in the session without calling authenticate.
+
+async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
+  const { runner, limits } = await runnerFor(bindings);
+  const path = new URL(request.url).pathname;
+  const state =
+    (request.method === "POST" || request.method === "GET") &&
+    /^\/sessions\/[^/]+\/alchemy$/.test(path);
+  const readModel = state && request.method === "GET";
+  const generation = request.headers.get(generationHeader) ?? undefined;
+  if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
+    const session = sessionName(request);
+    const held = session !== undefined && generation !== undefined;
+    if (!bindings.AUTH && !held) return await runner.fetch(request, bindings, ctx);
+    // The SDK validates hand tokens in the session without calling authenticate.
+    const stream: NonNullable<Env["stream"]> = {};
+    const response = await runner.fetch(
+      request,
+      {
+        ...bindings,
+        stream,
+        ...(held ? { generation, SESSIONS: heldTo(bindings.SESSIONS, session, generation) } : {}),
+      },
+      ctx,
+    );
+    const { principal } = stream;
+    if (!principal) return response;
+    // Generations never come back: one that is still there now is the one that was read.
+    if (held && request.method === "GET") {
+      const stub = sessionObject(bindings.SESSIONS, principal.account, session);
+      if (await stub.alchemyReplaced(generation)) {
+        await response.body?.cancel();
+        return gone();
+      }
+    }
+    return bindings.AUTH ? guardEvents(response, principal, bindings.AUTH) : response;
+  }
+  const principal = await authenticate(request, bindings);
+  if (!principal || (principal.read_only && !readModel)) return new Response(null, { status: 401 });
+  const match = /^\/sessions\/([^/]+)$/.exec(state ? path.slice(0, -"/alchemy".length) : path);
+  if (!match) return new Response(null, { status: 404 });
+  let name: string;
+  try {
+    name = decodeURIComponent(match[1]!);
+  } catch {
+    return new Response(null, { status: 400 });
+  }
+  if (!name || name.includes("\0")) return new Response(null, { status: 400 });
+  if (state) {
+    const refusal = await refuseUnstarted(bindings, principal, name);
+    if (refusal) return refusal;
+    const url = new URL(request.url);
+    const stub = sessionObject(bindings.SESSIONS, principal.account, name);
+    const implicit = implicitModel(settings.provider, settings.model);
+    if (readModel && url.searchParams.has("exists"))
+      return Response.json({ exists: await stub.alchemyExists() });
+    if (readModel && url.searchParams.has("history")) {
+      const take = Number(url.searchParams.get("take") ?? 50);
+      const after = url.searchParams.has("after")
+        ? Number(url.searchParams.get("after"))
+        : undefined;
+      if (
+        !Number.isSafeInteger(take) ||
+        take < 0 ||
+        (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
+      )
+        return new Response(null, { status: 400 });
+      const completed = url.searchParams.has("completed");
+      const order = url.searchParams.get("order") === "desc" ? "desc" : "asc";
+      let head = (await stub.alchemyIndex())?.head;
+      if (!head || (generation !== undefined && head.generation !== generation)) return gone();
+      url.pathname = path.slice(0, -"alchemy".length) + "events";
+      for (;;) {
+        url.search = "?after=" + head.cursor;
         const stream: NonNullable<Env["stream"]> = {};
         const response = await runner.fetch(
-          request,
-          {
-            ...bindings,
-            stream,
-            ...(held
-              ? { generation, SESSIONS: heldTo(bindings.SESSIONS, session, generation) }
-              : {}),
-          },
+          new Request(url, {
+            headers: {
+              authorization: request.headers.get("authorization")!,
+              accept: "application/json",
+            },
+            signal: request.signal,
+          }),
+          { ...bindings, stream },
           ctx,
         );
-        const { principal } = stream;
-        if (!principal) return response;
-        // Generations never come back: one that is still there now is the one that was read.
-        if (held && request.method === "GET") {
-          const stub = sessionObject(bindings.SESSIONS, principal.account, session);
-          if (await stub.alchemyReplaced(generation)) {
-            await response.body?.cancel();
-            return gone();
-          }
-        }
-        return bindings.AUTH ? guardEvents(response, principal, bindings.AUTH) : response;
-      } catch (error) {
-        // RPC reads throw on deletion while the object fetch routes return 410.
-        if (error instanceof Error && error.name === "Lease.DeletedError") return gone();
-        throw error;
-      }
-    }
-    const principal = await authenticate(request, bindings);
-    if (!principal || (principal.read_only && !readModel))
-      return new Response(null, { status: 401 });
-    const match = /^\/sessions\/([^/]+)$/.exec(state ? path.slice(0, -"/alchemy".length) : path);
-    if (!match) return new Response(null, { status: 404 });
-    let name: string;
-    try {
-      name = decodeURIComponent(match[1]!);
-    } catch {
-      return new Response(null, { status: 400 });
-    }
-    if (!name || name.includes("\0")) return new Response(null, { status: 400 });
-    if (state) {
-      const refusal = await refuseUnstarted(bindings, principal, name);
-      if (refusal) return refusal;
-      const url = new URL(request.url);
-      const stub = sessionObject(bindings.SESSIONS, principal.account, name);
-      const implicit = implicitModel(settings.provider, settings.model);
-      if (readModel && url.searchParams.has("exists"))
-        return Response.json({ exists: await stub.alchemyExists() });
-      if (readModel && url.searchParams.has("history")) {
-        const take = Number(url.searchParams.get("take") ?? 50);
-        const after = url.searchParams.has("after")
-          ? Number(url.searchParams.get("after"))
-          : undefined;
-        if (
-          !Number.isSafeInteger(take) ||
-          take < 0 ||
-          (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
-        )
-          return new Response(null, { status: 400 });
-        const completed = url.searchParams.has("completed");
-        const order = url.searchParams.get("order") === "desc" ? "desc" : "asc";
-        let { head } = await stub.alchemyIndex();
-        if (generation !== undefined && head.generation !== generation) return gone();
-        url.pathname = path.slice(0, -"alchemy".length) + "events";
-        for (;;) {
-          url.search = "?after=" + head.cursor;
-          const stream: NonNullable<Env["stream"]> = {};
-          const response = await runner.fetch(
-            new Request(url, {
-              headers: {
-                authorization: request.headers.get("authorization")!,
-                accept: "application/json",
-              },
-              signal: request.signal,
-            }),
-            { ...bindings, stream },
-            ctx,
-          );
-          if (!response.ok) return response;
-          if (stream.principal?.account !== principal.account)
-            return new Response(null, { status: 403 });
-          const page: Contracts.LogPage = await response.json();
-          const more = page.has_more && page.next_cursor < childSequence;
-          const result = await stub.alchemyIndex({
-            head,
-            events: page.events,
-            history: more ? undefined : { order, take: Math.min(take, 500), after },
-            completed,
-          });
-          // Workers' RPC types drop a value that holds `unknown`, as a tool's input does.
-          const snapshot = result.snapshot as Snapshot | undefined;
-          if (snapshot) {
-            const chosen = await stub.alchemyAnswer({ op: "model" }, implicit);
-            snapshot.model =
-              typeof chosen?.result === "string" ? chosen.result : settings.models[0]!;
-            snapshot.generation = head.generation;
-            snapshot.contextWindow = limits?.[snapshot.model]?.contextWindow;
-            return Response.json(snapshot);
-          }
-          if (result.head.cursor <= head.cursor) return new Response(null, { status: 502 });
-          head = result.head;
-        }
-      }
-      const action = readModel ? { op: "model" } : await request.json().catch(() => undefined);
-      if (!validOperation(action)) return new Response(null, { status: 400 });
-      if (action.op === "select" && !settings.models.includes(action.model))
-        return new Response(null, { status: 422 });
-      const answer = await stub.alchemyAnswer(action, implicit, generation);
-      if (!answer) return gone();
-      return Response.json(answer);
-    }
-    if (settings.process && !name.startsWith(settings.process.name + "/"))
-      return new Response(null, { status: 403 });
-    if (settings.process?.externalSandbox) {
-      const session_id = await sessionObject(
-        bindings.SESSIONS,
-        principal.account,
-        name,
-      ).alchemyDeleting();
-      if (session_id) {
-        const removed = await post(bindings.TOOLS!, "remove", {
-          account_id: principal.account,
-          session_name: name,
-          session_id,
+        if (!response.ok) return response;
+        if (stream.principal?.account !== principal.account)
+          return new Response(null, { status: 403 });
+        const page: Contracts.LogPage = await response.json();
+        const more = page.has_more && page.next_cursor < childSequence;
+        const result = await stub.alchemyIndex({
+          head,
+          events: page.events,
+          history: more ? undefined : { order, take: Math.min(take, 500), after },
+          completed,
         });
-        if (!removed.ok) return new Response(null, { status: 503 });
+        if (!result) return gone();
+        // Workers' RPC types drop a value that holds `unknown`, as a tool's input does.
+        const snapshot = result.snapshot as Snapshot | undefined;
+        if (snapshot) {
+          const chosen = await stub.alchemyAnswer({ op: "model" }, implicit, head.generation);
+          if (!chosen) return gone();
+          snapshot.model = typeof chosen.result === "string" ? chosen.result : settings.models[0]!;
+          snapshot.generation = head.generation;
+          snapshot.contextWindow = limits?.[snapshot.model]?.contextWindow;
+          return Response.json(snapshot);
+        }
+        if (result.head.cursor <= head.cursor) return new Response(null, { status: 502 });
+        head = result.head;
       }
     }
-    const deleted = await runner.deleteSession(bindings, { account: principal.account, name });
-    if (deleted && (settings.process || new URL(request.url).searchParams.has("reuse"))) {
-      try {
-        await sessionObject(bindings.SESSIONS, principal.account, name).alchemyResetDeleted();
-      } catch (error) {
-        if (!(error instanceof Error && error.message.includes("Nanocode session deleted")))
-          throw error;
-      }
+    const action = readModel ? { op: "model" } : await request.json().catch(() => undefined);
+    if (!validOperation(action)) return new Response(null, { status: 400 });
+    if (action.op === "select" && !settings.models.includes(action.model))
+      return new Response(null, { status: 422 });
+    const answer = await stub.alchemyAnswer(action, implicit, generation);
+    if (!answer) return gone();
+    return Response.json(answer);
+  }
+  if (settings.process && !name.startsWith(settings.process.name + "/"))
+    return new Response(null, { status: 403 });
+  if (settings.process?.externalSandbox) {
+    const session_id = await sessionObject(
+      bindings.SESSIONS,
+      principal.account,
+      name,
+    ).alchemyDeleting();
+    if (session_id) {
+      const removed = await post(bindings.TOOLS!, "remove", {
+        account_id: principal.account,
+        session_name: name,
+        session_id,
+      });
+      if (!removed.ok) return new Response(null, { status: 503 });
     }
-    return new Response(null, { status: deleted ? 204 : 503 });
+  }
+  const deleted = await runner.deleteSession(bindings, { account: principal.account, name });
+  if (deleted && (settings.process || new URL(request.url).searchParams.has("reuse"))) {
+    try {
+      await sessionObject(bindings.SESSIONS, principal.account, name).alchemyResetDeleted();
+    } catch (error) {
+      if (!(error instanceof Error && error.message.includes("Nanocode session deleted")))
+        throw error;
+    }
+  }
+  return new Response(null, { status: deleted ? 204 : 503 });
+}
+
+export default {
+  async fetch(...args: Parameters<typeof route>) {
+    try {
+      return await route(...args);
+    } catch (error) {
+      // RPC reads throw on deletion while the object fetch routes return 410.
+      if (error instanceof Error && error.name === "Lease.DeletedError") return gone();
+      throw error;
+    }
   },
 };

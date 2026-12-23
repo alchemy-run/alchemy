@@ -25,7 +25,12 @@ export const serveSession = Effect.fn(function* (
   options: ServeOptions | undefined,
   generationOf: Effect.Effect<string | undefined, HarnessError, RuntimeContext>,
 ) {
-  const after = yield* sessionUpgrade(request, options, session.history);
+  // A socket is for the session it was opened on. Its cursor and what it sends must
+  // not reach another that takes the key, also while the follower is reconnecting.
+  const held = yield* Effect.cached(generationOf);
+  const after = yield* sessionUpgrade(request, options, (page) =>
+    Effect.provideServiceEffect(session.history(page), Generation, held),
+  );
   if (typeof after !== "number") return after;
   const [response, socket] = yield* acceptWebSocketPair({
     acceptWebSocket: ({ ws }) => Effect.sync(() => ws.accept()),
@@ -43,11 +48,7 @@ export const serveSession = Effect.fn(function* (
   );
   const run = Effect.runForkWith(yield* Effect.context<RuntimeContext>());
   const fiber = run(
-    // A socket is for the session it was opened on: what it sends must not reach
-    // another that takes the key, also while the follower is still reconnecting.
-    Effect.flatMap(generationOf, (generation) =>
-      Effect.provideService(Effect.raceFirst(follow, respond), Generation, generation),
-    ).pipe(
+    Effect.provideServiceEffect(Effect.raceFirst(follow, respond), Generation, held).pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
           if (server.readyState !== 1) return;

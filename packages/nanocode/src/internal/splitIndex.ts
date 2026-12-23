@@ -47,14 +47,16 @@ export function generationOf({ sql }: NativeDurableObjectState["storage"]): stri
   return generation;
 }
 
-// The generation fences pages that a runner read before deletion but delivers afterwards.
+/**
+ * The generation fences pages that a runner read before deletion but delivers
+ * afterwards. Undefined once the session they were read from is gone.
+ */
 export function index(storage: NativeDurableObjectState["storage"], append?: Append) {
   return storage.transactionSync(() => {
     const sql = storage.sql;
     const generation = generationOf(storage);
     sql.exec("CREATE TABLE IF NOT EXISTS alchemy_completed (request TEXT PRIMARY KEY)");
-    if (append && generation !== append.head.generation)
-      throw new Error("Nanocode session was deleted");
+    if (append && generation !== append.head.generation) return;
     const finished = new Map<string, boolean>();
     const log = new SplitLog(undefined, saved(sql)?.checkpoint, {
       has: (id) => {

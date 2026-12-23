@@ -165,11 +165,12 @@ export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
     return this.bind(this.toString());
   }
 
-  public bind(id: string): any {
+  /** `owner` tells what the name stands for from others that have the same `id`. */
+  public bind(id: string, owner = id): any {
     // `set`/`get` store keys verbatim, so canonicalize here (the caller's job).
     const key = sanitizeKey(id);
     return RuntimeContext.pipe(
-      Effect.tap((ctx) => claimKey(ctx, key, id)),
+      Effect.tap((ctx) => claimKey(ctx, key, owner)),
       Effect.flatMap((ctx) => Effect.map(ctx.set(key, this), (k) => ctx.get<A>(k))),
     );
   }
@@ -250,6 +251,12 @@ export class LiteralExpr<A> extends BaseExpr<A, never> {
   }
   [inspect](): string {
     return String(this.value);
+  }
+
+  // `true` and "true" have one text, and so has "Db.url" and a resource's output.
+  override asEffect(): any {
+    const id = this.toString();
+    return this.bind(id, `${typeof this.value} ${id}`);
   }
 }
 
