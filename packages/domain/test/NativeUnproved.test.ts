@@ -119,7 +119,7 @@ interface Miles {
 }
 
 it.effect(
-  "a rule is not proved of whole numbers a step can take past the ones held exactly",
+  "told to be strict, a rule is not proved of whole numbers a step can take past the ones held exactly",
   () =>
     Effect.gen(function* () {
       const garage = new URL("./fixtures/Odometer.model.ts", import.meta.url);
@@ -131,6 +131,7 @@ it.effect(
         source: garage,
         apis: [GarageApi],
         proofs: true,
+        strict: true,
       });
       expect(strict.unread ?? []).toEqual([]);
       expect(strict.refuted ?? []).toEqual([]);
@@ -184,6 +185,27 @@ it.effect(
           after: real.evolve.Drove!(stuck, { by: 1 }),
         }),
       ).toBe(false);
+
+      // Told neither, the same is proved, and the one rule that leans on it says so: the
+      // meter that stops at a thousand does not.
+      const default_ = yield* Native.check(Garage, {
+        source: garage,
+        apis: [GarageApi],
+        proofs: true,
+      });
+      expect(default_.rules.map((rule) => [rule.name, rule.standing, rule.given])).toEqual([
+        ["Odometer.ADriveMoves", "proved", "exact-numbers"],
+        ["Trip.AHopMoves", "proved", undefined],
+      ]);
+      // It says which command, and what would show it.
+      expect(default_.assumed).toEqual([
+        `${said}: to have it shown, say the most Drive is given (\`Schema.isLessThanOrEqualTo\`, at most 4294967296), or refuse in \`decide\` what would take one past a limit`,
+      ]);
+      expect(
+        Verify.render(yield* Verify.report(Garage, { source: garage, apis: [GarageApi] })),
+      ).toContain(
+        "✓ Odometer.ADriveMoves: proved, of every state and every input, while whole numbers stay below 2^53",
+      );
 
       // With no proofs there is nothing taken for granted, and nothing said.
       const searched = yield* Native.check(Garage, {

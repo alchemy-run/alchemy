@@ -7276,7 +7276,8 @@ impl Run<'_> {
         }
         let at = queries.len();
         self.ask(at, held, queries);
-        Some(at)
+        // What this way already takes to hold is not asked: the next question is another's.
+        (queries.len() > at).then_some(at)
     }
 
     /// Where the last command sent or scheduled to an instance lands: taken on some state it
@@ -11057,6 +11058,25 @@ fn loosed(model: &Model, aggregate: Sym) -> bool {
         .any(|(at, _, _)| model.aggregates[*at].name == aggregate)
 }
 
+/// Whether a step of some aggregate is not shown to leave its whole numbers exact, whatever
+/// is then taken for granted of them.
+pub fn any_leaning() -> bool {
+    !INEXACT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_empty()
+}
+
+/// The aggregates whose whole numbers are not shown to stay exact, by their place.
+pub fn loose() -> Vec<usize> {
+    LOOSE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .map(|(at, _, _)| *at)
+        .collect()
+}
+
 /// Whether some aggregate's whole numbers are not shown to stay exact.
 pub fn any_inexact() -> bool {
     !LOOSE
@@ -11107,7 +11127,9 @@ pub fn read_as_caught_up(model: &Model) -> Vec<String> {
 /// What the proofs had take for granted of whole numbers, where they lean on it: for each
 /// aggregate something is proved of, a writer not shown to keep its whole numbers ones
 /// JavaScript holds exactly, with a state and a command the solver gave.
-pub fn assumed(model: &Model, solver: &str, proved: &[bool]) -> Vec<String> {
+///
+/// `loose` names the aggregates to say it of, by their place, where that is known already.
+pub fn assumed(model: &Model, solver: &str, proved: &[bool], loose: Option<&[usize]>) -> Vec<String> {
     let names = &model.program.names;
     let found: Vec<(usize, Option<Sym>, String)> = INEXACT
         .lock()
@@ -11115,6 +11137,9 @@ pub fn assumed(model: &Model, solver: &str, proved: &[bool]) -> Vec<String> {
         .iter()
         .filter(|(at, _, _)| {
             let aggregate = model.aggregates[*at].name;
+            if let Some(loose) = loose {
+                return loose.contains(at);
+            }
             !loosed(model, aggregate)
                 && model
                     .checks
@@ -11161,6 +11186,12 @@ pub fn assumed(model: &Model, solver: &str, proved: &[bool]) -> Vec<String> {
                 if !from.is_empty() {
                     said.push_str(&format!(", from {}", from.join(", by ")));
                 }
+            }
+            if loose.is_some() {
+                let (stride, _) = STRIDES[STRIDES.len() - 1];
+                said.push_str(&format!(
+                    ": to have it shown, say the most {by} is given (`Schema.isLessThanOrEqualTo`, at most {stride}), or refuse in `decide` what would take one past a limit"
+                ));
             }
             said
         })
