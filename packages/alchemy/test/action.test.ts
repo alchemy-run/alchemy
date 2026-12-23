@@ -12,6 +12,8 @@ import { Stage } from "@/Stage";
 import {
   InMemoryService,
   inMemoryState,
+  isActionState,
+  isResourceState,
   State,
   type ActionState,
   type RanActionState,
@@ -307,6 +309,33 @@ describe("Apply", { tags: ["unit", "local"] }, () => {
         status: "ran",
         output: { doubled: 42 },
       });
+    }),
+  );
+
+  test.provider("persisted rows are told apart as actions and resources", (stack) =>
+    Effect.gen(function* () {
+      const Sync = Action("Sync", (input: { name: string }) =>
+        Effect.succeed({ synced: input.name }),
+      );
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const bucket = yield* Bucket("MyBucket", { name: "b" });
+          return yield* Sync({ name: bucket.name });
+        }),
+      );
+
+      const state = yield* yield* State;
+      const get = (fqn: string) => state.get({ stack: stack.name, stage: stack.stage, fqn });
+      const rows = [yield* get("MyBucket"), yield* get("Sync"), yield* get("Missing")];
+
+      expect(rows.filter(isResourceState).map((row) => row.resourceType)).toEqual(["Test.Bucket"]);
+      expect(rows.filter(isActionState).map((row) => row.actionType)).toEqual(["Sync"]);
+
+      // The engine leaves `kind` off resource rows; an explicit one reads the same.
+      const bucket = rows.find(isResourceState)!;
+      expect(bucket.kind).toBeUndefined();
+      expect(isResourceState({ ...bucket, kind: "resource" })).toBe(true);
+      expect(isActionState({ ...bucket, kind: "resource" })).toBe(false);
     }),
   );
 

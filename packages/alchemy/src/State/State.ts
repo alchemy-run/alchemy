@@ -7,13 +7,16 @@ import type { ActionState } from "./ActionState.ts";
 import type { ReplacedResourceState, ResourceState } from "./ResourceState.ts";
 
 /**
- * Anything persistable under an FQN. Actions use `kind: "action"`; resources
- * use `kind: "resource"` or omit `kind` on legacy rows.
+ * Anything persistable under an FQN. An action row always has
+ * `kind: "action"`; a resource row has `kind: "resource"` or no `kind`.
  */
 export type PersistedState = ResourceState | ActionState;
 
-export const isActionState = (state: PersistedState | undefined) => state?.kind === "action";
+/** Whether a persisted row belongs to an Action. `false` for an absent row. */
+export const isActionState = (state: PersistedState | undefined): state is ActionState =>
+  state?.kind === "action";
 
+/** Whether a persisted row belongs to a Resource. `false` for an absent row. */
 export const isResourceState = (state: PersistedState | undefined): state is ResourceState =>
   state != null && (state.kind === "resource" || state.kind === undefined);
 
