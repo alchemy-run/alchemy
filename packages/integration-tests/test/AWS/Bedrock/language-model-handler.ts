@@ -17,6 +17,14 @@ const main = path.resolve(import.meta.dirname, "language-model-handler.ts");
 const MODEL = "us.amazon.nova-micro-v1:0";
 // A second bound model to exercise the per-call `modelId` override.
 const LITE_MODEL = "us.amazon.nova-lite-v1:0";
+// The cheapest model that takes cache points.
+const CLAUDE_MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0";
+
+/** Longer than the 4,096 tokens Claude Haiku 4.5 needs to cache anything. */
+const HANDBOOK = Array.from(
+  { length: 600 },
+  (_, rule) => `Rule ${rule}: answer every question with one short word.`,
+).join("\n");
 
 const GetWeather = Tool.make("get_weather", {
   description:
@@ -50,7 +58,7 @@ export default BedrockLanguageModelFunction.make(
     timeout: Duration.seconds(120),
   },
   Effect.gen(function* () {
-    const model = yield* Bedrock.LanguageModel([MODEL, LITE_MODEL], {
+    const model = yield* Bedrock.LanguageModel([MODEL, LITE_MODEL, CLAUDE_MODEL], {
       parameters: { maxTokens: 1024, temperature: 0.2 },
     });
 
@@ -100,6 +108,25 @@ export default BedrockLanguageModelFunction.make(
             text: response.text,
             finishReason: response.finishReason,
           });
+        }
+
+        if (pathname === "/cached") {
+          // `run` makes the prefix this run's own, so its first call finds nothing cached.
+          const run = url.searchParams.get("run") ?? "";
+          const modelId = url.searchParams.get("model") === "claude" ? CLAUDE_MODEL : MODEL;
+          const cachePoint = { bedrock: { cachePoint: { type: "default" } } };
+          const ask = AiLanguageModel.generateText({
+            prompt: [
+              { role: "system", content: `${run}\n${HANDBOOK}`, options: cachePoint },
+              { role: "user", content: "Name a colour.", options: cachePoint },
+            ],
+          }).pipe(Bedrock.withModelParameters({ modelId }));
+          const first = yield* ask;
+          const second = yield* ask;
+          return yield* HttpServerResponse.json([
+            first.usage.inputTokens,
+            second.usage.inputTokens,
+          ]);
         }
 
         if (pathname === "/stream") {

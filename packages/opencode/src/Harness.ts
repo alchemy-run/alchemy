@@ -929,6 +929,15 @@ export const Harness = <
             request.headers[SESSION_HEADER] = await sessionOf(request.sessionID);
           });
         }
+        // Our models are reached as a plain chat-completions endpoint, which OpenCode
+        // sends no cache breakpoints to unless it is told the endpoint takes them.
+        const caching = await ctx.model.transform((editor) => {
+          for (const { model } of models) {
+            editor.update(name, model.modelName, (each) => {
+              each.compatibility = { cacheFormat: "anthropic", ...each.compatibility };
+            });
+          }
+        });
         const tools = await ctx.tool.transform((editor) => {
           for (const [server, listed] of Object.entries(state.servers)) {
             for (const tool of listed) {
@@ -972,6 +981,7 @@ export const Harness = <
         });
         return async () => {
           await tools.dispose();
+          await caching.dispose();
         };
       },
     });

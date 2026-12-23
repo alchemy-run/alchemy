@@ -165,6 +165,37 @@ describe(
       { timeout: 120_000 },
     );
 
+    const cached = (model: string) =>
+      send(
+        HttpClientRequest.get(`${baseUrl}/cached?model=${model}&run=${crypto.randomUUID()}`),
+      ).pipe(Effect.flatMap((r) => r.json)) as Effect.Effect<
+        ReadonlyArray<{ total: number; cacheRead: number; cacheWrite: number }>,
+        unknown,
+        HttpClient.HttpClient
+      >;
+
+    test.provider(
+      "a cache point has Claude read the prompt from the cache on the next call",
+      (_stack) =>
+        Effect.gen(function* () {
+          const [first, second] = yield* cached("claude");
+          expect(first!.cacheWrite).toBeGreaterThan(4096);
+          expect(second!.cacheRead).toBe(first!.cacheWrite);
+        }),
+      { timeout: 120_000 },
+    );
+
+    test.provider(
+      "a cache point is left out for a model that is not Claude",
+      (_stack) =>
+        Effect.gen(function* () {
+          const [first, second] = yield* cached("nova");
+          expect(first!.cacheWrite).toBe(0);
+          expect(second!.total).toBe(first!.total);
+        }),
+      { timeout: 120_000 },
+    );
+
     test.provider(
       "streamText emits ordered parts: text-start → text-delta+ → text-end → finish",
       (_stack) =>

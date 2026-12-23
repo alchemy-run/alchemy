@@ -98,6 +98,26 @@ describe("Pi transcript replay", { tags }, () => {
   );
 });
 
+describe("what Pi asks to be cached", { tags }, () => {
+  test.effect("is cached for as long as it says, and a summary's request is not", () =>
+    Effect.sync(() => {
+      const messages = [
+        { role: "system" as const, content: "Be brief.", timestamp: 0 },
+        { role: "user" as const, content: "Hello.", timestamp: 0 },
+      ];
+      const ttls = (cacheRetention?: "none" | "short" | "long") =>
+        Prompt.make(promptOf(messages, "smart", cacheRetention)).content.map(
+          ({ options }) => options.anthropic,
+        );
+      const short = { cacheControl: { type: "ephemeral" } };
+      const long = { cacheControl: { type: "ephemeral", ttl: "1h" } };
+      expect(ttls()).toEqual([short, short]);
+      expect(ttls("long")).toEqual([long, long]);
+      expect(ttls("none")).toEqual([undefined, undefined]);
+    }),
+  );
+});
+
 /** A conversation as Pi publishes it, with `live` as its `pi.live` document. */
 const view = (live: unknown, entries: ReadonlyArray<unknown> = []) =>
   ({ docs: { "pi.live": live }, entries }) as unknown as ConversationView;

@@ -722,3 +722,27 @@ test(
   }),
   { tags, timeout: 120_000 },
 );
+
+for (const harness of ["pi", "opencode"] as const) {
+  test(
+    `what ${harness} asks to be cached reaches the model`,
+    Effect.gen(function* () {
+      yield* ready;
+      const answers = yield* get<ReadonlyArray<string>>(`/breakpoints/${harness}?turns=2`);
+
+      const marked = {
+        anthropic: { cacheControl: { type: "ephemeral" } },
+        bedrock: { cachePoint: { type: "default" } },
+      };
+      // The system prompt and the newest message, and not what came between them.
+      expect(answers.map((answer) => JSON.parse(answer))).toEqual([
+        [
+          ["system", marked],
+          ["user", marked],
+        ],
+        [["system", marked], ["user"], ["assistant"], ["user", marked]],
+      ]);
+    }),
+    { tags: ["provider:cloudflare", `provider:${harness}`, "local"], timeout: 120_000 },
+  );
+}

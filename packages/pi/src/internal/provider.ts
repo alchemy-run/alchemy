@@ -7,9 +7,11 @@
  * @internal
  */
 import type { ModelOptions } from "@alchemy.run/ai/Model";
+import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
 import type {
   AssistantMessage,
   AssistantMessageEvent,
+  CacheRetention,
   Message,
   Model,
   Provider,
@@ -134,10 +136,23 @@ const optionsOf = (signature: string | undefined): { readonly options?: Prompt.P
     onSome: (kept) => ({ options: kept[API] }),
   });
 
-export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Prompt.RawInput => {
+/**
+ * Pi says how long to cache for (`cacheRetention`) and leaves where to its
+ * providers. The breakpoints are where Pi's own Anthropic provider puts them:
+ * the system prompt, which the tools come before, and the newest message.
+ */
+export const promptOf = (
+  messages: ReadonlyArray<Message>,
+  provider: string,
+  cacheRetention: CacheRetention = "short",
+): Prompt.RawInput => {
+  const breakpoint =
+    cacheRetention === "none"
+      ? {}
+      : { options: cacheBreakpoint(cacheRetention === "long" ? "1h" : undefined) };
   const prompt = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
-  if (prompt.length > 0) out.push({ role: "system", content: prompt });
+  if (prompt.length > 0) out.push({ role: "system", content: prompt, ...breakpoint });
   for (const message of messages) {
     switch (message.role) {
       case "system":
@@ -197,6 +212,10 @@ export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Pr
         });
         break;
     }
+  }
+  const newest = out.at(-1);
+  if (newest?.role === "user" || newest?.role === "tool") {
+    out[out.length - 1] = { ...newest, ...breakpoint };
   }
   return out;
 };
@@ -391,7 +410,11 @@ const streamWith =
   (
     model: Model<string>,
     context: TranscriptContext,
-    options?: { readonly signal?: AbortSignal; readonly sessionId?: string },
+    options?: {
+      readonly signal?: AbortSignal;
+      readonly sessionId?: string;
+      readonly cacheRetention?: CacheRetention;
+    },
   ) => {
     const events = createAssistantMessageEventStream();
     const push = (event: AssistantMessageEvent) => events.push(event);
@@ -401,7 +424,7 @@ const streamWith =
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
     const streamed = languageModel
       .streamText({
-        prompt: promptOf(context.messages, model.provider),
+        prompt: promptOf(context.messages, model.provider, options?.cacheRetention),
         toolkit: toolkitOf(tools),
         disableToolCallResolution: true,
         toolCallValidation: "deferred",

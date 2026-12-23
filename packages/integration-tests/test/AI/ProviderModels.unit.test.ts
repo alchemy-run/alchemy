@@ -2,9 +2,10 @@ import * as AI from "@alchemy.run/ai";
 import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
 import type { ModelService } from "@alchemy.run/ai/Model";
 import * as AIOpenAI from "@alchemy.run/ai/OpenAI";
+import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
 import { describe, expect, test } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { LanguageModel } from "effect/ai";
+import { LanguageModel, type Prompt } from "effect/ai";
 import * as ConfigProvider from "effect/ConfigProvider";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,7 +21,12 @@ class Fast extends AI.Model<Fast>()("fast") {}
 interface Sent {
   readonly url: string;
   readonly headers: Record<string, string>;
-  readonly body: { readonly model?: string; readonly temperature?: number };
+  readonly body: {
+    readonly model?: string;
+    readonly temperature?: number;
+    readonly system?: unknown;
+    readonly messages?: unknown;
+  };
 }
 
 /**
@@ -31,6 +37,7 @@ const ask = <Self>(
   model: AI.ModelClass<Self, string>,
   live: Layer.Layer<Self, unknown>,
   env: Record<string, string>,
+  prompt: Prompt.RawInput = "Say hello.",
 ) =>
   Effect.gen(function* () {
     const sent: Array<Sent> = [];
@@ -48,7 +55,7 @@ const ask = <Self>(
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
       Effect.provideService(FetchHttpClient.Fetch, fetch),
     );
-    yield* LanguageModel.generateText({ prompt: "Say hello." }).pipe(
+    yield* LanguageModel.generateText({ prompt }).pipe(
       Effect.provide(service.languageModel),
       Effect.provideService(RuntimeContext, {} as never),
       Effect.exit,
@@ -68,6 +75,26 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
       expect(request?.headers["x-api-key"]).toBe("sk-ant-test");
       expect(request?.body.model).toBe("claude-opus-5-5");
       expect(request?.body.temperature).toBe(0);
+    }),
+  );
+
+  test.effect("a cache breakpoint a harness sets is on the block it ends", () =>
+    Effect.gen(function* () {
+      const [request] = yield* ask(
+        Smart,
+        AIAnthropic.Model(Smart, { model: "claude-opus-5-5" }),
+        { ANTHROPIC_API_KEY: "sk-ant-test" },
+        [
+          { role: "system", content: "Be brief.", options: cacheBreakpoint("1h") },
+          { role: "user", content: "Hello.", options: cacheBreakpoint() },
+        ],
+      );
+      expect(request?.body.system).toMatchObject([
+        { text: "Be brief.", cache_control: { type: "ephemeral", ttl: "1h" } },
+      ]);
+      expect(request?.body.messages).toMatchObject([
+        { role: "user", content: [{ text: "Hello.", cache_control: { type: "ephemeral" } }] },
+      ]);
     }),
   );
 

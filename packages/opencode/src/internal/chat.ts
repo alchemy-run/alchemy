@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
 import {
   Tool as AiTool,
   type LanguageModel,
@@ -15,8 +16,18 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
+/** Where OpenCode ends a prefix it wants cached. */
+interface CacheControl {
+  readonly type: "ephemeral";
+  readonly ttl?: string;
+}
+
 type ContentPart =
-  | { readonly type: "text"; readonly text: string }
+  | {
+      readonly type: "text";
+      readonly text: string;
+      readonly cache_control?: CacheControl | null;
+    }
   | { readonly type: "image_url"; readonly image_url: { readonly url: string } };
 
 interface ChatMessage {
@@ -53,13 +64,34 @@ export interface ChatReply {
     readonly arguments: string;
   }>;
   readonly finishReason: "stop" | "length" | "tool_calls";
-  readonly usage: { readonly input: number; readonly output: number };
+  readonly usage: {
+    /** Every input token, those read from and written to the cache included. */
+    readonly input: number;
+    readonly output: number;
+    readonly cacheRead: number;
+    readonly cacheWrite: number;
+  };
 }
 
-const textOf = (content: ChatMessage["content"]): string =>
+const textOf = (content: ChatMessage["content"], separator = ""): string =>
   typeof content === "string"
     ? content
-    : (content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("");
+    : (content ?? []).map((part) => (part.type === "text" ? part.text : "")).join(separator);
+
+/** The breakpoint OpenCode put on a text part, as provider options. */
+const breakpointOf = (part: ContentPart | undefined): { options?: Prompt.ProviderOptions } => {
+  if (part?.type !== "text" || part.cache_control == null) return {};
+  const { ttl } = part.cache_control;
+  return { options: cacheBreakpoint(ttl === "5m" || ttl === "1h" ? ttl : undefined) };
+};
+
+/** The last breakpoint in `content`, for content that becomes one piece of text. */
+const lastBreakpointOf = (content: ChatMessage["content"]) =>
+  typeof content === "string"
+    ? {}
+    : breakpointOf(
+        (content ?? []).findLast((part) => part.type === "text" && part.cache_control != null),
+      );
 
 const parse = (text: string): unknown => {
   try {
@@ -69,14 +101,19 @@ const parse = (text: string): unknown => {
   }
 };
 
-const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
+export const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
   const names = new Map<string, string>();
   const out: Array<Prompt.MessageEncoded> = [];
   for (const message of messages) {
     switch (message.role) {
       case "system":
       case "developer":
-        out.push({ role: "system", content: textOf(message.content) });
+        // OpenCode sends its system prompt in parts only to mark them, and joins them by line itself otherwise.
+        out.push({
+          role: "system",
+          content: textOf(message.content, "\n"),
+          ...lastBreakpointOf(message.content),
+        });
         break;
       case "user":
         out.push({
@@ -85,7 +122,9 @@ const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
             typeof message.content === "string"
               ? message.content
               : (message.content ?? []).flatMap((part): Array<Prompt.UserMessagePartEncoded> => {
-                  if (part.type === "text") return [{ type: "text", text: part.text }];
+                  if (part.type === "text") {
+                    return [{ type: "text", text: part.text, ...breakpointOf(part) }];
+                  }
                   const data = /^data:([^;,]+);base64,(.*)$/.exec(part.image_url.url);
                   return data === null
                     ? []
@@ -99,7 +138,9 @@ const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
         out.push({
           role: "assistant",
           content: [
-            ...(text.length > 0 ? [{ type: "text" as const, text }] : []),
+            ...(text.length > 0
+              ? [{ type: "text" as const, text, ...lastBreakpointOf(message.content) }]
+              : []),
             ...(message.tool_calls ?? []).map((call) => ({
               type: "tool-call" as const,
               id: call.id,
@@ -120,6 +161,7 @@ const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput => {
               name: names.get(message.tool_call_id ?? "") ?? "tool",
               isFailure: false,
               result: textOf(message.content),
+              ...lastBreakpointOf(message.content),
             },
           ],
         });
@@ -159,7 +201,7 @@ export const complete = (
     let reasoning = "";
     const toolCalls: Array<ChatReply["toolCalls"][number]> = [];
     let reason: Response.FinishReason | undefined;
-    let usage = { input: 0, output: 0 };
+    let usage: ChatReply["usage"] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const onPart = (part: Response.StreamPartEncoded) =>
       Effect.suspend(() => {
         switch (part.type) {
@@ -184,6 +226,8 @@ export const complete = (
             usage = {
               input: used.inputTokens.total ?? used.inputTokens.uncached ?? 0,
               output: used.outputTokens.total ?? 0,
+              cacheRead: used.inputTokens.cacheRead ?? 0,
+              cacheWrite: used.inputTokens.cacheWrite ?? 0,
             };
             return Effect.void;
           }
@@ -213,6 +257,14 @@ export const complete = (
     }));
   });
 
+/** `usage` as a chat completion reports it. */
+const usageOf = ({ input, output, cacheRead, cacheWrite }: ChatReply["usage"]) => ({
+  prompt_tokens: input,
+  completion_tokens: output,
+  total_tokens: input + output,
+  prompt_tokens_details: { cached_tokens: cacheRead, cache_write_tokens: cacheWrite },
+});
+
 /** `reply` as the chat completion `request` asked for: one JSON body, or a stream of chunks. */
 export const chatResponse = (
   request: ChatRequest & { readonly stream?: boolean },
@@ -226,11 +278,7 @@ export const chatResponse = (
     type: "function",
     function: { name: call.name, arguments: call.arguments },
   }));
-  const usage = {
-    prompt_tokens: reply.usage.input,
-    completion_tokens: reply.usage.output,
-    total_tokens: reply.usage.input + reply.usage.output,
-  };
+  const usage = usageOf(reply.usage);
   if (request.stream !== true) {
     return globalThis.Response.json({
       id,
@@ -345,13 +393,7 @@ export const chatStream = (
           });
         }
         delta({}, reply.finishReason);
-        chunk([], {
-          usage: {
-            prompt_tokens: reply.usage.input,
-            completion_tokens: reply.usage.output,
-            total_tokens: reply.usage.input + reply.usage.output,
-          },
-        });
+        chunk([], { usage: usageOf(reply.usage) });
         send("[DONE]");
         controller.close();
       },
