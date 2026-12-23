@@ -3,6 +3,7 @@ import * as Lambda from "@alchemy.run/aws/Lambda";
 import { LanguageModel as AiLanguageModel, Tool, Toolkit } from "effect/ai";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Schema from "effect/Schema";
@@ -18,11 +19,11 @@ const MODEL = "us.amazon.nova-micro-v1:0";
 // A second bound model to exercise the per-call `modelId` override.
 const LITE_MODEL = "us.amazon.nova-lite-v1:0";
 // The cheapest model that takes cache points.
-const CLAUDE_MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0";
+const CLAUDE_MODEL = "us.anthropic.claude-haiku-5-5";
 
-/** Longer than the 4,096 tokens Claude Haiku 4.5 needs to cache anything. */
+/** Longer than the 512 tokens Claude Haiku 5.5 needs to cache anything. */
 const HANDBOOK = Array.from(
-  { length: 600 },
+  { length: 200 },
   (_, rule) => `Rule ${rule}: answer every question with one short word.`,
 ).join("\n");
 
@@ -58,9 +59,11 @@ export default BedrockLanguageModelFunction.make(
     timeout: Duration.seconds(120),
   },
   Effect.gen(function* () {
-    const model = yield* Bedrock.LanguageModel([MODEL, LITE_MODEL, CLAUDE_MODEL], {
+    const model = yield* Bedrock.LanguageModel([MODEL, LITE_MODEL], {
       parameters: { maxTokens: 1024, temperature: 0.2 },
     });
+    // Its own binding: Claude Haiku 5.5 refuses a temperature.
+    const claude = yield* Bedrock.LanguageModel(CLAUDE_MODEL, { parameters: { maxTokens: 256 } });
 
     return {
       fetch: Effect.gen(function* () {
@@ -113,14 +116,13 @@ export default BedrockLanguageModelFunction.make(
         if (pathname === "/cached") {
           // `run` makes the prefix this run's own, so its first call finds nothing cached.
           const run = url.searchParams.get("run") ?? "";
-          const modelId = url.searchParams.get("model") === "claude" ? CLAUDE_MODEL : MODEL;
           const cachePoint = { bedrock: { cachePoint: { type: "default" } } };
           const ask = AiLanguageModel.generateText({
             prompt: [
               { role: "system", content: `${run}\n${HANDBOOK}`, options: cachePoint },
               { role: "user", content: "Name a colour.", options: cachePoint },
             ],
-          }).pipe(Bedrock.withModelParameters({ modelId }));
+          }).pipe(url.searchParams.get("model") === "claude" ? Effect.provide(claude) : identity);
           const first = yield* ask;
           const second = yield* ask;
           return yield* HttpServerResponse.json([

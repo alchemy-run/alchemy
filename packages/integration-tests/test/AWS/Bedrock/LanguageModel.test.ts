@@ -179,7 +179,7 @@ describe(
       (_stack) =>
         Effect.gen(function* () {
           const [first, second] = yield* cached("claude");
-          expect(first!.cacheWrite).toBeGreaterThan(4096);
+          expect(first!.cacheWrite).toBeGreaterThan(512);
           expect(second!.cacheRead).toBe(first!.cacheWrite);
         }),
       { timeout: 120_000 },
