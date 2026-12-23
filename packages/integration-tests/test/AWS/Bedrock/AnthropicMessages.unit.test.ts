@@ -163,9 +163,9 @@ describe("Bedrock.AnthropicMessages", { tags: ["unit", "provider:aws:bedrock"] }
         ],
       });
       for (const unset of [
-        Bedrock.AnthropicMessages(missing),
-        Bedrock.AnthropicMessages(model, missing),
-        NanocodeAWS.bedrock(missing),
+        Effect.asVoid(Bedrock.AnthropicMessages(missing)),
+        Effect.asVoid(Bedrock.AnthropicMessages(model, missing)),
+        Effect.asVoid(NanocodeAWS.bedrock(missing)),
       ])
         expect(yield* Effect.flip(unset)).toMatchObject({ _tag: "ConfigError" });
       expect(grants).toHaveLength(1);

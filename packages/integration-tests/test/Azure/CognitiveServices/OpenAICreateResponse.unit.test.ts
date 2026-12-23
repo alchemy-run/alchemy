@@ -6,6 +6,7 @@ import * as Output from "alchemy/Output";
 import type { ResourceLike } from "alchemy/Resource";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { State } from "alchemy/State";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -154,6 +155,7 @@ describe(
         Binding.withHost({ Type: "Fly.Service", LogicalId: "Host", FQN: "Host" } as ResourceLike),
         Effect.provide(bound([], [], () => new Response("{}"))),
         Effect.provideService(Stack, stack as never),
+        Effect.provideService(State, undefined as never),
       );
     });
 
