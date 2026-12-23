@@ -11,6 +11,7 @@ import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
 import {
   hasActor,
+  implicitModel,
   sessionObject,
   type SessionStart as StartRequest,
   validOperation,
@@ -364,6 +365,7 @@ export default {
       if (refusal) return refusal;
       const url = new URL(request.url);
       const stub = sessionObject(bindings.SESSIONS, principal.account, name);
+      const implicit = implicitModel(settings.provider, settings.model);
       if (readModel && url.searchParams.has("exists"))
         return Response.json({ exists: await stub.alchemyExists() });
       if (readModel && url.searchParams.has("history")) {
@@ -409,8 +411,9 @@ export default {
           // Workers' RPC types drop a value that holds `unknown`, as a tool's input does.
           const snapshot = result.snapshot as Snapshot | undefined;
           if (snapshot) {
-            const chosen = await stub.alchemyState({ op: "model" });
-            snapshot.model = typeof chosen === "string" ? chosen : settings.models[0]!;
+            const chosen = await stub.alchemyAnswer({ op: "model" }, implicit);
+            snapshot.model =
+              typeof chosen?.result === "string" ? chosen.result : settings.models[0]!;
             snapshot.contextWindow = limits?.[snapshot.model]?.contextWindow;
             return Response.json(snapshot);
           }
@@ -418,12 +421,14 @@ export default {
           head = result.head;
         }
       }
-      const action = readModel ? { op: "model" } : await request.json().catch(() => undefined);
+      const input = readModel ? { op: "model" } : await request.json().catch(() => undefined);
+      const { generation, ...action } = Object(input);
       if (!validOperation(action)) return new Response(null, { status: 400 });
       if (action.op === "select" && !settings.models.includes(action.model))
         return new Response(null, { status: 422 });
-      const result = await stub.alchemyState(action);
-      return Response.json({ result });
+      const answer = await stub.alchemyAnswer(action, implicit, generation);
+      if (!answer) return Response.json({ error: "session deleted" }, { status: 410 });
+      return Response.json(answer);
     }
     if (settings.process && !name.startsWith(settings.process.name + "/"))
       return new Response(null, { status: 403 });

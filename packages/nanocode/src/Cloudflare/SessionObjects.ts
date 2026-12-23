@@ -3,8 +3,14 @@ import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import * as Objects from "nanocode-ts/cloudflare/objects";
 import { active } from "../internal/authority.ts";
-import { startedAs, type Operation, type Result, type Started } from "../internal/sessionState.ts";
-import { index, type Append } from "../internal/splitIndex.ts";
+import {
+  startedAs,
+  type Answer,
+  type Operation,
+  type Result,
+  type Started,
+} from "../internal/sessionState.ts";
+import { generationOf, index, type Append } from "../internal/splitIndex.ts";
 
 const { AgentSession: Base } = Objects.create<{
   RUNNER: Objects.Runner;
@@ -88,7 +94,7 @@ export class AgentSession extends Base {
       deleted: boolean;
       describeRead(request: { scope: string }): {
         lease_fresh: boolean;
-        metadata: { model?: string };
+        metadata: Record<string, string>;
         session_id?: string;
       };
     };
@@ -142,18 +148,44 @@ export class AgentSession extends Base {
     return index(this.storage, page);
   }
   async alchemyState(action: Operation, sessionId?: string): Promise<Result> {
+    return this.#state(action, () => this.#requireSession(sessionId));
+  }
+  /**
+   * State for the runner, on the session of `generation` if given. Undefined once
+   * another session took its key. `model` is what a first turn that named none runs on.
+   */
+  async alchemyAnswer(
+    action: Operation,
+    model: string,
+    generation?: string,
+  ): Promise<Answer | undefined> {
+    let current: string | undefined;
+    let replaced = false;
+    const result = await this.#state(
+      action,
+      () => {
+        current = generationOf(this.storage);
+        replaced = generation !== undefined && generation !== current;
+        return !replaced;
+      },
+      model,
+    );
+    return replaced ? undefined : { result, generation: current };
+  }
+  async #state(action: Operation, check: () => boolean | void, implicit?: string): Promise<Result> {
     const key =
       action.op === "get" || action.op === "put" || action.op === "swap"
         ? "alchemy:state:" + action.name
         : "alchemy:model";
-    // Nanocode binds the model at a session's first turn, whoever sent it. The
-    // stored choice counts only until then.
-    const bound =
-      key === "alchemy:model"
-        ? this.#workspaceLease().describeRead({ scope: "owner" }).metadata.model
-        : undefined;
     return this.storage.transaction(async (tx) => {
-      this.#requireSession(sessionId);
+      if (check() === false) return;
+      // Nanocode binds the model at a session's first turn, whoever sent it, also when
+      // that turn named none. The stored choice counts only until then.
+      const metadata =
+        key === "alchemy:model"
+          ? this.#workspaceLease().describeRead({ scope: "owner" }).metadata
+          : {};
+      const bound = metadata.model ?? (Object.keys(metadata).length > 0 ? implicit : undefined);
       const current = bound ?? (await tx.get<string>(key));
       switch (action.op) {
         case "model":
@@ -161,7 +193,11 @@ export class AgentSession extends Base {
           return current;
         case "select":
           if (current === undefined) await tx.put(key, action.model);
-          return { model: current ?? action.model, bound: bound !== undefined };
+          return {
+            model: current ?? action.model,
+            bound: bound !== undefined,
+            implicit: bound !== undefined && metadata.model === undefined,
+          };
         case "swap":
           if (current !== action.expected) return false;
           await tx.put(key, action.value);

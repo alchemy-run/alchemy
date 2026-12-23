@@ -2,6 +2,7 @@ import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import type { AgentSession } from "../Cloudflare/SessionObjects.ts";
 
@@ -16,9 +17,22 @@ export type Operation =
 export interface Selected {
   model: string;
   bound: boolean;
+  /** The first turn named no model. Nanocode refuses a later turn that names one. */
+  implicit?: boolean;
 }
 
 export type Result = string | boolean | Selected | undefined;
+
+/** A result, and the {@link generationOf} of the session it is from. */
+export interface Answer {
+  result: Result;
+  generation?: string;
+}
+
+/** The model the SDK runs when a session's first turn named none, as the runner is deployed. */
+export const implicitModel = (provider: Contracts.ModelProvider, model: string) =>
+  // `defaultModel` in the pinned SDK. Agent deploys CLAUDE_MODEL, which the others read.
+  provider === "codex" ? "gpt-6.1-sol" : provider === "antigravity" ? "gemini-4-neon" : model;
 
 export interface SessionStart {
   actor: Record<string, unknown>;

@@ -340,6 +340,52 @@ test(
 );
 
 test(
+  "a process continues a session whose native first turn named no model",
+  Effect.gen(function* () {
+    const { client, native } = yield* deployed;
+    expect(yield* nativeTurn(native, token, "Chat/implicit", undefined)).toMatchObject({
+      status: "completed",
+    });
+    const response = yield* requestWorker(HttpClientRequest.get(client + "/implicit"));
+    expect(yield* response.json).toEqual({
+      replies: ["split-ok", "split-ok"],
+      changed: "ModelUnavailable",
+    });
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "a state update held while its session is replaced does not write to the new one",
+  Effect.gen(function* () {
+    const { native } = yield* deployed;
+    const session = native + "/sessions/Chat%2Freplaced";
+    const send = (body: object) =>
+      requestWorker(
+        HttpClientRequest.post(session + "/alchemy").pipe(
+          HttpClientRequest.bearerToken(token),
+          HttpClientRequest.bodyJsonUnsafe(body),
+        ),
+      );
+    // No turn ran, so the SDK has given neither session an id.
+    const read = yield* (yield* send({ op: "get", name: "count" })).json;
+    const { generation } = read as { generation: string };
+    expect(generation).toEqual(expect.any(String));
+    const swap = { op: "swap", name: "count", value: "1", generation };
+    const removed = yield* requestWorker(
+      HttpClientRequest.delete(session + "?reuse").pipe(HttpClientRequest.bearerToken(token)),
+    );
+    expect(removed.status).toBe(204);
+    expect((yield* send(swap)).status).toBe(410);
+    const fresh = (yield* (yield* send({ op: "get", name: "count" })).json) as object;
+    expect(fresh).toEqual({ generation: expect.any(String) });
+    expect(fresh).not.toEqual({ generation });
+    expect(yield* (yield* send({ ...swap, ...fresh })).json).toEqual({ result: true, ...fresh });
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
   "a declared process continues a session whose native first turn chose no orchestration",
   Effect.gen(function* () {
     const { client, revision } = yield* deployed;

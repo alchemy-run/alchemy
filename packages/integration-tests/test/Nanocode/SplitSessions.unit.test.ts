@@ -683,6 +683,64 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("an update writes to the session it read, and fails once that is replaced", () => {
+    class Count extends AI.ThreadState("count", { schema: Schema.Number, initial: 0 }) {}
+    const bodies: Array<{ op: string }> = [];
+    let live = "first";
+    return Effect.gen(function* () {
+      const count = (yield* Notes).get("one").state(Count);
+      const failed = yield* Effect.flip(
+        count.update((n) => {
+          live = "second";
+          return n + 1;
+        }),
+      );
+      expect(failed._tag).toBe("HarnessError");
+      expect(bodies).toEqual([
+        { op: "get", name: "count" },
+        { op: "swap", name: "count", value: "1", generation: "first" },
+      ]);
+      // The next operation starts over, on the session that has the key now.
+      expect(yield* count.update((n) => n + 1)).toBe(1);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const body = (await request.json()) as { op: string; generation?: string };
+            bodies.push(body);
+            if (body.generation !== undefined && body.generation !== live)
+              return Response.json({ error: "session deleted" }, { status: 410 });
+            return Response.json({
+              generation: live,
+              ...(body.op === "swap" ? { result: true } : {}),
+            });
+          },
+          ["claude-haiku-5-5"],
+        ),
+      ),
+    );
+  });
+  test.effect("a turn names no model on a session whose first turn named none", () => {
+    const turns: Array<{ model?: string }> = [];
+    return Effect.gen(function* () {
+      yield* (yield* Notes).get("one").send("hi", { requestId: "s" });
+      expect(turns).toHaveLength(1);
+      expect(turns[0]).not.toHaveProperty("model");
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const body = (await request.json()) as { op?: string; model?: string };
+            if (body.op === "select")
+              return Response.json({ result: { model: body.model, bound: true, implicit: true } });
+            turns.push(body);
+            return Response.json({ request_id: "s", status: "queued" }, { status: 202 });
+          },
+          ["claude-haiku-5-5"],
+        ),
+      ),
+    );
+  });
   test.effect("a steer sent again as a turn retries a busy runner and stops on a refusal", () => {
     const bodies: Array<{ steer?: boolean }> = [];
     let fallback: Response[] = [];

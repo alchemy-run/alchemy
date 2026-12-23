@@ -1297,10 +1297,16 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       vpcOut.vpcId.pipe(Output.mapEffect((id) => Effect.succeed(id))),
       Output.literal(Redacted.make("secret")),
       Output.literal(Redacted.make("secret", { label: "key" })),
+      Output.literal(["east,west"]),
+      Output.literal([["east,west"]])[0]!,
+      Output.all(Output.literal(["east,west"])),
     ]) {
       expect(Output.isAnonymous(anonymous)).toBe(true);
       expect(Output.isAnonymousBinding(anonymous)).toBe(true);
     }
+    // Two arrays can have one text.
+    const joined = Output.literal(["east,west"]);
+    expect(joined.toString()).toBe(Output.literal(["east", "west"]).toString());
     // The text has the function's source, not `name`. A host binds the ID itself.
     const under = (name: string) => vpcOut.vpcId.pipe(Output.map((id) => id + name));
     expect(under("a").toString()).toBe(under("b").toString());
@@ -1311,6 +1317,7 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       "a",
       Output.literal("a"),
       Output.named(effect.arn, "Arn"),
+      Output.named(joined, "Regions"),
       vpcOut.vpcId,
       Output.interpolate`${vpcOut.vpcId}/a`,
       LookupTarget.lookup({ name: "a" }).value,

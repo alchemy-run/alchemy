@@ -169,6 +169,17 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             size: (yield* session.status).usage?.size,
           });
         }
+        if (path === "/implicit") {
+          // This one's first turn named no model, so it runs on the agent's default.
+          const session = chat.get("implicit");
+          const reply = yield* session.prompt("two", { requestId: "two" });
+          const same = yield* session.prompt("three", { requestId: "three", model: First });
+          const changed = yield* Effect.flip(session.prompt("four", { model: Other }));
+          return yield* HttpServerResponse.json({
+            replies: [reply.text, same.text],
+            changed: (changed.cause as { _tag: string })._tag,
+          });
+        }
         if (path === "/native-orchestration") {
           const reply = yield* revised.get("native").prompt("two", { requestId: "two" });
           return HttpServerResponse.text(reply.text);

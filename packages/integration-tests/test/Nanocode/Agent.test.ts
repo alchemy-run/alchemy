@@ -272,7 +272,9 @@ test(
         ),
       )).status,
     ).toBe(200);
-    expect(yield* (yield* getReceipt(credential("other"))).json).toEqual({});
+    expect(yield* (yield* getReceipt(credential("other"))).json).toEqual({
+      generation: expect.any(String),
+    });
     const receipt = (yield* (yield* getReceipt(token)).json) as { result: string };
     const report = (yield* (yield* requestWorker(read)).json) as { ok: { session_id: string } };
     const recovered = yield* requestWorker(

@@ -66,7 +66,7 @@ export const nativeTurn = Effect.fn(function* (
   baseUrl: string,
   bearer: Redacted.Redacted<string>,
   session: string,
-  model: string,
+  model: string | undefined,
   settings: { claude_orchestration?: "direct" } = { claude_orchestration: "direct" },
 ) {
   yield* Api.createTurn({

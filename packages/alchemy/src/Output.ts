@@ -476,12 +476,23 @@ export const named = <A, Req>(expr: Output<A, Req>, name: string): Output<A, Req
 /**
  * Whether an Output's text can't tell it from others. The text of a mapped
  * Output has its function's source but not what the function captured, that of a
- * {@link fromEffect} is the same for every effect, and a `Redacted` or an object
- * hides its value. A binding that names itself after such an Output would
+ * {@link fromEffect} is the same for every effect, a `Redacted` or an object
+ * hides its value, and an array's text can be another's. A binding that names itself after such an Output would
  * overwrite another's grant, so it asks for a {@link named} one instead.
  */
 export const isAnonymous = (output: unknown): boolean =>
-  isExpr(output) && /\.(?:map|mapEffect|flatMap)\(|<redacted|\[object /.test(output[inspect]());
+  isExpr(output) &&
+  (/\.(?:map|mapEffect|flatMap)\(|<redacted|\[object /.test(output[inspect]()) ||
+    ofComposite(output));
+
+/** Whether an Output's text has a literal's that isn't a primitive, such as `["a,b"]`. */
+const ofComposite = (output: unknown): boolean => {
+  const expr = isExpr(output) ? ((output as any)[ExprSymbol] ?? output) : undefined;
+  if (isLiteralExpr(expr)) return !isPrimitive(expr.value);
+  if (isPropExpr(expr)) return ofComposite(expr.expr);
+  if (isAllExpr(expr)) return expr.outs.some(ofComposite);
+  return false;
+};
 
 /**
  * Whether two different Outputs like this one could share an environment

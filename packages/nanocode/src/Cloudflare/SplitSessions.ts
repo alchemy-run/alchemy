@@ -11,6 +11,7 @@ import {
   type ProcessService,
   type ProcessTag,
   type Session,
+  stateIn,
 } from "@alchemy.run/ai/Process";
 import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
@@ -26,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -36,7 +38,12 @@ import { AuthorizationError, ModelUnavailable, harnessError, storageError } from
 import { type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import * as Retry from "../internal/retry.ts";
 import { refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
-import { stateStore, type Operation, type Result } from "../internal/sessionState.ts";
+import {
+  stateStore,
+  type Answer,
+  type Operation,
+  type Selected,
+} from "../internal/sessionState.ts";
 import type { Snapshot } from "../internal/splitIndex.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
 import { serveSession } from "../internal/splitSocket.ts";
@@ -260,7 +267,6 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       const turn = {
         ...(direct ? { web_search: false } : {}),
         provider: options.provider,
-        model: options.model,
         ...options.turn,
         ...(options.instructions === undefined
           ? {}
@@ -270,16 +276,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       const nameOf = (key: string) => process.processName + "/" + key;
       const runner = yield* runnerClient(binding, credential);
       const { remote, stream } = runner;
-      const state = (key: string, operation: Operation) =>
+      const state = (key: string, operation: Operation, generation?: string) =>
         Effect.gen(function* () {
           if (!options.models) return yield* unsupported("Agent session state on a custom Split");
-          const response = yield* operation.op === "model"
-            ? runner.read(nameOf(key))
-            : runner.write(nameOf(key), operation);
+          const response = yield* runner.write(nameOf(key), { ...operation, generation });
           if (response.status >= 500)
             return yield* storageError(new Error("Nanocode session storage unavailable"));
           if (response.status !== 200) return yield* refused(response.status, response.text);
-          return response.json.result as Result;
+          return response.json as Answer;
         });
       const validate = (tag?: AnyModel) =>
         Effect.gen(function* () {
@@ -292,12 +296,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             return yield* harnessError(new ModelUnavailable({ model }));
           return model;
         });
-      const select = (key: string, tag?: AnyModel, starting = false) =>
-        Effect.gen(function* () {
+      const select = (key: string, tag?: AnyModel) =>
+        Effect.gen(function* (): Effect.fn.Return<Selected, HarnessError, RuntimeContext> {
           const model = yield* validate(tag);
-          if (!options.models || (options.models.length === 1 && !direct && !starting))
-            return { model, bound: false };
-          const chosen = yield* state(key, { op: "select", model });
+          if (!options.models) return { model, bound: false };
+          const { result: chosen } = yield* state(key, { op: "select", model });
           if (typeof chosen !== "object" || !options.models.includes(chosen.model))
             return yield* harnessError(new ModelUnavailable({ model: JSON.stringify(chosen) }));
           return chosen;
@@ -525,7 +528,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       ) =>
         Effect.gen(function* () {
           yield* started(key);
-          const { model, bound } = yield* select(key, given?.model);
+          const { model, bound, implicit } = yield* select(key, given?.model);
           // Nanocode binds a session to the model of its first turn.
           if (given?.model && model !== (yield* validate(given.model)))
             return yield* harnessError(
@@ -540,7 +543,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const body = {
             ...(bound ? {} : first),
             ...turn,
-            model,
+            ...(implicit ? {} : { model }),
             prompt: text,
             request_id: requestId,
             ...(steer ? { steer: true } : {}),
@@ -594,7 +597,19 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         }),
         status: snapshot(key).pipe(Effect.map(({ log }) => log.state())),
         state: (declared) => {
-          const value = declared.in(stateStore((action) => Effect.orDie(state(key, action))));
+          // One store per operation: an update reads and then writes, and must not
+          // write to a session that has since taken the key.
+          const store = Effect.map(Ref.make<string | undefined>(undefined), (held) =>
+            stateStore((action) =>
+              Ref.get(held).pipe(
+                Effect.flatMap((generation) => state(key, action, generation)),
+                Effect.tap((answer) => Ref.set(held, answer.generation)),
+                Effect.map((answer) => answer.result),
+                Effect.orDie,
+              ),
+            ),
+          );
+          const value = stateIn(declared, store);
           const read = <A>(operation: Effect.Effect<A, never, RuntimeContext>) =>
             Effect.catchDefect(operation, (cause) =>
               Effect.fail(cause instanceof HarnessError ? cause : storageError(cause)),
@@ -694,7 +709,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           given?: { model?: AnyModel; as?: Context.Context<never>; "~as"?: RequestContext.Json },
         ) =>
           Effect.gen(function* () {
-            if (!keys.length) return yield* Effect.asVoid(select(key, given?.model, true));
+            if (!keys.length) return yield* Effect.asVoid(select(key, given?.model));
             const model = yield* validate(given?.model);
             const context = given?.as;
             if (!given?.["~as"] && (!context || keys.some((k) => !context.mapUnsafe.has(k))))

@@ -21,25 +21,41 @@ export interface Append {
   completed?: boolean;
 }
 
-// The SDK deletes the object's SQLite database with the session. A generation
-// also fences pages that a runner read before deletion but delivers afterwards.
+type Saved = { generation: string; checkpoint?: Checkpoint };
+
+/** The transcript's first row, which names the session's generation. */
+function saved(sql: NativeDurableObjectState["storage"]["sql"]): Saved | undefined {
+  sql.exec(
+    "CREATE TABLE IF NOT EXISTS alchemy_transcript (seq INTEGER PRIMARY KEY, body TEXT NOT NULL)",
+  );
+  const row = sql
+    .exec<{ body: string }>("SELECT body FROM alchemy_transcript WHERE seq=0")
+    .toArray()[0];
+  return row && JSON.parse(row.body);
+}
+
+/**
+ * What tells a session from another that reused its key, also before its first turn.
+ * The SDK deletes the object's SQLite database with the session, and this with it.
+ */
+export function generationOf({ sql }: NativeDurableObjectState["storage"]): string {
+  const known = saved(sql)?.generation;
+  if (known !== undefined) return known;
+  const generation = crypto.randomUUID();
+  sql.exec("INSERT INTO alchemy_transcript VALUES (0,?)", JSON.stringify({ generation }));
+  return generation;
+}
+
+// The generation fences pages that a runner read before deletion but delivers afterwards.
 export function index(storage: NativeDurableObjectState["storage"], append?: Append) {
   return storage.transactionSync(() => {
     const sql = storage.sql;
-    sql.exec(
-      "CREATE TABLE IF NOT EXISTS alchemy_transcript (seq INTEGER PRIMARY KEY, body TEXT NOT NULL)",
-    );
+    const generation = generationOf(storage);
     sql.exec("CREATE TABLE IF NOT EXISTS alchemy_completed (request TEXT PRIMARY KEY)");
-    const row = sql
-      .exec<{ body: string }>("SELECT body FROM alchemy_transcript WHERE seq=0")
-      .toArray()[0];
-    const saved: { generation: string; checkpoint: Checkpoint } | undefined =
-      row && JSON.parse(row.body);
-    const generation = saved?.generation ?? crypto.randomUUID();
     if (append && generation !== append.head.generation)
       throw new Error("Nanocode session was deleted");
     const finished = new Map<string, boolean>();
-    const log = new SplitLog(undefined, saved?.checkpoint, {
+    const log = new SplitLog(undefined, saved(sql)?.checkpoint, {
       has: (id) => {
         const known =
           finished.get(id) ??
@@ -64,7 +80,7 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
       }
     }
     const checkpoint = log.checkpoint();
-    if (!saved || previous !== log.cursor)
+    if (previous !== log.cursor)
       sql.exec(
         "INSERT OR REPLACE INTO alchemy_transcript VALUES (0,?)",
         JSON.stringify({ generation, checkpoint }),

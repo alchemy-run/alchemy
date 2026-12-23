@@ -458,6 +458,8 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
         ...storage,
         ...(workerLoader ? { LOADER: WorkerLoader() } : {}),
         SETTINGS: JSON.stringify(settings),
+        // The SDK's default for a session whose first turn names no model.
+        CLAUDE_MODEL: model,
         ...inference,
         ...(sandbox ? { SANDBOX: WorkerEntrypoint(sandbox, "SandboxRunner") } : {}),
         ...(stateBinding ? { TOOL_STATE: stateBinding } : {}),

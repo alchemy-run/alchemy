@@ -47,7 +47,7 @@ export const runnerClient = Effect.fn(function* (
       send = fetchRunner,
     }: {
       query?: string;
-      body?: Operation | SessionStart;
+      body?: (Operation & { generation?: string }) | SessionStart;
       send?: typeof fetchRunner;
     } = {},
   ) =>
@@ -81,7 +81,8 @@ export const runnerClient = Effect.fn(function* (
     remote,
     stream,
     read: (session: string, query?: string) => request(session, "GET", { query }),
-    write: (session: string, body: Operation) => request(session, "POST", { body }),
+    write: (session: string, body: Operation & { generation?: string }) =>
+      request(session, "POST", { body }),
     // Only the private SessionStart entrypoint may set or compare an actor.
     start: (session: string, body: SessionStart) =>
       request(session, "POST", { body, send: fetchStart }),
