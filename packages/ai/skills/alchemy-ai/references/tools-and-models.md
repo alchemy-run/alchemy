@@ -101,7 +101,7 @@ On Anthropic, use `AIAnthropic.Model` from `@alchemy.run/ai/Anthropic`, with `@e
 export const SmartLive = AIAnthropic.Model(Smart, { model: "claude-opus-5-5" });
 ```
 
-A harness sends the whole conversation on every round. Pass `parameters: { cache_control: { type: "ephemeral" } }` so Anthropic caches it between rounds.
+Pi and OpenCode send the whole conversation on every round. Pass `parameters: { cache_control: { type: "ephemeral" } }` so each round reads the last one from Anthropic's cache.
 
 On OpenAI, use `AIOpenAI.Model` from `@alchemy.run/ai/OpenAI`, with `@effect/ai-openai` installed. The key is read from `OPENAI_API_KEY`:
 
