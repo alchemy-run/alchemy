@@ -7,6 +7,7 @@
  */
 import type * as runtime from "@cloudflare/workers-types";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { Scope } from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -234,13 +235,37 @@ export interface WorkflowHandle<Input = unknown, Result = unknown, Type extends 
   workflowName: Output.Output<string> | string;
   /**
    * Start a workflow instance. Pass payload through `params`; omit `id` to let
-   * Cloudflare generate an instance ID.
+   * Cloudflare generate an instance ID. Given an `id`, fails with
+   * {@link WorkflowInstanceAlreadyExists} when an instance already has it.
+   * Fails with {@link WorkflowCreationRateLimited} above Cloudflare's creation
+   * rate.
    */
-  create(options?: WorkflowInstanceCreateOptions<Input>): Effect.Effect<WorkflowInstance<Result>>;
+  create(
+    options: WorkflowInstanceCreateOptions<Input> & { readonly id: string },
+  ): Effect.Effect<
+    WorkflowInstance<Result>,
+    WorkflowInstanceAlreadyExists | WorkflowCreationRateLimited
+  >;
+  create(
+    options?: Omit<WorkflowInstanceCreateOptions<Input>, "id">,
+  ): Effect.Effect<WorkflowInstance<Result>, WorkflowCreationRateLimited>;
+  create(
+    options?: WorkflowInstanceCreateOptions<Input>,
+  ): Effect.Effect<
+    WorkflowInstance<Result>,
+    WorkflowInstanceAlreadyExists | WorkflowCreationRateLimited
+  >;
+  /**
+   * Start up to 100 instances, from a list or as `count` with the same
+   * options. Instances that can't start, such as an id already in use (code
+   * `10405`), are reported in `errors` by their position in the batch. Fails
+   * with {@link WorkflowCreationRateLimited} above Cloudflare's creation rate.
+   */
   createBatch(
-    batch: WorkflowInstanceCreateOptions<Input>[],
-  ): Effect.Effect<WorkflowInstance<Result>[]>;
-  get(instanceId: string): Effect.Effect<WorkflowInstance<Result>>;
+    options: WorkflowBatchCreateOptions<Input>,
+  ): Effect.Effect<WorkflowBatchCreateResult<Result>, WorkflowCreationRateLimited>;
+  /** Get an instance by id. Fails with {@link WorkflowInstanceNotFound} when there is none. */
+  get(instanceId: string): Effect.Effect<WorkflowInstance<Result>, WorkflowInstanceNotFound>;
   /** Delete up to 100 instances and their stored state, returning per-instance results. */
   deleteBatch(instanceIds: string[]): Effect.Effect<WorkflowBatchDeleteResult>;
 }
@@ -257,19 +282,161 @@ export interface WorkflowInstanceRetention {
   errorRetention?: string | number;
 }
 
+/** What {@link WorkflowHandle.createBatch} starts: listed instances, or `count` alike. */
+export type WorkflowBatchCreateOptions<Input = unknown> =
+  | {
+      instances: WorkflowInstanceCreateOptions<Input>[];
+      count?: never;
+      params?: never;
+      retention?: never;
+    }
+  | {
+      count: number;
+      params?: Input;
+      retention?: WorkflowInstanceRetention;
+      instances?: never;
+    };
+
+/** The instances a batch started, and why each of the others didn't. */
+export interface WorkflowBatchCreateResult<Result = unknown> {
+  created: WorkflowInstance<Result>[];
+  errors: WorkflowBatchCreateError[];
+}
+
+/** An instance of a batch that didn't start, by its position in the batch. */
+export interface WorkflowBatchCreateError {
+  index: number;
+  id?: string;
+  /** Cloudflare's code: `10405` when the id is already in use. */
+  code: number;
+  message: string;
+}
+
+/** {@link WorkflowHandle.create} was given an id another instance already has. */
+export class WorkflowInstanceAlreadyExists extends Data.TaggedError(
+  "WorkflowInstanceAlreadyExists",
+)<{ readonly id: string; readonly message: string; readonly cause: unknown }> {}
+
+/**
+ * No instance has that id. On Cloudflare, reads lag a delete: a deleted
+ * instance can still answer for a while.
+ */
+export class WorkflowInstanceNotFound extends Data.TaggedError("WorkflowInstanceNotFound")<{
+  readonly id: string;
+  readonly message: string;
+  readonly cause: unknown;
+}> {}
+
+/**
+ * Cloudflare refused to resume the instance (`instance.cannot_resume`): it
+ * isn't paused, or it has finished. Local workerd resumes it anyway.
+ */
+export class WorkflowInstanceCannotResume extends Data.TaggedError("WorkflowInstanceCannotResume")<{
+  readonly id: string;
+  readonly message: string;
+  readonly cause: unknown;
+}> {}
+
+/** The instance has finished, so it can't be terminated (`instance.cannot_terminate`). */
+export class WorkflowInstanceCannotTerminate extends Data.TaggedError(
+  "WorkflowInstanceCannotTerminate",
+)<{ readonly id: string; readonly message: string; readonly cause: unknown }> {}
+
+/**
+ * The instance has finished, so it takes no more events
+ * (`instance.in_finite_state`). Local workerd accepts the event anyway.
+ */
+export class WorkflowInstanceFinished extends Data.TaggedError("WorkflowInstanceFinished")<{
+  readonly id: string;
+  readonly message: string;
+  readonly cause: unknown;
+}> {}
+
+/**
+ * Cloudflare refused to start more instances of this Workflow for now
+ * (`rate_limit.workflow_instance_creation`, above 100 a second). Local workerd
+ * has no such limit.
+ */
+export class WorkflowCreationRateLimited extends Data.TaggedError("WorkflowCreationRateLimited")<{
+  readonly message: string;
+  readonly cause: unknown;
+}> {}
+
+type ExpectedFailure =
+  | WorkflowInstanceAlreadyExists
+  | WorkflowInstanceNotFound
+  | WorkflowInstanceCannotResume
+  | WorkflowInstanceCannotTerminate
+  | WorkflowInstanceFinished
+  | WorkflowCreationRateLimited;
+
+/**
+ * The binding reports these states only by a code in its error message, such
+ * as `(instance.not_found)`; it sets no error code or class.
+ */
+const expectedFailure = (id: string | undefined, cause: unknown): ExpectedFailure | undefined => {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  if (message.includes("rate_limit.workflow_instance_creation")) {
+    return new WorkflowCreationRateLimited({ message, cause });
+  }
+  if (id === undefined) return undefined;
+  if (message.includes("instance.already_exists")) {
+    return new WorkflowInstanceAlreadyExists({ id, message, cause });
+  }
+  if (message.includes("instance.not_found")) {
+    return new WorkflowInstanceNotFound({ id, message, cause });
+  }
+  if (message.includes("instance.cannot_resume")) {
+    return new WorkflowInstanceCannotResume({ id, message, cause });
+  }
+  if (message.includes("instance.cannot_terminate")) {
+    return new WorkflowInstanceCannotTerminate({ id, message, cause });
+  }
+  if (message.includes("instance.in_finite_state")) {
+    return new WorkflowInstanceFinished({ id, message, cause });
+  }
+  return undefined;
+};
+
+/**
+ * Call the binding, failing with the expected states `tags` names and dying
+ * with anything else, as the `UnknownError` it rejected with.
+ */
+const bindingCall = <A, const Tags extends ReadonlyArray<ExpectedFailure["_tag"]>>(
+  id: string | undefined,
+  tags: Tags,
+  call: () => Promise<A>,
+): Effect.Effect<A, Extract<ExpectedFailure, { readonly _tag: Tags[number] }>> => {
+  const accepted = (
+    failure: ExpectedFailure | undefined,
+  ): failure is Extract<ExpectedFailure, { readonly _tag: Tags[number] }> =>
+    failure !== undefined && tags.includes(failure._tag);
+  return Effect.tryPromise(call).pipe(
+    Effect.catch((error) => {
+      const failure = expectedFailure(id, error.cause);
+      return accepted(failure) ? Effect.fail(failure) : Effect.die(error);
+    }),
+  );
+};
+
 /** Handle for a single Cloudflare workflow instance. */
 export interface WorkflowInstance<Result = unknown> {
   id: string;
-  status(): Effect.Effect<WorkflowInstanceStatus<Result>>;
-  pause(): Effect.Effect<void>;
-  resume(): Effect.Effect<void>;
-  restart(options?: WorkflowInstanceRestartOptions): Effect.Effect<void>;
-  terminate(): Effect.Effect<void>;
+  status(): Effect.Effect<WorkflowInstanceStatus<Result>, WorkflowInstanceNotFound>;
+  pause(): Effect.Effect<void, WorkflowInstanceNotFound>;
+  /** Fails with {@link WorkflowInstanceCannotResume} unless the instance is paused. */
+  resume(): Effect.Effect<void, WorkflowInstanceNotFound | WorkflowInstanceCannotResume>;
+  restart(options?: WorkflowInstanceRestartOptions): Effect.Effect<void, WorkflowInstanceNotFound>;
+  /** Fails with {@link WorkflowInstanceCannotTerminate} once the instance has finished. */
+  terminate(): Effect.Effect<void, WorkflowInstanceNotFound | WorkflowInstanceCannotTerminate>;
   /** Stop execution and delete this instance and its stored state. */
-  delete(): Effect.Effect<void>;
+  delete(): Effect.Effect<void, WorkflowInstanceNotFound>;
   /** Stream historical and new events; release the subscription when consumption ends. */
   subscribe(options?: WorkflowInstanceSubscribeOptions): Stream.Stream<WorkflowSubscriptionEvent>;
-  sendEvent<Event = unknown>(event: WorkflowInstanceEvent<Event>): Effect.Effect<void>;
+  /** Fails with {@link WorkflowInstanceFinished} once the instance has finished. */
+  sendEvent<Event = unknown>(
+    event: WorkflowInstanceEvent<Event>,
+  ): Effect.Effect<void, WorkflowInstanceNotFound | WorkflowInstanceFinished>;
 }
 
 export interface WorkflowInstanceRestartOptions {
@@ -309,21 +476,26 @@ export interface WorkflowInstanceStatus<Result = unknown> {
 export const wrapWorkflowInstance = <Result>(raw: any): WorkflowInstance<Result> => ({
   id: raw.id,
   status: () =>
-    Effect.tryPromise(() => raw.status()).pipe(
+    bindingCall(raw.id, ["WorkflowInstanceNotFound"], () => raw.status()).pipe(
       Effect.map((s: any) => ({
         status: s.status as string,
         output: s.output as Result,
         error: s.error,
         rollback: s.rollback,
       })),
-      Effect.orDie,
     ),
-  pause: () => Effect.tryPromise(() => raw.pause()).pipe(Effect.orDie),
-  resume: () => Effect.tryPromise(() => raw.resume()).pipe(Effect.orDie),
+  pause: () => bindingCall(raw.id, ["WorkflowInstanceNotFound"], () => raw.pause()),
+  resume: () =>
+    bindingCall(raw.id, ["WorkflowInstanceNotFound", "WorkflowInstanceCannotResume"], () =>
+      raw.resume(),
+    ),
   restart: (options?: WorkflowInstanceRestartOptions) =>
-    Effect.tryPromise(() => raw.restart(options)).pipe(Effect.orDie),
-  terminate: () => Effect.tryPromise(() => raw.terminate()).pipe(Effect.orDie),
-  delete: () => Effect.tryPromise(() => raw.delete()).pipe(Effect.orDie),
+    bindingCall(raw.id, ["WorkflowInstanceNotFound"], () => raw.restart(options)),
+  terminate: () =>
+    bindingCall(raw.id, ["WorkflowInstanceNotFound", "WorkflowInstanceCannotTerminate"], () =>
+      raw.terminate(),
+    ),
+  delete: () => bindingCall(raw.id, ["WorkflowInstanceNotFound"], () => raw.delete()),
   subscribe: (options) =>
     Effect.acquireDisposable(
       Effect.tryPromise(
@@ -343,5 +515,35 @@ export const wrapWorkflowInstance = <Result>(raw: any): WorkflowInstance<Result>
       Stream.unwrap,
     ),
   sendEvent: <Event = unknown>(event: WorkflowInstanceEvent<Event>) =>
-    Effect.tryPromise(() => raw.sendEvent(event)).pipe(Effect.orDie),
+    bindingCall(raw.id, ["WorkflowInstanceNotFound", "WorkflowInstanceFinished"], () =>
+      raw.sendEvent(event),
+    ),
+});
+
+/** The instance methods of a {@link WorkflowHandle} over a workflow binding. */
+export const workflowInstances = <Input, Result>(
+  binding: runtime.Workflow<Input>,
+): Pick<WorkflowHandle<Input, Result>, "create" | "createBatch" | "deleteBatch" | "get"> => ({
+  create: ((options?: WorkflowInstanceCreateOptions<Input>) =>
+    bindingCall(options?.id, ["WorkflowInstanceAlreadyExists", "WorkflowCreationRateLimited"], () =>
+      binding.create(options as runtime.WorkflowInstanceCreateOptions<Input>),
+    ).pipe(Effect.map((raw) => wrapWorkflowInstance<Result>(raw)))) as WorkflowHandle<
+    Input,
+    Result
+  >["create"],
+  createBatch: (options) =>
+    bindingCall(undefined, ["WorkflowCreationRateLimited"], () =>
+      binding.createBatch(options as runtime.WorkflowBatchCreateOptions<Input>),
+    ).pipe(
+      Effect.map(({ created, errors }) => ({
+        created: created.map((raw) => wrapWorkflowInstance<Result>(raw)),
+        errors,
+      })),
+    ),
+  deleteBatch: (instanceIds) =>
+    Effect.tryPromise(() => binding.deleteBatch(instanceIds)).pipe(Effect.orDie),
+  get: (instanceId) =>
+    bindingCall(instanceId, ["WorkflowInstanceNotFound"], () => binding.get(instanceId)).pipe(
+      Effect.map((raw) => wrapWorkflowInstance<Result>(raw)),
+    ),
 });

@@ -37,7 +37,15 @@ export default class PauseWorkflowWorker extends Cloudflare.Worker<PauseWorkflow
         }
 
         return HttpServerResponse.text("ok");
-      }),
+      }).pipe(
+        // A Workflow handle's expected failures, answered over HTTP.
+        Effect.catchTags({
+          WorkflowInstanceNotFound: (error) =>
+            HttpServerResponse.json({ error: error._tag }, { status: 404 }),
+          WorkflowCreationRateLimited: (error) =>
+            HttpServerResponse.json({ error: error._tag }, { status: 429 }),
+        }),
+      ),
     };
   }),
 ) {}
