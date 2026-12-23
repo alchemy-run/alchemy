@@ -3,6 +3,7 @@ import type * as lambda from "aws-lambda";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Cluster } from "../ECS/Cluster.ts";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Function as LambdaFunction } from "../Lambda/Function.ts";
 import type { Queue } from "../SQS/Queue.ts";
 import type { EventBus } from "./EventBus.ts";
@@ -67,7 +68,7 @@ export type EventSourceService = <Detail = unknown, StreamReq = never, Req = nev
   process: (
     events: Stream.Stream<EventRecord<Detail>, never, StreamReq>,
   ) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Build a routing target for an EventBridge event bus. Pass the bus and
@@ -99,6 +100,10 @@ export const events = (...args: any[]) => {
   };
 };
 
+type EventsHandler<Detail, Req> = (
+  events: Stream.Stream<EventRecord<Detail>>,
+) => Effect.Effect<void, never, Req>;
+
 /**
  * Consume events from an EventBridge event bus with a handler. The handler is
  * the LAST positional argument; the event bus, pattern, and optional props
@@ -114,15 +119,57 @@ export const events = (...args: any[]) => {
  * To route events to another resource instead of consuming them locally, use
  * {@link events}.
  */
-export const consumeBusEvents = (...args: any[]) => {
+export function consumeBusEvents<Detail = any, Req = never>(
+  id: string,
+  bus: EventBus,
+  pattern: EventPattern,
+  props: EventRouteProps | undefined,
+  process: EventsHandler<Detail, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeBusEvents<Detail = any, Req = never>(
+  id: string,
+  bus: EventBus,
+  pattern: EventPattern,
+  process: EventsHandler<Detail, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeBusEvents<Detail = any, Req = never>(
+  id: string,
+  pattern: EventPattern,
+  props: EventRouteProps | undefined,
+  process: EventsHandler<Detail, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeBusEvents<Detail = any, Req = never>(
+  id: string,
+  pattern: EventPattern,
+  process: EventsHandler<Detail, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeBusEvents<Detail = any, Req = never>(
+  bus: EventBus,
+  pattern: EventPattern,
+  props: EventRouteProps | undefined,
+  process: EventsHandler<Detail, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeBusEvents<Detail = any, Req = never>(
+  bus: EventBus,
+  pattern: EventPattern,
+  process: EventsHandler<Detail, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeBusEvents<Detail = any, Req = never>(
+  pattern: EventPattern,
+  props: EventRouteProps | undefined,
+  process: EventsHandler<Detail, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeBusEvents<Detail = any, Req = never>(
+  pattern: EventPattern,
+  process: EventsHandler<Detail, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeBusEvents(...args: any[]) {
   // The handler is the LAST positional argument. Peel it off and run the
   // subscribe body directly.
-  const process = args[args.length - 1] as (
-    events: Stream.Stream<EventRecord, never, never>,
-  ) => Effect.Effect<void, never, never>;
+  const process: EventsHandler<unknown, never> = args[args.length - 1];
   const descriptor = parseEventDescriptor(args.slice(0, -1));
   return EventSource.use((source) => source(descriptor, process));
-};
+}
 
 export const matchesEventPattern = (pattern: EventPattern, event: Record<string, any>): boolean =>
   Object.entries(pattern).every(([key, expected]) => matchValue(expected, event[key]));

@@ -1,5 +1,6 @@
 import * as AWS from "@alchemy.run/aws";
 import type { FunctionContext } from "alchemy/Runtime/Function";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -247,3 +248,110 @@ const initHandlerContext = lambdaContext.listen(
 type _InitHandlerContextRequirements = Expect<
   Equal<Requirements<typeof initHandlerContext>, AWS.Lambda.HandlerContext>
 >;
+
+// Every event source passes its handler's requirements on, minus what the host
+// supplies per event, so an unprovided service fails to compile where it is used.
+const handler = () =>
+  Effect.gen(function* () {
+    yield* RuntimeContext;
+    yield* Scope.Scope;
+    yield* AWS.Lambda.HandlerContext;
+    yield* CustomInvocationDependency;
+  });
+
+declare const queue: AWS.SQS.Queue;
+declare const topic: AWS.SNS.Topic;
+declare const table: AWS.DynamoDB.Table;
+declare const stream: AWS.Kinesis.Stream;
+declare const bucket: AWS.S3.Bucket;
+declare const bus: AWS.EventBridge.EventBus;
+declare const logGroup: AWS.Logs.LogGroup;
+declare const secret: AWS.SecretsManager.Secret;
+declare const kafka: AWS.Kafka.ServerlessCluster;
+declare const broker: AWS.MQ.Broker;
+declare const docdb: AWS.DocDB.DBCluster;
+declare const restApi: AWS.ApiGateway.RestApi;
+declare const api: AWS.ApiGatewayV2.Api;
+declare const userPool: AWS.Cognito.UserPool;
+declare const application: AWS.AppConfig.Application;
+declare const room: AWS.IVSChat.Room;
+declare const destination: AWS.IoTWireless.Destination;
+declare const botAlias: AWS.LexV2.BotAlias;
+
+const sources = {
+  sqs: AWS.SQS.consumeQueueMessages(queue, handler),
+  sqsProps: AWS.SQS.consumeQueueMessages(queue, { batchSize: 1 }, handler),
+  sns: AWS.SNS.consumeTopicNotifications(topic, handler),
+  dynamodb: AWS.DynamoDB.consumeTableChanges(table, {}, handler),
+  kinesis: AWS.Kinesis.consumeStreamRecords(stream, {}, handler),
+  s3: AWS.S3.consumeBucketEvents(bucket, handler),
+  schedule: AWS.Scheduler.consumeSchedule(AWS.Scheduler.every("5 minutes"), handler),
+  bus: AWS.EventBridge.consumeBusEvents(bus, { source: ["app"] }, handler),
+  busNamed: AWS.EventBridge.consumeBusEvents("Id", { source: ["app"] }, {}, handler),
+  // built on `consumeBusEvents`, like the other AWS service events
+  ecs: AWS.ECS.consumeClusterEvents({}, handler),
+  logs: AWS.Logs.consumeLogEvents(logGroup, handler),
+  iot: AWS.IoT.consumeTopicMessages("topic", handler),
+  secret: AWS.SecretsManager.onSecretRotation(secret, handler),
+  kafka: AWS.Kafka.consumeKafkaTopic(kafka, { topics: ["t"] }, handler),
+  mq: AWS.MQ.consumeBrokerMessages(broker, {} as AWS.MQ.BrokerEventSourceProps, handler),
+  docdb: AWS.DocDB.consumeClusterChanges(docdb, {} as AWS.DocDB.ClusterEventSourceProps, handler),
+  rest: AWS.ApiGateway.onRestApiRoute(restApi, {}, handler),
+  webSocket: AWS.ApiGatewayV2.onWebSocketRoute(
+    api,
+    {} as AWS.ApiGatewayV2.WebSocketRouteProps,
+    handler,
+  ),
+  cognito: AWS.Cognito.onPreSignUp(userPool, handler),
+  appConfig: AWS.AppConfig.consumeDeploymentEvents(application, handler),
+  ivsChat: AWS.IVSChat.onReviewMessage(room, handler),
+  iotWireless: AWS.IoTWireless.consumeUplinks(destination, handler),
+};
+
+type SourceRequirements = {
+  [K in keyof typeof sources]: Extract<
+    Requirements<(typeof sources)[K]>,
+    CustomInvocationDependency | RuntimeContext | Scope.Scope | AWS.Lambda.HandlerContext
+  >;
+};
+type _SourceRequirements = Expect<
+  Equal<SourceRequirements, { [K in keyof typeof sources]: CustomInvocationDependency }>
+>;
+
+const lexCodeHook = AWS.LexV2.onCodeHook(botAlias, {} as AWS.LexV2.CodeHookProps, () =>
+  Effect.gen(function* () {
+    yield* CustomInvocationDependency;
+    return {} as AWS.LexV2.CodeHookResponse;
+  }),
+);
+type _LexRequirements = Expect<
+  Equal<
+    Requirements<typeof lexCodeHook>,
+    AWS.LexV2.CodeHookEventSource | CustomInvocationDependency
+  >
+>;
+
+// The bucket's event source Layer is a requirement too.
+type _BucketRequirements = Expect<
+  Equal<Requirements<typeof sources.s3>, AWS.S3.BucketEventSource | CustomInvocationDependency>
+>;
+
+class UnprovidedQueueConsumer extends AWS.Lambda.Function<UnprovidedQueueConsumer>()(
+  "UnprovidedQueueConsumerTypeFixture",
+  { main: import.meta.url },
+  // @ts-expect-error — the queue handler's service is never provided
+  Effect.gen(function* () {
+    yield* AWS.SQS.consumeQueueMessages(yield* AWS.SQS.Queue("Jobs"), handler);
+  }).pipe(Effect.provide(AWS.Lambda.QueueEventSource)),
+) {}
+
+class ProvidedQueueConsumer extends AWS.Lambda.Function<ProvidedQueueConsumer>()(
+  "ProvidedQueueConsumerTypeFixture",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    yield* AWS.SQS.consumeQueueMessages(yield* AWS.SQS.Queue("Jobs"), handler);
+  }).pipe(
+    Effect.provide(AWS.Lambda.QueueEventSource),
+    Effect.provideService(CustomInvocationDependency, {}),
+  ),
+) {}
