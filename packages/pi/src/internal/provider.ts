@@ -27,7 +27,15 @@ import { applyOpenRouterReportedCost } from "@earendil-works/pi-ai/utils/openrou
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { messageOf } from "alchemy/Util/error";
-import { LanguageModel, Tool as AiTool, type Prompt, Response, type Toolkit } from "effect/ai";
+import {
+  AiError,
+  LanguageModel,
+  Tool as AiTool,
+  type Prompt,
+  Response,
+  type Toolkit,
+} from "effect/ai";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -103,8 +111,28 @@ const usageOf = ({ usage, metadata }: Response.FinishPartEncoded): Usage => {
 
 const stopOf = (
   reason: Response.FinishReason,
-): Extract<StopReason, "stop" | "length" | "toolUse"> =>
-  reason === "tool-calls" ? "toolUse" : reason === "length" ? "length" : "stop";
+): Extract<StopReason, "stop" | "length" | "toolUse" | "error"> => {
+  if (reason === "tool-calls") return "toolUse";
+  if (reason === "length" || reason === "error") return reason;
+  return "stop";
+};
+
+/**
+ * Pi decides whether to retry from the error's text alone, and its patterns
+ * miss some errors Effect knows are transient (an HTTP 529, a failure with no
+ * status). They always match this sentence.
+ */
+const retryable = (message: string): string =>
+  `${message.trimEnd().replace(/\.$/, "")}. Please retry your request.`;
+
+const failureMessage = (cause: Cause.Cause<unknown>): string => {
+  const error = Cause.squash(cause);
+  if (!AiError.isAiError(error)) return messageOf(error);
+  const reason = error.reason;
+  const status = "http" in reason ? reason.http?.response?.status : undefined;
+  const message = `${reason._tag}${status === undefined ? "" : ` (HTTP ${status})`}: ${reason.message}`;
+  return error.isRetryable ? retryable(message) : message;
+};
 
 /** Pi's system prompt with the latest version of each named section. */
 const systemOf = (messages: ReadonlyArray<Message>) => {
@@ -394,7 +422,9 @@ export const makeAssistant = (
         partial.usage = usageOf(part);
         partial.stopReason = stopOf(part.reason);
         // Pi has no stop reason for a model that would not answer: kept as the model said it.
-        if (part.reason === "content-filter") partial.rawStopReason = part.reason;
+        if (part.reason === "content-filter" || part.reason === "error") {
+          partial.rawStopReason = part.reason;
+        }
         return;
       }
       case "error": {
@@ -446,26 +476,21 @@ const streamWith =
 
     push({ type: "start", partial });
     void run(request, options?.signal).then((exit) => {
-      if (Exit.isSuccess(exit)) {
-        if (partial.stopReason === "pending") {
-          partial.stopReason = partial.content.some((part) => part.type === "toolCall")
-            ? "toolUse"
-            : "stop";
-        }
-        push({
-          type: "done",
-          reason: partial.stopReason as Extract<StopReason, "stop" | "length" | "toolUse">,
-          message: partial,
-        });
-      } else {
-        const aborted = options?.signal?.aborted === true;
-        const error: AssistantMessage = {
-          ...partial,
-          stopReason: aborted ? "aborted" : "error",
-          errorMessage: messageOf(exit.cause),
-        };
-        push({ type: "error", reason: aborted ? "aborted" : "error", error });
+      const reason = partial.stopReason;
+      if (
+        Exit.isSuccess(exit) &&
+        (reason === "stop" || reason === "length" || reason === "toolUse")
+      ) {
+        push({ type: "done", reason, message: partial });
+        return;
       }
+      const stopReason = options?.signal?.aborted ? "aborted" : "error";
+      const errorMessage = Exit.isFailure(exit)
+        ? failureMessage(exit.cause)
+        : reason === "pending"
+          ? retryable("The model stream ended without a finish part")
+          : retryable("The model finished with an error");
+      push({ type: "error", reason: stopReason, error: { ...partial, stopReason, errorMessage } });
     });
     return events;
   };
