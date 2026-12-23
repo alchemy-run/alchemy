@@ -124,6 +124,7 @@ type Message = {
   role: string;
   toolName?: string;
   content: ReadonlyArray<{ type: string; text?: string; name?: string }> | string;
+  usage?: Record<"input" | "cacheRead" | "cacheWrite" | "output" | "totalTokens", number>;
 };
 
 const textOf = (message: Message) =>
@@ -177,6 +178,11 @@ test(
     // The run ended with an answer after the tool result.
     const answer = messages.filter((message) => message.role === "assistant").at(-1)!;
     expect(textOf(answer).length).toBeGreaterThan(0);
+    // Each token the model counted is in one field, and the total is their sum.
+    const { input, cacheRead, cacheWrite, output, totalTokens } = answer.usage!;
+    expect(input + cacheRead).toBeGreaterThan(0);
+    expect(output).toBeGreaterThan(0);
+    expect(totalTokens).toBe(input + cacheRead + cacheWrite + output);
 
     // The same requestId is the same submission: nothing runs twice.
     const retried = yield* call(`/${user}/math/prompt`, {
