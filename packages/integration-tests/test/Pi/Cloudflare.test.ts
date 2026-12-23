@@ -451,11 +451,12 @@ test(
 );
 
 test(
-  "an extension's onYield continues a run once, from the state a tool wrote",
+  "an extension's onYield continues a run once, from the conversation's state",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;
-    yield* call(`/${user}/article/create`, { tools: ["advance"], publish: true });
-    const input = { text: "The research is done. Advance.", requestId: "publish-1" };
+    yield* call(`/${user}/article/create`, { tools: [], publish: true });
+    yield* call(`/${user}/article/phase`, { phase: "draft" });
+    const input = { text: "Reply with just the word ready.", requestId: "publish-1" };
     const first = yield* call(`/${user}/article/prompt`, input);
     expect(first.status).toBe("done");
     expect(yield* call(`/${user}/article/phase`)).toEqual({ phase: "publish" });
@@ -474,7 +475,7 @@ test(
     // The hook's message starts another round of the same run, and only one.
     const run = yield* spoken;
     expect(run.filter((line) => line.startsWith("user:"))).toEqual([
-      "user: The research is done. Advance.",
+      "user: Reply with just the word ready.",
       "user: Now reply with just the word published.",
     ]);
     expect(run.at(-1)).toBe("answer");

@@ -54,7 +54,7 @@ export class Guard extends Pi.Extension<Guard>()(
   }),
 ) {}
 
-/** Once a tool has moved the conversation to `draft`, publishes it and asks for one more answer. */
+/** When a conversation in the `draft` phase answers, publishes it and asks for one more answer. */
 export class Publish extends Pi.Extension<Publish>()(
   "publish",
   {},
