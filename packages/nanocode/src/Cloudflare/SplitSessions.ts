@@ -34,10 +34,16 @@ import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { LiveEvent as NativeEvent } from "nanocode-ts/client";
 import { ConfigurationError } from "../ConfigurationError.ts";
-import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
+import {
+  AuthorizationError,
+  ModelUnavailable,
+  SessionDeleted,
+  harnessError,
+  storageError,
+} from "../Errors.ts";
 import { type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import * as Retry from "../internal/retry.ts";
-import { refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
+import { Generation, refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
 import {
   stateStore,
   type Answer,
@@ -131,6 +137,9 @@ const TurnReport = Schema.StructWithRest(
 type TurnReport = typeof TurnReport.Type;
 const decodeReport = Schema.decodeUnknownEffect(TurnReport);
 type TurnInput = Omit<Remote.CreateTurnRequest, "session">;
+
+/** What another session's tool sends with: also what the session must act as. */
+type SendWith = SendOptions & { readonly "~as"?: RequestContext.Json };
 
 const pending = (request_id: string): TurnReport => ({ request_id, status: "running" });
 /** The report a logged event carries, when it is the end of this request. */
@@ -276,10 +285,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       const nameOf = (key: string) => process.processName + "/" + key;
       const runner = yield* runnerClient(binding, credential);
       const { remote, stream } = runner;
-      const state = (key: string, operation: Operation, generation?: string) =>
+      const state = (key: string, operation: Operation) =>
         Effect.gen(function* () {
           if (!options.models) return yield* unsupported("Agent session state on a custom Split");
-          const response = yield* runner.write(nameOf(key), { ...operation, generation });
+          const response = yield* runner.write(nameOf(key), operation);
           if (response.status >= 500)
             return yield* storageError(new Error("Nanocode session storage unavailable"));
           if (response.status !== 200) return yield* refused(response.status, response.text);
@@ -297,13 +306,17 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return model;
         });
       const select = (key: string, tag?: AnyModel) =>
-        Effect.gen(function* (): Effect.fn.Return<Selected, HarnessError, RuntimeContext> {
+        Effect.gen(function* (): Effect.fn.Return<
+          Selected & { generation?: string },
+          HarnessError,
+          RuntimeContext
+        > {
           const model = yield* validate(tag);
           if (!options.models) return { model, bound: false };
-          const { result: chosen } = yield* state(key, { op: "select", model });
+          const { result: chosen, generation } = yield* state(key, { op: "select", model });
           if (typeof chosen !== "object" || !options.models.includes(chosen.model))
             return yield* harnessError(new ModelUnavailable({ model: JSON.stringify(chosen) }));
-          return chosen;
+          return { ...chosen, generation };
         });
 
       const follow = (key: string, log: SplitLog) =>
@@ -357,14 +370,20 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 log: new SplitLog(undefined),
                 entries: [] as SessionEntry[],
                 next: undefined,
+                generation: undefined,
                 absent: true,
               };
             if (response.status !== 200) return yield* refused(response.status, response.text);
             const found = response.json as Snapshot;
-            const { checkpoint, entries, next, completed } = found;
+            const { checkpoint, entries, next, completed, generation } = found;
             const size =
               found.contextWindow ?? contextWindow(options.provider, found.model ?? options.model);
-            return { log: new SplitLog(size, checkpoint, new Set(completed)), entries, next };
+            return {
+              log: new SplitLog(size, checkpoint, new Set(completed)),
+              entries,
+              next,
+              generation,
+            };
           }
           const log = new SplitLog(contextWindow(options.provider, options.model));
           const entries: SessionEntry[] = [];
@@ -385,6 +404,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             log,
             entries: all.slice(0, take),
             next: all.length > take ? all[take - 1]?.seq : undefined,
+            generation: undefined,
           };
         });
 
@@ -451,6 +471,20 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           if (response.status === 412)
             return yield* new NotStarted({ process: process.processName, key });
           if (response.status !== 200) return yield* refused(response.status, response.text);
+        });
+
+      /** Whether the session acts as `as`: then its generation, for what is sent to it next. */
+      const acting = (key: string, as: RequestContext.Json) =>
+        Effect.gen(function* () {
+          if (!keys.length) return;
+          const missing = new NotStarted({ process: process.processName, key });
+          if (!keys.every((k) => Object.hasOwn(as, k))) return yield* missing;
+          const actor = Object.fromEntries(keys.map((k) => [k, as[k]]));
+          const check = { check: true, actor, model: options.model };
+          const response = yield* runner.start(nameOf(key), check);
+          if (response.status === 403) return yield* missing;
+          if (response.status !== 200) return yield* refused(response.status, response.text);
+          return (response.json as { generation: string }).generation;
         });
 
       const children = (key: string): Subagents => {
@@ -523,12 +557,30 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       const submit = (
         key: string,
         text: string,
-        given?: SendOptions,
+        given?: SendWith,
         delivery: "send" | "steer" | "prompt" = "send",
       ) =>
         Effect.gen(function* () {
-          yield* started(key);
-          const { model, bound, implicit } = yield* select(key, given?.model);
+          const as = given?.["~as"];
+          const actor = as && (yield* acting(key, as));
+          if (!as) yield* started(key);
+          const chosen = yield* Effect.provideService(select(key, given?.model), Generation, actor);
+          // The message is for the session just asked, and not for one that takes its key.
+          return yield* Effect.provideService(
+            admit(key, text, chosen, given, delivery),
+            Generation,
+            chosen.generation,
+          );
+        });
+
+      const admit = (
+        key: string,
+        text: string,
+        { model, bound, implicit }: Selected,
+        given: SendOptions | undefined,
+        delivery: "send" | "steer" | "prompt",
+      ) =>
+        Effect.gen(function* () {
           // Nanocode binds a session to the model of its first turn.
           if (given?.model && model !== (yield* validate(given.model)))
             return yield* harnessError(
@@ -588,12 +640,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           ),
         withdraw: () => Effect.fail(unsupported("withdraw")),
         interrupt: Effect.gen(function* () {
-          const { log } = yield* snapshot(key);
+          const { log, generation } = yield* snapshot(key);
           if (!log.active) return;
           const turn = { session: nameOf(key), request_id: log.active };
-          const current = yield* remote(Remote.getTurn(turn)).pipe(Effect.mapError(remoteFailure));
-          if (current.status !== "running" && current.status !== "waiting") return;
-          yield* remote(Remote.cancelTurn(turn)).pipe(Effect.mapError(remoteFailure));
+          yield* Effect.gen(function* () {
+            const current = yield* remote(Remote.getTurn(turn));
+            if (current.status !== "running" && current.status !== "waiting") return;
+            yield* remote(Remote.cancelTurn(turn));
+          }).pipe(Effect.mapError(remoteFailure), Effect.provideService(Generation, generation));
         }),
         status: snapshot(key).pipe(Effect.map(({ log }) => log.state())),
         state: (declared) => {
@@ -602,7 +656,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const store = Effect.map(Ref.make<string | undefined>(undefined), (held) =>
             stateStore((action) =>
               Ref.get(held).pipe(
-                Effect.flatMap((generation) => state(key, action, generation)),
+                Effect.flatMap((generation) =>
+                  Effect.provideService(state(key, action), Generation, generation),
+                ),
                 Effect.tap((answer) => Ref.set(held, answer.generation)),
                 Effect.map((answer) => answer.result),
                 Effect.orDie,
@@ -631,9 +687,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               const take = options.models ? 500 : Infinity;
               let page = yield* snapshot(key, { after, take }, true);
               if (page.absent) return yield* refused(412, "the session was never started");
-              const entries = page.entries;
+              const { entries, generation } = page;
               while (page.next !== undefined) {
-                page = yield* snapshot(key, { after: page.next, take }, true);
+                page = yield* snapshot(key, { after: page.next, take }, true).pipe(
+                  Effect.provideService(Generation, generation),
+                );
                 entries.push(...page.entries);
               }
               const log = page.log;
@@ -665,7 +723,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                   Stream.retry(
                     Schedule.forever.pipe(
                       Schedule.while(({ input }: { input: HarnessError }) => {
-                        if (input.cause instanceof AuthorizationError) return false;
+                        if (
+                          input.cause instanceof AuthorizationError ||
+                          input.cause instanceof SessionDeleted
+                        )
+                          return false;
                         if (cursor !== log.cursor) {
                           cursor = log.cursor;
                           attempt = 0;
@@ -675,6 +737,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                       Schedule.modifyDelay(() => Effect.succeed(Retry.backoff(attempt))),
                     ),
                   ),
+                  Stream.provideService(Generation, generation),
                 ),
               );
             }),
@@ -684,24 +747,13 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
 
       const service: ProcessService<As> = {
         "~exists": options.models
-          ? (key, as) =>
+          ? (key) =>
               Effect.gen(function* () {
-                if (!keys.length) {
-                  const response = yield* runner.read(nameOf(key), "exists");
-                  if (response.status !== 200)
-                    return yield* refused(response.status, response.text);
-                  return response.json.exists === true;
-                }
-                if (!as || !keys.every((k) => Object.hasOwn(as, k))) return false;
-                const actor = Object.fromEntries(keys.map((k) => [k, as[k]]));
-                const result = yield* runner.start(nameOf(key), {
-                  check: true,
-                  actor,
-                  model: options.model,
-                });
-                if (result.status === 403) return false;
-                if (result.status !== 204) return yield* refused(result.status, result.text);
-                return true;
+                const response = yield* runner.read(nameOf(key), "exists");
+                // One that must act as someone and was never started.
+                if (response.status === 412) return false;
+                if (response.status !== 200) return yield* refused(response.status, response.text);
+                return response.json.exists === true;
               })
           : undefined,
         start: (

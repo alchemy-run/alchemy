@@ -2,16 +2,22 @@ import { HarnessError } from "@alchemy.run/ai/Harness";
 import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Remote from "@distilled.cloud/nanocode";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
-import { AuthorizationError, harnessError } from "../Errors.ts";
-import { bindingFetch, connect } from "./sessionsClient.ts";
+import { AuthorizationError, SessionDeleted, harnessError } from "../Errors.ts";
+import { generationHeader } from "./generation.ts";
+import { bindingFetch, connect, http } from "./sessionsClient.ts";
 import type { Operation, SessionStart } from "./sessionState.ts";
 
 export const refused = (status: number, text: string) =>
   status === 401 || status === 403
     ? harnessError(new AuthorizationError({ status, message: "Nanocode access denied" }))
-    : new HarnessError({ message: `The Nanocode runner answered ${status}: ${text}` });
+    : status === 410
+      ? harnessError(new SessionDeleted())
+      : new HarnessError({ message: `The Nanocode runner answered ${status}: ${text}` });
 
 const unreadable = (cause: unknown) =>
   new HarnessError({ message: "Unable to read the Nanocode runner response", cause });
@@ -20,10 +26,29 @@ export function remoteFailure(cause: unknown) {
   if (cause instanceof HarnessError) return cause;
   if (cause instanceof Remote.Forbidden) return refused(403, cause.message);
   if (cause instanceof Remote.Unauthorized) return refused(401, cause.message);
+  // Distilled has no class for a 410. The SDK and the runner both answer it with this.
+  if (cause instanceof Remote.UnknownNanocodeError && cause.message === "session deleted")
+    return refused(410, cause.message);
   return cause instanceof Error
     ? new HarnessError({ message: cause.message, cause })
     : unreadable(cause);
 }
+
+/** The generation of the session that calls are meant for. The runner refuses any other. */
+export const Generation = Context.Reference<string | undefined>("Alchemy.Nanocode.Generation", {
+  defaultValue: () => undefined,
+});
+
+const held = Effect.map(
+  http,
+  HttpClient.mapRequestEffect((request) =>
+    Effect.map(Generation, (generation) =>
+      generation === undefined
+        ? request
+        : HttpClientRequest.setHeader(request, generationHeader, generation),
+    ),
+  ),
+);
 
 export const runnerClient = Effect.fn(function* (
   binding: string,
@@ -36,6 +61,7 @@ export const runnerClient = Effect.fn(function* (
   const { call: remote, stream } = yield* connect(
     { baseUrl: Effect.succeed(baseUrl), fetch: fetchRunner },
     credential,
+    held,
   );
 
   const request = (
@@ -47,11 +73,11 @@ export const runnerClient = Effect.fn(function* (
       send = fetchRunner,
     }: {
       query?: string;
-      body?: (Operation & { generation?: string }) | SessionStart;
+      body?: Operation | SessionStart;
       send?: typeof fetchRunner;
     } = {},
   ) =>
-    Effect.flatMap(credential, (token) =>
+    Effect.flatMap(Effect.all([credential, Generation]), ([token, generation]) =>
       Effect.tryPromise({
         try: async (signal) => {
           const url = new URL("/sessions/" + encodeURIComponent(session), baseUrl);
@@ -59,6 +85,7 @@ export const runnerClient = Effect.fn(function* (
           if (query) url.search = query;
           const headers = new Headers({ accept: "application/json" });
           if (token) headers.set("authorization", "Bearer " + Redacted.value(token));
+          if (generation) headers.set(generationHeader, generation);
           if (body) headers.set("content-type", "application/json");
           const response = await send(url, {
             method,
@@ -81,8 +108,7 @@ export const runnerClient = Effect.fn(function* (
     remote,
     stream,
     read: (session: string, query?: string) => request(session, "GET", { query }),
-    write: (session: string, body: Operation & { generation?: string }) =>
-      request(session, "POST", { body }),
+    write: (session: string, body: Operation) => request(session, "POST", { body }),
     // Only the private SessionStart entrypoint may set or compare an actor.
     start: (session: string, body: SessionStart) =>
       request(session, "POST", { body, send: fetchStart }),

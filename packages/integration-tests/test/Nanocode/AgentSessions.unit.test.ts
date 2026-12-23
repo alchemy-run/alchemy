@@ -280,6 +280,9 @@ test.effect(
     const actor = { [Owner.key]: "ada" };
     /** Who the child acts as. */
     let child = "eve";
+    let generation = "first";
+    /** Who takes the child's key once it said who it acts as. */
+    let next: string | undefined;
     const starts: unknown[] = [];
     const turns: unknown[] = [];
     const env = {
@@ -295,17 +298,28 @@ test.effect(
             actor: Record<string, string>;
           };
           starts.push(body);
-          return new globalThis.Response(null, {
-            status: body.check && body.actor[Owner.key] !== child ? 403 : 204,
-          });
+          if (!body.check) return new globalThis.Response(null, { status: 204 });
+          if (body.actor[Owner.key] !== child)
+            return new globalThis.Response(null, { status: 403 });
+          const answer = globalThis.Response.json({ generation });
+          if (next !== undefined) [child, generation] = [next, "second"];
+          return answer;
         },
       },
       NanocodeProcess_Notes: {
         fetch: async (request: globalThis.Request) => {
+          const meant = request.headers.get("alchemy-session-generation");
+          if (meant !== null && meant !== generation)
+            return globalThis.Response.json({ error: "session deleted" }, { status: 410 });
+          if (request.url.endsWith("?exists")) return globalThis.Response.json({ exists: true });
           if (request.method === "GET") return globalThis.Response.json({ result: "vision" });
           const body = await request.json();
           if (request.url.endsWith("/alchemy"))
-            return globalThis.Response.json({ result: { model: "vision", bound: false } });
+            return globalThis.Response.json({
+              result: { model: "vision", bound: false },
+              generation,
+            });
+          expect(meant).toBe(generation);
           turns.push(body);
           return globalThis.Response.json(
             { request_id: "child", status: "queued" },
@@ -336,10 +350,13 @@ test.effect(
           stateBinding: declaration.binding,
           authority: { account_id: "account", session_name: "Notes/first", session_id: "id" },
         }).pipe(Effect.flatMap((response) => Effect.promise(() => response.json())));
+      child = "ada";
       expect(yield* invoke("start_notes")).toEqual({ session: "child" });
+      child = "eve";
       expect(yield* invoke("send_notes")).toEqual({ sent: false });
       expect(starts).toEqual([
         { actor, model: "vision" },
+        { actor, model: "vision", check: true },
         { actor, model: "vision", check: true },
       ]);
       expect(turns).toMatchObject([
@@ -364,10 +381,17 @@ test.effect(
             ),
             (answer) => answer.structured,
           );
-        expect(yield* from("ada", "start_notes")).toEqual({ session: "child" });
         child = "ada";
+        expect(yield* from("ada", "start_notes")).toEqual({ session: "child" });
         expect(yield* from("ada", "send_notes")).toEqual({ sent: true });
         expect(yield* from("eve", "send_notes")).toEqual({ sent: false });
+        // Eve's child takes the key right after Ada's said who it acts as.
+        next = "eve";
+        for (const tool of ["send_notes", "start_notes"]) {
+          [child, generation] = ["ada", "first"];
+          yield* Effect.exit(from("ada", tool));
+          expect(child).toBe("eve");
+        }
       }).pipe(
         Effect.provide(
           Parent.toLayer({ description: "Parent" })`Delegate to ${Notes}.`.pipe(

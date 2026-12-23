@@ -11,6 +11,7 @@ export interface Snapshot {
   /** The session's model, and the context window an Effect model declares. */
   model?: string;
   contextWindow?: number;
+  generation?: string;
 }
 type Head = { generation: string; cursor: number };
 export interface Append {

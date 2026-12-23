@@ -342,16 +342,8 @@ interface Definition {
 export type ProcessService<As = never> = ProcessClient<As> & {
   /** @internal */
   readonly "~definition"?: Definition;
-  /**
-   * Whether the harness has the session with this key. One that runs elsewhere
-   * is only found by whoever it acts as.
-   *
-   * @internal
-   */
-  readonly "~exists"?: (
-    key: string,
-    as?: Stored,
-  ) => Effect.Effect<boolean, HarnessError, RuntimeContext>;
+  /** @internal Whether the harness has the session with this key. */
+  readonly "~exists"?: (key: string) => Effect.Effect<boolean, HarnessError, RuntimeContext>;
   /** @internal A model the process may run on, by name. */
   readonly "~model"?: (name: string) => AnyModel | undefined;
   /** @internal Where the session with this key keeps its state. */
@@ -702,6 +694,13 @@ type StartWith = {
 };
 
 /**
+ * What another session's tool sends with: also what that one acts as. A harness
+ * that runs elsewhere fails with `NotStarted` unless the session acts as the same,
+ * and delivers the message to no other.
+ */
+type SendWith = SendOptions & { readonly [STORED]?: Stored };
+
+/**
  * What the session with this id (`AI.ToolCall`'s `conversationId`) was
  * started as, read from where its harness keeps it. A harness reads it to
  * run a model round through the model's middleware.
@@ -899,12 +898,11 @@ const childTools = (
         options: StartWith,
       ) => Effect.Effect<void, HarnessError, RuntimeContext>;
       const on = model === undefined ? {} : { model };
-      yield* start(session, { ...on, [STORED]: yield* identity }).pipe(Effect.orDie);
+      const as = yield* identity;
+      yield* start(session, { ...on, [STORED]: as }).pipe(Effect.orDie);
       // The same id on every replay, so a session is given its first message once.
-      yield* client
-        .get(session)
-        .send(parameters.text, { requestId: "start", ...on })
-        .pipe(Effect.orDie);
+      const first: SendWith = { requestId: "start", ...on, [STORED]: as };
+      yield* client.get(session).send(parameters.text, first).pipe(Effect.orDie);
       return { session };
     }),
   );
@@ -920,11 +918,11 @@ const childTools = (
       const client = getClient();
       // A name nobody started is a mistake, not a new session.
       const exists = client["~exists"];
-      if (exists !== undefined && !(yield* Effect.orDie(exists(session, yield* identity))))
-        return { sent: false };
+      if (exists !== undefined && !(yield* Effect.orDie(exists(session)))) return { sent: false };
+      const options: SendWith = { requestId: call.callId, [STORED]: yield* identity };
       return yield* client
         .get(session)
-        .send(text, { requestId: call.callId })
+        .send(text, options)
         .pipe(
           Effect.as({ sent: true }),
           Effect.catchTag("NotStarted", () => Effect.succeed({ sent: false })),

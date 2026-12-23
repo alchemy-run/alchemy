@@ -698,7 +698,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       expect(failed._tag).toBe("HarnessError");
       expect(bodies).toEqual([
         { op: "get", name: "count" },
-        { op: "swap", name: "count", value: "1", generation: "first" },
+        { op: "swap", name: "count", value: "1" },
       ]);
       // The next operation starts over, on the session that has the key now.
       expect(yield* count.update((n) => n + 1)).toBe(1);
@@ -706,9 +706,10 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(
         client(
           async (request) => {
-            const body = (await request.json()) as { op: string; generation?: string };
+            const body = (await request.json()) as { op: string };
             bodies.push(body);
-            if (body.generation !== undefined && body.generation !== live)
+            const meant = request.headers.get("alchemy-session-generation");
+            if (meant !== null && meant !== live)
               return Response.json({ error: "session deleted" }, { status: 410 });
             return Response.json({
               generation: live,
@@ -718,6 +719,49 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           ["claude-haiku-5-5"],
         ),
       ),
+    );
+  });
+  test.effect("a follower ends when another session takes its key, and reads nothing of it", () => {
+    let live = "first";
+    let refusals = 0;
+    return Effect.gen(function* () {
+      const seen: string[] = [];
+      const failed = yield* (yield* Notes)
+        .get("one")
+        .events()
+        .pipe(
+          Stream.runForEach((event) => Effect.sync(() => seen.push(event.type))),
+          Effect.flip,
+          Effect.forkChild,
+        );
+      yield* TestClock.adjust("1 minute");
+      const error = yield* Fiber.join(failed);
+      expect(error.cause).toMatchObject({ _tag: "SessionDeleted" });
+      expect(seen).toEqual(["status", "live"]);
+      expect(refusals).toBeGreaterThan(0);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const meant = request.headers.get("alchemy-session-generation");
+            if (meant !== null && meant !== live) {
+              refusals++;
+              return Response.json({ error: "session deleted" }, { status: 410 });
+            }
+            const { searchParams } = new URL(request.url);
+            if (searchParams.has("history"))
+              return Response.json({ entries: [], checkpoint: undefined, generation: live });
+            if (searchParams.has("live")) {
+              live = "second";
+              return sse("");
+            }
+            // What the session that took the key says.
+            return Response.json({ events: running, next_cursor: 140, has_more: false });
+          },
+          ["claude-haiku-5-5"],
+        ),
+      ),
+      Effect.provide(TestClock.layer()),
     );
   });
   test.effect("a turn names no model on a session whose first turn named none", () => {

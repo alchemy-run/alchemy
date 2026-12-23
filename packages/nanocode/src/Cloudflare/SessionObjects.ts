@@ -1,8 +1,10 @@
+import { sameValue } from "alchemy/Util/equal";
 import type { NativeDurableObjectState } from "alchemy/Workers/Workerd/DurableObjectState";
 import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import * as Objects from "nanocode-ts/cloudflare/objects";
 import { active } from "../internal/authority.ts";
+import { generationHeader } from "../internal/generation.ts";
 import {
   startedAs,
   type Answer,
@@ -28,8 +30,14 @@ const { AgentSession: Base } = Objects.create<{
 type Published = (scope: string, events: Contracts.LoggedEvent[], bytes: number[]) => void;
 const publish = (Base.prototype as unknown as { published: Published }).published;
 
-type Begin = (request: unknown) => Promise<unknown>;
-const begin = (Base.prototype as unknown as { begin: Begin }).begin;
+type Checked = { generation?: string };
+type Admit = (request: Checked) => Promise<unknown>;
+const { begin, enqueueSteer, cancelTurn } = Base.prototype as unknown as Record<
+  "begin" | "enqueueSteer" | "cancelTurn",
+  Admit
+>;
+/** The SDK's own answer of a deleted session. */
+const gone = { kind: "deleted" };
 
 export class AgentSession extends Base {
   published(...args: Parameters<Published>) {
@@ -39,13 +47,33 @@ export class AgentSession extends Base {
   // The SDK counts leases from 1 and forgets the count when a session is deleted.
   // Its sandbox caches files by object and lease, so a session that reuses the key
   // could read the deleted one's. Counting from the clock never repeats a lease.
-  async begin(request: unknown) {
+  async begin(request: Checked) {
+    if (this.alchemyReplaced(request.generation)) return gone;
     const { deleted, metadata } = this as unknown as {
       deleted: boolean;
       metadata: { insert(key: string, value: string): void };
     };
     if (!deleted) metadata.insert("runner_epoch", String(Date.now()));
     return begin.call(this, request);
+  }
+
+  async enqueueSteer(request: Checked) {
+    return this.alchemyReplaced(request.generation) ? gone : enqueueSteer.call(this, request);
+  }
+  async cancelTurn(request: Checked) {
+    return this.alchemyReplaced(request.generation) ? gone : cancelTurn.call(this, request);
+  }
+  override async fetch(request: Request) {
+    return this.alchemyReplaced(request.headers.get(generationHeader) ?? undefined)
+      ? Response.json({ error: "session deleted" }, { status: 410 })
+      : super.fetch!(request);
+  }
+  /** Whether the session of this generation, if one is given, is not here any more. */
+  alchemyReplaced(generation: string | undefined) {
+    return (
+      generation !== undefined &&
+      (this.#workspaceLease().deleted || generationOf(this.storage) !== generation)
+    );
   }
 
   private readonly state: NativeDurableObjectState;
@@ -73,6 +101,10 @@ export class AgentSession extends Base {
       await tx.put("alchemy:model", model);
       return "Started";
     });
+  }
+  /** The session's generation, if it acts as `actor`. */
+  async alchemyActing(actor: Record<string, unknown>) {
+    return sameValue(await this.alchemyActor(), actor) ? generationOf(this.storage) : undefined;
   }
   // A tool call can outlive its session. It must not reach a session that reuses the key.
   #requireSession(sessionId: string | undefined) {
@@ -164,8 +196,8 @@ export class AgentSession extends Base {
     const result = await this.#state(
       action,
       () => {
-        current = generationOf(this.storage);
-        replaced = generation !== undefined && generation !== current;
+        replaced = this.alchemyReplaced(generation);
+        if (!replaced) current = generationOf(this.storage);
         return !replaced;
       },
       model,

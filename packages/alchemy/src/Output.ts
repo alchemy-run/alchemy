@@ -459,10 +459,13 @@ export class NamedExpr<A, Req = never> extends BaseExpr<A, Req> {
   readonly kind = "NamedExpr";
   readonly expr: Expr<A, Req>;
   readonly bindingName: string;
-  constructor(expr: Expr<A, Req>, bindingName: string) {
+  /** Whether the name was made from the text of what it names, by {@link interpolate}. */
+  readonly derived: boolean;
+  constructor(expr: Expr<A, Req>, bindingName: string, derived = false) {
     super();
     this.expr = expr;
     this.bindingName = bindingName;
+    this.derived = derived;
     return proxy(this);
   }
   [inspect](): string {
@@ -477,8 +480,9 @@ export const named = <A, Req>(expr: Output<A, Req>, name: string): Output<A, Req
  * Whether an Output's text can't tell it from others. The text of a mapped
  * Output has its function's source but not what the function captured, that of a
  * {@link fromEffect} is the same for every effect, a `Redacted` or an object
- * hides its value, and an array's text can be another's. A binding that names itself after such an Output would
- * overwrite another's grant, so it asks for a {@link named} one instead.
+ * hides its value, and an array's text can be another's. A binding that names
+ * itself after such an Output would overwrite another's grant, so it asks for a
+ * {@link named} one instead.
  */
 export const isAnonymous = (output: unknown): boolean =>
   isExpr(output) &&
@@ -489,7 +493,8 @@ export const isAnonymous = (output: unknown): boolean =>
 const ofComposite = (output: unknown): boolean => {
   const expr = isExpr(output) ? ((output as any)[ExprSymbol] ?? output) : undefined;
   if (isLiteralExpr(expr)) return !isPrimitive(expr.value);
-  if (isPropExpr(expr)) return ofComposite(expr.expr);
+  if (isPropExpr(expr) || isApplyExpr(expr)) return ofComposite(expr.expr);
+  if (isNamedExpr(expr)) return expr.derived && ofComposite(expr.expr);
   if (isAllExpr(expr)) return expr.outs.some(ofComposite);
   return false;
 };
@@ -729,10 +734,15 @@ export const interpolate = <Args extends any[]>(
   // runtime bundler reprints differently from the deploying process, so the
   // two sides would derive different keys. Name it from the template and its
   // arguments instead, which are identical on both sides.
+  const textOf = (out: any): string => {
+    const literal = out[ExprSymbol] ?? out;
+    // Reads as "", unlike the text "undefined".
+    return isLiteralExpr(literal) && literal.value == null ? "" : out[inspect]();
+  };
   const name = template
-    .map((str, i) => (i < outs.length ? `${str}\${${(outs[i] as any)[inspect]()}}` : str))
+    .map((str, i) => (i < outs.length ? `${str}\${${textOf(outs[i])}}` : str))
     .join("");
-  return named(expr as Output<string, any>, `interpolate(${name})`) as any;
+  return new NamedExpr(expr as Expr<string>, `interpolate(${name})`, true) as any;
 };
 
 function proxy(self: any): any {

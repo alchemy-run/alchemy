@@ -35,7 +35,14 @@ export class RecoveryError extends Data.TaggedError("RecoveryError")<{
   readonly cause?: unknown;
 }> {}
 
+/** The session was deleted. Another may have its key by now. */
+export class SessionDeleted extends Data.TaggedError("SessionDeleted")<{}> {
+  override get message() {
+    return "Session was deleted";
+  }
+}
+
 export const harnessError = (
-  cause: AuthorizationError | ModelUnavailable | StorageError | RecoveryError,
+  cause: AuthorizationError | SessionDeleted | ModelUnavailable | StorageError | RecoveryError,
 ) => new HarnessError({ message: cause.message, cause });
 export const storageError = (cause: unknown) => harnessError(new StorageError({ cause }));

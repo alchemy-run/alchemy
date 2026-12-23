@@ -89,7 +89,7 @@ export interface AttachHand {
   readonly token: Redacted.Redacted<string>;
 }
 
-const http = HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+export const http = HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
 
 /** A Worker's service binding as a `fetch`. Redirects come back to the caller unfollowed. */
 export const bindingFetch =
@@ -104,8 +104,9 @@ export const bindingFetch =
 export const connect = <E>(
   endpoint: Endpoint,
   credential: Effect.Effect<Redacted.Redacted<string> | undefined, E, RuntimeContext>,
+  sending: typeof http = http,
 ) =>
-  Effect.map(http, (client) => {
+  Effect.map(sending, (client) => {
     const fetch = endpoint.fetch as typeof globalThis.fetch;
     // `bind` resends reads itself and never resends a write.
     const once: Remote.Retry.Policy = { while: () => false };

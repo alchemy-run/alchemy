@@ -356,33 +356,68 @@ test(
 );
 
 test(
-  "a state update held while its session is replaced does not write to the new one",
+  "what is meant for a deleted session does not reach the one that has its key",
   Effect.gen(function* () {
     const { native } = yield* deployed;
     const session = native + "/sessions/Chat%2Freplaced";
-    const send = (body: object) =>
+    const held = (request: HttpClientRequest.HttpClientRequest, generation?: string) =>
       requestWorker(
-        HttpClientRequest.post(session + "/alchemy").pipe(
+        request.pipe(
           HttpClientRequest.bearerToken(token),
-          HttpClientRequest.bodyJsonUnsafe(body),
+          HttpClientRequest.setHeaders(
+            generation === undefined ? {} : { "alchemy-session-generation": generation },
+          ),
         ),
       );
+    const post = (path: string, body: object, generation?: string) =>
+      held(
+        HttpClientRequest.post(session + path).pipe(HttpClientRequest.bodyJsonUnsafe(body)),
+        generation,
+      );
+    const send = (body: object, generation?: string) => post("/alchemy", body, generation);
     // No turn ran, so the SDK has given neither session an id.
     const read = yield* (yield* send({ op: "get", name: "count" })).json;
     const { generation } = read as { generation: string };
     expect(generation).toEqual(expect.any(String));
-    const swap = { op: "swap", name: "count", value: "1", generation };
+    const swap = { op: "swap", name: "count", value: "1" };
     const removed = yield* requestWorker(
       HttpClientRequest.delete(session + "?reuse").pipe(HttpClientRequest.bearerToken(token)),
     );
     expect(removed.status).toBe(204);
-    expect((yield* send(swap)).status).toBe(410);
-    const fresh = (yield* (yield* send({ op: "get", name: "count" })).json) as object;
+    expect((yield* send(swap, generation)).status).toBe(410);
+    const turn = {
+      provider: "claude",
+      model: "claude-haiku-5-5",
+      prompt: "one",
+      request_id: "one",
+      claude_orchestration: "direct",
+    };
+    expect((yield* post("/turns", turn, generation)).status).toBe(410);
+    expect((yield* post("/turns", { ...turn, steer: true }, generation)).status).toBe(410);
+    expect((yield* post("/turns/one/cancel", {}, generation)).status).toBe(410);
+    const events = HttpClientRequest.get(session + "/events");
+    expect((yield* held(events, generation)).status).toBe(410);
+    const fresh = (yield* (yield* send({ op: "get", name: "count" })).json) as {
+      generation: string;
+    };
     expect(fresh).toEqual({ generation: expect.any(String) });
     expect(fresh).not.toEqual({ generation });
-    expect(yield* (yield* send({ ...swap, ...fresh })).json).toEqual({ result: true, ...fresh });
+    expect(yield* (yield* send(swap, fresh.generation)).json).toEqual({ result: true, ...fresh });
+    expect((yield* post("/turns", turn, fresh.generation)).status).toBeLessThan(300);
+    const page = (yield* (yield* held(events, fresh.generation)).json) as { events: unknown[] };
+    expect(page.events.length).toBeGreaterThan(0);
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "a follower ends with its session, and sees nothing of the next one on its key",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const response = yield* requestWorker(HttpClientRequest.get(client + "/followed"));
+    expect(yield* response.json).toEqual({ seen: ["before", "split-ok"], cause: "SessionDeleted" });
+  }),
+  { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
 test(

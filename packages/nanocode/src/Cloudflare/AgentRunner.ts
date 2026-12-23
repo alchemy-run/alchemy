@@ -1,4 +1,3 @@
-import { sameValue } from "alchemy/Util/equal";
 import { env, WorkerEntrypoint } from "cloudflare:workers";
 import { Contracts } from "nanocode-ts";
 import { type App, Forward, Gateway, Split } from "nanocode-ts/cloudflare";
@@ -7,6 +6,7 @@ import { active, post } from "../internal/authority.ts";
 import { blobs, type BlobEnv } from "../internal/blobs.ts";
 import { denyNetwork } from "../internal/denyNetwork.ts";
 import { declaredBackend, httpsOnly, outbound } from "../internal/endpoints.ts";
+import { generationHeader, heldTo } from "../internal/generation.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
 import {
@@ -26,6 +26,8 @@ type Env = App.Env &
     TOKEN?: string;
     AUTH?: App.PrivateBinding;
     stream?: { principal?: App.Principal };
+    /** The generation of the session a request that writes is meant for. */
+    generation?: string;
     TURN_EVENTS?: App.PrivateBinding;
     SETTINGS: string;
     API_KEY?: string;
@@ -118,13 +120,19 @@ export class SessionStart extends WorkerEntrypoint<Env> {
       return new Response(null, { status: 400 });
     const stub = sessionObject(this.env.SESSIONS, principal.account, name);
     const selected = Object.fromEntries(keys.map((k) => [k, actor[k]]));
-    const ok = check
-      ? sameValue(await stub.alchemyActor(), selected)
-      : await stub.alchemyStart(selected, model);
-    if (ok === "Outdated") return outdated();
-    return new Response(null, { status: ok === true || ok === "Started" ? 204 : 403 });
+    if (check) {
+      const generation = await stub.alchemyActing(selected);
+      return generation === undefined
+        ? new Response(null, { status: 403 })
+        : Response.json({ generation });
+    }
+    const started = await stub.alchemyStart(selected, model);
+    if (started === "Outdated") return outdated();
+    return new Response(null, { status: started === "Started" ? 204 : 403 });
   }
 }
+
+const gone = () => Response.json({ error: "session deleted" }, { status: 410 });
 
 /** A session from before its process acted as all it does now. */
 const outdated = () =>
@@ -199,8 +207,13 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
         return null;
       if (principal && bindings.stream) bindings.stream.principal = principal;
       const name = sessionName(request);
-      if (principal && name !== undefined)
+      if (principal && name !== undefined) {
+        const stub = sessionObject(bindings.SESSIONS, principal.account, name);
+        // A session this isolate holds takes a turn without asking its object first.
+        if (bindings.generation !== undefined && (await stub.alchemyReplaced(bindings.generation)))
+          throw Object.assign(new Error("session deleted"), { name: "Lease.DeletedError" });
         await dropDeleted(runner, bindings, principal.account, name);
+      }
       return principal;
     },
     egress: (bindings) => (settings.guardModels ? bindings.TOOLS! : egress(bindings)),
@@ -334,17 +347,39 @@ export default {
       (request.method === "POST" || request.method === "GET") &&
       /^\/sessions\/[^/]+\/alchemy$/.test(path);
     const readModel = state && request.method === "GET";
+    const generation = request.headers.get(generationHeader) ?? undefined;
     if (!state && (request.method !== "DELETE" || !settings.deleteSessions)) {
       try {
-        if (!bindings.AUTH) return await runner.fetch(request, bindings, ctx);
+        const session = sessionName(request);
+        const held = session !== undefined && generation !== undefined;
+        if (!bindings.AUTH && !held) return await runner.fetch(request, bindings, ctx);
         // The SDK validates hand tokens in the session without calling authenticate.
         const stream: NonNullable<Env["stream"]> = {};
-        const response = await runner.fetch(request, { ...bindings, stream }, ctx);
-        return stream.principal ? guardEvents(response, stream.principal, bindings.AUTH) : response;
+        const response = await runner.fetch(
+          request,
+          {
+            ...bindings,
+            stream,
+            ...(held
+              ? { generation, SESSIONS: heldTo(bindings.SESSIONS, session, generation) }
+              : {}),
+          },
+          ctx,
+        );
+        const { principal } = stream;
+        if (!principal) return response;
+        // Generations never come back: one that is still there now is the one that was read.
+        if (held && request.method === "GET") {
+          const stub = sessionObject(bindings.SESSIONS, principal.account, session);
+          if (await stub.alchemyReplaced(generation)) {
+            await response.body?.cancel();
+            return gone();
+          }
+        }
+        return bindings.AUTH ? guardEvents(response, principal, bindings.AUTH) : response;
       } catch (error) {
         // RPC reads throw on deletion while the object fetch routes return 410.
-        if (error instanceof Error && error.name === "Lease.DeletedError")
-          return Response.json({ error: "session deleted" }, { status: 410 });
+        if (error instanceof Error && error.name === "Lease.DeletedError") return gone();
         throw error;
       }
     }
@@ -382,6 +417,7 @@ export default {
         const completed = url.searchParams.has("completed");
         const order = url.searchParams.get("order") === "desc" ? "desc" : "asc";
         let { head } = await stub.alchemyIndex();
+        if (generation !== undefined && head.generation !== generation) return gone();
         url.pathname = path.slice(0, -"alchemy".length) + "events";
         for (;;) {
           url.search = "?after=" + head.cursor;
@@ -414,6 +450,7 @@ export default {
             const chosen = await stub.alchemyAnswer({ op: "model" }, implicit);
             snapshot.model =
               typeof chosen?.result === "string" ? chosen.result : settings.models[0]!;
+            snapshot.generation = head.generation;
             snapshot.contextWindow = limits?.[snapshot.model]?.contextWindow;
             return Response.json(snapshot);
           }
@@ -421,13 +458,12 @@ export default {
           head = result.head;
         }
       }
-      const input = readModel ? { op: "model" } : await request.json().catch(() => undefined);
-      const { generation, ...action } = Object(input);
+      const action = readModel ? { op: "model" } : await request.json().catch(() => undefined);
       if (!validOperation(action)) return new Response(null, { status: 400 });
       if (action.op === "select" && !settings.models.includes(action.model))
         return new Response(null, { status: 422 });
       const answer = await stub.alchemyAnswer(action, implicit, generation);
-      if (!answer) return Response.json({ error: "session deleted" }, { status: 410 });
+      if (!answer) return gone();
       return Response.json(answer);
     }
     if (settings.process && !name.startsWith(settings.process.name + "/"))

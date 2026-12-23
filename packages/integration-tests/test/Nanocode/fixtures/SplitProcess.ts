@@ -180,6 +180,27 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             changed: (changed.cause as { _tag: string })._tag,
           });
         }
+        if (path === "/followed") {
+          const key = crypto.randomUUID();
+          const session = chat.get(key);
+          yield* session.prompt("before", { requestId: "one" });
+          const seen: string[] = [];
+          const follower = yield* session.events().pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                if (event.type === "item" && "text" in event.item) seen.push(event.item.text);
+              }),
+            ),
+            Effect.flip,
+            Effect.timeout("40 seconds"),
+            Effect.forkChild,
+          );
+          yield* Effect.sleep("3 seconds");
+          yield* chat.delete(key);
+          yield* session.prompt("after", { requestId: "one" });
+          const { cause } = yield* Fiber.join(follower);
+          return yield* HttpServerResponse.json({ seen, cause: (cause as { _tag: string })._tag });
+        }
         if (path === "/native-orchestration") {
           const reply = yield* revised.get("native").prompt("two", { requestId: "two" });
           return HttpServerResponse.text(reply.text);
