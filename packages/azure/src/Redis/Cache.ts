@@ -629,8 +629,8 @@ const toConfiguration = (config: CacheRedisConfiguration | undefined) => {
   };
   const secrets: WireConfiguration = {
     rdb_storage_connection_string: c.rdbStorageConnectionString,
-    aof_storage_connection_string_0: c.aofStorageConnectionString0?.pipe(Redacted.value),
-    aof_storage_connection_string_1: c.aofStorageConnectionString1?.pipe(Redacted.value),
+    aof_storage_connection_string_0: c.aofStorageConnectionString0,
+    aof_storage_connection_string_1: c.aofStorageConnectionString1,
   };
   const strip = (value: WireConfiguration) =>
     Object.fromEntries(
