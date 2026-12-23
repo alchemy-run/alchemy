@@ -24,7 +24,7 @@ import {
   Harness,
   HarnessError,
   type Engine,
-  type EngineOptions,
+  type ResumableEngineOptions,
   type EngineValues,
   type HistoryOptions,
   type Reply,
@@ -717,7 +717,7 @@ export const storedAs = (
  */
 export const actingOn = (
   values: EngineValues,
-  options: Pick<EngineOptions, "identified">,
+  options: Pick<ResumableEngineOptions, "identified">,
   session: { readonly id: string; readonly name: string },
   model: string,
 ): Effect.Effect<Stored | undefined, HarnessError, RuntimeContext> =>
@@ -1102,6 +1102,13 @@ const prepare = (
       );
       if (Option.isSome(service) && service.value.needsAs) state.acting.add(model);
     }
+    // Only a mention checks what a model's middleware provides against `as`.
+    if (state.acting.has(defaultModel) && !models.slice(1).includes(defaultModel))
+      return yield* Effect.die(
+        new HarnessError({
+          message: `The default model ${defaultModel.modelName} is answered by what a session acts as. Mention it in the prose of ${definition.name}, so that its \`as\` is checked against the model.`,
+        }),
+      );
     if (models.some((model) => state.acting.has(model))) needsIdentity = true;
 
     for (const model of models) state.models.set(model.modelName, model);
@@ -1338,7 +1345,8 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       sessions: {
         prefix: definition.name + "/",
         get: sessionOf,
-        identified: (as, model) => !unidentified(findModel(model), as),
+        // A stored session may be on a model nothing grants it any more.
+        identified: (as, model) => !unidentified(findModel(model) ?? state.models.get(model), as),
       },
       models,
       tools: every,

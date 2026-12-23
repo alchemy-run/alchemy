@@ -298,7 +298,8 @@ export const Harness = <
               declared,
               Effect.gen(function* () {
                 const id = yield* (yield* get).open();
-                return threadStateStoreOf((yield* registry.open).values, id);
+                const engine = yield* registry.open;
+                return engine.state?.(id) ?? threadStateStoreOf(engine.values, id);
               }),
             ),
           status: Effect.flatMap(

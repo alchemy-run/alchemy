@@ -19,7 +19,7 @@ export type ModelOptions<E = never, R = never> = Parameters<
    * the Worker's AI binding.
    */
   gateway?: Effect.Effect<Cloudflare.AI.Gateway, E, R>;
-} & HarnessOptions;
+} & Omit<HarnessOptions, "pdfs">;
 
 /**
  * Back a model with one of the models Cloudflare hosts (the `@cf/...` ids).
@@ -62,9 +62,9 @@ import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
  */
 export const Model = <Self, E = never, R = never, const Ms extends List = List>(
   model: ModelClass<Self, string, Ms>,
-  { gateway, contextWindow, maxTokens, images, pdfs, ...options }: ModelOptions<E, R>,
+  { gateway, contextWindow, maxTokens, images, ...options }: ModelOptions<E, R>,
 ) => {
-  const harness: HarnessOptions = { contextWindow, maxTokens, images, pdfs };
+  const harness: HarnessOptions = { contextWindow, maxTokens, images };
   return gateway === undefined
     ? Layer.unwrap(
         Effect.gen(function* () {

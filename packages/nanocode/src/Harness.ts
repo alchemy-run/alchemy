@@ -565,7 +565,7 @@ function makeEngine(
           entry.cwd,
         ).pipe(
           Scope.provide(scope),
-          Effect.provideService(ThreadStateStore, threadStateStoreOf(values, name)),
+          Effect.provideService(ThreadStateStore, threadStateStoreOf(values, entry.id)),
           Effect.provideService(ToolSession, { name, id: entry.id, acting }),
         );
         if (workspace && !native?.config.workspace) entry.cwd = workspace.root;
@@ -1441,7 +1441,16 @@ function makeEngine(
         history: (options) => on((s) => s.history(options)),
         events: (options) =>
           Stream.unwrap(Effect.map(same, ({ session }) => session.events(options))),
-        delete: Effect.scoped(Effect.flatMap(hold, ({ session }) => session.delete)),
+        delete: Effect.scoped(
+          Effect.flatMap(hold, (held) =>
+            Effect.flatMap(held.id, (id) =>
+              // Deleting twice is fine, but not deleting the one started since.
+              seen !== undefined && id !== undefined && id !== seen
+                ? refuse("Session was deleted")
+                : held.session.delete,
+            ),
+          ),
+        ),
         snapshot: on((s) => s.snapshot),
         compact: on((s) => s.compact),
         preconnect: on((s) => s.preconnect),
@@ -1460,8 +1469,29 @@ function makeEngine(
         },
       };
     };
+    /**
+     * A session's state, kept under its id: a write that began before the session
+     * was deleted never reaches the next one of the same name.
+     */
+    const stateOf = (name: string): ThreadStateStore["Service"] => {
+      const store = values.get("session:" + name).pipe(
+        Effect.flatMap((row) =>
+          row === undefined
+            ? refuse("Session was deleted")
+            : Effect.succeed(threadStateStoreOf(values, (JSON.parse(row) as Identity).id)),
+        ),
+        Effect.orDie,
+      );
+      return {
+        get: (key) => Effect.flatMap(store, (state) => state.get(key)),
+        put: (key, value) => Effect.flatMap(store, (state) => state.put(key, value)),
+        swap: (key, expected, next) =>
+          Effect.flatMap(store, (state) => state.swap(key, expected, next)),
+      };
+    };
     return {
       values,
+      state: stateOf,
       keepsValues: true,
       toolName: (tool, offer) => {
         if (!isTool(tool) && !isToolTag(tool)) return String(tool);

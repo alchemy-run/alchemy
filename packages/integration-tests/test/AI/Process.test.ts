@@ -1431,6 +1431,40 @@ describe("AI.Process: what a process declares its sessions act as", { tags: ["un
           ),
         ),
       );
+      // Nothing grants the session its model any more, though the harness still has it.
+      yield* Effect.gen(function* () {
+        const one = (yield* Leaf).get("one");
+        yield* one.prompt("Again.");
+        expect(Option.getOrThrow(yield* Stream.runHead(one.events()))).toMatchObject({
+          stopReason: "error",
+        });
+        expect(rounds).toBe(1);
+      }).pipe(
+        Effect.provide(
+          instance(Binder.toLayer({ description: "Bind a book." })`Bind on ${Metered}.` as never),
+        ),
+      );
+    }),
+  );
+
+  it.effect("is checked against a guarded default model, which it has to mention", () =>
+    Effect.gen(function* () {
+      class Desk extends AI.Process<Desk>()("Desk", { as: [Trace] }) {}
+      const built = yield* Layer.build(
+        Desk.toLayer({ description: "Greet." })`Greet.`.pipe(
+          Layer.provide(Layer.merge(Pi.HarnessLive, AI.DefaultModel(Metered))),
+          Layer.provide(
+            Layer.merge(
+              Metered.layer(Replies).pipe(Layer.provide(Layer.succeed(Meter, (effect) => effect))),
+              Pi.MemoryStorage,
+            ),
+          ),
+        ),
+      ).pipe(Effect.scoped, Effect.exit);
+      expect(String(built)).toContain("Mention it in the prose of Desk");
+      // Mentioned, the model is checked against `as`.
+      // @ts-expect-error `Metered` needs a `Customer`, so `Desk` must declare `as: [Customer]`
+      Desk.toLayer({ description: "Greet." })`Greet on ${Metered}.`;
     }),
   );
 });

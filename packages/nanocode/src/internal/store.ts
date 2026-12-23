@@ -59,10 +59,10 @@ export function store(sql: Contracts.SqlHost, entity = "") {
     entity + key,
     value,
   ];
-  /** Remove a session's row and every value kept under its name. */
-  const forget = (name: string): Contracts.Statement => [
+  /** Remove a session's row, every value kept under its name, and its state, kept under its id. */
+  const forget = (name: string, id = ""): Contracts.Statement => [
     "DELETE FROM alchemy_nanocode WHERE key IN (?,?,?,?)",
-    ...["session:" + name, "as:" + name, "config:" + name, threadStateKey(name)].map(
+    ...["session:" + name, "as:" + name, "config:" + name, threadStateKey(id)].map(
       (key) => entity + key,
     ),
   ];
@@ -211,7 +211,7 @@ export function store(sql: Contracts.SqlHost, entity = "") {
             drops.push(["DROP TABLE IF EXISTS " + name]);
           }
         }
-        await run(...drops, forget(name));
+        await run(...drops, forget(name, id));
       },
     };
     function history() {

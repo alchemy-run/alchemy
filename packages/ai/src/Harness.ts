@@ -247,16 +247,16 @@ export interface EngineOptions {
   readonly tools: ReadonlyArray<unknown>;
   /** What each process's sessions give their sandbox. */
   readonly grants: ReadonlyArray<SessionGrants>;
+}
+
+/** What `makeHarness` opens an engine with. @internal */
+export interface ResumableEngineOptions extends EngineOptions {
   /** Whether the session of this name, stored with the identity `as`, may run on a model now. */
   readonly identified: (
     session: string,
     as: RequestContext.Json | undefined,
     model: string,
   ) => boolean;
-}
-
-/** What `makeHarness` opens an engine with. @internal */
-export interface ResumableEngineOptions extends EngineOptions {
   /** Resolve a stored session name against the processes registered on this instance. */
   readonly resume: (
     name: string,

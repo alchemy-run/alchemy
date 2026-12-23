@@ -53,6 +53,8 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       const storage = yield* Storage;
       const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
       let refused: string | undefined;
+      /** Holds the next state write back until `resume`. */
+      let held: { reached: Deferred.Deferred<void>; resume: Promise<unknown> } | undefined;
       let removable = true;
       const live = Desk.toLayer({ description: "Greet." })`Greet.`.pipe(
         Layer.provideMerge(
@@ -79,7 +81,19 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
                     )
                   )
                     throw new Error("storage unavailable");
-                  return host.transaction(kind, op, statements, ...rest);
+                  const write = () => host.transaction(kind, op, statements, ...rest);
+                  if (
+                    held === undefined ||
+                    !statements.some(
+                      ([query, key]) =>
+                        query.startsWith("INSERT") && String(key).startsWith("state:"),
+                    )
+                  )
+                    return write();
+                  const { reached, resume } = held;
+                  held = undefined;
+                  Deferred.doneUnsafe(reached, Effect.void);
+                  return resume.then(write);
                 },
               },
             }),
@@ -114,6 +128,18 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         expect(yield* ownerOf("one")).toBeUndefined();
         yield* desk.start("one", owner("grace"));
         expect(yield* ownerOf("one")).toEqual({ "Test/Owner": "grace" });
+        expect(yield* visits).toBe(0);
+
+        // A write that is still under way when its session is deleted doesn't reach the next one.
+        const reached = yield* Deferred.make<void>();
+        let resume!: (value?: unknown) => void;
+        held = { reached, resume: new Promise((resolve) => (resume = resolve)) };
+        const late = yield* Effect.forkChild(visits.set(7));
+        yield* Deferred.await(reached);
+        yield* desk.delete("one");
+        yield* desk.start("one", owner("eve"));
+        resume();
+        yield* Fiber.join(late);
         expect(yield* visits).toBe(0);
       }).pipe(Effect.provide(live));
     }).pipe(Effect.provide(SqliteStorage(":memory:"))),
@@ -545,7 +571,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           expect(rounds).toBe(1);
         }).pipe(
           Effect.provide(
-            Clerk.toLayer({ description: "Clerk" })`Take notes.`.pipe(
+            Clerk.toLayer({ description: "Clerk" })`Take notes on ${Guarded}.`.pipe(
               Layer.provideMerge(
                 live(
                   Guarded,
@@ -592,6 +618,12 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         yield* session("").delete;
         expect((yield* Effect.flip(used.send("Hello."))).message).toContain("deleted");
         expect(yield* session("").exists).toBe(false);
+        // Nor does who held it delete the one started since.
+        yield* session("").open();
+        expect((yield* Effect.flip(used.delete)).message).toContain("deleted");
+        expect(yield* session("").exists).toBe(true);
+        yield* session("").delete;
+        yield* used.delete;
       }).pipe(
         Effect.provide(
           Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
