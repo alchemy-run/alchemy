@@ -72,9 +72,7 @@ export const AnthropicMessagesHttp = Layer.effect(
           );
         const labels = [
           ...new Set(
-            models.map((id) =>
-              typeof id === "string" ? id : `Output(${JSON.stringify(Output.ownerOf(id))})`,
-            ),
+            models.map((id) => (typeof id === "string" ? id : `Output(${Output.ownerOf(id)})`)),
           ),
         ].sort();
         yield* bind`AWS.Bedrock.AnthropicMessages(${labels.join(",")})`({

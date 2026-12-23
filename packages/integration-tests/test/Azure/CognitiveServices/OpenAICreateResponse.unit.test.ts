@@ -185,6 +185,21 @@ describe(
         yield* (yield* under(selected))({ body: "{}" });
         expect(json(sent.at(-1)!)).toEqual({ model: "chat-blue" });
         expect(String(yield* Effect.flip(Effect.sandbox(under("prod"))))).toContain("Output.named");
+        // Two deployments with one logical ID, each in a namespace of its own.
+        const declared = (region: string) =>
+          CognitiveServices.OpenAICreateResponse(
+            account("acme"),
+            Output.of({
+              Type: "Azure.CognitiveServices.Deployment",
+              LogicalId: "Chat",
+              FQN: `${region}/Chat`,
+            } as ResourceLike) as unknown as CognitiveServices.Deployment,
+          );
+        yield* declared("East");
+        yield* declared("East");
+        expect(String(yield* Effect.flip(Effect.sandbox(declared("West"))))).toContain(
+          "Output.named",
+        );
       }).pipe(
         Effect.provide(bound(sent, [], () => new Response("{}"))),
         Effect.provideService(RuntimeContext, {

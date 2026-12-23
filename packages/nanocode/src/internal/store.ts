@@ -258,13 +258,17 @@ export function store(sql: Contracts.SqlHost, entity = "") {
             ...entries.map(({ seq, item }) =>
               historyRows.insert("seq,item", "", seq, JSON.stringify(item)),
             ),
-            turns.insert(
-              "id,outcome,start,size",
-              "",
-              request_id,
-              JSON.stringify({ request_id, status, error } satisfies Outcome),
-              size,
-              entries.length,
+            // Nanocode's log forgets a message it was steered with, and a retry of one would
+            // be a turn of its own. Its answer is that of the turn that read it.
+            ...[request_id, ...steered].map((id) =>
+              turns.insert(
+                "id,outcome,start,size",
+                "",
+                id,
+                JSON.stringify({ request_id: id, status, error } satisfies Outcome),
+                size,
+                entries.length,
+              ),
             ),
             ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, entity + key],
             ...[request_id, ...steered].map((id) => messages.remove("id=?", id)),

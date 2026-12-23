@@ -833,9 +833,10 @@ function makeEngine(
         timing?.finish(report.status, runtime.memoryBytes);
         Object.assign(entry, checkpoint);
         for (const item of entries) emit({ type: "item", ...item });
-        const waiter = waiters.get(report.request_id);
-        if (waiter) {
-          waiters.delete(report.request_id);
+        for (const id of [report.request_id, ...read]) {
+          const waiter = waiters.get(id);
+          if (!waiter) continue;
+          waiters.delete(id);
           Deferred.doneUnsafe(waiter, reply(report, entries));
         }
         live(progress.reset());
@@ -1038,9 +1039,12 @@ function makeEngine(
                   )
                 : accepted;
             }
-            if (!existing) {
+            // The running turn is to read it, and answers it.
+            const steering = !existing && session.steers.has(id);
+            if (steering && delivery !== "prompt") return accepted;
+            const known = existing || steering;
+            if (!known) {
               if (sent.model) yield* resolveModel(sent.model.modelName, entry);
-              if (delivery !== "prompt" && session.steers.has(id)) return accepted;
               if (delivery === "steer") {
                 if (yield* attempt(() => runtime.steered(id, text))) return accepted;
                 const active = driving && entry.active;
@@ -1056,7 +1060,7 @@ function makeEngine(
             }
             const turnModel = sent.model?.modelName ?? entry.model;
             const { prompt, images } =
-              existing || !sent.attachments?.length
+              known || !sent.attachments?.length
                 ? { prompt: text, images: undefined }
                 : yield* attach(
                     id,
@@ -1075,7 +1079,7 @@ function makeEngine(
               });
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
-            if (!existing) {
+            if (!known) {
               yield* attempt(() => inbox.add(id, prompt, sent.model?.modelName, images));
               yield* submit(session, id, prompt, sent.model?.modelName, images);
             }

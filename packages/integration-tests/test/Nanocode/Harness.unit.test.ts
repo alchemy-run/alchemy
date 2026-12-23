@@ -918,6 +918,47 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 10000 },
   );
+  test.live(
+    "a retried steer stays read after Nanocode's log has forgotten it",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+        const resume = yield* Deferred.make<void>();
+        const reading = yield* Deferred.make<void>();
+        const wait = Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(resume));
+        const correct = { requestId: "correction" };
+        const said = yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("steer");
+          yield* session.send("first-marker", { requestId: "turn" });
+          yield* Deferred.await(reading);
+          yield* session.steer("second-marker", correct);
+          const answer = yield* Effect.forkChild(session.prompt("second-marker", correct), {
+            startImmediately: true,
+          });
+          yield* Deferred.succeed(resume, undefined);
+          expect((yield* Fiber.join(answer)).text).toContain("second-marker");
+          // More turns than its log keeps.
+          yield* Effect.forEach(Array.from({ length: 20 }), () => session.prompt("Next."), {
+            discard: true,
+          });
+          return (yield* session.history({ take: 100 })).items;
+        }).pipe(Effect.provide(layer(path, wait)));
+        expect(
+          said.filter(({ item }) => item.type === "user" && item.text === "second-marker"),
+        ).toHaveLength(1);
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("steer");
+          expect((yield* session.prompt("second-marker", correct)).text).toContain("second-marker");
+          yield* session.steer("second-marker", correct);
+          yield* session.send("second-marker", correct);
+          yield* session.prompt("Last.");
+          const { items } = yield* session.history({ take: 100 });
+          expect(items.slice(0, said.length)).toEqual(said);
+          expect(items).toHaveLength(said.length + 2);
+        }).pipe(Effect.provide(layer(path)));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 20_000 },
+  );
   test.effect(
     "concurrent prompts receive their own answers in order",
     () =>

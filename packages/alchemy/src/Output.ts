@@ -125,17 +125,18 @@ export type Expr<A = any, Req = any> =
 const claimedKeys = new WeakMap<object, Map<string, string>>();
 
 /**
- * Two ids can have one key (`team-a.url` and `team_a.url`). The second would
- * replace the first's value, and both would read it, so refuse at deploy.
+ * Two Outputs can have one key (`team-a.url` and `team_a.url`, or those of two
+ * resources with one logical ID in two namespaces). The second would replace the
+ * first's value, and both would read it, so refuse at deploy.
  */
-const claimKey = (host: object, key: string, id: string): Effect.Effect<void> =>
+const claimKey = (host: object, key: string, owner: string): Effect.Effect<void> =>
   Effect.suspend(() => {
     if (globalThis.__ALCHEMY_RUNTIME__) return Effect.void;
     let claimed = claimedKeys.get(host);
     if (claimed === undefined) claimedKeys.set(host, (claimed = new Map()));
     const holder = claimed.get(key);
-    claimed.set(key, holder ?? id);
-    return holder === undefined || holder === id
+    claimed.set(key, holder ?? owner);
+    return holder === undefined || holder === owner
       ? Effect.void
       : Effect.die(
           new Error(
@@ -162,15 +163,14 @@ export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
   }
 
   asEffect(): any {
-    return this.bind(this.toString(), ownerOf(this));
+    return this.bind(this.toString());
   }
 
-  /** `owner` tells what the name stands for from others that have the same `id`. */
-  public bind(id: string, owner = id): any {
+  public bind(id: string): any {
     // `set`/`get` store keys verbatim, so canonicalize here (the caller's job).
     const key = sanitizeKey(id);
     return RuntimeContext.pipe(
-      Effect.tap((ctx) => claimKey(ctx, key, owner)),
+      Effect.tap((ctx) => claimKey(ctx, key, ownerOf(this))),
       Effect.flatMap((ctx) => Effect.map(ctx.set(key, this), (k) => ctx.get<A>(k))),
     );
   }
@@ -462,10 +462,10 @@ export class NamedExpr<A, Req = never> extends BaseExpr<A, Req> {
   readonly bindingName: string;
   /**
    * Set when {@link interpolate} made the name from the text of what it names:
-   * tells it from another with that text, see `ownerOf`.
+   * tells it from another with that text, see `identityOf`.
    */
-  readonly derived: string | undefined;
-  constructor(expr: Expr<A, Req>, bindingName: string, derived?: string) {
+  readonly derived: unknown;
+  constructor(expr: Expr<A, Req>, bindingName: string, derived?: unknown) {
     super();
     this.expr = expr;
     this.bindingName = bindingName;
@@ -506,20 +506,21 @@ const ofComposite = (output: unknown): boolean => {
 /**
  * What tells an Output that isn't {@link isAnonymous} from another with the
  * same text. A literal can have the text of another Output: `true` that of
- * "true", and "Db.url" that of a resource's output. An environment variable is
- * claimed for it, and a binding that names itself after an Output uses it.
+ * "true", and "Db.url" that of a resource's output. Resources in two namespaces
+ * can have one logical ID. An environment variable is claimed for it, and a
+ * binding that names itself after an Output uses it.
  */
-export const ownerOf = (output: Output | Expr): string => {
+export const ownerOf = (output: Output | Expr): string => JSON.stringify(identityOf(output));
+
+const identityOf = (output: Output | Expr): unknown => {
   const expr = (output as any)[ExprSymbol] ?? output;
   const text: string = expr[inspect]();
-  if (isLiteralExpr(expr)) return JSON.stringify([typeof expr.value, text]);
+  if (isLiteralExpr(expr)) return { [typeof expr.value]: text };
+  if (isResourceExpr(expr)) return { resource: expr.src.FQN };
   if (isNamedExpr(expr)) return expr.derived ?? text;
-  if (isAllExpr(expr)) return JSON.stringify(expr.outs.map(ownerOf));
-  if (isPropExpr(expr) || isApplyExpr(expr)) {
-    const of: Expr = expr.expr;
-    const owner = ownerOf(of);
-    return owner === of[inspect]() ? text : JSON.stringify([owner, text]);
-  }
+  if (isAllExpr(expr)) return expr.outs.map(identityOf);
+  if (isPropExpr(expr)) return { of: identityOf(expr.expr), attr: expr.identifier };
+  if (isApplyExpr(expr)) return { of: identityOf(expr.expr), text };
   return text;
 };
 
@@ -767,14 +768,10 @@ export const interpolate = <Args extends any[]>(
     .map((str, i) => (i < outs.length ? `${str}\${${textOf(outs[i])}}` : str))
     .join("");
   // Here `1` and "1" are the same: both are read as text.
-  const owners = outs.map((out) =>
-    isLiteralExpr(out) ? [textOf(out)] : ownerOf(out as unknown as Expr),
+  const values = outs.map((out) =>
+    isLiteralExpr(out) ? { text: textOf(out) } : identityOf(out as unknown as Expr),
   );
-  return new NamedExpr(
-    expr as Expr<string>,
-    `interpolate(${name})`,
-    JSON.stringify([template, owners]),
-  ) as any;
+  return new NamedExpr(expr as Expr<string>, `interpolate(${name})`, { template, values }) as any;
 };
 
 function proxy(self: any): any {

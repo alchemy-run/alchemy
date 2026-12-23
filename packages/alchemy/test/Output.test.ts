@@ -1367,6 +1367,21 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       expect(String(yield* Effect.flip(Effect.sandbox(nested.asEffect())))).toContain(
         "Output.named",
       );
+      // Resources in two namespaces can have one logical ID.
+      const chat = (region: string): any =>
+        Output.of(fakeResource("Test.Deployment", `${region}/Chat`, "Chat"));
+      yield* chat("East").deploymentName.asEffect();
+      yield* chat("East").deploymentName.asEffect();
+      yield* Output.named(chat("West").deploymentName, "West").asEffect();
+      expect(env).toHaveProperty("Chat_deploymentName");
+      for (const west of [
+        chat("West").deploymentName.asEffect(),
+        chat("West").deploymentName.bind("Chat.deploymentName"),
+        Output.named(Output.literal("mini"), "Chat.deploymentName").asEffect(),
+      ])
+        expect(String(yield* Effect.flip(Effect.sandbox(west as Effect.Effect<void>)))).toContain(
+          "bound to this host as Chat_deploymentName",
+        );
       yield* Output.interpolate`port-${80}`.asEffect();
       yield* Output.interpolate`port-${"80"}`.asEffect();
     }).pipe(
