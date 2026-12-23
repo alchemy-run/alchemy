@@ -116,6 +116,61 @@ export type Ruleset = Resource<
  * });
  * ```
  *
+ * ### Rate Limiting
+ * Rules in the `http_ratelimit` phase count requests that share the same
+ * `characteristics` and act once a count passes `requestsPerPeriod`.
+ *
+ * **Example:** Limit each IP per data center
+ * ```typescript
+ * const limits = yield* Cloudflare.Ruleset.Ruleset("RateLimits", {
+ *   zone,
+ *   phase: "http_ratelimit",
+ *   rules: [
+ *     {
+ *       description: "10 logins per IP every 10 seconds",
+ *       expression: `http.request.uri.path eq "/login"`,
+ *       action: "block",
+ *       ratelimit: {
+ *         // cf.colo.id keeps a separate count in every data center
+ *         characteristics: ["cf.colo.id", "ip.src"],
+ *         period: 10,
+ *         requestsPerPeriod: 10,
+ *         mitigationTimeout: 10,
+ *       },
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * **Example:** Limit an API key across every data center
+ *
+ * Leave `cf.colo.id` out of `characteristics` to share one count across
+ * Cloudflare's network. Counts replicate asynchronously, so a sharp spike can
+ * briefly pass the limit. `ip.src` and `cf.unique_visitor_id` can't be counted
+ * globally: without `cf.colo.id` they fail with
+ * `InvalidRateLimitCharacteristics`. Global counting is in early access for
+ * Advanced Rate Limiting customers; a zone without it fails with
+ * `GlobalRateLimitNotEntitled`.
+ * ```typescript
+ * const limits = yield* Cloudflare.Ruleset.Ruleset("RateLimits", {
+ *   zone,
+ *   phase: "http_ratelimit",
+ *   rules: [
+ *     {
+ *       description: "100 requests per API key every minute",
+ *       expression: `starts_with(http.request.uri.path, "/api/")`,
+ *       action: "block",
+ *       ratelimit: {
+ *         characteristics: [`http.request.headers["x-api-key"]`],
+ *         period: 60,
+ *         requestsPerPeriod: 100,
+ *         mitigationTimeout: 60,
+ *       },
+ *     },
+ *   ],
+ * });
+ * ```
+ *
  * @resource
  * @product Rulesets
  * @category Rules & Configuration

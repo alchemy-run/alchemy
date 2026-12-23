@@ -41,6 +41,11 @@ enum S {
     /// whether it is whole.
     Bool(String),
     Num(String, bool),
+    /// A `bigint` the solver knows as a whole number of any size.
+    Big(String),
+    /// A `BigDecimal` the solver knows as the exact number it is, and its scale: what the
+    /// contract of `effect/BigDecimal` says each function makes of the two.
+    Dec(String, String),
     Str(String),
     Obj(Arc<SObj>),
     Arr(Arc<Vec<S>>),
@@ -100,6 +105,9 @@ struct Folded {
 enum Other {
     Instance(Sym, Vec<S>),
     Row(usize, Vec<S>),
+    /// A row a projection was given before the step: an event of one of the kinds it takes,
+    /// under the id of the instance that recorded it. Many rows can be under one id.
+    Given(usize),
 }
 
 /// How a view's rows are keyed, where it is one a proof follows.
@@ -226,6 +234,16 @@ enum SOp {
 struct SList {
     items: Vec<S>,
     rests: Vec<String>,
+}
+
+/// A time the solver knows as a number, as the moment the library makes of it: what a
+/// handler is given as `now`, and an event as the time it was recorded at.
+fn moment(program: &Program, time: String) -> S {
+    let [kind, at, _] = program.moment;
+    S::Obj(Arc::new(SObj {
+        class: Some(kind),
+        fields: vec![(program.tag, S::Val(Value::str("Utc"))), (at, S::Num(time, true))],
+    }))
 }
 
 struct SObj {
@@ -704,6 +722,16 @@ impl<'m> Run<'m> {
             let (a, b, whole) = self.numbers(then, otherwise).ok()?;
             return Some(S::Num(format!("(ite {test} {a} {b})"), whole));
         }
+        if let (Some(a), Some(b)) = (self.bigint(then), self.bigint(otherwise)) {
+            return Some(S::Big(format!("(ite {test} {a} {b})")));
+        }
+        if matches!(then, S::Dec(..)) || matches!(otherwise, S::Dec(..)) {
+            let ((a, x), (b, y)) = (self.decimal_of(then)?, self.decimal_of(otherwise)?);
+            return Some(S::Dec(
+                format!("(ite {test} {a} {b})"),
+                format!("(ite {test} {x} {y})"),
+            ));
+        }
         None
     }
 
@@ -733,7 +761,7 @@ impl<'m> Run<'m> {
     /// platform hands it more: a field of it that is not here is not followed.
     fn deciding(&mut self, aggregate: &Aggregate, sent: &S, now: &str) -> S {
         let program = self.program;
-        let mut fields = vec![(program.names.met("now"), S::Num(now.to_string(), true))];
+        let mut fields = vec![(program.names.met("now"), moment(program, now.to_string()))];
         if let Ok(id @ (S::Str(_) | S::Val(Value::Str(_)))) =
             self.call(&S::Val(aggregate.key_of.clone()), vec![sent.clone()], 0)
         {
@@ -795,6 +823,26 @@ impl<'m> Run<'m> {
                     }
                 }
                 S::Num(name, whole)
+            }
+            Type::Big { min, max, xmin, xmax } => {
+                let name = self.name(hint);
+                self.declared.push(format!("(declare-const {name} Int)"));
+                if checked {
+                    for (term, operator) in big_bounds(min, max, xmin, xmax) {
+                        self.path.push(format!("({operator} {name} {term})"));
+                    }
+                }
+                S::Big(name)
+            }
+            // Any number at all, held exactly: a proof of it holds of every decimal.
+            Type::Decimal => {
+                let (worth, scale) = (
+                    self.name(&format!("{hint}.worth")),
+                    self.name(&format!("{hint}.scale")),
+                );
+                self.declared.push(format!("(declare-const {worth} Real)"));
+                self.declared.push(format!("(declare-const {scale} Int)"));
+                S::Dec(worth, scale)
             }
             Type::Struct { fields, .. } => {
                 let mut made = Vec::with_capacity(fields.len());
@@ -861,9 +909,10 @@ impl<'m> Run<'m> {
         match value {
             S::Val(value) => Truth::Known(value.truthy()),
             S::Bool(term) => Truth::Term(term.clone()),
-            S::Num(term, _) => Truth::Term(format!("(not (= {term} 0))")),
+            S::Num(term, _) | S::Big(term) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
             S::Obj(_)
+            | S::Dec(..)
             | S::Arr(_)
             | S::Fn(..)
             | S::Effect(..)
@@ -889,6 +938,138 @@ impl<'m> Run<'m> {
         }
     }
 
+    /// A decimal as the exact number it is and its scale, each a term: one the solver knows,
+    /// or one made of a `bigint` the solver knows at a scale that is known.
+    fn decimal_of(&self, value: &S) -> Option<(String, String)> {
+        let made =
+            |class: Option<Sym>| class.is_some_and(|class| self.program.names.text(class) == "#BigDecimal");
+        let (digits, scale) = match value {
+            S::Dec(worth, scale) => return Some((worth.clone(), scale.clone())),
+            S::Val(Value::Obj(obj)) if made(obj.class) => (
+                S::Val(obj.get(self.program.names.find("value")?)?.clone()),
+                obj.get(self.program.names.find("scale")?)?.clone(),
+            ),
+            S::Obj(obj) if made(obj.class) => match obj.get(self.program.names.find("scale")?)? {
+                S::Val(scale) => (obj.get(self.program.names.find("value")?)?.clone(), scale.clone()),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let Value::Num(scale) = scale else { return None };
+        if scale.fract() != 0.0 || scale.abs() > 400.0 {
+            return None;
+        }
+        let digits = self.bigint(&digits)?;
+        let power = whole_term(&num_traits::Pow::pow(Whole::from(10u8), scale.abs() as u32));
+        let worth = if scale >= 0.0 {
+            format!("(/ (to_real {digits}) {power}.0)")
+        } else {
+            format!("(to_real (* {digits} {power}))")
+        };
+        Some((worth, whole_term(&Whole::from(scale as i64))))
+    }
+
+    /// `BigDecimal.<member>(...args)` where a decimal given is one the solver knows: what the
+    /// contract makes of each decimal's exact number and scale. A function the contract says
+    /// nothing of this way, or one given only part of what it takes, is not followed.
+    fn decimals(&mut self, member: &str, args: &[S]) -> P<S> {
+        let decimal = |run: &Self, at: usize| {
+            args.get(at)
+                .and_then(|arg| run.decimal_of(arg))
+                .ok_or_else(gave_up)
+        };
+        let bounds = |run: &Self| -> P<((String, String), (String, String))> {
+            let options = args.get(1).ok_or_else(gave_up)?;
+            let field = |name: &str| -> P<(String, String)> {
+                let key = run.program.names.find(name).ok_or_else(gave_up)?;
+                run.decimal_of(&run.member(options, key)?).ok_or_else(gave_up)
+            };
+            Ok((field("minimum")?, field("maximum")?))
+        };
+        let compare = |(a, _): &(String, String), (b, _): &(String, String)| {
+            format!("(ite (< {a} {b}) (- 1) (ite (> {a} {b}) 1 0))")
+        };
+        let pick = |test: String, (a, x): &(String, String), (b, y): &(String, String)| {
+            S::Dec(format!("(ite {test} {a} {b})"), format!("(ite {test} {x} {y})"))
+        };
+        let unary = matches!(
+            member,
+            "negate" | "abs" | "sign" | "isZero" | "isNegative" | "isPositive"
+        );
+        if !unary && args.len() < 2 {
+            return Err(gave_up());
+        }
+        let (a, x) = decimal(self, 0)?;
+        Ok(match member {
+            "negate" => S::Dec(format!("(- {a})"), x),
+            "abs" => S::Dec(format!("(ite (< {a} 0.0) (- {a}) {a})"), x),
+            "sign" => S::Num(format!("(ite (< {a} 0.0) (- 1) (ite (> {a} 0.0) 1 0))"), true),
+            "isZero" => S::Bool(format!("(= {a} 0.0)")),
+            "isNegative" => S::Bool(format!("(< {a} 0.0)")),
+            "isPositive" => S::Bool(format!("(> {a} 0.0)")),
+            "clamp" => {
+                let (least, most) = bounds(self)?;
+                let low = pick(format!("(>= {a} {})", least.0), &(a.clone(), x.clone()), &least);
+                let low = self.decimal_of(&low).ok_or_else(gave_up)?;
+                pick(format!("(<= {} {})", low.0, most.0), &low, &most)
+            }
+            "between" => {
+                let (least, most) = bounds(self)?;
+                S::Bool(format!("(and (>= {a} {}) (<= {a} {}))", least.0, most.0))
+            }
+            _ => {
+                let (b, y) = decimal(self, 1)?;
+                let larger = format!("(ite (>= {x} {y}) {x} {y})");
+                match member {
+                    "sum" => S::Dec(
+                        format!("(+ {a} {b})"),
+                        format!("(ite (= {b} 0.0) {x} (ite (= {a} 0.0) {y} {larger}))"),
+                    ),
+                    "subtract" => S::Dec(
+                        format!("(- {a} {b})"),
+                        format!("(ite (= {b} 0.0) {x} (ite (= {a} 0.0) {y} {larger}))"),
+                    ),
+                    "multiply" => S::Dec(
+                        format!("(* {a} {b})"),
+                        format!("(ite (or (= {a} 0.0) (= {b} 0.0)) 0 (+ {x} {y}))"),
+                    ),
+                    "Order" => S::Num(compare(&(a, x), &(b, y)), true),
+                    "Equivalence" | "equals" => S::Bool(format!("(= {a} {b})")),
+                    "isLessThan" => S::Bool(format!("(< {a} {b})")),
+                    "isLessThanOrEqualTo" => S::Bool(format!("(<= {a} {b})")),
+                    "isGreaterThan" => S::Bool(format!("(> {a} {b})")),
+                    "isGreaterThanOrEqualTo" => S::Bool(format!("(>= {a} {b})")),
+                    "min" => pick(format!("(<= {a} {b})"), &(a, x), &(b, y)),
+                    "max" => pick(format!("(>= {a} {b})"), &(a, x), &(b, y)),
+                    _ => return Err(gave_up()),
+                }
+            }
+        })
+    }
+
+    /// An argument of a call, and each item of a list spread into one: `f(a, ...rest)`.
+    fn argument(&mut self, arg: &Expr, scope: &Scope, values: &mut Vec<S>) -> P<()> {
+        let Expr::Spread(list) = arg else {
+            values.push(self.expr(arg, scope)?);
+            return Ok(());
+        };
+        match self.expr(list, scope)? {
+            S::Arr(items) => values.extend(items.iter().cloned()),
+            S::Val(Value::Arr(items)) => values.extend(items.iter().cloned().map(S::Val)),
+            _ => return Err(gave_up()),
+        }
+        Ok(())
+    }
+
+    /// A `bigint` as a term, where it is one.
+    fn bigint(&self, value: &S) -> Option<String> {
+        match value {
+            S::Big(term) => Some(term.clone()),
+            S::Val(Value::Big(whole)) => Some(whole_term(whole)),
+            _ => None,
+        }
+    }
+
     /// Two numbers as terms of one kind.
     fn numbers(&self, left: &S, right: &S) -> P<(String, String, bool)> {
         let (a, whole_a) = self.numeric(left).ok_or_else(gave_up)?;
@@ -906,21 +1087,52 @@ impl<'m> Run<'m> {
             // Something made is never nothing, a text, a number or a truth. Whether it is another
             // thing made is whether they are one and the same, which is not followed.
             (
-                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::Eff(_) | S::Op(_),
-                S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
+                S::Obj(_)
+                | S::Dec(..)
+                | S::Arr(_)
+                | S::Fn(..)
+                | S::Effect(..)
+                | S::Modify(..)
+                | S::Eff(_)
+                | S::Op(_),
+                S::Val(
+                    Value::Null
+                    | Value::Undef
+                    | Value::Bool(_)
+                    | Value::Num(_)
+                    | Value::Big(_)
+                    | Value::Str(_),
+                )
                 | S::Bool(_)
                 | S::Num(..)
+                | S::Big(_)
                 | S::Str(_),
             )
             | (
-                S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
+                S::Val(
+                    Value::Null
+                    | Value::Undef
+                    | Value::Bool(_)
+                    | Value::Num(_)
+                    | Value::Big(_)
+                    | Value::Str(_),
+                )
                 | S::Bool(_)
                 | S::Num(..)
+                | S::Big(_)
                 | S::Str(_),
-                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::Eff(_) | S::Op(_),
+                S::Obj(_)
+                | S::Dec(..)
+                | S::Arr(_)
+                | S::Fn(..)
+                | S::Effect(..)
+                | S::Modify(..)
+                | S::Eff(_)
+                | S::Op(_),
             ) => S::Val(Value::Bool(false)),
             (
                 S::Obj(_)
+                | S::Dec(..)
                 | S::Arr(_)
                 | S::Fn(..)
                 | S::Effect(..)
@@ -933,6 +1145,7 @@ impl<'m> Run<'m> {
             | (
                 _,
                 S::Obj(_)
+                | S::Dec(..)
                 | S::Arr(_)
                 | S::Fn(..)
                 | S::Effect(..)
@@ -947,6 +1160,13 @@ impl<'m> Run<'m> {
             | (S::Num(..), S::Val(Value::Num(_)))
             | (S::Val(Value::Num(_)), S::Num(..)) => {
                 let (a, b, _) = self.numbers(left, right)?;
+                S::Bool(format!("(= {a} {b})"))
+            }
+            (S::Big(_), S::Big(_) | S::Val(Value::Big(_))) | (S::Val(Value::Big(_)), S::Big(_)) => {
+                let (a, b) = (
+                    self.bigint(left).ok_or_else(gave_up)?,
+                    self.bigint(right).ok_or_else(gave_up)?,
+                );
                 S::Bool(format!("(= {a} {b})"))
             }
             (S::Str(a), S::Str(b)) => S::Bool(format!("(= {a} {b})")),
@@ -974,6 +1194,9 @@ impl<'m> Run<'m> {
         }
         if let (S::Val(a), S::Val(b)) = (&left, &right) {
             return binary(operator, a, b).map(S::Val).ok_or_else(gave_up);
+        }
+        if matches!(left, S::Big(_)) || matches!(right, S::Big(_)) {
+            return self.wholes(operator, &left, &right);
         }
         match operator {
             Binary::Eq => self.equal(&left, &right),
@@ -1021,7 +1244,105 @@ impl<'m> Run<'m> {
         }
     }
 
+    /// `left <operator> right`, where one of them is a `bigint` the solver knows: a whole
+    /// number of any size, as JavaScript has it. Arithmetic with a number is a `TypeError`
+    /// there, and is not followed.
+    fn wholes(&mut self, operator: Binary, left: &S, right: &S) -> P<S> {
+        let comparison = match operator {
+            Binary::Lt => Some("<"),
+            Binary::Le => Some("<="),
+            Binary::Gt => Some(">"),
+            Binary::Ge => Some(">="),
+            _ => None,
+        };
+        if matches!(operator, Binary::Eq | Binary::Ne) {
+            let same = self.equal(left, right)?;
+            return Ok(match (operator, same) {
+                (Binary::Ne, S::Bool(term)) => S::Bool(format!("(not {term})")),
+                (Binary::Ne, S::Val(Value::Bool(known))) => S::Val(Value::Bool(!known)),
+                (_, same) => same,
+            });
+        }
+        let (Some(a), Some(b)) = (self.bigint(left), self.bigint(right)) else {
+            // A `bigint` is compared with a number by what each is.
+            let written = comparison.ok_or_else(gave_up)?;
+            let side = |run: &Self, value: &S| match run.bigint(value) {
+                Some(term) => Some(format!("(to_real {term})")),
+                None => run.numeric(value).map(|(term, whole)| real(&term, whole)),
+            };
+            let (a, b) = (
+                side(self, left).ok_or_else(gave_up)?,
+                side(self, right).ok_or_else(gave_up)?,
+            );
+            return Ok(S::Bool(format!("({written} {a} {b})")));
+        };
+        if let Some(written) = comparison {
+            return Ok(S::Bool(format!("({written} {a} {b})")));
+        }
+        // Dividing by a `bigint` that is not known to be something is not followed: by
+        // nothing it throws.
+        let by = || match right {
+            S::Val(Value::Big(by)) if **by != Whole::from(0u8) => Ok(by.clone()),
+            _ => Err(gave_up()),
+        };
+        Ok(S::Big(match operator {
+            Binary::Add => format!("(+ {a} {b})"),
+            Binary::Sub => format!("(- {a} {b})"),
+            Binary::Mul => format!("(* {a} {b})"),
+            // Rounded toward nothing.
+            Binary::Div => {
+                let by = by()?;
+                let size = whole_term(&by.magnitude().clone().into());
+                let (up, down) = (format!("(div {a} {size})"), format!("(div (- {a}) {size})"));
+                if by.sign() == num_bigint::Sign::Minus {
+                    format!("(ite (>= {a} 0) (- {up}) {down})")
+                } else {
+                    format!("(ite (>= {a} 0) {up} (- {down}))")
+                }
+            }
+            // With the sign of what is divided.
+            Binary::Rem => {
+                let by = by()?;
+                let size = whole_term(&by.magnitude().clone().into());
+                format!("(ite (>= {a} 0) (mod {a} {size}) (- (mod (- {a}) {size})))")
+            }
+            _ => return Err(gave_up()),
+        }))
+    }
+
+    /// A function of the library called with values known whole: its own code, run.
+    fn library(&self, module: Sym, member: Sym, args: Vec<Value>) -> P<S> {
+        let Some(Ok(function)) = self.program.library_of(module, member) else {
+            return Err(gave_up());
+        };
+        self.program
+            .call(&function, args, 0, &mut None)
+            .map(S::Val)
+            .map_err(|_| No::Unproved)
+    }
+
     fn member(&self, object: &S, key: Sym) -> P<S> {
+        // What is asked of a time the solver knows only as a number is answered here, and
+        // not by running the library's code on it.
+        if let S::Val(Value::Lib(of)) = object
+            && let Lib::Module(module) = &**of
+            && self.program.names.text(*module) == "DateTime"
+            && matches!(
+                self.program.names.text(key),
+                "formatIsoDate" | "formatIsoDateUtc" | "toEpochMillis"
+            )
+        {
+            return Ok(S::Val(Value::Lib(Arc::new(Lib::Member(*module, key)))));
+        }
+        // And what is asked of a decimal the solver knows, by what its contract makes of the
+        // number and the scale.
+        if let S::Val(Value::Lib(of)) = object
+            && let Lib::Module(module) = &**of
+            && self.program.names.text(*module) == "BigDecimal"
+            && DECIMALS.contains(&self.program.names.text(key))
+        {
+            return Ok(S::Val(Value::Lib(Arc::new(Lib::Member(*module, key)))));
+        }
         match object {
             S::Obj(obj) => match obj.get(key) {
                 Some(held) => Ok(held.clone()),
@@ -1094,16 +1415,15 @@ impl<'m> Run<'m> {
         if self.depth >= DEPTH {
             return Err(gave_up());
         }
-        // The arguments past the ones named are run, not followed.
-        if function.rest.is_some() {
-            halt("a function that takes `...rest`".to_string());
-            return Err(gave_up());
-        }
         self.depth += 1;
         let mut scope = scope.clone();
         let mut args = args.into_iter();
         for pattern in &function.params {
             scope = self.bind(pattern, args.next().unwrap_or(S::Val(Value::Undef)), scope)?;
+        }
+        // The arguments past the ones named, as the list they are.
+        if let Some(rest) = &function.rest {
+            scope = self.bind(rest, S::Arr(Arc::new(args.collect())), scope)?;
         }
         // What a function gives its own names is its own: nothing of it is handed on to
         // whoever called it.
@@ -1203,76 +1523,6 @@ impl<'m> Run<'m> {
                         {
                             let given = args.into_iter().next().ok_or_else(gave_up)?;
                             self.member(&given, self.program.names.met("execute"))
-                        }
-                        // `Option.some(value)`, of a value that is a name for one.
-                        Lib::Member(module, member)
-                            if self.program.names.text(*module) == "Option"
-                                && self.program.names.text(*member) == "some" =>
-                        {
-                            let value = args.into_iter().next().ok_or_else(gave_up)?;
-                            Ok(S::Obj(Arc::new(SObj {
-                                class: None,
-                                fields: vec![
-                                    (self.program.tag, S::Val(Value::str("Some"))),
-                                    (self.program.names.met("value"), value),
-                                ],
-                            })))
-                        }
-                        // `Option.isSome(option)` and `Option.isNone(option)`: by its tag.
-                        Lib::Member(module, member)
-                            if self.program.names.text(*module) == "Option"
-                                && matches!(self.program.names.text(*member), "isSome" | "isNone") =>
-                        {
-                            let tag = match self.program.names.text(*member) {
-                                "isSome" => "Some",
-                                _ => "None",
-                            };
-                            let given = args.into_iter().next().ok_or_else(gave_up)?;
-                            self.tagged(&given, &[Arc::from(tag)])
-                        }
-                        // `Option.getOrElse(option, orElse)`: what it holds, or what the other gives.
-                        Lib::Member(module, member)
-                            if self.program.names.text(*module) == "Option"
-                                && self.program.names.text(*member) == "getOrElse"
-                                && args.len() == 2 =>
-                        {
-                            let mut args = args.into_iter();
-                            let (Some(given), Some(other)) = (args.next(), args.next()) else {
-                                return Err(gave_up());
-                            };
-                            if !matches!(given, S::Obj(_) | S::Val(Value::Obj(_))) {
-                                return Err(gave_up());
-                            }
-                            match self.member(&given, self.program.tag)? {
-                                S::Val(Value::Str(tag)) if &*tag == "Some" => {
-                                    self.member(&given, self.program.names.met("value"))
-                                }
-                                S::Val(Value::Str(tag)) if &*tag == "None" => {
-                                    self.call(&other, Vec::new(), line)
-                                }
-                                _ => Err(gave_up()),
-                            }
-                        }
-                        // `Option.getOrUndefined(read)`: what was read, where anything was.
-                        Lib::Member(module, member)
-                            if self.program.names.text(*module) == "Option"
-                                && matches!(
-                                    self.program.names.text(*member),
-                                    "getOrUndefined" | "getOrNull"
-                                ) =>
-                        {
-                            let nothing = match self.program.names.text(*member) {
-                                "getOrNull" => Value::Null,
-                                _ => Value::Undef,
-                            };
-                            let given = args.into_iter().next().ok_or_else(gave_up)?;
-                            match self.member(&given, self.program.tag)? {
-                                S::Val(Value::Str(tag)) if &*tag == "Some" => {
-                                    self.member(&given, self.program.names.met("value"))
-                                }
-                                S::Val(Value::Str(tag)) if &*tag == "None" => Ok(S::Val(nothing)),
-                                _ => Err(gave_up()),
-                            }
                         }
                         // `Math.max(a, b)` and `Math.min(a, b)`: one or the other, each a way.
                         Lib::Member(module, member)
@@ -1433,14 +1683,22 @@ impl<'m> Run<'m> {
                                     "formatIsoDate" | "formatIsoDateUtc"
                                 ) =>
                         {
+                            let member = *member;
+                            let utc = |obj: &SObj| matches!(obj.get(self.program.tag), Some(S::Val(Value::Str(tag))) if &**tag == "Utc");
+                            let millis = self.program.names.met("epochMilliseconds");
                             match args.as_slice() {
-                                [S::Num(time, true)] => {
-                                    let declared = "(declare-fun day!of (Int) String)".to_string();
-                                    if !self.declared.contains(&declared) {
-                                        self.declared.push(declared);
+                                [S::Obj(obj)] if utc(obj) => match obj.get(millis) {
+                                    Some(S::Num(time, true)) => {
+                                        let declared = "(declare-fun day!of (Int) String)".to_string();
+                                        if !self.declared.contains(&declared) {
+                                            self.declared.push(declared);
+                                        }
+                                        Ok(S::Str(format!("(day!of {time})")))
                                     }
-                                    Ok(S::Str(format!("(day!of {time})")))
-                                }
+                                    _ => Err(gave_up()),
+                                },
+                                // A moment known whole: the library's own code is run on it.
+                                [S::Val(moment)] => self.library(*module, member, vec![moment.clone()]),
                                 _ => Err(gave_up()),
                             }
                         }
@@ -1545,15 +1803,93 @@ impl<'m> Run<'m> {
                             let value = args.into_iter().next().ok_or_else(gave_up)?;
                             self.tagged(&value, tags)
                         }
-                        // `Predicate.isTagged(value, tag)`.
+                        // A function of the library written both ways, called with all it takes.
+                        Lib::Dual(Value::Num(arity), body) if args.len() as f64 >= *arity => {
+                            let body = S::Val(body.clone());
+                            self.call(&body, args, line)
+                        }
+                        Lib::Curried(body, rest) => {
+                            let mut all = vec![args.into_iter().next().unwrap_or(S::Val(Value::Undef))];
+                            all.extend(rest.iter().cloned().map(S::Val));
+                            let body = S::Val(body.clone());
+                            self.call(&body, all, line)
+                        }
+                        // `Object.keys(object)`: the names of the fields of something made,
+                        // which are known even where what they hold is not.
                         Lib::Member(module, member)
-                            if self.program.names.text(*module) == "Predicate"
-                                && self.program.names.text(*member) == "isTagged" =>
+                            if self.program.names.text(*module) == "Object"
+                                && self.program.names.text(*member) == "keys"
+                                && matches!(args.first(), Some(S::Obj(obj)) if obj.class.is_none()) =>
                         {
-                            match args.as_slice() {
-                                [value, S::Val(Value::Str(tag))] => {
-                                    self.tagged(value, std::slice::from_ref(tag))
+                            let Some(S::Obj(obj)) = args.first() else {
+                                return Err(gave_up());
+                            };
+                            // A field named by a whole number comes first in JavaScript, and an
+                            // option or a result holds its fields another way: neither is
+                            // followed here.
+                            let numbered = obj.fields.iter().any(|(key, _)| {
+                                let text = self.program.names.text(*key);
+                                !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+                            });
+                            let optional = matches!(
+                                obj.get(self.program.tag),
+                                Some(S::Val(Value::Str(tag))) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")
+                            );
+                            if numbered || optional {
+                                return Err(gave_up());
+                            }
+                            Ok(S::Arr(Arc::new(
+                                obj.fields
+                                    .iter()
+                                    .map(|(key, _)| S::Val(Value::str(self.program.names.text(*key))))
+                                    .collect(),
+                            )))
+                        }
+                        // `typeof value`, and the kind the library asks of a value
+                        // (`Internal.kind`, which tells a list from an object): of a value the
+                        // solver knows a part of.
+                        Lib::Native(asked @ ("typeof" | "kind")) => {
+                            let kind = match args.first() {
+                                Some(S::Arr(_) | S::List(_)) if *asked == "kind" => "array",
+                                Some(S::Obj(_) | S::Arr(_) | S::List(_) | S::Dec(..) | S::Effect(..)) => {
+                                    "object"
                                 }
+                                Some(S::Num(..)) => "number",
+                                Some(S::Big(_)) => "bigint",
+                                Some(S::Str(_)) => "string",
+                                Some(S::Bool(_)) => "boolean",
+                                Some(S::Fn(..)) => "function",
+                                _ => return Err(gave_up()),
+                            };
+                            Ok(S::Val(Value::str(kind)))
+                        }
+                        // A function of `effect/BigDecimal` given a decimal the solver knows:
+                        // what its contract makes of the number and the scale.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "BigDecimal"
+                                && args.iter().any(|arg| {
+                                    self.decimal_of(arg).is_some() && self.whole(arg).is_none()
+                                }) =>
+                        {
+                            let member = self.program.names.text(*member).to_string();
+                            self.decimals(&member, &args)
+                        }
+                        // What the contract of `effect/BigDecimal` makes of anything else in
+                        // part known is not followed: its code aligns scales by powers of ten.
+                        Lib::Member(module, _) if self.program.names.text(*module) == "BigDecimal" => {
+                            Err(gave_up())
+                        }
+                        // Any other function a contract writes: the contract, run on what is
+                        // known of what it is given, as the model's own code is. The rest of
+                        // the library is run only on what is known whole.
+                        Lib::Member(module, member)
+                            if crate::prelude::contracted(
+                                self.program.names.text(*module),
+                                self.program.names.text(*member),
+                            ) =>
+                        {
+                            match self.program.library_of(*module, *member) {
+                                Some(Ok(function)) => self.call(&S::Val(function), args, line),
                                 _ => Err(gave_up()),
                             }
                         }
@@ -1796,11 +2132,6 @@ impl<'m> Run<'m> {
             Err(no) => Err(no),
         };
         let finals = std::mem::replace(&mut self.finals, outer).unwrap_or_default();
-        let object = |fields: Vec<(Sym, Value)>| {
-            let mut fields = fields;
-            fields.sort_by_key(|(name, _)| *name);
-            Value::Obj(Arc::new(Obj { class: None, fields }))
-        };
         let failed = match &ran {
             Ok(_) => None,
             Err(No::Refused(class)) => Some(*class),
@@ -1809,25 +2140,13 @@ impl<'m> Run<'m> {
             Err(No::Stop) => return Err(No::Stop),
             Err(No::Unproved) => return Err(gave_up()),
         };
-        let cause = match failed {
-            Some(class) => object(vec![(
-                names.met("reasons"),
-                Value::Arr(Arc::new(vec![object(vec![
-                    (program.tag, Value::str("Fail")),
-                    (names.met("error"), program.make(class, None)),
-                ])])),
-            )]),
-            None => Value::Undef,
-        };
         let exit = match failed {
-            Some(_) => object(vec![
-                (program.tag, Value::str("Failure")),
-                (names.met("cause"), cause.clone()),
-            ]),
-            None => object(vec![
-                (program.tag, Value::str("Success")),
-                (names.met("value"), Value::Undef),
-            ]),
+            Some(class) => program.exit(Err(("Fail", "error", program.make(class, None)))),
+            None => program.exit(Ok(Value::Undef)),
+        };
+        let cause = match (&exit, failed) {
+            (Value::Obj(held), Some(_)) => held.get(names.met("cause")).cloned().unwrap_or(Value::Undef),
+            _ => Value::Undef,
         };
         // What runs at the end registers nothing more, and waits for nothing.
         let awaits = std::mem::replace(&mut self.awaits, Awaits::Never);
@@ -2228,7 +2547,7 @@ impl<'m> Run<'m> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         // Deciding sends nothing: a reaction's sends are not what is being run here.
@@ -2605,7 +2924,7 @@ impl<'m> Run<'m> {
                     let object = self.expr(object, scope)?;
                     let mut values = Vec::with_capacity(args.len());
                     for arg in args {
-                        values.push(self.expr(arg, scope)?);
+                        self.argument(arg, scope, &mut values)?;
                     }
                     if let S::List(list) = &object {
                         return self.listed(&list.clone(), *name, values, *line);
@@ -2699,13 +3018,31 @@ impl<'m> Run<'m> {
                     if effect && self.program.names.text(*name) == "pipe" {
                         return Ok(S::Eff(Arc::new(SEff::Piped(object, values))));
                     }
+                    // Something made that has no `pipe` of its own, piped: each step is called
+                    // with what the one before gave, as the library's `pipe` does.
+                    let own = |run: &Self| match &object {
+                        S::Obj(obj) => obj.get(*name).is_some(),
+                        _ => run
+                            .member(&object, *name)
+                            .is_ok_and(|held| !matches!(held, S::Val(Value::Undef))),
+                    };
+                    if self.program.names.text(*name) == "pipe"
+                        && matches!(object, S::Obj(_) | S::Val(Value::Obj(_)))
+                        && !own(self)
+                    {
+                        let mut made = object;
+                        for step in values {
+                            made = self.call(&step, vec![made], *line)?;
+                        }
+                        return Ok(made);
+                    }
                     let callee = self.member(&object, *name)?;
                     return self.call(&callee, values, *line);
                 }
                 let callee = self.expr(callee, scope)?;
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
-                    values.push(self.expr(arg, scope)?);
+                    self.argument(arg, scope, &mut values)?;
                 }
                 self.call(&callee, values, *line)
             }
@@ -2787,6 +3124,8 @@ impl<'m> Run<'m> {
             Expr::Neg(inner) => match self.expr(inner, scope)? {
                 S::Val(Value::Num(value)) => Ok(S::Val(Value::Num(-value))),
                 S::Num(term, whole) => Ok(S::Num(format!("(- {term})"), whole)),
+                S::Val(Value::Big(whole)) => Ok(S::Val(Value::big(-(*whole).clone()))),
+                S::Big(term) => Ok(S::Big(format!("(- {term})"))),
                 _ => Err(gave_up()),
             },
             Expr::Binary(operator, left, right) => {
@@ -2851,7 +3190,7 @@ impl<'m> Run<'m> {
                         S::Val(value) => Ok(value.text().ok_or_else(gave_up)?),
                         S::Str(term) => Err(term),
                         S::Bool(term) => Err(format!("(ite {term} \"true\" \"false\")")),
-                        S::Num(term, true) => Err(format!(
+                        S::Num(term, true) | S::Big(term) => Err(format!(
                             "(ite (< {term} 0) (str.++ \"-\" (int.to.str (- {term}))) (int.to.str {term}))"
                         )),
                         _ => return Err(gave_up()),
@@ -3151,6 +3490,21 @@ impl<'m> Run<'m> {
                 }
                 _ => no,
             },
+            Type::Decimal => match self.decimal_of(value) {
+                Some(_) => yes,
+                None => no,
+            },
+            Type::Big { min, max, xmin, xmax } => {
+                let Some(term) = self.bigint(value) else {
+                    return no;
+                };
+                Ok(Some(
+                    big_bounds(min, max, xmin, xmax)
+                        .into_iter()
+                        .map(|(bound, operator)| format!("({operator} {term} {bound})"))
+                        .collect(),
+                ))
+            }
             Type::Num {
                 int,
                 min,
@@ -3271,7 +3625,7 @@ impl<'m> Run<'m> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let given = self.deciding(aggregate, &sent.clone(), &now);
@@ -3997,6 +4351,12 @@ impl Run<'_> {
             S::Val(Value::Fn(closure)) => closure.function.params.len() <= 1,
             _ => true,
         };
+        if matches!(method.as_str(), "every" | "some")
+            && !list.rests.is_empty()
+            && let Some(made) = self.keyed(list, &function, method == "every", line)?
+        {
+            return Ok(made);
+        }
         match method.as_str() {
             "map" | "filter" | "flatMap" | "every" | "some" => {
                 // What it makes of the parts that are not known is taken as one thing: it has
@@ -4391,7 +4751,7 @@ impl Run<'_> {
         }
         // What each projection was given: a row for each event it takes, under the id of the
         // instance that recorded it. Every row given before is a part that is not known.
-        for projection in model.projections.iter().filter(|one| one.plain) {
+        for (place, projection) in model.projections.iter().enumerate().filter(|(_, one)| one.plain) {
             let name = names.text(projection.name).to_string();
             let mut items = Vec::new();
             for (of, id, state, _, recorded) in hand {
@@ -4437,16 +4797,16 @@ impl Run<'_> {
                 (_, Some(of)) if projection.from.contains(&of) => "⟲rolled".to_string(),
                 _ => String::new(),
             };
-            fields.push((
-                projection.name,
-                S::List(Arc::new(SList {
-                    items,
-                    rests: parts
-                        .iter()
-                        .map(|part| format!("{name} rows{part}{moved}"))
-                        .collect(),
-                })),
-            ));
+            let rests: Vec<String> = parts
+                .iter()
+                .map(|part| format!("{name} rows{part}{moved}"))
+                .collect();
+            if let ([rest], [""], true) = (rests.as_slice(), parts, moved.is_empty())
+                && !self.others.iter().any(|(known, _)| known == rest)
+            {
+                self.others.push((rest.clone(), Other::Given(place)));
+            }
+            fields.push((projection.name, S::List(Arc::new(SList { items, rests }))));
         }
         S::Obj(Arc::new(SObj { class: None, fields }))
     }
@@ -4455,7 +4815,17 @@ impl Run<'_> {
     /// ids a step is on, in any state its proved rules allow, or a row under none of the
     /// keys, holding anything. Nothing where there can be no other.
     fn another(&mut self, rest: &str) -> P<Option<S>> {
-        if let Some((_, item)) = self.generic.iter().find(|(name, _)| name == rest) {
+        self.another_under(rest, None)
+    }
+
+    /// The same, under a key that is given: the one other item, if there is one, whose id
+    /// is that key. It is the same item before the step and after it.
+    fn another_under(&mut self, rest: &str, key: Option<&str>) -> P<Option<S>> {
+        let memo = match key {
+            Some(key) => format!("{rest}@{key}"),
+            None => rest.to_string(),
+        };
+        if let Some((_, item)) = self.generic.iter().find(|(name, _)| *name == memo) {
             return Ok(item.clone());
         }
         let model = self.model;
@@ -4470,11 +4840,17 @@ impl Run<'_> {
         // something only where there is one: taken of one that is not there, it would be
         // taken of the instances in hand too, which it says nothing of.
         if self.choose(2) == 1 {
-            self.generic.push((rest.to_string(), None));
+            self.generic.push((memo, None));
             return Ok(None);
         }
-        let id = self.name("other.id");
-        self.declared.push(format!("(declare-const {id} String)"));
+        let id = match key {
+            Some(key) => key.to_string(),
+            None => {
+                let id = self.name("other.id");
+                self.declared.push(format!("(declare-const {id} String)"));
+                id
+            }
+        };
         let (apart, item) = match spec {
             Other::Instance(of, ids) => {
                 let aggregate = model
@@ -4483,7 +4859,7 @@ impl Run<'_> {
                     .find(|one| one.name == of)
                     .ok_or_else(gave_up)?;
                 let Some(state) = self.allowed(aggregate)? else {
-                    self.generic.push((rest.to_string(), None));
+                    self.generic.push((memo, None));
                     return Ok(None);
                 };
                 let events = S::List(Arc::new(SList {
@@ -4499,6 +4875,41 @@ impl Run<'_> {
                             (names.met("state"), state),
                             (names.met("events"), events),
                         ],
+                    })),
+                )
+            }
+            Other::Given(place) => {
+                let projection = model.projections.get(place).ok_or_else(gave_up)?;
+                let kinds: Vec<(Sym, Sym, Type)> = model
+                    .aggregates
+                    .iter()
+                    .filter(|one| projection.from.contains(&one.name))
+                    .flat_map(|one| one.events.iter().cloned())
+                    .filter(|(class, ..)| projection.on.contains(class))
+                    .collect();
+                if kinds.is_empty() {
+                    return Err(gave_up());
+                }
+                let (class, tag, ty) = kinds[self.choose(kinds.len() as u32) as usize].clone();
+                let S::Obj(made) = self.any(&ty, "given", true)? else {
+                    return Err(gave_up());
+                };
+                let mut fields: Vec<(Sym, S)> = made
+                    .fields
+                    .iter()
+                    .filter(|(key, _)| *key != self.program.tag)
+                    .cloned()
+                    .collect();
+                fields.push((self.program.tag, S::Val(Value::Str(names.text(tag).into()))));
+                let event = S::Obj(Arc::new(SObj {
+                    class: Some(class),
+                    fields,
+                }));
+                (
+                    Vec::new(),
+                    S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![(self.program.id, S::Str(id.clone())), (names.met("event"), event)],
                     })),
                 )
             }
@@ -4522,8 +4933,80 @@ impl Run<'_> {
             };
             self.path.push(format!("(not (= {id} {term}))"));
         }
-        self.generic.push((rest.to_string(), Some(item.clone())));
+        self.generic.push((memo, Some(item.clone())));
         Ok(Some(item))
+    }
+
+    /// `list.some((item) => item.id === key && …)`, and `list.every((item) => item.id !==
+    /// key || …)`, of a list only part of which is known: of the part that is not, only the
+    /// one item under that key can make it so, and that one, if it is there, is the same
+    /// before a step and after. Nothing where the function is not of that shape.
+    fn keyed(&mut self, list: &SList, function: &S, every: bool, line: u32) -> P<Option<S>> {
+        let S::Fn(inner, scope) = function else {
+            return Ok(None);
+        };
+        let ([Pattern::Name(item)], Body::Expr(body)) = (inner.params.as_slice(), &inner.body) else {
+            return Ok(None);
+        };
+        // The first of what is joined: `a && b && c` is `(a && b) && c`.
+        let mut first = body;
+        while let (Expr::And(left, _), false) | (Expr::Or(left, _), true) = (first, every) {
+            first = left;
+        }
+        let wanted = if every { Binary::Ne } else { Binary::Eq };
+        let Expr::Binary(operator, left, right) = first else {
+            return Ok(None);
+        };
+        let is_id = |expr: &Expr| matches!(expr, Expr::Member(of, key) if matches!(&**of, Expr::Var(name, _) if name == item) && *key == self.program.id);
+        let key = match (is_id(left), is_id(right)) {
+            (true, false) => right,
+            (false, true) => left,
+            _ => return Ok(None),
+        };
+        if *operator != wanted || mentions(key, *item) {
+            return Ok(None);
+        }
+        if !list
+            .rests
+            .iter()
+            .all(|rest| self.others.iter().any(|(name, _)| name == rest))
+        {
+            return Ok(None);
+        }
+        let key = match self.expr(key, scope)? {
+            S::Str(term) => term,
+            S::Val(Value::Str(known)) => text(&known),
+            _ => return Ok(None),
+        };
+        let mut terms = Vec::new();
+        for known in list.items.iter().cloned() {
+            let held = self.call(function, vec![known], line)?;
+            match self.truth(&held) {
+                Truth::Known(known) if known == every => {}
+                Truth::Known(known) => return Ok(Some(S::Val(Value::Bool(known)))),
+                Truth::Term(term) => terms.push(term),
+            }
+        }
+        for rest in &list.rests {
+            let Some(partner) = self.another_under(rest, Some(&key))? else {
+                continue;
+            };
+            let held = self.call(function, vec![partner], line)?;
+            match self.truth(&held) {
+                Truth::Known(known) if known == every => {}
+                Truth::Known(known) => return Ok(Some(S::Val(Value::Bool(known)))),
+                Truth::Term(term) => terms.push(term),
+            }
+        }
+        Ok(Some(match terms.len() {
+            0 => S::Val(Value::Bool(every)),
+            1 => S::Bool(terms.remove(0)),
+            _ => S::Bool(format!(
+                "({} {})",
+                if every { "and" } else { "or" },
+                terms.join(" ")
+            )),
+        }))
     }
 
     /// The rows of each view a step is on: what each key held before, and holds once every
@@ -4609,7 +5092,7 @@ impl Run<'_> {
                     };
                     let at = self.name("at");
                     self.declared.push(format!("(declare-const {at} Int)"));
-                    let at = S::Num(at, true);
+                    let at = moment(program, at);
                     let envelope = S::Obj(Arc::new(SObj {
                         class: None,
                         fields: vec![(program.id, id.clone()), (names.met("at"), at.clone())],
@@ -4825,7 +5308,7 @@ impl Run<'_> {
                                         class: None,
                                         fields: vec![
                                             (program.id, own.clone()),
-                                            (names.met("at"), S::Num(at, true)),
+                                            (names.met("at"), moment(program, at)),
                                         ],
                                     })),
                                 ),
@@ -5026,7 +5509,7 @@ impl Run<'_> {
                     if let Some(evolve) = aggregate.evolve.get(tag) {
                         let clock = S::Obj(Arc::new(SObj {
                             class: Some(program.given),
-                            fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+                            fields: vec![(names.met("at"), moment(program, now.clone()))],
                         }));
                         after = self
                             .call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)
@@ -5130,7 +5613,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let reads = S::Obj(Arc::new(SObj {
@@ -5286,7 +5769,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let given = self.deciding(aggregate, &sent.clone(), &now);
@@ -5443,7 +5926,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         // Deciding sends nothing, and is no part of what reacts.
@@ -7671,7 +8154,7 @@ impl Run<'_> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = S::Obj(Arc::new(SObj {
             class: Some(program.given),
-            fields: vec![(names.met("now"), S::Num(now, true))],
+            fields: vec![(names.met("now"), moment(program, now))],
         }));
         let sends = self.sends.take();
         let decided = self.call(
@@ -7808,7 +8291,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let given = self.deciding(aggregate, &sent.clone(), &now);
@@ -8524,7 +9007,7 @@ impl Run<'_> {
         let clock = || {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+                fields: vec![(names.met("at"), moment(program, now.clone()))],
             }))
         };
         let is = match rewrite.handlers.get(*tag) {
@@ -8618,7 +9101,7 @@ impl Run<'_> {
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 let clock = S::Obj(Arc::new(SObj {
                     class: Some(program.given),
-                    fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+                    fields: vec![(names.met("at"), moment(program, now.clone()))],
                 }));
                 after = self
                     .call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)
@@ -8853,7 +9336,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let reads = S::Obj(Arc::new(SObj {
@@ -10438,6 +10921,56 @@ mod strides {
     }
 }
 
+/// The bounds a schema holds a `bigint` to, each with how a value is held to it. A bound
+/// that is not a whole number written out is left out: what is proved then holds of more.
+fn big_bounds(
+    min: &Option<String>,
+    max: &Option<String>,
+    xmin: &Option<String>,
+    xmax: &Option<String>,
+) -> Vec<(String, &'static str)> {
+    [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")]
+        .into_iter()
+        .filter_map(|(bound, operator)| {
+            let whole: Whole = bound.as_deref()?.parse().ok()?;
+            Some((whole_term(&whole), operator))
+        })
+        .collect()
+}
+
+/// The functions of `effect/BigDecimal` a proof reads of a decimal the solver knows.
+const DECIMALS: &[&str] = &[
+    "sum",
+    "subtract",
+    "multiply",
+    "negate",
+    "abs",
+    "sign",
+    "isZero",
+    "isNegative",
+    "isPositive",
+    "Order",
+    "Equivalence",
+    "equals",
+    "isLessThan",
+    "isLessThanOrEqualTo",
+    "isGreaterThan",
+    "isGreaterThanOrEqualTo",
+    "min",
+    "max",
+    "clamp",
+    "between",
+];
+
+/// A whole number of any size as the solver writes it.
+fn whole_term(whole: &Whole) -> String {
+    if whole.sign() == num_bigint::Sign::Minus {
+        format!("(- {})", -whole)
+    } else {
+        whole.to_string()
+    }
+}
+
 /// Every whole number a value holds that is a name for one.
 fn whole_numbers(value: &S, found: &mut Vec<String>) {
     match value {
@@ -11194,6 +11727,11 @@ fn words(state: &S) -> Option<Vec<(String, &'static str)>> {
         match value {
             S::Bool(term) => out.push((term.clone(), "Bool")),
             S::Num(term, whole) => out.push((term.clone(), if *whole { "Int" } else { "Real" })),
+            S::Big(term) => out.push((term.clone(), "Int")),
+            S::Dec(worth, scale) => {
+                out.push((worth.clone(), "Real"));
+                out.push((scale.clone(), "Int"));
+            }
             S::Str(term) => out.push((term.clone(), "String")),
             S::Val(Value::Bool(known)) => out.push((known.to_string(), "Bool")),
             S::Val(Value::Num(known)) => {
@@ -11768,7 +12306,7 @@ impl Run<'_> {
                     .collect::<P<_>>()?,
             ),
             S::Val(value @ (Value::Num(_) | Value::Str(_) | Value::Bool(_))) => Tree::Lit(value.clone()),
-            S::Num(term, _) | S::Str(term) | S::Bool(term) => Tree::Term(term.clone()),
+            S::Num(term, _) | S::Big(term) | S::Str(term) | S::Bool(term) => Tree::Term(term.clone()),
             S::Obj(obj) => Tree::Rec(
                 obj.fields
                     .iter()
@@ -12745,7 +13283,8 @@ pub fn said(
             let text = match value {
                 S::Val(Value::Num(value)) => number(value).ok_or_else(gave_up)?.0,
                 S::Val(Value::Bool(value)) => value.to_string(),
-                S::Bool(term) | S::Num(term, _) => term,
+                S::Bool(term) | S::Num(term, _) | S::Big(term) => term,
+                S::Val(Value::Big(whole)) => whole_term(&whole),
                 _ => return Err(gave_up()),
             };
             // What it comes to has to be said without a name for something not known.
