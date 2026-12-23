@@ -16,6 +16,88 @@ const answerFrom = (...parts: Response.StreamPartEncoded[]) => {
   return structuredClone(partial);
 };
 
+describe("Pi response metadata and usage", { tags }, () => {
+  test.effect("keeps the response id and actual model separate from the requested model", () =>
+    Effect.sync(() => {
+      const answer = answerFrom(
+        { type: "response-metadata", id: "gen-1" },
+        { type: "response-metadata", modelId: "vendor/model-2026" },
+      );
+      expect(answer).toMatchObject({
+        model: "smart",
+        responseId: "gen-1",
+        responseModel: "vendor/model-2026",
+      });
+    }),
+  );
+
+  test.effect(
+    "counts cache reads, writes and reasoning once even when uncached includes writes",
+    () =>
+      Effect.sync(() => {
+        const answer = answerFrom({
+          type: "finish",
+          reason: "stop",
+          usage: {
+            inputTokens: { total: 100, uncached: 80, cacheRead: 20, cacheWrite: 10 },
+            outputTokens: { total: 5, text: 3, reasoning: 2 },
+          },
+        });
+        expect(answer.usage).toMatchObject({
+          input: 70,
+          cacheRead: 20,
+          cacheWrite: 10,
+          output: 5,
+          reasoning: 2,
+          totalTokens: 105,
+        });
+      }),
+  );
+
+  test.effect("includes cached tokens in the total when the model omits its input total", () =>
+    Effect.sync(() => {
+      const answer = answerFrom({
+        type: "finish",
+        reason: "stop",
+        usage: {
+          inputTokens: { uncached: 70, cacheRead: 20, cacheWrite: 10 },
+          outputTokens: { total: 5 },
+        },
+      });
+      expect(answer.usage).toMatchObject({ input: 70, totalTokens: 105 });
+    }),
+  );
+
+  test.effect("uses OpenRouter's billed total only with complete accounting", () =>
+    Effect.sync(() => {
+      const costOf = (usage: Response.ProviderMetadata) =>
+        answerFrom({
+          type: "finish",
+          reason: "stop",
+          usage: { inputTokens: {}, outputTokens: {} },
+          metadata: { openrouter: { usage } },
+        }).usage.cost;
+
+      expect(costOf({ cost: 0.25, is_byok: false })).toMatchObject({
+        total: 0.25,
+        totalFromProvider: true,
+      });
+      expect(
+        costOf({
+          cost: 0.01,
+          is_byok: true,
+          cost_details: {
+            upstream_inference_prompt_cost: 0.2,
+            upstream_inference_completions_cost: 0.3,
+          },
+        }),
+      ).toMatchObject({ total: 0.51, totalFromProvider: true });
+      expect(costOf({ cost: 0.01, is_byok: true }).totalFromProvider).toBeUndefined();
+      expect(costOf({ cost: null, is_byok: false }).totalFromProvider).toBeUndefined();
+    }),
+  );
+});
+
 const replay = (answer: ReturnType<typeof answerFrom>, provider = "smart") =>
   Prompt.make(promptOf([answer], provider)).content.flatMap((message) =>
     message.role === "assistant"

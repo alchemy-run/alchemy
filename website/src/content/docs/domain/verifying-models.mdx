@@ -469,6 +469,8 @@ Nothing in `0, 1, 2, 3` suggests why 999 would be impossible, so search further 
 
 ### Give a whole number a most
 
+With [`strict: true`](#refuse-proofs-that-assume-it), a rule that needs numbers to stay small isn't proved until you say how large they get:
+
 ```text
   ✓ Board.PointsNeedPlays: checked, not proved: a whole number has no most
         to prove it: give Score a most for points: Schema.Int.check(Schema.isLessThanOrEqualTo(4294967296))
@@ -529,7 +531,7 @@ for (const rule of report.rules) {
 | `reason` | What it means | What to do |
 | --- | --- | --- |
 | `not-inductive` | One step breaks the rule from `state`, which the proved rules allow | `reached: false`: declare a rule that excludes `state`. `reached` left out: search further first |
-| `unbounded-whole-number` | A command can take a whole number past what JavaScript holds exactly | Add the `bound` fix's `check` to the field |
+| `unbounded-whole-number` | With `strict: true`, a command can take a whole number past what JavaScript holds exactly | Add the `bound` fix's `check` to the field |
 | `not-followed` | The proof doesn't follow the code at `at` | Write what the `rewrite` fix says, or accept checked |
 | `starts-false` | The rule is false of `initial` | Change `initial`, or say the rule only of the states it's for |
 | `schema-not-kept` | A step isn't shown to leave a state the schema allows | Refuse the input in `decide`, or bound it |
@@ -567,31 +569,19 @@ Verify.model(Bank, {
 
 ## Keep whole numbers exact
 
-JavaScript holds a whole number exactly up to `Number.MAX_SAFE_INTEGER`, 9007199254740991. Past it `n + 1 === n`, so a rule about a balance that can get there isn't proved.
+JavaScript holds a whole number exactly up to `Number.MAX_SAFE_INTEGER`, 9007199254740991. Past it `n + 1 === n`, so a proof about a balance is only as good as the balance is exact.
 
 ```typescript title="packages/domain/src/Money.ts"
 export const Amount = Schema.Int.check(Schema.isGreaterThan(0));
 ```
 
-A deposit of any `Amount` can take a balance past the limit in two commands. The search tries that amount, and a rule the rounding breaks is **Broken**, by the commands that break it:
+A deposit of any `Amount` can take a balance past the limit in two commands. A rule that reads the balance is still proved, and says what the proof takes for granted:
 
 ```text
-  ✗ Odometer.ADriveMoves: broken by
-      Drive {"_tag":"Drive","by":1,"id":"odometer-1"}
-      Drive {"_tag":"Drive","by":9007199254740991,"id":"odometer-1"}
-      Drive {"_tag":"Drive","by":1,"id":"odometer-1"}
+  ✓ Account.NeverOverdrawn: proved, of every state and every input, while whole numbers stay below 2^53
 ```
 
-A rule that reads the balance and survives the rounding drops to **Checked**, and says which command and what to do:
-
-```text
-  ✓ Account.NeverOverdrawn: checked: it held in every model the search reached
-      DepositMoney is not shown to keep it
-      the whole numbers Account holds are taken to be any at all: DepositMoney can take one more than 4294967296 past the largest the instance held, and nothing stops it short of 9007199254740991, past which JavaScript rounds
-      to have them exact, say the most DepositMoney is given (`Schema.isLessThanOrEqualTo`, at most 4294967296), or refuse in `decide` what would take one past a limit
-```
-
-Say the most a command moves, and the rules are proved again:
+Say the most a command moves, and the condition goes:
 
 ```diff lang="typescript" title="packages/domain/src/Money.ts"
  export const Cents = Schema.Int;
@@ -608,7 +598,26 @@ Assumed
 
 A step that moves a number by at most 1,048,576 is good for 4,294,967,296 events. A `decide` that refuses what would take a number past a limit of its own needs no assumption at all.
 
-A rule that doesn't read the number is still proved. A total added up across instances is still assumed to fit: the report says so under **Assumed**. `exact: true` takes whole numbers as exact without showing it, and lists what that leans on under **Assumed**.
+A total added up across instances is still assumed to fit: the report says so under **Assumed**.
+
+### Refuse proofs that assume it
+
+`strict: true` proves nothing that rests on numbers staying small:
+
+```typescript
+yield* Verify.model(Garage, { apis: [GarageApi], strict: true });
+```
+
+The search then tries the largest exact number too, and a rule that rounding breaks is **Broken**, by the commands that break it:
+
+```text
+  ✗ Odometer.ADriveMoves: broken by
+      Drive {"_tag":"Drive","by":1,"id":"odometer-1"}
+      Drive {"_tag":"Drive","by":9007199254740991,"id":"odometer-1"}
+      Drive {"_tag":"Drive","by":1,"id":"odometer-1"}
+```
+
+A rule that survives the rounding is **Checked**, and names the field to give a most.
 
 ## Keep a rule from saying less
 

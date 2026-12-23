@@ -991,6 +991,7 @@ impl Engine for Tla {
             unproved: None,
             why: None,
             inferred: Vec::new(),
+            given: None,
         };
         for (name, _) in &model.rules {
             rules.push(skipped(name, "invariant"));

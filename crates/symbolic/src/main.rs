@@ -126,6 +126,9 @@ fn run() {
     // What is proved only of whole numbers that are exact, where a step can take one past
     // the ones that are: see where it is searched for.
     let mut rounds = vec![false; first + declared];
+    // What is proved of whole numbers that are exact, and only of them, where the request
+    // did not ask for no such proof.
+    let mut given = vec![false; first + declared];
     let mut solver_of = None;
     let mut assumed = Vec::new();
     let mut inferred = Vec::new();
@@ -138,7 +141,7 @@ fn run() {
         if let Some(directory) = &request.cache {
             prove::remember(directory);
         }
-        prove::LENIENT.store(request.exact, std::sync::atomic::Ordering::Relaxed);
+        prove::LENIENT.store(!request.strict, std::sync::atomic::Ordering::Relaxed);
         // Each rule proved, by its place in a report.
         let placed =
             |model: &model::Model, found: (Vec<bool>, Vec<usize>, Vec<usize>), into: &mut Vec<bool>| {
@@ -165,7 +168,9 @@ fn run() {
             };
         let found = prove::prove(&model, &solver, request.passes.as_deref());
         solver_of = Some(solver.clone());
-        assumed = prove::assumed(&model, &solver, &found.0);
+        if request.strict || request.exact {
+            assumed = prove::assumed(&model, &solver, &found.0, None);
+        }
         taken = prove::taken();
         lap("proved what is declared");
         // Which rules nobody declared each proof needs: said with the rule, to declare.
@@ -181,7 +186,7 @@ fn run() {
         // A rule left unproved only because a step can take a whole number past the ones
         // JavaScript holds exactly is one nothing but such a number breaks. Which those are
         // is what is proved with whole numbers taken as exact, and not without.
-        if !request.exact && prove::any_inexact() {
+        if request.strict && prove::any_inexact() {
             prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
             let found = prove::prove(&model, &solver, request.passes.as_deref());
             prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -190,6 +195,28 @@ fn run() {
                 rounds[at] &= !*held;
             }
             lap("proved again, of exact numbers");
+        }
+        // Where a step can take a whole number past the ones that are exact, which proofs
+        // lean on none being taken there is what is not proved with that not taken for
+        // granted. Each says so, and what of the model would show it.
+        if !request.strict && !request.exact && prove::any_leaning() {
+            let kept = prove::hold();
+            prove::forget();
+            prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
+            let found = prove::prove(&model, &solver, request.passes.as_deref());
+            let mut sure = vec![false; first + declared];
+            assumed = prove::assumed(&model, &solver, &found.0, None);
+            placed(&model, found, &mut sure);
+            let loose = prove::loose();
+            prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
+            prove::give_back(&kept);
+            for (at, held) in proved.iter().enumerate() {
+                given[at] = *held && !sure[at];
+            }
+            if given.iter().any(|held| *held) {
+                assumed.extend(prove::assumed(&model, &solver, &[], Some(&loose)));
+            }
+            lap("proved again, of any numbers");
         }
     }
     if said {
@@ -372,6 +399,11 @@ fn run() {
             rule.standing = "proved";
             let unran = format!("{} is a rule the engine does not run: ", rule.name);
             report.unread.retain(|note| !note.starts_with(&unran));
+        }
+    }
+    for (rule, given) in report.rules.iter_mut().zip(given) {
+        if given && rule.standing == "proved" {
+            rule.given = Some("exact-numbers");
         }
     }
     // What a rule that is proved leans on, where it leans on what nobody declared.

@@ -23,6 +23,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { applyOpenRouterReportedCost } from "@earendil-works/pi-ai/utils/openrouter-cost";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { messageOf } from "alchemy/Util/error";
@@ -67,20 +68,45 @@ const emptyUsage = (): Usage => ({
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 });
 
-const usageOf = (usage: Response.Usage): Usage => {
-  const input = usage.inputTokens.total ?? usage.inputTokens.uncached ?? 0;
-  const output = usage.outputTokens.total ?? 0;
-  return {
+// Effect allows omitted cost details and upstream totals. Pi uses null for both.
+const decodeOpenRouter = Schema.decodeUnknownOption(
+  Schema.Struct({
+    usage: Schema.Struct({
+      cost: Schema.Number,
+      is_byok: Schema.Boolean,
+      cost_details: Schema.NullOr(
+        Schema.Struct({
+          upstream_inference_cost: Schema.NullOr(Schema.Number).pipe(
+            Schema.withDecodingDefaultKey(Effect.succeed(null)),
+          ),
+          upstream_inference_prompt_cost: Schema.Number,
+          upstream_inference_completions_cost: Schema.Number,
+        }),
+      ).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+    }),
+  }),
+);
+
+const usageOf = ({ usage, metadata }: Response.FinishPartEncoded): Usage => {
+  const { total, uncached, cacheRead = 0, cacheWrite = 0 } = usage.inputTokens;
+  // OpenAI and OpenRouter count cache writes as uncached, Anthropic does not, so
+  // Pi's input comes from the total, which includes both for all of them.
+  const input = total === undefined ? (uncached ?? 0) : Math.max(0, total - cacheRead - cacheWrite);
+  const { total: output = 0, reasoning } = usage.outputTokens;
+  const result: Usage = {
     ...emptyUsage(),
     input,
     output,
-    cacheRead: usage.inputTokens.cacheRead ?? 0,
-    cacheWrite: usage.inputTokens.cacheWrite ?? 0,
-    ...(usage.outputTokens.reasoning !== undefined
-      ? { reasoning: usage.outputTokens.reasoning }
-      : {}),
-    totalTokens: input + output,
+    cacheRead,
+    cacheWrite,
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    totalTokens: input + cacheRead + cacheWrite + output,
   };
+  if (metadata?.openrouter != null) {
+    const reported = decodeOpenRouter(metadata.openrouter);
+    if (Option.isSome(reported)) applyOpenRouterReportedCost(result, reported.value.usage);
+  }
+  return result;
 };
 
 const stopOf = (
@@ -387,8 +413,13 @@ export const makeAssistant = (
         push({ type: "toolcall_end", contentIndex: index, toolCall: call, partial });
         return;
       }
+      case "response-metadata": {
+        if (part.id !== undefined) partial.responseId = part.id;
+        if (part.modelId !== undefined) partial.responseModel = part.modelId;
+        return;
+      }
       case "finish": {
-        partial.usage = usageOf(part.usage as Response.Usage);
+        partial.usage = usageOf(part);
         partial.stopReason = stopOf(part.reason);
         // Pi has no stop reason for a model that would not answer: kept as the model said it.
         if (part.reason === "content-filter" || part.reason === "error") {
