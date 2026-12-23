@@ -1,4 +1,6 @@
 import * as AWS from "@alchemy.run/aws";
+import { S3BucketEventSource } from "@alchemy.run/aws/Server/S3BucketEventSource";
+import { SQSQueueEventSource } from "@alchemy.run/aws/Server/SQSQueueEventSource";
 import type { FunctionContext } from "alchemy/Runtime/Function";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
@@ -331,9 +333,13 @@ type _LexRequirements = Expect<
   >
 >;
 
-// The bucket's event source Layer is a requirement too.
+// The bucket's event source Layer is a requirement too, and reading
+// `HandlerContext` requires a Lambda Function as the host.
 type _BucketRequirements = Expect<
-  Equal<Requirements<typeof sources.s3>, AWS.S3.BucketEventSource | CustomInvocationDependency>
+  Equal<
+    Requirements<typeof sources.s3>,
+    AWS.S3.BucketEventSource | AWS.Lambda.Function | CustomInvocationDependency
+  >
 >;
 
 class UnprovidedQueueConsumer extends AWS.Lambda.Function<UnprovidedQueueConsumer>()(
@@ -353,5 +359,31 @@ class ProvidedQueueConsumer extends AWS.Lambda.Function<ProvidedQueueConsumer>()
   }).pipe(
     Effect.provide(AWS.Lambda.QueueEventSource),
     Effect.provideService(CustomInvocationDependency, {}),
+  ),
+) {}
+
+// SQS and S3 event sources also run on ECS, where there is no `HandlerContext`.
+const consumeOnServer = <Req>(process: () => Effect.Effect<void, never, Req>) =>
+  Effect.gen(function* () {
+    yield* AWS.SQS.consumeQueueMessages(yield* AWS.SQS.Queue("Jobs"), process);
+    yield* AWS.S3.consumeBucketEvents(yield* AWS.S3.Bucket("Uploads"), process);
+    return { run: Effect.never };
+  });
+const serverSources = Layer.mergeAll(S3BucketEventSource, SQSQueueEventSource).pipe(
+  Layer.provide(Layer.mergeAll(AWS.SQS.ReceiveMessageHttp, AWS.SQS.DeleteMessageBatchHttp)),
+);
+
+class ServerConsumer extends AWS.ECS.Task<ServerConsumer>()(
+  "ServerConsumerTypeFixture",
+  { main: import.meta.url },
+  consumeOnServer(() => Effect.asVoid(Scope.Scope)).pipe(Effect.provide(serverSources)),
+) {}
+
+class ServerHandlerContext extends AWS.ECS.Task<ServerHandlerContext>()(
+  "ServerHandlerContextTypeFixture",
+  { main: import.meta.url },
+  // @ts-expect-error — a Task has no Lambda invocation to read
+  consumeOnServer(() => Effect.asVoid(AWS.Lambda.HandlerContext)).pipe(
+    Effect.provide(serverSources),
   ),
 ) {}
