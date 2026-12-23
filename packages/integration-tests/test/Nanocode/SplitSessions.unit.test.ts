@@ -4,12 +4,17 @@ import { processBinding } from "@alchemy.run/ai/Host";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Domain from "@alchemy.run/domain";
 import { ReadSessions, ReadSessionsBinding } from "@alchemy.run/nanocode/Cloudflare";
+import { Agent } from "@alchemy.run/nanocode/Cloudflare/Agent";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
+import { Models } from "@alchemy.run/nanocode/Models";
 import { subagents } from "@alchemy.run/nanocode/Subagents";
 import { describe, expect, test } from "@alchemy.run/test";
+import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
+import type { ResourceLike } from "alchemy/Resource";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { Stack } from "alchemy/Stack";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -21,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { hostTools } from "../../../nanocode/src/internal/hostTools.ts";
+import Tools from "./fixtures/AgentTools.ts";
 
 /** The server half of a WebSocket pair, which the test drives itself. */
 const fakeSocket = (on: { send: (text: string) => void; close?: (code: number) => void }) =>
@@ -137,6 +143,68 @@ test.effect(
         RuntimeContext.phantom,
       ]),
     );
+  },
+  { tags: ["unit", "provider:nanocode"] },
+);
+
+test.effect(
+  "an Agent and its sessions stay in the namespace they are declared in",
+  () => {
+    const resources: Record<string, ResourceLike> = {};
+    const bindings: Record<string, unknown[]> = {};
+    const stack = { name: "test", stage: "test", resources, bindings, actions: {} };
+    const bound: unknown[] = [];
+    const host = {
+      bind: () => (binding: unknown) => Effect.sync(() => bound.push(binding)),
+    };
+    const refs = (value: unknown) => Output.collectRefs(value).map(({ resourceId }) => resourceId);
+    return Effect.gen(function* () {
+      const model = yield* Worker("Model", { main: "./model.ts" });
+      const agent = Agent("Assistant", {
+        token: Redacted.make("token"),
+        model: Models.claude["claude-haiku-5-5"],
+        workspace: true,
+        tools: Tools,
+        egress: { type: "service", worker: model },
+      });
+      // Another Agent of that name at the root of the stack.
+      yield* agent;
+      yield* agent.pipe(Namespace.push("Team"));
+      const inside = Object.keys(resources).filter((fqn) => fqn.startsWith("Team/"));
+      expect(inside.toSorted()).toEqual([
+        "Team/Assistant",
+        "Team/AssistantObjects",
+        "Team/AssistantSandbox",
+        "Team/ConfirmTools",
+      ]);
+      const used = (fqn: string) => refs([resources[fqn]!.Props, bindings[fqn] ?? []]);
+      expect(new Set(inside.flatMap(used))).toEqual(
+        new Set(["Team/Assistant", "Team/AssistantObjects"]),
+      );
+      expect(
+        new Set(
+          ["Assistant", "AssistantObjects", "AssistantSandbox", "ConfirmTools"].flatMap(used),
+        ),
+      ).toEqual(new Set(["Assistant", "AssistantObjects"]));
+      const reached = <E>(client: Layer.Layer<Notes, E, Worker | WorkerEnvironment>) =>
+        Layer.build(client).pipe(
+          Effect.scoped,
+          Effect.andThen(Effect.sync(() => new Set(refs(bound.splice(0))))),
+          Effect.provide([
+            Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), { ...host }),
+            Layer.succeed(WorkerEnvironment, {}),
+          ]),
+        );
+      expect(yield* reached(agent.sessions(Notes)).pipe(Namespace.push("Team"))).toEqual(
+        new Set(["Team/Assistant"]),
+      );
+      expect(yield* reached(agent.sessions(Notes))).toEqual(new Set(["Assistant"]));
+      const named = agent.sessions(Notes, { runner: Worker.ref("Team/Assistant") });
+      expect(yield* reached(named)).toEqual(new Set(["Team/Assistant"]));
+    }).pipe(
+      Effect.provideService(Stack, stack as never),
+      Effect.provide(RuntimeContext.phantom),
+    ) as Effect.Effect<void>;
   },
   { tags: ["unit", "provider:nanocode"] },
 );

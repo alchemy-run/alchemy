@@ -6,6 +6,7 @@ import {
 } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
 import * as Effect from "effect/Effect";
+import { siblingWorker } from "../internal/siblingWorker.ts";
 
 export interface SplitProps extends Pick<
   WorkerProps<WorkerBindingProps>,
@@ -52,7 +53,7 @@ export const Split = (id: string, { authority, ...props }: SplitProps) =>
       env: {
         ...(authority ? { AUTH: authority } : {}),
         AgentSession: DurableObject("AgentSession"),
-        RUNNER: WorkerEntrypoint(yield* Worker.ref(id), "SessionRunner"),
+        RUNNER: WorkerEntrypoint(yield* siblingWorker(id), "SessionRunner"),
       },
     });
     const runner = yield* Worker(id, {

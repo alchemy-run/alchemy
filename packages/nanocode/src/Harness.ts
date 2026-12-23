@@ -49,6 +49,7 @@ import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
 import { hostTools, nativeTools, toolNameOn } from "./internal/hostTools.ts";
 import { limitsOf, messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
+import { refuseBlankId, unusableRequestId } from "./internal/requestId.ts";
 import * as Retry from "./internal/retry.ts";
 import { store, type Outcome } from "./internal/store.ts";
 import { modelCall, timings, type SessionMetric, type Metric } from "./internal/telemetry.ts";
@@ -1025,6 +1026,7 @@ function makeEngine(
       const send = (text: string, sent: Input = {}, delivery: "prompt" | "queue" | "steer") =>
         task(
           Effect.gen(function* () {
+            yield* refuseBlankId(sent.requestId);
             const id = sent.requestId ?? SecureRandom.uuidV4Unsafe();
             if (sent.model && !models.includes(sent.model))
               return yield* new ModelUnavailable({
@@ -1053,13 +1055,10 @@ function makeEngine(
             if (steering && delivery !== "prompt") return accepted;
             const known = existing || steering;
             if (!known) {
-              // Nanocode takes no blank ID, and keeps some for turns of its own. The provider can't
-              // have changed here.
+              // Nanocode keeps some IDs for turns of its own. The provider can't have changed here.
               const provider = entry.native?.provider ?? "claude";
-              if (!id.trim() || (yield* attempt(() => runtime.admit(id, provider, provider))))
-                return yield* new HarnessError({
-                  message: `Nanocode can't use ${JSON.stringify(id)} as a request ID`,
-                });
+              if (yield* attempt(() => runtime.admit(id, provider, provider)))
+                return yield* unusableRequestId(id);
               if (sent.model) yield* resolveModel(sent.model.modelName, entry);
               if (delivery === "steer") {
                 if (yield* attempt(() => runtime.steered(id, text))) return accepted;

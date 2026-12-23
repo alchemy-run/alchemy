@@ -892,7 +892,13 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
               expect(message).toContain("as a request ID"),
             );
           yield* refused(session.prompt("second-marker", reserved));
-          yield* refused(session.prompt("second-marker", { requestId: "" }));
+          const notes: AI.ProcessClient & {
+            "~exists"?: (key: string) => Effect.Effect<boolean, Error, RuntimeContext>;
+          } = yield* Notes;
+          const blank = notes.get("blank");
+          yield* refused(blank.prompt("second-marker", { requestId: "" }));
+          yield* refused(blank.steer("second-marker", { requestId: " " }));
+          expect(yield* notes["~exists"]!("blank")).toBe(false);
           yield* session.send("first-marker");
           yield* Deferred.await(reading);
           yield* refused(session.send("second-marker", reserved));

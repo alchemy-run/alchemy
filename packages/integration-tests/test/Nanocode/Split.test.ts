@@ -6,6 +6,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as Alchemy from "alchemy";
+import * as Namespace from "alchemy/Namespace";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
@@ -37,12 +38,16 @@ const stack = Alchemy.Stack(
       main: new URL("./fixtures/ModelWorker.ts", import.meta.url).href,
       workersDev: false,
     });
-    const native = yield* assistant;
-    yield* declared.agent;
-    const held = yield* HeldSandbox.default.agent;
-    const ledger = yield* HeldSandbox.Ledger;
-    const revised = yield* RevisionOne.agent;
-    const client = yield* SplitProcess;
+    // An Agent and its clients find each other in the namespace they share.
+    const { native, held, ledger, revised, client } = yield* Effect.gen(function* () {
+      const native = yield* assistant;
+      yield* declared.agent;
+      const held = yield* HeldSandbox.default.agent;
+      const ledger = yield* HeldSandbox.Ledger;
+      const revised = yield* RevisionOne.agent;
+      const client = yield* SplitProcess;
+      return { native, held, ledger, revised, client };
+    }).pipe(Namespace.push("Team"));
     return {
       url: runner.url.as<string>(),
       client: client.url.as<string>(),

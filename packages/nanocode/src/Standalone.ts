@@ -33,6 +33,7 @@ import { Transport } from "nanocode-ts/client";
 import { ConfigurationError } from "./ConfigurationError.ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "./Errors.ts";
 import type { ManagedSession, Attachment } from "./Harness.ts";
+import { refuseBlankId } from "./internal/requestId.ts";
 import { SubagentsTypeId, type ManagesSubagents, type Subagents } from "./Subagents.ts";
 
 export interface MessageOptions {
@@ -248,6 +249,9 @@ export const Harness = <
     return {
       session: (name: string, defaults?: Options) => {
         const get = sessionFrom(name, defaults);
+        /** The session for a message. One that can't run doesn't configure it. */
+        const taking = ({ requestId }: Pick<MessageOptions, "requestId"> = {}) =>
+          Effect.andThen(refuseBlankId(requestId), get);
         const existing = existingFrom(name, defaults);
         const opened = Effect.flatMap(existing, (session) =>
           session
@@ -279,11 +283,11 @@ export const Harness = <
           settings: (settings) => Effect.flatMap(opened, (s) => s.settings(settings)),
           open: () => Effect.flatMap(get, (s) => s.open()),
           prompt: (text: string, opts?: MessageOptions) =>
-            Effect.flatMap(get, (s) => s.prompt(...message(text, opts))),
+            Effect.flatMap(taking(opts), (s) => s.prompt(...message(text, opts))),
           send: (text: string, opts?: MessageOptions) =>
-            Effect.flatMap(get, (s) => s.send(...message(text, opts))),
+            Effect.flatMap(taking(opts), (s) => s.send(...message(text, opts))),
           steer: (text: string, opts?: Pick<MessageOptions, "requestId">) =>
-            Effect.flatMap(get, (s) => s.steer(text, { requestId: opts?.requestId })),
+            Effect.flatMap(taking(opts), (s) => s.steer(text, { requestId: opts?.requestId })),
           withdraw: (id: string) => Effect.flatMap(existing, (s) => s?.withdraw(id) ?? Effect.void),
           interrupt: Effect.flatMap(existing, (s) => s?.interrupt ?? Effect.void),
           state: (declared) =>

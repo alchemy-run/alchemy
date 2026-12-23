@@ -43,6 +43,7 @@ import {
   storageError,
 } from "../Errors.ts";
 import { type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
+import { unusableRequestId } from "../internal/requestId.ts";
 import * as Retry from "../internal/retry.ts";
 import { Generation, refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
 import {
@@ -585,9 +586,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           // The runner trims an ID and reads a turn back by its path, so it would run
           // the turn of one of these and never find it.
           if (id !== undefined && (id !== id.trim() || /^\.{0,2}$/.test(id)))
-            return yield* new HarnessError({
-              message: `Nanocode can't use ${JSON.stringify(id)} as a request ID`,
-            });
+            return yield* unusableRequestId(id);
           const as = given?.["~as"];
           const actor = as && (yield* acting(key, as));
           if (!as) yield* started(key);

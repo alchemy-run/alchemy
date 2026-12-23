@@ -58,7 +58,14 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }),
     ).pipe(Layer.provide(SqliteStorage(":memory:")));
     return Effect.gen(function* () {
-      const session = (yield* Harness({ models: [Vision] })).session("images");
+      const harness = yield* Harness({ models: [Vision] });
+      const session = harness.session("images");
+      const blank = { requestId: " " };
+      for (const sent of [session.send("Hi", blank), session.prompt("Hi", blank)])
+        expect((yield* Effect.flip(sent)).message).toContain("as a request ID");
+      // Nothing was configured, so the session can still be opened in another way.
+      yield* harness.session("images", { instructions: "Describe images." }).open();
+      yield* session.delete;
       const opts = {
         requestId: "once",
         attachments: [

@@ -19,6 +19,7 @@ import { ConfigurationError } from "../ConfigurationError.ts";
 import type { Egress } from "../Egress.ts";
 import type { ProcessSettings } from "../internal/declaredProcess.ts";
 import { checkBackend, credentialName } from "../internal/endpoints.ts";
+import { siblingWorker } from "../internal/siblingWorker.ts";
 import type { CatalogModel } from "../Models.ts";
 import { Split, type SplitProps } from "./Split.ts";
 import { SplitSessions, type SplitSessionsOptions } from "./SplitSessions.ts";
@@ -290,8 +291,9 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       ? "NANOCODE_STATE_" + escapeKey(id)
       : undefined;
     if (tools && stateBinding) {
-      const scriptName = (yield* Worker.ref(id + "Objects")).workerName;
-      const runner = guardModels && !declaration?.effectModels ? yield* Worker.ref(id) : undefined;
+      const scriptName = (yield* siblingWorker(id + "Objects")).workerName;
+      const runner =
+        guardModels && !declaration?.effectModels ? yield* siblingWorker(id) : undefined;
       yield* tools.worker.bind`${stateBinding}`({
         bindings: [
           ...(runner
@@ -423,7 +425,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
             SHELL: JSON.stringify(shell),
             ...(python ? { PYTHON: WorkerEntrypoint(python, "PythonRunner") } : {}),
             SESSIONS: DurableObject("AgentSession", {
-              scriptName: (yield* Worker.ref(id + "Objects")).workerName,
+              scriptName: (yield* siblingWorker(id + "Objects")).workerName,
             }),
           },
         })
@@ -478,7 +480,14 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
   return Object.assign(deploy, {
     sessions<Service, Name extends string>(
       process: ProcessTag<Service, Name, As>,
-      options: Pick<SplitSessionsOptions<never>, "turn" | "timeout" | "token" | "credential"> = {},
+      options: Pick<SplitSessionsOptions<never>, "turn" | "timeout" | "token" | "credential"> & {
+        /**
+         * The agent's runner Worker. Name it for an agent in another namespace, such as
+         * `Worker.ref("Team/Assistant")`.
+         * @default the runner in the namespace of the Worker that uses these sessions
+         */
+        readonly runner?: Effect.Effect<Worker>;
+      } = {},
     ) {
       if (props.authority && !options.token && !options.credential)
         throw new ConfigurationError({
@@ -487,7 +496,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       return SplitSessions<Service, Name, never, As>(process, {
         ...options,
         declaration,
-        runner: Worker.ref(id),
+        runner: options.runner ?? siblingWorker(id),
         provider,
         model,
         models,
