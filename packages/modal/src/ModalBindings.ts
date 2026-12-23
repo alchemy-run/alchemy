@@ -306,13 +306,13 @@ export const withRouter =
     Effect.succeed((input: I) => operation(input).pipe(withTaskCommandRouter(access)));
 
 /**
- * {@link withRouter} for a server-streaming router operation: its `.stream`,
- * which emits each message as the router sends it.
+ * {@link withRouter} for a server-streaming router operation: its call is a
+ * stream, which emits each message as the router sends it.
  */
 export const streamRouter =
-  <I, A, E>(operation: { readonly stream: (input: I) => Stream.Stream<A, E, OperationServices> }) =>
+  <I, A, E>(operation: (input: I) => Stream.Stream<A, E, OperationServices>) =>
   (access: RouterAccess): Effect.Effect<(input: I) => Stream.Stream<A, E>> =>
-    Effect.succeed((input: I) => operation.stream(input).pipe(streamTaskCommandRouter(access)));
+    Effect.succeed((input: I) => operation(input).pipe(streamTaskCommandRouter(access)));
 
 /** A task's command router: its URL and JWT, from `sandboxGetCommandRouterAccess`. */
 export interface RouterAccess {
