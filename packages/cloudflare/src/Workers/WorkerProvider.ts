@@ -83,8 +83,8 @@ import {
   type WireWorkerBinding,
   type WorkerBinding,
   type WorkerSettingsBinding,
+  holdsPlaintextKey,
   toUploadBindings,
-  withoutSecretKeyUploadDebug,
 } from "./WorkerBinding.ts";
 import { createWorkerName } from "./WorkerName.ts";
 class MissingDurableObjects extends Data.TaggedError("MissingDurableObjects")<{
@@ -334,20 +334,6 @@ const bindingsToPreviewEnv = (bindings: WireWorkerBinding[]): workersUnstable.Wo
   }
   return env;
 };
-
-/** Upload a preview with the same secret binding debug policy as a normal Worker. */
-export const putWorkerPreviewDeployment = (
-  request: Omit<workersUnstable.CreatePreviewDeploymentRequest, "metadata"> & {
-    metadata: Omit<workersUnstable.CreatePreviewDeploymentMetadata, "bindings" | "env">;
-  },
-  bindings: WireWorkerBinding[],
-) =>
-  workersUnstable
-    .createPreviewDeployment({
-      ...request,
-      metadata: { ...request.metadata, env: bindingsToPreviewEnv(bindings) },
-    })
-    .pipe(withoutSecretKeyUploadDebug(bindings));
 
 /** A Preview's cache options: the Preview API requires `enabled`. */
 const previewCacheOptions = (
@@ -1044,7 +1030,7 @@ export const putWorkerScript = (params: {
         Effect.tapError(warnScriptStartupCpuLimit(params.scriptName)),
         Effect.retry({ while: retryableScriptPut, schedule: bindingTargetNotFoundRetrySchedule() }),
       );
-  }).pipe(withoutSecretKeyUploadDebug(params.metadata.bindings));
+  });
 
 /**
  * The shape a dispatch-namespace Worker's upload records as its
@@ -3062,7 +3048,6 @@ export const LiveWorkerProvider = () =>
             files: bundle.files,
           })
           .pipe(
-            withoutSecretKeyUploadDebug(metadataBindings),
             Effect.tapError(warnScriptStartupCpuLimit(parentName)),
             Effect.retry({
               while: retryableScriptVersion,
@@ -3486,30 +3471,28 @@ export const LiveWorkerProvider = () =>
         yield* session.note(`Uploading Preview ${previewName} of ${parentName} ...`, {
           kind: "status",
         });
-        const deployment = yield* putWorkerPreviewDeployment(
-          {
-            accountId,
-            workerId: parentName,
-            previewId: previewResource.id,
-            metadata: {
-              mainModule: bundle.main!,
-              assets: metadataAssets,
-              compatibilityDate: compatibility.date,
-              compatibilityFlags: compatibility.flags,
-              cacheOptions: previewCacheOptions(news.cache ?? getCacheBinding(bindings)),
-              annotations,
-              migrations,
-              containers: containers.length > 0 ? containers : undefined,
-              limits: news.limits,
-              placement: news.placement,
-              exports: nonEmptyExports(
-                yield* workerEntrypointExports(parentName, news.entrypoints, classNames),
-              ),
-            },
-            files: bundle.files,
+        const deployment = yield* workersUnstable.createPreviewDeployment({
+          accountId,
+          workerId: parentName,
+          previewId: previewResource.id,
+          metadata: {
+            mainModule: bundle.main!,
+            assets: metadataAssets,
+            compatibilityDate: compatibility.date,
+            compatibilityFlags: compatibility.flags,
+            cacheOptions: previewCacheOptions(news.cache ?? getCacheBinding(bindings)),
+            annotations,
+            migrations,
+            containers: containers.length > 0 ? containers : undefined,
+            limits: news.limits,
+            placement: news.placement,
+            exports: nonEmptyExports(
+              yield* workerEntrypointExports(parentName, news.entrypoints, classNames),
+            ),
+            env: bindingsToPreviewEnv(metadataBindings),
           },
-          metadataBindings,
-        );
+          files: bundle.files,
+        });
 
         const durableObjectNamespaces =
           classNames.length > 0
@@ -4253,7 +4236,6 @@ export const LiveWorkerProvider = () =>
               files: bundle.files,
             })
             .pipe(
-              withoutSecretKeyUploadDebug(metadata.bindings),
               Effect.tapError(warnScriptStartupCpuLimit(name)),
               Effect.retry({
                 while: retryableScriptVersion,
@@ -4957,7 +4939,15 @@ export const LiveWorkerProvider = () =>
               ),
             );
           }),
-        diff: Effect.fn(function* ({ id, fqn, news: desired, olds, output, newBindings }) {
+        diff: Effect.fn(function* ({
+          id,
+          fqn,
+          news: desired,
+          olds,
+          output,
+          oldBindings,
+          newBindings,
+        }) {
           const { accountId } = yield* yield* CloudflareEnvironment;
           // Effect-valued `env` entries (tagged Worker classes / resource
           // Effects — the circular-bindings pattern) never resolve at plan
@@ -5161,6 +5151,12 @@ export const LiveWorkerProvider = () =>
           // update even when nothing else changed, so reconcile re-records
           // the immutable Worker ID.
           const legacyWorkerId = cachedWorkerId(output.workerId, output.workerName) === undefined;
+          // Records written by older releases hold `secret_key` material in
+          // plain text. The metadata hash compares secrets by value, so plan
+          // one update for reconcile to store it `Redacted`.
+          const plaintextKeyStored = oldBindings.some((binding) =>
+            binding.data.bindings?.some(holdsPlaintextKey),
+          );
           // Previews deployed by older releases recorded no namespaces, so
           // their classes' container applications never attached. Plan one
           // update so reconcile records them.
@@ -5174,6 +5170,7 @@ export const LiveWorkerProvider = () =>
               .some(({ className }) => className in (output.durableObjectNamespaces ?? {}));
           if (
             legacyWorkerId ||
+            plaintextKeyStored ||
             previewNamespacesMissing ||
             retirementPending ||
             domainsChanged ||

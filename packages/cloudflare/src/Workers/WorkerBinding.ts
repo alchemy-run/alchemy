@@ -1,5 +1,4 @@
 import type * as workers from "@distilled.cloud/cloudflare/workers";
-import { Debug as DistilledDebug } from "@distilled.cloud/core/telemetry";
 import type * as Output from "alchemy/Output";
 import type { Rpc } from "alchemy/Rpc";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
@@ -184,6 +183,12 @@ export const revealSecretKey = (binding: SecretKeyWorkerBinding): SecretKeyWireB
   keyJwk: revealDeep(binding.keyJwk),
 });
 
+/** Whether a stored binding holds key material in plain text, as older releases wrote it. */
+export const holdsPlaintextKey = (binding: WorkerBinding): boolean =>
+  binding.type === "secret_key" &&
+  (typeof binding.keyBase64 === "string" ||
+    typeof (binding.keyJwk as { kty?: unknown } | null | undefined)?.kty === "string");
+
 /**
  * The wire-shape binding union the Cloudflare API accepts — {@link WorkerBinding}
  * minus the alchemy-only members that must be lowered before upload.
@@ -242,23 +247,11 @@ export const toUploadBindings = (bindings: ReadonlyArray<WorkerBinding>): Array<
     binding.type === "r2_s3_credentials"
       ? []
       : binding.type === "secret_text"
-        ? [{ ...binding, text: reveal(binding.text) }]
+        ? [{ ...binding, text: Redacted.value(binding.text) }]
         : binding.type === "secret_key"
           ? [revealSecretKey(binding)]
           : [binding],
   );
-
-/**
- * The SDK's debug hooks can log upload metadata before serialization.
- * Its secret_key wire schema does not mark the key material sensitive.
- * Keep normal operation tracing but omit SDK debug hooks for these uploads.
- */
-export const withoutSecretKeyUploadDebug =
-  (bindings: ReadonlyArray<{ readonly type: string }> | undefined) =>
-  <A, E, R>(upload: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    bindings?.some((binding) => binding.type === "secret_key")
-      ? Effect.provideService(upload, DistilledDebug, undefined)
-      : upload;
 
 /** A Worker binding as {@link toUploadBindings} prepares it for a live upload. */
 export type UploadBinding =
