@@ -25,7 +25,15 @@ export default class AppWorker extends Cloudflare.Worker<AppWorker>()(
       fetch: Effect.gen(function* () {
         const instance = yield* workflow.create({ id: "repro", params: { value: "test" } });
         return yield* HttpServerResponse.json({ id: instance.id });
-      }),
+      }).pipe(
+        // A Workflow handle's expected failures, answered over HTTP.
+        Effect.catchTags({
+          WorkflowInstanceAlreadyExists: (error) =>
+            HttpServerResponse.json({ error: error._tag }, { status: 409 }),
+          WorkflowCreationRateLimited: (error) =>
+            HttpServerResponse.json({ error: error._tag }, { status: 429 }),
+        }),
+      ),
     };
   }),
 ) {}
