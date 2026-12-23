@@ -93,8 +93,8 @@ export const makePrepare =
                     }),
                   ),
                   {
-                    stream: Stream.unwrap(
-                      Effect.flatMap(queryTarget, (current) =>
+                    stream: queryTarget.pipe(
+                      Effect.flatMap((current) =>
                         Effect.try({
                           try: () =>
                             Stream.fromAsyncIterable(
@@ -104,6 +104,7 @@ export const makePrepare =
                           catch: wrapPrismaError,
                         }),
                       ),
+                      Stream.unwrap,
                     ),
                   },
                 ),

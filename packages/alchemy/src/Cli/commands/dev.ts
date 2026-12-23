@@ -178,6 +178,6 @@ export const devCommand = Command.make(
       });
     },
     (effect) =>
-      Effect.andThen(Effect.flatten(VersionCheck), Effect.scoped(effect)).pipe(logCommandFailure),
+      VersionCheck.pipe(Effect.flatten, Effect.andThen(Effect.scoped(effect)), logCommandFailure),
   ),
 ).pipe(Command.withDescription("Develop a stack with live reload"));

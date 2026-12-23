@@ -1706,12 +1706,15 @@ export const Function: Platform<
         // Key is already canonical (see RuntimeContext.sanitizeKey).
         readEnvValue<T>(key),
       serve: (handler: HttpEffect) =>
+        // A timeout reading the invocation fails the listener; the @ts-ignore accepts that.
+        /* oxlint-disable effecttsgo/missing-effect-error */
         ctx.listen(
           // @ts-ignore
           Effect.map(isResponseStreaming, (responseStream) =>
             makeFunctionHttpHandler(handler, { responseStream }),
           ),
         ),
+      /* oxlint-enable effecttsgo/missing-effect-error */
       listen: ((handler: FunctionListener | Effect.Effect<FunctionListener>) =>
         Effect.sync(() =>
           Effect.isEffect(handler)

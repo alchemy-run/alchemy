@@ -106,7 +106,9 @@ export const stackConfigLayer = (
                 // not return the result memoized at its first position.
                 Layer.fresh,
                 Layer.provide(
-                  ConfigProvider.layer(Effect.map(ConfigProvider.ConfigProvider, pin)).pipe(
+                  ConfigProvider.ConfigProvider.pipe(
+                    Effect.map(pin),
+                    ConfigProvider.layer,
                     Layer.provide(below),
                   ),
                 ),
@@ -114,7 +116,7 @@ export const stackConfigLayer = (
             ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
           );
           const context = yield* Layer.build(chain).pipe(Effect.mapError(toConfigError));
-          return pin(Context.get(context, ConfigProvider.ConfigProvider));
+          return context.pipe(Context.get(ConfigProvider.ConfigProvider), pin);
         }),
       );
 

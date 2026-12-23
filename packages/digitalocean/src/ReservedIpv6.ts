@@ -99,7 +99,7 @@ export const ReservedIpv6Provider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observeReservedIpv6(output.ip);
-      return Option.getOrUndefined(Option.map(observed, toReservedIpv6Attrs));
+      return observed.pipe(Option.map(toReservedIpv6Attrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;
