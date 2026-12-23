@@ -204,7 +204,7 @@ test.provider(
         "reader_security" in fetched ? fetched.reader_security?.admin_menu_passcode : undefined,
       ).toEqual("24680");
 
-      const changed = yield* deploy({ adminMenuPasscode: "13579" });
+      const changed = yield* deploy({ adminMenuPasscode: Redacted.make("13579") });
       expect(changed.id).toEqual(created.id);
       expect(Redacted.value(changed.readerSecurity!.adminMenuPasscode)).toEqual("13579");
 

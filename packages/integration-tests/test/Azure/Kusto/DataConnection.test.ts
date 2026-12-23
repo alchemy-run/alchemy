@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as kusto from "@distilled.cloud/azure/azure_kusto";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { runExpensive } from "../gates.ts";
 import { devCluster, logLevel, subscription, tags, waitGone } from "./util.ts";
 
@@ -41,11 +42,13 @@ const program = (props: { mappingRuleName: string }) =>
       resourceGroup: group.resourceGroupName,
       cluster: cluster.clusterName,
       database: database.databaseName,
-      content: [
-        ".create-merge table Events (Name: string)",
-        MAPPING("EventsMapping"),
-        MAPPING("EventsMapping2"),
-      ].join("\n"),
+      content: Redacted.make(
+        [
+          ".create-merge table Events (Name: string)",
+          MAPPING("EventsMapping"),
+          MAPPING("EventsMapping2"),
+        ].join("\n"),
+      ),
     });
     const namespace = yield* Azure.EventHub.Namespace("Events", {
       resourceGroup: group.resourceGroupName,

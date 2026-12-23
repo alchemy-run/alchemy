@@ -64,7 +64,8 @@ const tryJson = (text: string): unknown => {
 /** Resolve `%SETTING%` references in a trigger binding value, as the host does. */
 const settingValue = (value: unknown) =>
   typeof value === "string"
-    ? value.replace(/%([^%]+)%/g, (_match, key: string) => process.env[key] ?? "")
+    ? // oxlint-disable-next-line node/no-process-env -- bootstrap: the local Functions host's own environment, with no Effect runtime
+      value.replace(/%([^%]+)%/g, (_match, key: string) => process.env[key] ?? "")
     : undefined;
 
 const invoke = (

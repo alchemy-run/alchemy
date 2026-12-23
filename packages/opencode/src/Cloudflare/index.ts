@@ -5,17 +5,13 @@
  */
 import { DurableObjectCallbacks } from "@alchemy.run/cloudflare/Workers/AlarmCallback";
 import { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
+import { messageOf } from "alchemy/Util/error";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { OpenCodeError } from "../Errors.ts";
 import { prefixTables } from "../internal/tablePrefix.ts";
 import { Storage, type HostOptions } from "../Storage.ts";
-
-const messageOf = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String(cause.message)
-    : String(cause);
 
 /**
  * Run OpenCode in the Durable Object that yields the harness, with its

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -16,7 +17,6 @@ import {
   DEFAULT_STATE,
   desiredPolicySets,
   fieldMask,
-  fingerprint,
   hasAlchemyAnnotationMap,
   lastSegment,
   locationParent,
@@ -397,7 +397,8 @@ export const PostureProvider = () =>
       }
 
       const descriptionChanged = !sameText(current.description, desired.description);
-      const policySetsChanged = fingerprint(current.policySets) !== fingerprint(desired.policySets);
+      const policySetsChanged =
+        stablePrunedJson(current.policySets) !== stablePrunedJson(desired.policySets);
       const stateChanged = !sameText(current.state ?? DEFAULT_STATE, desired.state);
       const contentMask = fieldMask([
         descriptionChanged && "description",

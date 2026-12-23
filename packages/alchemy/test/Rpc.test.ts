@@ -1,6 +1,7 @@
-import { describe, expect, it } from "@alchemy.run/test";
+import { assert, describe, expect, it } from "@alchemy.run/test";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as ErrorReporter from "effect/ErrorReporter";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpEffect from "effect/http/HttpEffect";
@@ -97,6 +98,27 @@ const shape = {
       Stream.map((i) => ({ i })),
       Stream.concat(Stream.fail(new BoomError({ code: 7 }))),
     ),
+  dyingStream: () => Stream.die(new Error("boom")),
+  dyingMidStream: () =>
+    Stream.range(1, 2).pipe(
+      Stream.map((i) => ({ i })),
+      Stream.concat(Stream.die(new Error("mid boom"))),
+    ),
+  interruptedStream: () => Stream.fromEffect(Effect.interrupt),
+  failingErrorStream: () => Stream.fail(new Error("boom")),
+};
+
+/** The remote error a stream failed with, after checking it is a stream error. */
+const remoteStreamError = (result: unknown) => {
+  assert(result instanceof Rpc.RpcRemoteStreamError);
+  return result.error;
+};
+
+/** The defect a stream died with, after checking it arrived as one. */
+const remoteStreamDefect = (result: unknown) => {
+  const error = remoteStreamError(result);
+  assert(Rpc.isRpcDefect(error));
+  return error;
 };
 
 describe("Rpc fetch protocol", { tags: ["unit", "local"] }, () => {
@@ -320,6 +342,84 @@ describe("Rpc fetch protocol", { tags: ["unit", "local"] }, () => {
           expect(seen).toEqual([{ i: 1 }, { i: 2 }]);
         }),
       ),
+    );
+
+    it.effect(
+      "lifts a stream defect into RpcRemoteStreamError carrying an RpcDefect, not its cause",
+      () =>
+        withRpc(shape, (stub) =>
+          Effect.gen(function* () {
+            const result = yield* stub.dyingStream().pipe(Stream.runCollect, Effect.flip);
+            const defect = remoteStreamDefect(result);
+            expect(defect.message).toBe("the remote stream died");
+            expect(JSON.stringify(defect)).not.toContain("boom");
+          }),
+        ),
+    );
+
+    it.effect("reports a stream's defect on the server", () =>
+      Effect.gen(function* () {
+        const reported: Array<string> = [];
+        const reporter = ErrorReporter.make(({ error }) => {
+          reported.push(error.message);
+        });
+        const body = yield* Rpc.encodeRpcResponseStream(Stream.die(new Error("secret"))).pipe(
+          Stream.decodeText,
+          Stream.mkString,
+          Effect.provide(ErrorReporter.layer([reporter])),
+        );
+        expect(reported).toEqual(["secret"]);
+        expect(body).not.toContain("secret");
+      }),
+    );
+
+    it.effect("keeps a defect apart from a typed failure with the same Error", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          const failed = yield* stub.failingErrorStream().pipe(Stream.runCollect, Effect.flip);
+          const error = remoteStreamError(failed);
+          expect(Rpc.isRpcDefect(error)).toBe(false);
+          expect(error).toMatchObject({ name: "Error", message: "boom" });
+        }),
+      ),
+    );
+
+    it.effect("delivers values before a mid-stream defect, then fails", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          const seen: Array<{ i: number }> = [];
+          const result = yield* stub.dyingMidStream().pipe(
+            Stream.runForEach((v: { i: number }) =>
+              Effect.sync(() => {
+                seen.push(v);
+              }),
+            ),
+            Effect.flip,
+          );
+          expect(seen).toEqual([{ i: 1 }, { i: 2 }]);
+          expect(remoteStreamDefect(result).message).toBe("the remote stream died");
+        }),
+      ),
+    );
+
+    it.effect("lifts a stream interrupt into RpcRemoteStreamError carrying an RpcDefect", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          const result = yield* stub.interruptedStream().pipe(Stream.runCollect, Effect.flip);
+          expect(remoteStreamDefect(result).message).toBe("the remote stream was interrupted");
+        }),
+      ),
+    );
+
+    it.effect("treats a stream-error marker without an `error` key as a failure", () =>
+      Effect.gen(function* () {
+        // The wire line older servers wrote for a defect or interrupt.
+        const line = JSON.stringify({ _tag: Rpc.StreamErrorTag }) + "\n";
+        const result = yield* Rpc.decodeRpcResponseStream(
+          Stream.succeed(new TextEncoder().encode(line)),
+        ).pipe(Stream.runCollect, Effect.flip);
+        expect(result).toBeInstanceOf(Rpc.RpcRemoteStreamError);
+      }),
     );
   });
 

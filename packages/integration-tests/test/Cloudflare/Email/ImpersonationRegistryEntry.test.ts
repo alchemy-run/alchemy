@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as emailSecurity from "@distilled.cloud/cloudflare/email-security";
+import * as emailSecurity from "@distilled.cloud/cloudflare/unstable/email_security";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -24,7 +24,7 @@ const name = "Alchemy Test VIP";
 const email = "alchemy-vip@alchemy-test-2.us";
 
 const findEntry = (accountId: string) =>
-  emailSecurity.listSettingImpersonationRegistries.items({ accountId, search: email }).pipe(
+  emailSecurity.listImpersonationRegistry.items({ accountId, search: email }).pipe(
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk).find((e) => e.name === name && e.email === email)),
     Effect.retry({

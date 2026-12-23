@@ -130,12 +130,6 @@ const expectOk = (body: Body) => expect({ ok: body.ok, error: body.error }).toEq
 
 const endpoint = Effect.map(stack, ({ endpoint }) => endpoint!);
 
-/** The plain value of a token distilled decodes as `Redacted` (a plain string fails the test). */
-const reveal = (value: string | Redacted.Redacted<string>) => {
-  expect(Redacted.isRedacted(value)).toBe(true);
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
-};
-
 /** A token the fixture sent as `{ redacted }` (it was `Redacted` in the binding's result). */
 const sentRedacted = (value: { redacted?: unknown } | undefined) => {
   expect(typeof value?.redacted).toEqual("string");
@@ -149,7 +143,7 @@ const newUser = Effect.gen(function* () {
     endpoint: url,
     createTokenWithScopes: ["chat"],
   });
-  return { id: created.identity.id, token: reveal(created.accessToken!.token) };
+  return { id: created.identity.id, token: Redacted.value(created.accessToken!.token) };
 });
 
 /**
@@ -241,7 +235,10 @@ describe(
           const sent = yield* email.SendEmail({
             endpoint: url,
             senderAddress: `DoNotReply@${sender}`,
-            content: { subject: "alchemy GetEmailSendResult binding", plainText: "Get" },
+            content: {
+              subject: "alchemy GetEmailSendResult binding",
+              plainText: Redacted.make("Get"),
+            },
             recipients: { to: [{ address: "alchemy-get-email@example.com" }] },
           });
           const body = yield* call("GetEmailSendResult", { operationId: sent.id });
@@ -271,7 +268,7 @@ describe(
           const token = yield* identity
             .IdentityOperationsIssueAccessToken({ endpoint: url, id, scopes: ["voip"] })
             .pipe(settled("IdentityNotOwned", "IdentityNotFound"));
-          expect(reveal(token.token).split(".").length).toEqual(3);
+          expect(Redacted.value(token.token).split(".").length).toEqual(3);
           // The binding's own token works on the chat data plane.
           const threads = yield* asUser(sentRedacted(body.result.accessToken.token))(
             chat.ListChatChatThreads,

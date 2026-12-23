@@ -69,9 +69,6 @@ const maskOf = (mask: apiKeys.IdentifierMaskingDetails) =>
 const findById = (apiKeyId: string) =>
   apiKeys.listApiKeys({}).pipe(Effect.map((all) => all.find((key) => key.id === apiKeyId)));
 
-const redact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 export const ApiKeyProvider = () =>
   Provider.effect(
     ApiKey,
@@ -105,7 +102,7 @@ export const ApiKeyProvider = () =>
             return {
               apiKeyId: created.id,
               name: created.name,
-              key: redact(created.key),
+              key: created.key,
               mask: maskOf(created.mask),
             };
           }

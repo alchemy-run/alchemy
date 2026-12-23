@@ -1,4 +1,4 @@
-import * as preview from "@distilled.cloud/aws/unstable/sagemaker";
+import * as sagemaker from "@distilled.cloud/aws/sagemaker";
 import * as Layer from "effect/Layer";
 import { makeModelMonitorConfigHttpBinding } from "./BindingHttp.ts";
 import {
@@ -10,7 +10,7 @@ export const GetModelMonitorExecutionHttp = Layer.effect(
   GetModelMonitorExecution,
   makeModelMonitorConfigHttpBinding({
     tag: "AWS.SageMaker.GetModelMonitorExecution",
-    operation: preview.getModelMonitorExecution,
+    operation: sagemaker.getModelMonitorExecution,
     actions: ["sagemaker:GetModelMonitorExecution"],
     prepare: (request: GetModelMonitorExecutionRequest, arn) => ({
       ...request,

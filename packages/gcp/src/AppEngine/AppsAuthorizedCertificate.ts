@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -32,7 +33,7 @@ export type AppsAuthorizedCertificateRawData = {
    * Unencrypted PEM-encoded RSA private key (2048 bits or fewer), including
    * header and footer. Input-only.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
 };
 
 export type AppsAuthorizedCertificateProps = {
@@ -61,7 +62,7 @@ export type AppsAuthorizedCertificateProps = {
   /**
    * Unencrypted PEM-encoded RSA private key. Input-only.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   /**
    * Nested certificate payload. Top-level `publicCertificate` /
    * `privateKey` take precedence when both are set.
@@ -157,7 +158,10 @@ const rawDataOf = (props: AppsAuthorizedCertificateProps) => {
   if (publicCertificate === undefined && privateKey === undefined) {
     return undefined;
   }
-  return { publicCertificate, privateKey };
+  return {
+    publicCertificate,
+    privateKey,
+  };
 };
 
 const toAttrs = (certificate: appengine.AuthorizedCertificate, appsId: string, project: string) => {

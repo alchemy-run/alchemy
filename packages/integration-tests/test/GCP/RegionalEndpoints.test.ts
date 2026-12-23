@@ -9,13 +9,13 @@ import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({
   providers: GCP.providers().pipe(
-    Layer.provideMerge(GCP.Region("us-east4")),
-    Layer.provideMerge(GCP.RegionalEndpoints("prefer")),
+    Layer.provideMerge(GCP.region("us-east4")),
+    Layer.provideMerge(GCP.regionalEndpoints("prefer")),
   ),
 });
 
 test.provider(
-  "GCP.RegionalEndpoints('prefer') on the providers layer deploys through the regional endpoint",
+  "GCP.regionalEndpoints('prefer') on the providers layer deploys through the regional endpoint",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();

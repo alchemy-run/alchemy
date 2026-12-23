@@ -12,6 +12,7 @@ import * as Sink from "effect/Sink";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import type { HttpEffect } from "./Http.ts";
+import { reportCause } from "./HttpEffect.ts";
 import { decodeRpcArgs, encodeRpcArgs, RpcDecodeError } from "./RpcArgs.ts";
 import { bytesToBase64 } from "./Util/base64.ts";
 
@@ -66,8 +67,25 @@ export type RpcErrorEnvelope = {
 
 export type RpcStreamErrorMarker = {
   _tag: typeof StreamErrorTag;
-  error: unknown;
+  /** Absent from the markers older servers wrote for a defect or interrupt. */
+  error?: unknown;
 };
+
+const DefectTag = "~alchemy/rpc/defect";
+
+/**
+ * A call or stream that died after its response began. A gateway call's
+ * carries its cause as text. A streamed method's, which arrives as the
+ * `error` of an {@link RpcRemoteStreamError}, only says that the stream died
+ * or was interrupted: the server reports the cause and never sends it.
+ */
+export interface RpcDefect {
+  readonly _tag: typeof DefectTag;
+  readonly message: string;
+}
+
+export const isRpcDefect = (value: unknown): value is RpcDefect =>
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === DefectTag;
 
 export class RpcCallError extends Data.TaggedError("RpcCallError")<{
   readonly method: string;
@@ -86,12 +104,11 @@ export class RpcRemoteStreamError extends Data.TaggedError("RpcRemoteStreamError
   readonly error: unknown;
 }> {}
 
+// No `"error" in value` check: older servers wrote a defect or
+// interrupt as `{ "_tag": StreamErrorTag }` with no `error` key, and that line
+// must still fail the stream rather than arrive as an ordinary element.
 export const isRpcStreamErrorMarker = (value: unknown): value is RpcStreamErrorMarker =>
-  typeof value === "object" &&
-  value !== null &&
-  "_tag" in value &&
-  value._tag === StreamErrorTag &&
-  "error" in value;
+  typeof value === "object" && value !== null && "_tag" in value && value._tag === StreamErrorTag;
 
 export const isRpcErrorEnvelope = (value: unknown): value is RpcErrorEnvelope =>
   typeof value === "object" &&
@@ -309,19 +326,36 @@ export const decodeRpcResult = (
 // byte stream, embedding any failure as a trailing error marker.
 // ---------------------------------------------------------------------------
 
-const encodeStreamErrorMarker = (cause: Cause.Cause<unknown>): string => {
-  const failReason = cause.reasons.find(Cause.isFailReason);
-  const error = failReason ? encodeRpcError(failReason.error) : undefined;
-  return (
-    JSON.stringify({
-      _tag: StreamErrorTag,
-      error,
-    } satisfies RpcStreamErrorMarker) + "\n"
+const streamErrorMarker = (error: unknown): string =>
+  JSON.stringify({ _tag: StreamErrorTag, error } satisfies RpcStreamErrorMarker) + "\n";
+
+/**
+ * The marker a stream that stopped with `cause` ends with. A typed failure
+ * crosses as its encoded error. A defect or an interrupt crosses as an
+ * {@link RpcDefect} that only says so: its cause can hold sensitive data, so,
+ * like an HTTP handler's, it is reported on the server and never sent.
+ */
+const encodeStreamErrorMarker = (cause: Cause.Cause<unknown>): Effect.Effect<string> =>
+  cause.pipe(
+    Cause.findErrorOption,
+    Option.match({
+      onSome: (error) => Effect.succeed(streamErrorMarker(encodeRpcError(error))),
+      onNone: () =>
+        reportCause(cause, "RPC stream died").pipe(
+          Effect.as(
+            streamErrorMarker({
+              _tag: DefectTag,
+              message: Cause.hasInterruptsOnly(cause)
+                ? "the remote stream was interrupted"
+                : "the remote stream died",
+            } satisfies RpcDefect),
+          ),
+        ),
+    }),
   );
-};
 
 const appendStreamErrors = <R>(s: Stream.Stream<string, unknown, R>) =>
-  s.pipe(Stream.catchCause((cause) => cause.pipe(encodeStreamErrorMarker, Stream.succeed)));
+  s.pipe(Stream.catchCause((cause) => cause.pipe(encodeStreamErrorMarker, Stream.fromEffect)));
 
 export const toRpcStream = (stream: Stream.Stream<any, any, any>) =>
   Effect.suspend(() => {
@@ -371,7 +405,7 @@ export const toRpcStream = (stream: Stream.Stream<any, any, any>) =>
           encoding: "jsonl",
           body: cause.pipe(
             encodeStreamErrorMarker,
-            Stream.succeed,
+            Stream.fromEffect,
             Stream.encodeText,
             Stream.toReadableStream(),
           ),
@@ -768,7 +802,9 @@ const encodeFrames = ({
     Stream.map((element) =>
       element instanceof Uint8Array ? bytesFrame(element) : jsonFrame(encodeRpcJson(element)),
     ),
-    Stream.catchCause((cause) => cause.pipe(encodeStreamErrorMarker, jsonFrame, Stream.succeed)),
+    Stream.catchCause((cause) =>
+      cause.pipe(encodeStreamErrorMarker, Effect.map(jsonFrame), Stream.fromEffect),
+    ),
     Stream.flattenIterable,
   );
   return Stream.concat(value, elements);
@@ -934,17 +970,6 @@ export const decodeFramedRequest = <E>(request: {
   decodeFrames(request.stream, (head, bytes, member) =>
     decodeRpcArgs(head, (text) => reviveHead(text, bytes, member)),
   );
-
-const DefectTag = "~alchemy/rpc/defect";
-
-/** A call that died after its response began: its cause, as text. */
-export interface RpcDefect {
-  readonly _tag: typeof DefectTag;
-  readonly message: string;
-}
-
-export const isRpcDefect = (value: unknown): value is RpcDefect =>
-  typeof value === "object" && value !== null && "_tag" in value && value._tag === DefectTag;
 
 /**
  * {@link answerRpc}, in frames: `call` (reading the request's arguments,

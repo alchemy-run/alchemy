@@ -62,6 +62,23 @@ test("CLI selects PR packages, honors overrides, and clears empty output", async
     };
     expect(await pack("--since", base)).toEqual(["cloudflare", "core"]);
     expect(await pack("--since", "HEAD")).toEqual([]);
+    // `--list` names what a pack would hold, and packs nothing.
+    rmSync(join(cwd, ".pkg"), { recursive: true, force: true });
+    const listed = await run([
+      process.execPath,
+      cli,
+      "pack",
+      "--group",
+      "SDK=./packages/*",
+      "--since",
+      base,
+      "--list",
+    ]);
+    expect(listed.split("\n").filter((line) => !line.includes(" "))).toEqual([
+      "cloudflare",
+      "core",
+    ]);
+    expect(existsSync(join(cwd, ".pkg"))).toBe(false);
     expect(existsSync(join(cwd, ".pkg/cloudflare.tgz"))).toBe(false);
 
     env.GITHUB_EVENT_NAME = "pull_request";
