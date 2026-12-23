@@ -127,6 +127,19 @@ export interface WorkflowLimits {
 }
 
 /**
+ * How many instances of one Workflow run at the same time.
+ */
+export interface WorkflowConcurrency {
+  /**
+   * Maximum number of this Workflow's instances that run at once. Cloudflare
+   * queues the instances above it and starts each as a running one finishes.
+   * Instances waiting in a sleep, a retry delay or `waitForEvent` don't count.
+   * At least 1, and no more than the account's concurrency limit.
+   */
+  limit: number;
+}
+
+/**
  * Jurisdiction where a Workflow's instances run and store data:
  * `"eu"` (the European Union), `"us"` (the United States), or `"fedramp"`
  * (FedRAMP-Moderate data centers).
@@ -163,6 +176,14 @@ export interface HostedWorkflowRefProps {
    * Limits applied to the workflow.
    */
   limits?: WorkflowLimits;
+  /**
+   * Cap on how many of the Workflow's instances run at once. Without it, one
+   * Workflow can use the account's whole concurrency limit. Removing it lifts
+   * the cap. Local development ignores it.
+   *
+   * @default no cap: the account's concurrency limit
+   */
+  concurrency?: WorkflowConcurrency;
   /**
    * Cron expressions that create a new Workflow instance on each match.
    * Wrangler-compatible: `schedules: ["0 * * * *"]`.
@@ -225,6 +246,14 @@ export interface WorkflowProps {
    */
   limits?: WorkflowLimits;
   /**
+   * Cap on how many of the Workflow's instances run at once. Without it, one
+   * Workflow can use the account's whole concurrency limit. Removing it lifts
+   * the cap. Local development ignores it.
+   *
+   * @default no cap: the account's concurrency limit
+   */
+  concurrency?: WorkflowConcurrency;
+  /**
    * Cron expressions that create a new Workflow instance on each match.
    * Wrangler-compatible: `schedules: ["0 * * * *"]`.
    *
@@ -263,6 +292,8 @@ export interface WorkflowLike<Params = unknown> {
   scriptName?: Input<string>;
   /** @internal phantom */
   limits?: WorkflowLimits;
+  /** @internal phantom */
+  concurrency?: WorkflowConcurrency;
   /** @internal phantom */
   schedules?: string[];
   /** @internal phantom */
@@ -440,6 +471,20 @@ export class WorkflowScope extends Context.Service<WorkflowScope, WorkflowHandle
  *   Effect.gen(function* () {
  *     return Effect.fn(function* (input: { name: string }) {
  *       return { received: input.name };
+ *     });
+ *   }),
+ * ) {}
+ * ```
+ *
+ * **Example:** Capping concurrent instances
+ * ```typescript
+ * // At most 2 instances run at once; Cloudflare queues the rest.
+ * export default class ProvisionTenant extends Cloudflare.Workflow<ProvisionTenant>()(
+ *   "ProvisionTenant",
+ *   { concurrency: { limit: 2 } },
+ *   Effect.gen(function* () {
+ *     return Effect.fn(function* (input: { tenantId: string }) {
+ *       return { provisioned: input.tenantId };
  *     });
  *   }),
  * ) {}
@@ -861,6 +906,7 @@ export const Workflow: WorkflowClass = taggedFunction(WorkflowScope, ((
       ...(refProps?.scriptName === undefined
         ? {
             limits: refProps?.limits,
+            concurrency: refProps?.concurrency,
             schedules: refProps?.schedules,
             jurisdiction: refProps?.jurisdiction,
           }
@@ -877,6 +923,7 @@ export const Workflow: WorkflowClass = taggedFunction(WorkflowScope, ((
         className: name,
         scriptName: props?.workflowName === undefined ? worker.workerName : undefined,
         limits: props?.limits,
+        concurrency: props?.concurrency,
         schedules: props?.schedules,
         jurisdiction: props?.jurisdiction,
       });
@@ -972,6 +1019,10 @@ export interface WorkflowResourceProps {
   /** Hosting Worker script, supplied here or through a host binding. */
   scriptName?: string;
   limits?: WorkflowLimits;
+  /**
+   * Cap on how many instances run at once. Omitting it removes the cap.
+   */
+  concurrency?: WorkflowConcurrency;
   /**
    * Cron expressions that create a new Workflow instance on each match.
    * Pass an empty array to remove all schedules.
@@ -1230,6 +1281,7 @@ export const ProviderLive = () =>
         className: news.className,
         scriptName,
         limits: news.limits,
+        concurrency: news.concurrency,
         schedules: toPutSchedules(schedules),
         jurisdiction: news.jurisdiction,
       });
