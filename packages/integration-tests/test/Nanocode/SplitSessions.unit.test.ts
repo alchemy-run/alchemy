@@ -142,6 +142,56 @@ test.effect(
 );
 
 test.effect(
+  "one Worker reaches the sessions of a process on one host",
+  () => {
+    const bound: { name: string }[] = [];
+    const host = {
+      bind: () => (binding: { bindings: typeof bound }) =>
+        Effect.sync(() => bound.push(...binding.bindings)),
+    };
+    const at = (workerName: Output.Output<string>) =>
+      Effect.succeed({ LogicalId: "Runner", workerName } as unknown as Worker);
+    const unnamed = () => at(Output.fromEffect(Effect.succeed("east")));
+    const remote = (runner: Effect.Effect<Worker>) => RemoteDurableObjectSessions(Notes, runner);
+    const split = (runner: Effect.Effect<Worker>, token = "one") =>
+      SplitSessions(Notes, {
+        runner,
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        bindToken: Redacted.make(token),
+      });
+    const refused = (layer: ReturnType<typeof split> | ReturnType<typeof remote>) =>
+      Effect.map(Effect.flip(Effect.sandbox(Layer.build(layer))), String);
+    const env = Layer.mergeAll(
+      Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
+      Layer.succeed(WorkerEnvironment, {}),
+      RuntimeContext.phantom,
+    );
+    return Effect.gen(function* () {
+      const east = at(Output.literal("east"));
+      const west = at(Output.literal("west"));
+      for (const layer of [split, remote]) {
+        yield* Layer.build(layer(east));
+        yield* Layer.build(layer(east));
+        const kept = bound.length;
+        expect(yield* refused(layer(west))).toContain("Two different Outputs are bound");
+        expect(yield* refused(layer(unnamed()))).toContain("Output.named");
+        expect(bound).toHaveLength(kept);
+      }
+      expect(yield* refused(split(east, "two"))).toContain("Use one token");
+      expect(new Set(bound.map(({ name }) => name))).toEqual(
+        new Set([
+          "NanocodeProcess_team_2d_notes_2e_v1",
+          "NanocodeProcess_team_2d_notes_2e_v1_Token",
+          "RemoteProcess_team_2d_notes_2e_v1_",
+        ]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(env));
+  },
+  { tags: ["unit", "provider:nanocode"] },
+);
+
+test.effect(
   "instructions a backend would not read are refused",
   () =>
     Effect.gen(function* () {

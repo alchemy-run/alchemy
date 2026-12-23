@@ -1,4 +1,5 @@
-import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import { Fetch, FetchBinding } from "@alchemy.run/cloudflare/Workers/Fetch";
+import { Worker, WorkerEnvironment, WorkerTypeId } from "@alchemy.run/cloudflare/Workers/Worker";
 import { Api, AuthorizationError } from "@alchemy.run/nanocode";
 import {
   ReadSessions,
@@ -9,6 +10,8 @@ import {
   ReadWriteSessionsHttp,
 } from "@alchemy.run/nanocode/Cloudflare";
 import { describe, expect, test } from "@alchemy.run/test";
+import * as Binding from "alchemy/Binding";
+import { dedupeBindings } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
@@ -123,6 +126,16 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
       expect(
         yield* refused(ReadSessions(computed, owner)).pipe(Effect.provide(ReadSessionsHttp)),
       ).toContain("computed Nanocode runner");
+      const unnamed = "is bound to with Output.named";
+      expect(
+        yield* refused(ReadSessions(computed, owner)).pipe(Effect.provide(ReadSessionsBinding)),
+      ).toContain(unnamed);
+      expect(
+        yield* refused(ReadWriteSessions(computed, owner)).pipe(
+          Effect.provide(ReadWriteSessionsBinding),
+        ),
+      ).toContain(unnamed);
+      expect(bound).toHaveLength(2);
     }).pipe(
       Effect.provide([
         Layer.succeed(Context.Service<Worker, typeof target>(Worker.Self.key), target),
@@ -138,6 +151,43 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
               return key;
             }),
         }),
+      ]),
+    );
+  });
+
+  test.effect("a host reaches one runner with Cloudflare's client and Nanocode's", () => {
+    const recorded: { sid: string; data: { bindings: { name: string }[] } }[] = [];
+    const host = {
+      Type: WorkerTypeId,
+      bind:
+        (template: TemplateStringsArray, ...args: { LogicalId?: string }[]) =>
+        (data: (typeof recorded)[number]["data"]) =>
+          // How a resource names what is bound to it.
+          Effect.sync(() =>
+            recorded.push({
+              sid: String.raw({ raw: template }, ...args.map((arg) => arg.LogicalId ?? arg)),
+              data,
+            }),
+          ),
+    };
+    return Effect.gen(function* () {
+      const target = runnerAt();
+      yield* ReadSessions(target, owner).pipe(Effect.provide(ReadSessionsBinding));
+      yield* Fetch(target).pipe(
+        Effect.provide(FetchBinding),
+        Binding.withHost(host as unknown as Worker),
+      );
+      for (const order of [recorded, recorded.toReversed()])
+        expect(
+          dedupeBindings(order)
+            .flatMap(({ data }) => data.bindings.map(({ name }) => name))
+            .sort(),
+        ).toEqual(["Assistant", "NanocodeRunner_Assistant"]);
+    }).pipe(
+      Effect.provide([
+        Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
+        Layer.succeed(WorkerEnvironment, {}),
+        RuntimeContext.phantom,
       ]),
     );
   });

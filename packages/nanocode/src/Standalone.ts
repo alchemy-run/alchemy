@@ -165,6 +165,9 @@ export const Harness = <
             }),
         );
     type Options = Defaults<M[number], T[number]>;
+    const identityChanged = harnessError(
+      new AuthorizationError({ message: "Nanocode session identity changed" }),
+    );
     const configKey = (name: string) => "config:" + prefix + name;
     const getUnlocked = (
       name: string,
@@ -201,10 +204,7 @@ export const Harness = <
         // The configuration is written last, so without it an identity is left from a failed open.
         const identity = stored ? yield* storedAs(engine.values, prefix + name) : undefined;
         const given = requested?.as && (yield* captureAs(requested.as));
-        if (given && identity && !Equal.equals(given, identity))
-          return yield* harnessError(
-            new AuthorizationError({ message: "Nanocode session identity changed" }),
-          );
+        if (given && stored && !Equal.equals(given, identity)) return yield* identityChanged;
         if (
           Context.get(context, model).needsAs ||
           selected.tools.some((key) => needsIdentity.has(key))
@@ -220,10 +220,6 @@ export const Harness = <
           const key = "as:" + prefix + name;
           yield* given ? engine.values.put(key, JSON.stringify(given)) : engine.values.delete(key);
           yield* engine.values.put(configKey(name), JSON.stringify(selected));
-        } else if (given && !identity) {
-          return yield* harnessError(
-            new AuthorizationError({ message: "Nanocode session identity changed" }),
-          );
         }
         const session = engine.session(prefix + name, {
           model,
@@ -316,12 +312,15 @@ export const Harness = <
                 instructions: "",
               }),
             );
+            if (stored && defaults?.as) {
+              const identity = yield* storedAs(engine.values, prefix + name);
+              if (!Equal.equals(yield* captureAs(defaults.as), identity))
+                return yield* identityChanged;
+            }
             // The engine keeps this session if deleting fails, so it needs its stored tools.
-            const session = !stored
-              ? yield* unopened
-              : defaults?.as
-                ? yield* getUnlocked(name, defaults)
-                : yield* Effect.catch(getUnlocked(name), () => unopened);
+            const session = stored
+              ? yield* Effect.catch(getUnlocked(name), () => unopened)
+              : yield* unopened;
             // Its configuration and identity go with it.
             yield* session.delete;
           }).pipe(exclusive(name)),

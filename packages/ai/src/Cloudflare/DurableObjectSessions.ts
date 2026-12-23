@@ -10,6 +10,7 @@ import {
   type ObjectHostOptions,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
 import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import * as Output from "alchemy/Output";
 import { escapeKey } from "alchemy/RuntimeContext";
 import { ObjectHost, unwrapDefects } from "alchemy/Workers/ObjectHost";
 import * as Effect from "effect/Effect";
@@ -164,6 +165,12 @@ export const RemoteDurableObjectSessions = <Service, Name extends string, As, R>
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
         const scriptName = (yield* host).workerName;
+        yield* Output.claimTarget(
+          worker,
+          name,
+          scriptName,
+          `Reach the sessions of ${process.processName} on one host, or from different Workers.`,
+        );
         yield* worker.bind`${name}`({
           bindings: [
             {

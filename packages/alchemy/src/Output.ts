@@ -146,6 +146,26 @@ export const claimKey = (
       : Effect.die(new Error(`Two different Outputs are bound to this host as ${key}. ${remedy}`));
   });
 
+/**
+ * {@link claimKey} for what `target` resolves to, such as the Worker a service
+ * binding reaches. One that can't be told from others needs a name first.
+ */
+export const claimTarget = <T>(
+  host: object,
+  key: string,
+  target: T | Output<T, any>,
+  remedy?: string,
+): Effect.Effect<void> =>
+  Effect.suspend(() =>
+    !globalThis.__ALCHEMY_RUNTIME__ && isAnonymous(target)
+      ? Effect.die(
+          new Error(
+            `Name the computed Output that ${key} is bound to with Output.named, so the host can tell it from others.`,
+          ),
+        )
+      : claimKey(host, key, ownerOf(asOutput(target) as Output), remedy),
+  );
+
 export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
   declare readonly kind: any;
   declare readonly A: A;

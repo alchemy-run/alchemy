@@ -217,19 +217,23 @@ const credentialOf = (
 export const bindingName = (runner: Worker) => "NanocodeRunner_" + escapeKey(runner.LogicalId);
 
 /** Register the runner as a service binding of the host Worker. */
-export const bindRunner = (host: Worker, runner: Worker) =>
-  Output.claimKey(
+export const bindRunner = (host: Worker, runner: Worker) => {
+  const name = bindingName(runner);
+  return Output.claimTarget(
     host,
-    bindingName(runner),
-    Output.ownerOf(Output.asOutput(runner.workerName)),
+    name,
+    runner.workerName,
     "Give the runners different logical IDs, or call them over their public URLs.",
   ).pipe(
+    // Named after the binding: `host.bind` keeps one binding per name, and a
+    // Cloudflare client of the same Worker has its own.
     Effect.andThen(
-      host.bind`${runner}`({
-        bindings: [{ type: "service", name: bindingName(runner), service: runner.workerName }],
+      host.bind`${runner}#binding#${name}`({
+        bindings: [{ type: "service", name, service: runner.workerName }],
       }),
     ),
   );
+};
 
 /** Calls go to the runner over a service binding, so the runner needs no public URL. */
 export const serviceBinding = Effect.fn(function* (

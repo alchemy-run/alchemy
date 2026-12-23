@@ -464,6 +464,27 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         expect((yield* Effect.flip(kept.open())).message).toContain("configuration changed");
         yield* kept.delete;
         yield* kept.open();
+        yield* kept.delete;
+      }).pipe(Effect.provide(live()));
+
+      class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
+      const as = (name: string) => ({ as: Owner.context(name) });
+      yield* Effect.gen(function* () {
+        const harness = yield* Harness({ models: [Scripted], tools: [lookup] });
+        yield* harness.session("kept", as("ada")).open();
+        yield* harness.session("nobody's").open();
+      }).pipe(Effect.provide(live()));
+      yield* Effect.gen(function* () {
+        // Only its owner can delete it by name, also when it no longer opens.
+        const harness = yield* Harness({ models: [Scripted] });
+        for (const name of ["kept", "nobody's"])
+          expect((yield* Effect.flip(harness.session(name, as("grace")).delete)).message).toContain(
+            "identity changed",
+          );
+        const owned = harness.session("kept", as("ada"));
+        expect((yield* Effect.flip(owned.open())).message).toContain("configuration changed");
+        yield* owned.delete;
+        yield* harness.session("kept", as("grace")).open();
       }).pipe(Effect.provide(live()));
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   );

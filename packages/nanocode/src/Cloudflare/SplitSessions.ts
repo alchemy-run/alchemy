@@ -17,6 +17,7 @@ import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Remote from "@distilled.cloud/nanocode";
+import * as Output from "alchemy/Output";
 import type * as RequestContext from "alchemy/RequestContext";
 import { escapeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
@@ -26,7 +27,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -233,24 +234,40 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
         const target = yield* options.runner;
+        yield* Output.claimTarget(
+          worker,
+          binding,
+          target.workerName,
+          `Reach the sessions of ${process.processName} on one runner, or from different Workers.`,
+        );
         yield* worker.bind`${binding}`({
-          bindings: [
-            { type: "service", name: binding, service: target.workerName },
-            ...(keys.length
-              ? [
-                  {
-                    type: "service" as const,
-                    name: binding + "_Start",
-                    service: target.workerName,
-                    entrypoint: "SessionStart",
-                  },
-                ]
-              : []),
-            ...(options.bindToken
-              ? [{ type: "secret_text" as const, name: secret, text: options.bindToken }]
-              : []),
-          ],
+          bindings: [{ type: "service", name: binding, service: target.workerName }],
         });
+        // On their own, so another client of these sessions that has neither keeps them.
+        if (keys.length)
+          yield* worker.bind`${binding + "_Start"}`({
+            bindings: [
+              {
+                type: "service",
+                name: binding + "_Start",
+                service: target.workerName,
+                entrypoint: "SessionStart",
+              },
+            ],
+          });
+        if (options.bindToken) {
+          yield* Output.claimKey(
+            worker,
+            secret,
+            Output.isOutput(options.bindToken)
+              ? Output.ownerOf(options.bindToken)
+              : Redacted.value(options.bindToken),
+            `Use one token for the sessions of ${process.processName}.`,
+          );
+          yield* worker.bind`${secret}`({
+            bindings: [{ type: "secret_text", name: secret, text: options.bindToken }],
+          });
+        }
       }
       const token =
         globalThis.__ALCHEMY_RUNTIME__ && (options.token || options.bindToken)
