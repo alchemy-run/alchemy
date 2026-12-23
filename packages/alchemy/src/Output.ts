@@ -190,7 +190,10 @@ export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
     // `set`/`get` store keys verbatim, so canonicalize here (the caller's job).
     const key = sanitizeKey(id);
     return RuntimeContext.pipe(
-      Effect.tap((ctx) => claimKey(ctx, key, ownerOf(this))),
+      Effect.tap((ctx) =>
+        // Only the id its caller chose tells an anonymous Output from others.
+        claimKey(ctx, key, isAnonymous(this) ? `${id}: ${ownerOf(this)}` : ownerOf(this)),
+      ),
       Effect.flatMap((ctx) => Effect.map(ctx.set(key, this), (k) => ctx.get<A>(k))),
     );
   }

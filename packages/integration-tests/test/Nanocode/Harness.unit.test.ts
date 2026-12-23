@@ -878,7 +878,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.effect(
-    "a request ID that Nanocode keeps for itself is refused before it is stored",
+    "a request ID that Nanocode can't use is refused before it is stored",
     () =>
       Effect.gen(function* () {
         const reading = yield* Deferred.make<void>();
@@ -892,10 +892,12 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
               expect(message).toContain("as a request ID"),
             );
           yield* refused(session.prompt("second-marker", reserved));
+          yield* refused(session.prompt("second-marker", { requestId: "" }));
           yield* session.send("first-marker");
           yield* Deferred.await(reading);
           yield* refused(session.send("second-marker", reserved));
           yield* refused(session.steer("second-marker", reserved));
+          yield* refused(session.send("second-marker", { requestId: " " }));
           yield* Deferred.succeed(resume, undefined);
           yield* session.prompt("Last.");
           expect(JSON.stringify((yield* session.history()).items)).not.toContain("second-marker");

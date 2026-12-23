@@ -1053,9 +1053,10 @@ function makeEngine(
             if (steering && delivery !== "prompt") return accepted;
             const known = existing || steering;
             if (!known) {
-              // Nanocode keeps some IDs for turns of its own. The provider can't have changed here.
+              // Nanocode takes no blank ID, and keeps some for turns of its own. The provider can't
+              // have changed here.
               const provider = entry.native?.provider ?? "claude";
-              if (yield* attempt(() => runtime.admit(id, provider, provider)))
+              if (!id.trim() || (yield* attempt(() => runtime.admit(id, provider, provider))))
                 return yield* new HarnessError({
                   message: `Nanocode can't use ${JSON.stringify(id)} as a request ID`,
                 });

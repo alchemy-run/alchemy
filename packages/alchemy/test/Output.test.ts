@@ -1370,6 +1370,14 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       expect(String(yield* Effect.flip(Effect.sandbox(nested.asEffect())))).toContain(
         "Output.named",
       );
+      // The text of an effect isn't its own, so the id it is bound with tells it apart.
+      const computed = (id: string, value: string): Effect.Effect<unknown> =>
+        (Output.fromEffect(Effect.succeed(value)) as any).bind(id);
+      yield* computed("Secret-a", "a");
+      yield* computed("Secret-a", "a");
+      expect(String(yield* Effect.flip(Effect.sandbox(computed("Secret_a", "b"))))).toContain(
+        "bound to this host as Secret_a",
+      );
       // Resources in two namespaces can have one logical ID.
       const chat = (region: string): any =>
         Output.of(fakeResource("Test.Deployment", `${region}/Chat`, "Chat"));

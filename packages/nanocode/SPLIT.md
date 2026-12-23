@@ -92,14 +92,13 @@ tool's middleware without the original input. Never repeat the write in
 `recover`. Return one of these results from the Effect.
 
 - `{ status: "confirmed", receipt }` returns the saved result after validation against the tool's success schema.
-- `{ status: "running" }` reports that the operation is still in progress.
-- `{ status: "unknown" }` reports that the ledger cannot confirm the outcome.
+- `{ status: "unknown" }` reports that the ledger cannot confirm the outcome, also for an operation still in progress.
 
 `tools: { worker, definitions }` sends each tool call as JSON to `POST /call`
 on the supplied Worker. Return a JSON result and deduplicate writes using
 the session and call IDs. Set `tools.recover` to send uncertain calls to
-`POST /recover` without the original input. Return the saved JSON result,
-HTTP 202 for a running call or HTTP 204 for an unknown outcome.
+`POST /recover` without the original input. Return the saved JSON result, or
+HTTP 204 when no receipt confirms the outcome.
 
 Bind private MCP Workers with `mcp: { catalog: catalogWorker }`. Each serves
 `/mcp` and receives the URI-encoded JSON session authority in
