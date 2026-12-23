@@ -4,15 +4,10 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";
-import {
-  type Callable,
-  callDeclared,
-  type ConvexFunctionError,
-  onHost,
-  unwrap,
-} from "./BindingHttp.ts";
+import { type Callable, callDeclared, onHost, unwrap } from "./BindingHttp.ts";
 import type { Deployment } from "./Deployment.ts";
-import type { Args, Failure, FunctionDeclaration, Success } from "./Function.ts";
+import type { ConvexFunctionError } from "./Errors.ts";
+import type { CallArgs, Failure, FunctionDeclaration, Success } from "./Function.ts";
 
 export type RunQueryError = ConvexFunctionError | functions.QueryError;
 
@@ -23,7 +18,7 @@ export type RunQueryError = ConvexFunctionError | functions.QueryError;
 export interface RunQueryClient {
   <F extends Callable<"query">>(
     fn: F,
-    args: Args<F>,
+    ...args: CallArgs<F>
   ): Effect.Effect<Success<F>, Failure<F> | RunQueryError | Schema.SchemaError, RuntimeContext>;
   <A = unknown>(
     path: string,

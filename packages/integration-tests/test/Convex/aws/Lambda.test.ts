@@ -22,7 +22,9 @@ test.provider(
       const { url, deploymentUrl } = yield* stack.deploy(
         Effect.gen(function* () {
           const deployment = yield* BindingDeployment;
-          yield* Convex.Functions("BindingFunctions", { deployment, rootDir: FIXTURE_DIR });
+          yield* Convex.Server.fromDirectory("BindingFunctions", { rootDir: FIXTURE_DIR }).deploy({
+            deployment,
+          });
           const fn = yield* ConvexBindingLambda;
           return { url: fn.functionUrl, deploymentUrl: deployment.url };
         }),

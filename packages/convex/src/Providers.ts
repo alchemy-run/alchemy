@@ -15,10 +15,11 @@ import {
 import { DeployKey, DeployKeyProvider } from "./DeployKey.ts";
 import { Deployment, DeploymentProvider } from "./Deployment.ts";
 import { EnvironmentVariables, EnvironmentVariablesProvider } from "./EnvironmentVariables.ts";
-import { Functions, FunctionsProvider } from "./Functions.ts";
+import { ServerPush, ServerPushProvider } from "./internal/serverPush.ts";
 import { LogStream, LogStreamProvider } from "./LogStream.ts";
 import { PreviewDeployKey, PreviewDeployKeyProvider } from "./PreviewDeployKey.ts";
 import { Project, ProjectProvider } from "./Project.ts";
+import { ServerPlatform, ServerProvider } from "./ServerResource.ts";
 import { UsageLimit, UsageLimitProvider } from "./UsageLimit.ts";
 
 /**
@@ -49,10 +50,11 @@ export const providers = () =>
       Deployment,
       DeployKey,
       EnvironmentVariables,
-      Functions,
+      ServerPush,
       LogStream,
       PreviewDeployKey,
       Project,
+      ServerPlatform,
       UsageLimit,
     ]),
   ).pipe(
@@ -64,10 +66,11 @@ export const providers = () =>
         DeploymentProvider(),
         DeployKeyProvider(),
         EnvironmentVariablesProvider(),
-        FunctionsProvider(),
+        ServerPushProvider(),
         LogStreamProvider(),
         PreviewDeployKeyProvider(),
         ProjectProvider(),
+        ServerProvider(),
         UsageLimitProvider(),
       ),
     ),

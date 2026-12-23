@@ -56,7 +56,8 @@ const app = (
       env,
       instanceName,
     });
-    if (rootDir !== undefined) yield* Convex.Functions("Functions", { backend, rootDir });
+    if (rootDir !== undefined)
+      yield* Convex.Server.fromDirectory("Functions", { rootDir }).deploy({ backend });
     return backend;
   });
 

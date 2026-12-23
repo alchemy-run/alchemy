@@ -11333,6 +11333,9 @@ importers:
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
       alchemy:
         specifier: workspace:*
         version: link:../alchemy
@@ -11342,6 +11345,9 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta

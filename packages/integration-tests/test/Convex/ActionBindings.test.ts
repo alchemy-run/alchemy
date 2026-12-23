@@ -21,10 +21,11 @@ const app = (name: string) =>
   Effect.gen(function* () {
     const project = yield* Convex.Project("BindingsApp", { name }).pipe(RemovalPolicy.destroy());
     const deployment = yield* Convex.Deployment("Deployment", { project, type: "preview" });
-    yield* Convex.Functions("Functions", {
-      deployment,
+    yield* Convex.Server.fromDirectory("Functions", {
       rootDir: EFFECT_BINDINGS_FIXTURE_DIR,
       functions: OutboxLive,
+    }).deploy({
+      deployment,
     });
     const queue = yield* Outbox;
     return { url: deployment.url, queueUrl: queue.queueUrl };

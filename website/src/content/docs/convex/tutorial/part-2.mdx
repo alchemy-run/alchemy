@@ -27,7 +27,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     return {
       fetch: Effect.gen(function* () {
-        return yield* HttpServerResponse.json(yield* list(ListMessages, {}));
+        return yield* HttpServerResponse.json(yield* list(ListMessages));
       }).pipe(Effect.orDie),
     };
   }).pipe(Effect.provide(Convex.RunQueryHttp)),
@@ -55,7 +55,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 +        if (request.method === "POST") {
 +          yield* add(AddMessage, { body: yield* request.text });
 +        }
-        return yield* HttpServerResponse.json(yield* list(ListMessages, {}));
+        return yield* HttpServerResponse.json(yield* list(ListMessages));
       }).pipe(Effect.orDie),
     };
 -  }).pipe(Effect.provide(Convex.RunQueryHttp)),
@@ -83,7 +83,7 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const deployment = yield* Backend;
-    yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+    yield* Convex.Server.fromDirectory("Server", { rootDir: "." }).deploy({ deployment });
     const api = yield* Api;
     return { url: api.url.as<string>() };
   }),

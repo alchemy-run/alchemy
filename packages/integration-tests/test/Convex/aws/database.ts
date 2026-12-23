@@ -50,7 +50,7 @@ export const databaseSuite = (engine: "postgres" | "mysql") => {
         cpu: 512,
         memory: 1024,
       });
-      yield* Convex.Functions("Functions", { backend, rootDir });
+      yield* Convex.Server.fromDirectory("Functions", { rootDir }).deploy({ backend });
       return backend;
     });
 

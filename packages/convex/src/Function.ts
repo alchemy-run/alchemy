@@ -6,23 +6,44 @@ import type {
   GenericActionCtx,
   GenericDatabaseReader,
   GenericDatabaseWriter,
+  GenericDataModel,
+  GenericMutationCtx,
+  GenericQueryCtx,
   OptionalRestArgs,
   Scheduler as ConvexScheduler,
   UserIdentity,
 } from "convex/server";
-import { makeFunctionReference } from "convex/server";
+import { getFunctionAddress, makeFunctionReference } from "convex/server";
 import type { GenericId, Value } from "convex/values";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { requireListed } from "./internal/server/lists.ts";
 
 /** A schema Convex functions use: no services needed to encode or decode it. */
 export type Codec = Schema.Codec<any, any, never, never>;
 
 export type FunctionKind = "query" | "mutation" | "action";
+
+/** The original Convex query context for this invocation. Its database is read-only. */
+export class QueryCtx extends Context.Service<QueryCtx, GenericQueryCtx<GenericDataModel>>()(
+  "Convex.QueryCtx",
+) {}
+
+/** The original Convex mutation context. Use a Table's methods for schema-checked writes. */
+export class MutationCtx extends Context.Service<
+  MutationCtx,
+  GenericMutationCtx<GenericDataModel>
+>()("Convex.MutationCtx") {}
+
+/** The original Convex action context, also available in Node.js and HTTP actions. */
+export class ActionCtx extends Context.Service<ActionCtx, GenericActionCtx<GenericDataModel>>()(
+  "Convex.ActionCtx",
+) {}
 
 /** The database, as a query or mutation reads it. Yield a {@link Table}'s methods rather than this. */
 export class Reader extends Context.Service<Reader, GenericDatabaseReader<any>>()(
@@ -78,10 +99,10 @@ export class MutationRunner extends Context.Service<
  * type-check.
  */
 export type ServicesOf<Kind extends FunctionKind> = Kind extends "query"
-  ? Reader | Auth | QueryRunner
+  ? QueryCtx | Reader | Auth | QueryRunner
   : Kind extends "mutation"
-    ? Reader | Writer | Scheduler | Auth | QueryRunner | MutationRunner
-    : Runner | Scheduler | Auth | RuntimeContext | QueryRunner | MutationRunner;
+    ? MutationCtx | Reader | Writer | Scheduler | Auth | QueryRunner | MutationRunner
+    : ActionCtx | Runner | Scheduler | Auth | RuntimeContext | QueryRunner | MutationRunner;
 
 type ValueOf<S> = S extends Codec ? S["Type"] : void;
 type FailureOf<S> = S extends Codec ? S["Type"] : never;
@@ -99,6 +120,34 @@ export type Handler<
 > = (
   args: Args["Type"],
 ) => Effect.Effect<ValueOf<Returns>, FailureOf<Error> | Schema.SchemaError, ServicesOf<Kind>>;
+
+/**
+ * A handler that runs in Convex's Node.js runtime. Every function whose path
+ * has the same prefix, such as `print:`, must run there too.
+ */
+export interface NodeHandler<H> {
+  /**
+   * Pass `import.meta.url`. The bundle for the default runtime leaves this
+   * file out, so it can export only Layers.
+   */
+  readonly main: string;
+  readonly runtime: "node";
+  readonly handler: H;
+}
+
+/** @internal */
+export const isNodeHandler = (service: unknown): service is NodeHandler<any> =>
+  Predicate.hasProperty(service, "handler");
+
+/** What a declaration's Layer provides. Convex runs only actions in Node.js. */
+export type Implementation<
+  Kind extends FunctionKind,
+  Args extends Codec,
+  Returns extends Codec | undefined,
+  Error extends Codec | undefined,
+> =
+  | Handler<Kind, Args, Returns, Error>
+  | (Kind extends "action" ? NodeHandler<Handler<Kind, Args, Returns, Error>> : never);
 
 /** What a declaration says about its function: kind, path and schemas. */
 export interface FunctionDeclaration<
@@ -125,8 +174,8 @@ export interface FunctionSpec<
   Error extends Codec | undefined,
   Internal extends boolean,
 > {
-  /** The arguments, as an object schema such as `Schema.Struct`. */
-  readonly args: Args;
+  /** The arguments, as an object schema such as `Schema.Struct`. Omit it for a function that takes none. */
+  readonly args?: Args;
   /** What the function returns. Omit it for a function that returns nothing. */
   readonly returns?: Returns;
   /** What the function fails with. Callers get the decoded value as a typed failure. */
@@ -144,6 +193,9 @@ export type Success<F extends FunctionDeclaration> = ValueOf<F["returns"]>;
 export type Failure<F extends FunctionDeclaration> = FailureOf<F["error"]>;
 /** The arguments a function takes. */
 export type Args<F extends FunctionDeclaration> = F["args"]["Type"];
+/** The arguments of a call: none when every argument of the function is optional. */
+export type CallArgs<F extends FunctionDeclaration> =
+  {} extends Args<F> ? [args?: Args<F>] : [args: Args<F>];
 
 /** The called function threw. Its `ConvexError` data, if any, decodes to the typed failure. */
 class CallRejected extends Data.TaggedError("CallRejected")<{ readonly cause: unknown }> {}
@@ -246,6 +298,8 @@ export type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
  * Call `fn` at `reference` with the runner of its kind.
  * @internal
  */
+// The declaration's kind selects the runner. The generic body can only infer
+// the union of the requirements of all three branches.
 export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
   fn: F,
   reference: FunctionReference<any, any>,
@@ -266,7 +320,11 @@ export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
       return yield* answerOf(fn, () => runner.runAction(reference, encoded));
     }
   }
-});
+}) as <F extends FunctionDeclaration>(
+  fn: F,
+  reference: FunctionReference<any, any>,
+  args: Args<F>,
+) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
 
 /**
  * Call a function of the app, typed by its declaration. A query can call a
@@ -284,12 +342,16 @@ export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
  * yield* Convex.run(AddMessage, { channel: "general", body: "summary" });
  * ```
  */
-export const run = (<F extends FunctionDeclaration>(fn: F, args: Args<F>) =>
-  // The kind of the declaration picks the runner. The types of the generic call cannot follow that.
-  runAt(fn, referenceTo(fn), args)) as <F extends FunctionDeclaration>(
-  fn: F,
-  args: Args<F>,
-) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
+export const run = <F extends FunctionDeclaration>(fn: F, ...args: CallArgs<F>) =>
+  Effect.andThen(requireListed("functions", fn.path), runAt(fn, referenceTo(fn), args[0] ?? {}));
+
+/** A reference to a function of a component starts with the mount name. */
+const requireMounted = (reference: FunctionReference<any, any>) =>
+  Effect.suspend(() => {
+    const path = getFunctionAddress(reference).reference;
+    const component = path?.match(/^_reference\/childComponent\/([^/]+)/)?.[1];
+    return component === undefined ? Effect.void : requireListed("components", component);
+  });
 
 /**
  * Call a query by its reference, such as a function of a component. The
@@ -305,7 +367,10 @@ export const callQuery = <Reference extends FunctionReference<"query", "public" 
   reference: Reference,
   ...args: OptionalRestArgs<Reference>
 ): Effect.Effect<FunctionReturnType<Reference>, never, QueryRunner> =>
-  QueryRunner.use((runQuery) => Effect.promise(() => runQuery(reference, ...args)));
+  Effect.andThen(
+    requireMounted(reference),
+    QueryRunner.use((runQuery) => Effect.promise(() => runQuery(reference, ...args))),
+  );
 
 /**
  * Call a mutation by its reference, from a mutation or an action. See
@@ -317,16 +382,22 @@ export const callMutation = <
   reference: Reference,
   ...args: OptionalRestArgs<Reference>
 ): Effect.Effect<FunctionReturnType<Reference>, never, MutationRunner> =>
-  MutationRunner.use((runMutation) => Effect.promise(() => runMutation(reference, ...args)));
+  Effect.andThen(
+    requireMounted(reference),
+    MutationRunner.use((runMutation) => Effect.promise(() => runMutation(reference, ...args))),
+  );
 
 /** Call an action by its reference, from an action. See {@link callQuery}. */
 export const callAction = <Reference extends FunctionReference<"action", "public" | "internal">>(
   reference: Reference,
   ...args: OptionalRestArgs<Reference>
 ): Effect.Effect<FunctionReturnType<Reference>, never, Runner> =>
-  Runner.use((runner) =>
-    Effect.promise(
-      () => runner.runAction(reference, args[0] ?? {}) as Promise<FunctionReturnType<Reference>>,
+  Effect.andThen(
+    requireMounted(reference),
+    Runner.use((runner) =>
+      Effect.promise(
+        () => runner.runAction(reference, args[0] ?? {}) as Promise<FunctionReturnType<Reference>>,
+      ),
     ),
   );
 
@@ -349,9 +420,10 @@ export interface ScheduleOptions {
  */
 export const schedule = Effect.fn(function* <F extends FunctionDeclaration<"mutation" | "action">>(
   fn: F,
-  args: Args<F>,
+  args: Args<F> = {},
   options: ScheduleOptions = {},
 ) {
+  yield* requireListed("functions", fn.path);
   const scheduler = yield* Scheduler;
   const encoded = yield* encodeArgs(fn, args);
   const reference = referenceTo(fn) as FunctionReference<"mutation" | "action">;
@@ -362,8 +434,7 @@ export const schedule = Effect.fn(function* <F extends FunctionDeclaration<"muta
   );
 }) as <F extends FunctionDeclaration<"mutation" | "action">>(
   fn: F,
-  args: Args<F>,
-  options?: ScheduleOptions,
+  ...args: [...CallArgs<F>, options?: ScheduleOptions]
 ) => Effect.Effect<GenericId<"_scheduled_functions">, Schema.SchemaError, Scheduler>;
 
 /**
