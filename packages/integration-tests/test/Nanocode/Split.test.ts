@@ -147,8 +147,16 @@ test(
     const report = HttpClientRequest.get(
       url + "/sessions/SplitNotes%2Fprocess/turns/process-first",
     );
-    const result = yield* requestWorker(HttpClientRequest.bearerToken(report, token));
-    expect(yield* result.json).toMatchObject({ status: "completed", request_id: "process-first" });
+    // The runner reports a turn as running until its drive is cleaned up, after the answer.
+    const result = yield* requestWorker(HttpClientRequest.bearerToken(report, token)).pipe(
+      Effect.flatMap((response) => response.json),
+      Effect.repeat({
+        until: (body) => (body as { status: string }).status === "completed",
+        schedule: Schedule.spaced("1 second"),
+        times: 8,
+      }),
+    );
+    expect(result).toMatchObject({ status: "completed", request_id: "process-first" });
   }),
   { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
