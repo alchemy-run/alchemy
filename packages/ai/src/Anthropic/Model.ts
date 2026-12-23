@@ -29,13 +29,17 @@ export interface ModelOptions extends HarnessOptions {
    * @default Anthropic's own API
    */
   readonly apiUrl?: string;
-  /** Request parameters every call is made with: `max_tokens, temperature`, and the rest of Anthropic's. */
+  /** Request parameters every call is made with: `max_tokens, metadata`, and the rest of Anthropic's. */
   readonly parameters?: Omit<typeof AnthropicLanguageModel.Config.Service, "model">;
 }
 
 /**
  * Back a model with one of Anthropic's. The key is read from
  * `ANTHROPIC_API_KEY` unless you pass one.
+ *
+ * Pi and OpenCode cache their prompts on it by themselves. Leave
+ * `cache_control` out of `parameters`: Anthropic refuses a request whose
+ * lifetime differs from the one the harness set.
  *
  * **Example:** A model on Anthropic
  * ```typescript
@@ -72,7 +76,7 @@ export interface ModelOptions extends HarnessOptions {
  * export const SmartLive = AIAnthropic.Model(Smart, {
  *   model: "claude-opus-5-5",
  *   apiKey: Config.Redacted("TEAM_ANTHROPIC_API_KEY"),
- *   parameters: { temperature: 0 },
+ *   parameters: { max_tokens: 16_000 },
  * });
  * ```
  *

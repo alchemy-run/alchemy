@@ -23,7 +23,7 @@ interface Sent {
   readonly headers: Record<string, string>;
   readonly body: {
     readonly model?: string;
-    readonly temperature?: number;
+    readonly max_tokens?: number;
     readonly system?: unknown;
     readonly messages?: unknown;
   };
@@ -68,13 +68,13 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
     Effect.gen(function* () {
       const [request] = yield* ask(
         Smart,
-        AIAnthropic.Model(Smart, { model: "claude-opus-5-5", parameters: { temperature: 0 } }),
+        AIAnthropic.Model(Smart, { model: "claude-opus-5-5", parameters: { max_tokens: 16_000 } }),
         { ANTHROPIC_API_KEY: "sk-ant-test" },
       );
       expect(request?.url.startsWith("https://api.anthropic.com/v1/messages")).toBe(true);
       expect(request?.headers["x-api-key"]).toBe("sk-ant-test");
       expect(request?.body.model).toBe("claude-opus-5-5");
-      expect(request?.body.temperature).toBe(0);
+      expect(request?.body.max_tokens).toBe(16_000);
     }),
   );
 
