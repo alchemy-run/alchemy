@@ -81,7 +81,8 @@ const decodeOpenRouter = Schema.decodeUnknownOption(
 
 const usageOf = ({ usage, metadata }: Response.FinishPartEncoded): Usage => {
   const { total, uncached, cacheRead = 0, cacheWrite = 0 } = usage.inputTokens;
-  // OpenRouter's uncached count includes cache writes. Pi counts them separately.
+  // OpenAI and OpenRouter count cache writes as uncached, Anthropic does not, so
+  // Pi's input comes from the total, which includes both for all of them.
   const input = total === undefined ? (uncached ?? 0) : Math.max(0, total - cacheRead - cacheWrite);
   const { total: output = 0, reasoning } = usage.outputTokens;
   const result: Usage = {
