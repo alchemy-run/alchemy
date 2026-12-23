@@ -96,6 +96,11 @@ test.provider(
         project_id: project.projectId,
         settings: { pattern_alert_min_severity: "high" },
       });
+      // Reads lag writes: deploying before it reads back would send back
+      // settings without it, as Braintrust still reports them.
+      yield* eventually(getProject(project.projectId), (observed) =>
+        expect(observed.settings?.pattern_alert_min_severity).toBe("high"),
+      );
 
       const settings: Braintrust.ProjectSettings = {
         comparisonKey: "metadata.case_id",
