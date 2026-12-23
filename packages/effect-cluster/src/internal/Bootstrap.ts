@@ -41,6 +41,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import type { Rpc, RpcGroup } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import type { Workflow as EffectWorkflow } from "effect/workflow";
 import type { HostedCron } from "../Cron.ts";
 import { databaseMaxConnections } from "../Database.ts";
@@ -63,12 +64,22 @@ const SHUTDOWN_BUDGET_MS = 30_000;
 
 /**
  * The runner's client to the cluster's database: `CLUSTER_DATABASE_URL`,
- * holding at most the pool's `databaseConnections`.
+ * holding at most the pool's `databaseConnections`. A connection that fails
+ * to open on a transient error (a socket error, a timeout, SQLSTATE class
+ * `08`) is retried twice before the failure surfaces; a failed login is not.
  */
 const clusterDatabase = Layer.unwrap(
   Effect.map(
     Effect.all([databaseMaxConnections, env("CLUSTER_DATABASE_URL")]),
-    ([maxConnections, url]) => PgClient.layer({ url: Redacted.make(url!), maxConnections }),
+    ([maxConnections, url]) =>
+      PgClient.layer({
+        url: Redacted.make(url!),
+        maxConnections,
+        connectRetrySchedule: Schedule.exponential("250 millis").pipe(
+          Schedule.jittered,
+          Schedule.upTo({ times: 2 }),
+        ),
+      }),
   ),
 );
 

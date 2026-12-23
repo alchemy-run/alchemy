@@ -5,6 +5,7 @@
  * The model's objects run in this process on the host's own `objectStorage`,
  * so the counts are those of the storage every instance is given.
  */
+import { fileURLToPath } from "node:url";
 import * as Docker from "@alchemy.run/docker";
 import * as Domain from "@alchemy.run/domain";
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
@@ -19,6 +20,8 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import { PgClient } from "@effect/sql-pg";
+import { optionalEnv } from "alchemy/Util/Env";
+import { nodeLoaderArgs } from "alchemy/Util/Node";
 import { makeInputGate } from "alchemy/Workers/InputGate";
 import type { ListOptions } from "alchemy/Workers/ObjectHost";
 import * as Cause from "effect/Cause";
@@ -27,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -513,6 +517,61 @@ describe.sequential(
         ]);
       }).pipe(Effect.provide(Database)),
       { timeout: 120_000 },
+    );
+
+    test(
+      "a runner acquires its shards after a transient Postgres login failure",
+      Effect.gen(function* () {
+        const sql = yield* SqlClient;
+        // Sequence increments survive a failed login, unlike writes in the login transaction.
+        yield* sql`CREATE SEQUENCE runner_logins`;
+        yield* Effect.addFinalizer(() => sql`DROP SEQUENCE runner_logins`.pipe(Effect.orDie));
+        yield* sql`CREATE FUNCTION interrupt_first_login() RETURNS event_trigger
+          LANGUAGE plpgsql AS $$
+          BEGIN
+            IF current_setting('application_name') = 'retry-runner' THEN
+              IF nextval('runner_logins') = 1 THEN
+                RAISE EXCEPTION 'connection lost' USING ERRCODE = '08006';
+              END IF;
+            END IF;
+          END $$`;
+        yield* Effect.addFinalizer(() =>
+          sql`DROP FUNCTION interrupt_first_login()`.pipe(Effect.orDie),
+        );
+        yield* sql`CREATE EVENT TRIGGER interrupt_runner ON login EXECUTE FUNCTION interrupt_first_login()`;
+        yield* Effect.addFinalizer(() =>
+          sql`DROP EVENT TRIGGER interrupt_runner`.pipe(Effect.orDie),
+        );
+
+        const fixture = fileURLToPath(new URL("./fixtures/retry-runner.ts", import.meta.url));
+        const runner = yield* ChildProcess.make("node", [...nodeLoaderArgs(fixture), fixture], {
+          env: {
+            PATH: yield* optionalEnv("PATH"),
+            ALCHEMY_STACK_NAME: "retry-runner",
+            ALCHEMY_STAGE: "test",
+            CLUSTER_DATABASE_URL: `${url}?application_name=retry-runner`,
+            CLUSTER_RUNNER_HOST: "127.0.0.1",
+            CLUSTER_LISTEN_HOST: "127.0.0.1",
+          },
+          extendEnv: false,
+          killSignal: "SIGKILL",
+          stderr: "inherit",
+        });
+        const locks = yield* sql`SELECT 1 FROM pg_locks JOIN pg_stat_activity USING (pid)
+          WHERE application_name = 'retry-runner' AND locktype = 'advisory'
+            AND granted AND objsubid = 2 LIMIT 1`.pipe(
+          Effect.repeat({
+            schedule: Schedule.exponential("100 millis"),
+            until: (rows) => rows.length > 0,
+            times: 8,
+          }),
+          Effect.raceFirst(runner.exitCode.pipe(Effect.as([]))),
+        );
+        expect(locks).toHaveLength(1);
+        const [attempts] = yield* sql`SELECT last_value >= 2 AS retried FROM runner_logins`;
+        expect(attempts?.retried).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(Database)),
+      { timeout: 30_000 },
     );
   },
 );
