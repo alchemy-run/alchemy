@@ -16,7 +16,7 @@ import {
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
-import { LanguageModel, Response } from "effect/ai";
+import { AiError, LanguageModel, Response } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -48,6 +48,13 @@ class Add extends AI.Tool<Add>()("add", {
   success: Schema.Struct({ sum: Schema.Number }),
 }) {}
 const AddLive = Add.make(({ a, b }) => ({ sum: a + b }));
+
+/** The part a model's stream ends with. */
+const finish = (reason: Response.FinishReason): Response.FinishPartEncoded => ({
+  type: "finish",
+  reason,
+  usage: { inputTokens: {}, outputTokens: {} },
+});
 
 class Research extends (AI.Process<Research>()("Research", {
   description: "Answer one question about the code.",
@@ -498,8 +505,12 @@ describe("AI.Process", { tags: ["unit"] }, () => {
                     { type: "text-start", id: "done" },
                     { type: "text-delta", id: "done", delta: "Done" },
                     { type: "text-end", id: "done" },
+                    finish("stop"),
                   ]
-                : [{ type: "tool-call", id: call.name, ...call, providerExecuted: false }];
+                : [
+                    { type: "tool-call", id: call.name, ...call, providerExecuted: false },
+                    finish("tool-calls"),
+                  ];
             return Stream.fromIterable(parts);
           },
         }),
@@ -953,19 +964,72 @@ class Teller extends (AI.Process<Teller>()("Teller", { description: "Talk to a c
   Answer the customer on ${Metered}.
 `) {}
 
+const ok: ReadonlyArray<Response.StreamPartEncoded> = [
+  { type: "text-start", id: "t" },
+  { type: "text-delta", id: "t", delta: "ok" },
+  { type: "text-end", id: "t" },
+  finish("stop"),
+];
+
 /** Answers every round with "ok". */
 const Replies = Layer.effect(
   LanguageModel.LanguageModel,
   LanguageModel.make({
     generateText: () => Effect.succeed([]),
-    streamText: () =>
-      Stream.make(
-        { type: "text-start", id: "t" },
-        { type: "text-delta", id: "t", delta: "ok" },
-        { type: "text-end", id: "t" },
-      ) as never,
+    streamText: () => Stream.fromIterable(ok),
   }),
 );
+
+describe("AI.Process on Pi: a model that fails", { tags: ["unit", "provider:pi"] }, () => {
+  class Helper extends (AI.Process<Helper>()("Helper", { description: "Help." })`Help.`) {}
+
+  /** Prompts a process whose model answers its rounds with `rounds`, then "ok". */
+  const prompted = (...rounds: Array<Stream.Stream<Response.StreamPartEncoded, AiError.AiError>>) =>
+    Effect.gen(function* () {
+      let asked = 0;
+      const Scripted = Layer.effect(
+        LanguageModel.LanguageModel,
+        LanguageModel.make({
+          generateText: () => Effect.succeed([]),
+          streamText: () => rounds[asked++] ?? Stream.fromIterable(ok),
+        }),
+      );
+      const answer = yield* Effect.gen(function* () {
+        return yield* (yield* Helper).get("a").prompt("Hello");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+            Layer.provide(Pi.MemoryStorage),
+            Layer.provideMerge(Smart.layer(Scripted)),
+          ),
+        ),
+      );
+      return { text: answer.text, asked };
+    });
+  const failing = (reason: AiError.AiErrorReason) =>
+    Stream.fail(AiError.make({ module: "test", method: "streamText", reason }));
+
+  it.live("is asked again when the failure may pass", () =>
+    Effect.gen(function* () {
+      // No status and no word Pi knows, so only Effect's `isRetryable` says to try again.
+      expect(
+        yield* prompted(
+          failing(new AiError.InternalProviderError({ description: "upstream broke" })),
+          // How a Workers AI stream that was cut off ends.
+          Stream.succeed(finish("error")),
+        ),
+      ).toEqual({ text: "ok", asked: 3 });
+    }),
+  );
+
+  it.live("is not asked again when the failure is permanent", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* prompted(failing(new AiError.AuthenticationError({ kind: "InvalidKey" }))),
+      ).toEqual({ text: "", asked: 1 });
+    }),
+  );
+});
 
 describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () => {
   it.effect("meters each round for whoever its session acts as, after a restart too", () =>
