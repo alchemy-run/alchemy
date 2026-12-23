@@ -95,7 +95,7 @@ const story = Story.make(Board, {
 it.effect(
   "no command, from a person or a session, breaks the board's rules",
   () =>
-    Verify.model(Board, {
+    Verify.replay(Board, {
       apis: [BoardApi],
       story,
       require: { proved: ["Issue.OnlyLabelingChangesTheLabel"] },

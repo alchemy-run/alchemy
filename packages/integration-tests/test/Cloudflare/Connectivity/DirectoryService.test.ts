@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as connectivity from "@distilled.cloud/cloudflare/connectivity";
+import * as workersVpc from "@distilled.cloud/cloudflare/unstable/workers_vpc";
 import * as Provider from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -19,7 +19,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // (`Forbidden`, declared in the distilled error union) on the test's
 // own out-of-band verification calls.
 const getService = (accountId: string, serviceId: string) =>
-  connectivity.getDirectoryService({ accountId, serviceId }).pipe(
+  workersVpc.getService({ accountId, serviceId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -309,7 +309,7 @@ test.provider(
 
       // Delete the service out-of-band; a redeploy with changed props must
       // observe it as missing and recreate instead of failing on a 404.
-      yield* connectivity.deleteDirectoryService({ accountId, serviceId: service.serviceId }).pipe(
+      yield* workersVpc.deleteService({ accountId, serviceId: service.serviceId }).pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
           schedule: Schedule.exponential("500 millis"),

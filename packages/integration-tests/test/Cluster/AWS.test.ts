@@ -6,10 +6,11 @@ import * as Core from "@alchemy.run/test/Core";
 import * as ecs from "@distilled.cloud/aws/ecs";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as State from "alchemy/State";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { conformanceTests, waitForReady } from "./conformance.ts";
+import { conformanceTests, hostedConfig, waitForReady } from "./conformance.ts";
 import Front from "./fixtures/aws/front.ts";
 import { Lives } from "./fixtures/aws/index.ts";
 import { scheduledConformanceTests } from "./scheduled-conformance.ts";
@@ -25,19 +26,31 @@ let baseUrl = "";
 const aws = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Core.withProviders(effect, testOptions, sharedStack.name);
 
-/** The task definition of every runner service the stack deployed, from its state. */
-const runnerTaskDefinitions = Effect.gen(function* () {
+interface RunnerService {
+  fqn: string;
+  serviceName: string;
+  clusterArn: string;
+  taskDefinitionArn: string;
+}
+
+/** Every runner service the stack deployed, from its state. */
+const runnerServices = Effect.gen(function* () {
   const state = yield* yield* State.State;
   const at = { stack: sharedStack.name, stage: sharedStack.stage };
-  const arns: string[] = [];
+  const services: RunnerService[] = [];
   for (const fqn of yield* state.list(at)) {
     const row = yield* state.get({ ...at, fqn });
     if (State.isResourceState(row) && row.resourceType === "AWS.ECS.Service" && row.attr) {
-      arns.push((row.attr as { taskDefinitionArn: string }).taskDefinitionArn);
+      services.push({ fqn, ...(row.attr as Omit<RunnerService, "fqn">) });
     }
   }
-  return arns;
+  return services;
 }).pipe(Effect.provide(sharedStack.state));
+
+/** The task definition of every runner service the stack deployed, from its state. */
+const runnerTaskDefinitions = runnerServices.pipe(
+  Effect.map((services) => services.map((service) => service.taskDefinitionArn)),
+);
 
 // The Effect Cluster conformance cases, against Postgres on RDS and runners
 // on ECS Fargate, called from a Lambda function through the public gateways.
@@ -52,7 +65,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.gen(function* () {
             const front = yield* Front;
             return { url: front.functionUrl };
-          }).pipe(Effect.provide(Lives)),
+          }).pipe(Effect.provide(Lives), Effect.provide(hostedConfig)),
         );
         expect(url).toBeTruthy();
         baseUrl = String(url).replace(/\/+$/, "");
@@ -102,12 +115,7 @@ describe.skipIf(!!process.env.FAST)(
                 SecretId: parts.slice(0, 7).join(":"),
                 VersionId: parts[9],
               });
-              const value =
-                SecretString === undefined
-                  ? ""
-                  : Redacted.isRedacted(SecretString)
-                    ? Redacted.value(SecretString)
-                    : SecretString;
+              const value = SecretString === undefined ? "" : reveal(SecretString);
               // Neither the value, nor the password inside the URL, nor
               // any secret in the JSON object of the rest.
               const pieces =
@@ -130,14 +138,63 @@ describe.skipIf(!!process.env.FAST)(
           }
           // Runners call Counter and Journal, whose gateway tokens they hold.
           expect([...secretKeys].sort()).toEqual(
-            expect.arrayContaining(["CLUSTER_Counter_TOKEN", "CLUSTER_Journal_TOKEN"]),
+            expect.arrayContaining([
+              "CLUSTER_Counter_TOKEN",
+              "CLUSTER_Journal_TOKEN",
+              "TEST_TOKEN",
+            ]),
           );
         }),
       ),
       { timeout: 120_000 },
     );
 
-    conformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
+    test(
+      "a pool's stopTimeout and deploymentConfiguration reach its ECS service",
+      aws(
+        Effect.gen(function* () {
+          const services = yield* runnerServices;
+          const pool = (name: string) => {
+            const service = services.find((s) => s.fqn.includes(`${name}Pool`));
+            expect(service).toBeDefined();
+            return service!;
+          };
+          const observe = Effect.fn(function* (service: RunnerService) {
+            const { services: [described] = [] } = yield* ecs.describeServices({
+              cluster: service.clusterArn,
+              services: [service.serviceName],
+            });
+            const { taskDefinition } = yield* ecs.describeTaskDefinition({
+              taskDefinition: service.taskDefinitionArn,
+            });
+            return {
+              deploymentConfiguration: described?.deploymentConfiguration,
+              stopTimeout: taskDefinition?.containerDefinitions?.find((c) => c.name === "runner")
+                ?.stopTimeout,
+            };
+          });
+
+          // Legacy sets both.
+          const legacy = yield* observe(pool("Legacy"));
+          expect(legacy.stopTimeout).toBe(90);
+          expect(legacy.deploymentConfiguration?.maximumPercent).toBe(300);
+          expect(legacy.deploymentConfiguration?.deploymentCircuitBreaker).toMatchObject({
+            enable: true,
+            rollback: true,
+          });
+
+          // Default leaves both to ECS: no stop timeout (30 seconds) and the
+          // service's defaults, without a circuit breaker.
+          const fallback = yield* observe(pool("Default"));
+          expect(fallback.stopTimeout).toBeUndefined();
+          expect(fallback.deploymentConfiguration?.maximumPercent).toBe(200);
+          expect(fallback.deploymentConfiguration?.deploymentCircuitBreaker?.enable).toBe(false);
+        }),
+      ),
+      { timeout: 120_000 },
+    );
+
+    conformanceTests(test as never, { stack: sharedStack, baseUrl: () => baseUrl, kind: "live" });
     workflowConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
     scheduledConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
   },

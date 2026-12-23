@@ -24,7 +24,7 @@ import { Stack } from "alchemy/Stack";
 import { isDurableObjectExport } from "alchemy/Workers/DurableObject";
 import type { WorkerBuildOptions } from "alchemy/Workers/Workerd/Bundle";
 import { Request } from "alchemy/Workers/Workerd/Request";
-import type { TcpSocket } from "alchemy/Workers/Workerd/Socket";
+import type { InboundSocket } from "alchemy/Workers/Workerd/Socket";
 import type { ConfigError } from "effect/Config";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -59,7 +59,7 @@ export const isWorker = <T>(value: T): value is T & Worker => isResourceOfType(v
  * date later than its own build, so this follows the workerd version pools
  * run by default.
  */
-export const DEFAULT_COMPATIBILITY_DATE = "2026-11-17";
+export const DEFAULT_COMPATIBILITY_DATE = "2026-12-16";
 
 export type WorkerEnv = Record<
   string,
@@ -110,7 +110,7 @@ export interface WorkerProps extends PlatformProps {
   compatibility?: {
     /**
      * A date later than the pool's workerd build stops the nodes from starting.
-     * @default "2026-11-17"
+     * @default "2026-12-16"
      */
     date?: string;
     /** @default ["nodejs_compat"] */
@@ -243,7 +243,7 @@ export type WorkerServices = Worker | Request | WorkerEnvironment | SelfService;
  * open until the Effect settles.
  */
 export type ConnectHandler<Req = never> = (
-  socket: TcpSocket,
+  socket: InboundSocket,
 ) => Effect.Effect<void, never, PlatformServices | RuntimeContext | Scope.Scope | Req>;
 
 export type WorkerShape<Req = never> = Main<WorkerServices | Req> & {

@@ -17,8 +17,10 @@ import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import { findPublicHostedZoneId } from "@alchemy.run/aws/Route53/HostedZoneLookup";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { ClusterNetwork, DatabaseShape } from "../../Database.ts";
 import { GATEWAY_PORT } from "../../internal/Gateway.ts";
 import type { CloudFrontGateway } from "../CloudFrontGateway.ts";
@@ -48,6 +50,7 @@ interface BalancerOptions {
   readonly scheme: "internet-facing" | "internal";
   readonly ingress: ReadonlyArray<GatewayIngress>;
   readonly port: number;
+  readonly deregistrationDelay: Gateway["deregistrationDelay"];
   readonly https?: { readonly certificateArn: Input<string>; readonly sslPolicy: string };
 }
 
@@ -98,6 +101,7 @@ const makeBalancer = Effect.fn(function* (
     ],
     egress: [{ ipProtocol: "-1", cidrIpv4: "0.0.0.0/0" }],
   });
+  const delay = toWireSeconds(options.deregistrationDelay);
   const targets = yield* ELBv2.TargetGroup(`${id}Gateway`, {
     vpcId,
     port: GATEWAY_PORT,
@@ -105,6 +109,9 @@ const makeBalancer = Effect.fn(function* (
     targetType,
     healthCheckPath: "/health",
     matcher: { HttpCode: "200" },
+    ...(delay !== undefined && {
+      attributes: { "deregistration_delay.timeout_seconds": String(delay) },
+    }),
   });
   const balancer = yield* ELBv2.LoadBalancer(`${id}GatewayBalancer`, {
     type: "application",
@@ -160,7 +167,7 @@ const makeLoadBalancerGateway = Effect.fn(function* (
       id,
       network,
       targetType,
-      { scheme, ingress, port: 80 },
+      { scheme, ingress, port: 80, deregistrationDelay: gateway.deregistrationDelay },
     );
     return {
       // Ordered after the listener, so callers use it once it serves.
@@ -208,6 +215,7 @@ const makeLoadBalancerGateway = Effect.fn(function* (
       scheme,
       ingress,
       port: 443,
+      deregistrationDelay: gateway.deregistrationDelay,
       https: {
         certificateArn,
         sslPolicy: gateway.sslPolicy ?? "ELBSecurityPolicy-TLS13-1-2-2021-06",
@@ -254,7 +262,7 @@ const makeCloudFrontGateway = Effect.fn(function* (
     id,
     network,
     targetType,
-    { scheme: "internal", ingress: [], port: 80 },
+    { scheme: "internal", ingress: [], port: 80, deregistrationDelay: gateway.deregistrationDelay },
   );
   const origin = yield* CloudFront.VpcOrigin(`${id}GatewayOrigin`, {
     arn: balancer.loadBalancerArn,
@@ -281,7 +289,7 @@ const makeCloudFrontGateway = Effect.fn(function* (
     referencedGroupId: cloudFrontGroup.groupId,
   });
   const distribution = yield* CloudFront.Distribution(`${id}GatewayDistribution`, {
-    comment: `Effect Cluster gateway of pool ${id}`,
+    comment: Redacted.make(`Effect Cluster gateway of pool ${id}`),
     priceClass: gateway.priceClass,
     origins: [
       {

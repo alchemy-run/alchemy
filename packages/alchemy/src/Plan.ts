@@ -962,6 +962,7 @@ const makePlan = <A>(
                 news: props,
                 output: oldState.attr,
                 previousStatus: oldState.status,
+                force: !!options.force,
                 oldBindings,
                 newBindings,
               })
@@ -2041,6 +2042,7 @@ const makePlan = <A>(
                 output: oldState.attr,
                 previousStatus: oldState.status,
                 news,
+                force: !!options.force,
                 oldBindings,
                 newBindings,
               })

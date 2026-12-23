@@ -105,6 +105,6 @@ export const DeploymentPool = (id: string, options: DeploymentPoolOptions = {}) 
         serviceType: options.serviceType ?? "ClusterIP",
         ...(options.resources === undefined ? {} : { resources: options.resources }),
         ...(options.architecture === undefined ? {} : { architecture: options.architecture }),
-        env: environment as unknown as Record<string, string>,
+        env: environment,
       }).pipe(Effect.asVoid),
   });

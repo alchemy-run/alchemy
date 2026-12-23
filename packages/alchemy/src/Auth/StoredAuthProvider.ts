@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Interaction from "../Interaction.ts";
+import { reveal, toRedacted } from "../Util/Redaction.ts";
 import {
   AuthError,
   AuthProviderLayer,
@@ -19,13 +20,9 @@ import { mapPromptCancellation } from "./Env.ts";
 export type StoredValue = string | Redacted.Redacted<string>;
 export type StoredValues = Record<string, StoredValue | undefined>;
 
-/** Reveal a collected value only at a validation or I/O boundary. */
-export const storedValueText = (value: StoredValue | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Preserve or introduce redaction for a collected secret. */
 export const storedSecret = (value: StoredValue | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
+  value === undefined ? undefined : toRedacted(value);
 
 /**
  * Everything needed to generate a complete single-method ("stored")
@@ -196,7 +193,7 @@ export const makeStoredAuthProvider = <Resolved>(config: StoredAuthProviderConfi
           return {
             method: "stored" as const,
             ...Object.fromEntries(
-              Object.entries(completed).map(([key, value]) => [key, storedValueText(value)]),
+              Object.entries(completed).map(([key, value]) => [key, reveal(value)]),
             ),
           };
         });
@@ -235,7 +232,7 @@ export const makeStoredAuthProvider = <Resolved>(config: StoredAuthProviderConfi
                 key: field.name,
                 value: field.secret
                   ? displayRedacted(storedSecret(value) ?? Redacted.make(""))
-                  : (storedValueText(value) ?? ""),
+                  : (reveal(value) ?? ""),
               },
             ];
           }),

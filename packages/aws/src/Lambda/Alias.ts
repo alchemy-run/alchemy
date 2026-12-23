@@ -4,6 +4,7 @@ import type { Input } from "alchemy/Input";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -27,6 +28,22 @@ export interface AliasProps {
    * Name of the alias. If omitted, a unique name is generated.
    */
   aliasName?: string;
+  /**
+   * Number of execution environments Lambda keeps initialized for this
+   * alias, so invocations through it skip cold starts. Provisioned
+   * concurrency is billed while it is configured. Each deploy that sets or
+   * changes it, or moves `version`, waits until AWS reports the capacity
+   * `READY`, which takes minutes.
+   *
+   * Moving `version` keeps the capacity on the alias: AWS reallocates it for
+   * the new version. AWS rejects it on an alias with weighted
+   * {@link routingConfig}.
+   *
+   * Omit it to leave the alias without provisioned concurrency: a value this
+   * resource configured earlier is removed, while capacity configured
+   * outside Alchemy on an adopted alias is left in place.
+   */
+  provisionedConcurrentExecutions?: number;
   /**
    * Description of the alias.
    */
@@ -87,6 +104,11 @@ export interface Alias extends Resource<
      * detect out-of-band changes.
      */
     eventInvokeConfig?: ObservedEventInvokeConfig;
+    /**
+     * Provisioned concurrency requested for this alias, as observed, or
+     * `undefined` when none is configured.
+     */
+    provisionedConcurrentExecutions?: number;
   },
   never,
   Providers,
@@ -103,6 +125,28 @@ export interface AliasLookup {
   /** The name of the existing alias. */
   aliasName: string;
 }
+
+/** AWS reported the alias's provisioned concurrency allocation as `FAILED`. */
+export class AliasProvisionedConcurrencyFailed extends Data.TaggedError(
+  "AliasProvisionedConcurrencyFailed",
+)<{
+  readonly functionName: string;
+  readonly qualifier: string;
+  readonly reason?: string;
+}> {}
+
+/**
+ * The alias's provisioned concurrency did not reach the expected state
+ * (`READY`, or removed) within the wait.
+ */
+export class AliasProvisionedConcurrencyNotReady extends Data.TaggedError(
+  "AliasProvisionedConcurrencyNotReady",
+)<{
+  readonly functionName: string;
+  readonly qualifier: string;
+  readonly status?: string;
+  readonly reason?: string;
+}> {}
 
 type ResolvedAliasProps = Input.ResolveProps<AliasProps>;
 
@@ -155,6 +199,17 @@ const resolvedProps = (props: AliasProps): ResolvedAliasProps =>
  * });
  * ```
  *
+ * ### Provisioned Concurrency
+ * **Example:** Keep an Alias Warm
+ * ```typescript
+ * const version = yield* Version("ProductionVersion", { function: fn });
+ * const alias = yield* Alias("ProductionAlias", {
+ *   version,
+ *   aliasName: "production",
+ *   provisionedConcurrentExecutions: 4,
+ * });
+ * ```
+ *
  * ### Looking up an existing alias
  * `Alias.lookup` references an alias Alchemy doesn't manage (created in the
  * console or by another stack), found by `functionName` and `aliasName`. It is read during
@@ -165,6 +220,8 @@ const resolvedProps = (props: AliasProps): ResolvedAliasProps =>
  * const live = AWS.Lambda.Alias.lookup({ functionName: "checkout", aliasName: "live" });
  * const aliasArn = live.aliasArn;
  * ```
+ *
+ * @resource
  */
 export const Alias = Resource<Alias>("AWS.Lambda.Alias");
 
@@ -202,10 +259,119 @@ export const AliasProvider = () =>
           }),
         );
 
+      const getProvisionedConcurrency = (functionName: string, qualifier: string) =>
+        Lambda.getProvisionedConcurrencyConfig({
+          FunctionName: functionName,
+          Qualifier: qualifier,
+        }).pipe(
+          Effect.catchTag(
+            ["ProvisionedConcurrencyConfigNotFoundException", "ResourceNotFoundException"],
+            () => Effect.undefined,
+          ),
+        );
+
+      const waitForProvisionedConcurrency = Effect.fn(function* (
+        functionName: string,
+        qualifier: string,
+      ) {
+        const config = yield* getProvisionedConcurrency(functionName, qualifier).pipe(
+          Effect.repeat({
+            // AWS takes minutes to initialize environments; Terraform's
+            // provider waits up to 15 minutes for the same transition.
+            schedule: Schedule.spaced("5 seconds"),
+            until: (current) => current?.Status === "READY" || current?.Status === "FAILED",
+            times: 180,
+          }),
+        );
+        if (config?.Status === "FAILED") {
+          return yield* new AliasProvisionedConcurrencyFailed({
+            functionName,
+            qualifier,
+            reason: config.StatusReason,
+          });
+        }
+        if (config?.Status !== "READY") {
+          return yield* new AliasProvisionedConcurrencyNotReady({
+            functionName,
+            qualifier,
+            status: config?.Status,
+            reason: config?.StatusReason,
+          });
+        }
+        return config;
+      });
+
+      const waitForProvisionedConcurrencyAbsent = Effect.fn(function* (
+        functionName: string,
+        qualifier: string,
+      ) {
+        const config = yield* getProvisionedConcurrency(functionName, qualifier).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (current) => current === undefined,
+            times: 45,
+          }),
+        );
+        if (config !== undefined) {
+          return yield* new AliasProvisionedConcurrencyNotReady({
+            functionName,
+            qualifier,
+            status: config.Status,
+            reason: config.StatusReason,
+          });
+        }
+        return config;
+      });
+
+      const syncProvisionedConcurrency = Effect.fn(function* (
+        functionName: string,
+        qualifier: string,
+        desired: number | undefined,
+        managed: boolean,
+      ) {
+        const observed = yield* getProvisionedConcurrency(functionName, qualifier);
+        if (desired === undefined) {
+          if (!managed || !observed) return observed;
+          yield* Lambda.deleteProvisionedConcurrencyConfig({
+            FunctionName: functionName,
+            Qualifier: qualifier,
+          }).pipe(
+            Effect.retry({
+              while: (error) => error._tag === "ResourceConflictException",
+              schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
+            }),
+            Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+          );
+          return yield* waitForProvisionedConcurrencyAbsent(functionName, qualifier);
+        }
+        // Moving the alias to another version moves its capacity with it: AWS
+        // reallocates on its own and rejects a put while it shifts traffic,
+        // so a matching request only needs to settle.
+        if (
+          observed !== undefined &&
+          observed.Status !== "FAILED" &&
+          observed.RequestedProvisionedConcurrentExecutions === desired
+        ) {
+          return yield* waitForProvisionedConcurrency(functionName, qualifier);
+        }
+        yield* Lambda.putProvisionedConcurrencyConfig({
+          FunctionName: functionName,
+          Qualifier: qualifier,
+          ProvisionedConcurrentExecutions: desired,
+        }).pipe(
+          Effect.retry({
+            while: (error) => error._tag === "ResourceConflictException",
+            schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
+          }),
+        );
+        return yield* waitForProvisionedConcurrency(functionName, qualifier);
+      });
+
       const snapshotAlias = (
         functionName: string,
         alias: Lambda.AliasConfiguration,
         region: string,
+        provisionedConcurrency?: Lambda.GetProvisionedConcurrencyConfigResponse,
       ): Alias["Attributes"] | undefined => {
         if (!alias.AliasArn || !alias.Name || !alias.FunctionVersion) {
           return undefined;
@@ -219,8 +385,20 @@ export const AliasProvider = () =>
           description: alias.Description || undefined,
           routingConfig: normalizeRoutingConfig(alias.RoutingConfig),
           revisionId: alias.RevisionId,
+          provisionedConcurrentExecutions:
+            provisionedConcurrency?.RequestedProvisionedConcurrentExecutions,
         };
       };
+
+      const snapshotAliasWithConcurrency = Effect.fn(function* (
+        functionName: string,
+        alias: Lambda.AliasConfiguration,
+        region: string,
+      ) {
+        if (alias.Name === undefined) return undefined;
+        const provisionedConcurrency = yield* getProvisionedConcurrency(functionName, alias.Name);
+        return snapshotAlias(functionName, alias, region, provisionedConcurrency);
+      });
 
       return {
         stables: ["aliasArn", "aliasName", "functionName"],
@@ -246,7 +424,12 @@ export const AliasProvider = () =>
             FunctionName: functionName,
             Name: aliasName,
           }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
-          const attrs = alias ? snapshotAlias(functionName, alias, region) : undefined;
+          const provisionedConcurrency = alias
+            ? yield* getProvisionedConcurrency(functionName, aliasName)
+            : undefined;
+          const attrs = alias
+            ? snapshotAlias(functionName, alias, region, provisionedConcurrency)
+            : undefined;
           if (!attrs) return undefined;
           return {
             ...attrs,
@@ -268,7 +451,12 @@ export const AliasProvider = () =>
             FunctionName: functionName,
             Name: aliasName,
           }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
-          const attrs = alias ? snapshotAlias(functionName, alias, region) : undefined;
+          const provisionedConcurrency = alias
+            ? yield* getProvisionedConcurrency(functionName, alias.Name ?? aliasName)
+            : undefined;
+          const attrs = alias
+            ? snapshotAlias(functionName, alias, region, provisionedConcurrency)
+            : undefined;
           if (!attrs) return undefined;
           return {
             ...attrs,
@@ -293,11 +481,10 @@ export const AliasProvider = () =>
               (functionName) =>
                 Lambda.listAliases.items({ FunctionName: functionName }).pipe(
                   Stream.runCollect,
-                  Effect.map((chunk) =>
-                    Array.from(chunk).flatMap((alias) => {
-                      const attrs = snapshotAlias(functionName, alias, region);
-                      return attrs ? [attrs] : [];
-                    }),
+                  Effect.flatMap((chunk) =>
+                    Effect.forEach(Array.from(chunk), (alias) =>
+                      snapshotAliasWithConcurrency(functionName, alias, region),
+                    ).pipe(Effect.map((items) => items.filter((item) => item !== undefined))),
                   ),
                   Effect.catchTag("ResourceNotFoundException", () =>
                     Effect.succeed([] as Alias["Attributes"][]),
@@ -307,7 +494,7 @@ export const AliasProvider = () =>
             );
             return aliases.flat();
           }),
-        reconcile: Effect.fn(function* ({ id, news, output, session }) {
+        reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const resolvedNews = resolvedProps(news);
           const functionName = resolvedNews.version.functionName;
           const functionVersion = resolvedNews.version.version;
@@ -359,6 +546,18 @@ export const AliasProvider = () =>
             );
           }
 
+          const managed =
+            resolvedNews.provisionedConcurrentExecutions !== undefined ||
+            (olds !== undefined &&
+              isResolved(olds) &&
+              resolvedProps(olds).provisionedConcurrentExecutions !== undefined);
+          const provisionedConcurrency = yield* syncProvisionedConcurrency(
+            functionName,
+            attrs.aliasName,
+            resolvedNews.provisionedConcurrentExecutions,
+            managed,
+          );
+
           yield* syncEventInvokeConfig({
             functionName,
             qualifier: attrs.aliasName,
@@ -369,10 +568,25 @@ export const AliasProvider = () =>
 
           return {
             ...attrs,
+            provisionedConcurrentExecutions:
+              provisionedConcurrency?.RequestedProvisionedConcurrentExecutions,
             eventInvokeConfig: yield* observeEventInvokeConfig(functionName, attrs.aliasName),
           };
         }),
         delete: Effect.fn(function* ({ output }) {
+          // Capacity on the alias goes with it, so release it first; this also
+          // covers a create that failed before the config was recorded.
+          yield* Lambda.deleteProvisionedConcurrencyConfig({
+            FunctionName: output.functionName,
+            Qualifier: output.aliasName,
+          }).pipe(
+            Effect.retry({
+              while: (error) => error._tag === "ResourceConflictException",
+              schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
+            }),
+            Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+          );
+          yield* waitForProvisionedConcurrencyAbsent(output.functionName, output.aliasName);
           // The alias-scoped async config does not die with the alias — clear
           // it first so a later alias of the same name starts clean.
           yield* syncEventInvokeConfig({

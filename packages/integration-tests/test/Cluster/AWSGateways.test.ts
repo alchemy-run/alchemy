@@ -81,6 +81,15 @@ const balancerOf = Effect.fn(function* (pool: string) {
   return LoadBalancers![0]!;
 });
 
+const deregistrationDelayOf = Effect.fn(function* (pool: string) {
+  const groups = yield* deployed<{ targetGroupArn: string }>("AWS.ELBv2.TargetGroup");
+  const { targetGroupArn } = groups.get(`${pool}Gateway`)!;
+  const { Attributes } = yield* aws(
+    elbv2.describeTargetGroupAttributes({ TargetGroupArn: targetGroupArn }),
+  );
+  return Attributes?.find(({ Key }) => Key === "deregistration_delay.timeout_seconds")?.Value;
+});
+
 const gatewayOf = Effect.fn(function* (entityType: string) {
   const entities = yield* deployed<{ gateway?: string }>("Cluster.Entity");
   return entities.get(entityType)?.gateway;
@@ -180,6 +189,7 @@ describe.skipIf(!!process.env.FAST)(
       "a CloudFront gateway serves HTTPS on cloudfront.net, in front of an internal load balancer",
       Effect.gen(function* () {
         expect((yield* balancerOf("Edge")).Scheme).toBe("internal");
+        expect(yield* deregistrationDelayOf("Edge")).toBe("60");
         expect(yield* gatewayOf("EdgeWaiter")).toMatch(/^https:\/\/[a-z0-9]+\.cloudfront\.net$/);
         expect((yield* call("/edge/sleep/1")).value).toBe(1);
       }),
@@ -206,6 +216,7 @@ describe.skipIf(!!process.env.FAST)(
       Effect.gen(function* () {
         const balancer = yield* balancerOf("Secure");
         expect(balancer.Scheme).toBe("internet-facing");
+        expect(yield* deregistrationDelayOf("Secure")).toBe("0");
         const { Listeners } = yield* aws(
           elbv2.describeListeners({ LoadBalancerArn: balancer.LoadBalancerArn! }),
         );

@@ -1,13 +1,17 @@
 import * as dns from "@distilled.cloud/cloudflare/dns";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { diffBindings, havePropsChanged, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
-import { resolveZoneId, type Reference as ZoneReference } from "../Zone/lookup.ts";
+import {
+  resolveZoneId,
+  zoneReferenceKey,
+  type Reference as ZoneReference,
+} from "../Zone/lookup.ts";
 
 /** Record types a {@link Records} set can manage. */
 export type RecordsType = "A" | "AAAA" | "CNAME";
@@ -232,7 +236,7 @@ export const RecordsProvider = () =>
   Provider.succeed(Records, {
     stables: ["type"],
 
-    diff: Effect.fn(function* ({ olds, news }) {
+    diff: Effect.fn(function* ({ olds, news, oldBindings, newBindings }) {
       if (!isResolved(news)) return undefined;
       // Only the record type is identity. Names, content, ttl, proxied and
       // even the zone are converged in place by reconcile (a zone move
@@ -240,6 +244,23 @@ export const RecordsProvider = () =>
       // CNAME and an A/AAAA record on the same name.
       if (olds.type !== news.type) {
         return { action: "replace", deleteFirst: true } as const;
+      }
+      // An explicit `noop` is final: the engine doesn't compare bindings
+      // after it, so a binding-only change must plan an update here.
+      if (
+        !isResolved(newBindings) ||
+        diffBindings(oldBindings, newBindings).some((b) => b.action !== "noop")
+      ) {
+        return undefined;
+      }
+      // A zone object is compared by its id: `Zone.lookup` re-reads the
+      // zone's changing attributes on every plan.
+      const comparable = (props: RecordsProps) => ({
+        ...props,
+        zone: zoneReferenceKey(props.zone),
+      });
+      if (!havePropsChanged(comparable(olds), comparable(news))) {
+        return { action: "noop" } as const;
       }
     }),
 

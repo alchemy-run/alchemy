@@ -396,7 +396,7 @@ const lookupLogicalId = (type: string, props: unknown): string => {
 const lookup = <R extends ResourceLike>(type: string, props: PropsInput<R["Lookup"]>): R =>
   new Output.LookupExpr(
     type,
-    props,
+    Output.liftRedacted(props),
     lookupLogicalId(type, props),
     Effect.fn(function* (resolved: R["Lookup"]) {
       // The looked-up resource lives in the real cloud, so even an
@@ -531,7 +531,7 @@ export function Resource<R extends ResourceLike>(
               const [sid, data] = args as [sid: string, data: R["Binding"]];
               (stack.bindings[fqn] ??= []).push({
                 sid,
-                data,
+                data: Output.liftRedacted(data),
               });
               return undefined;
             })
@@ -643,6 +643,7 @@ export function Resource<R extends ResourceLike>(
       Resource.Props = options?.normalizeProps
         ? (options.normalizeProps(resolvedProps) as R["Props"])
         : resolvedProps;
+      Resource.Props = Output.liftRedacted(Resource.Props);
       return Resource;
     });
 

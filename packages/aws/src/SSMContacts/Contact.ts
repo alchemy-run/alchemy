@@ -11,6 +11,7 @@ import {
   hasAlchemyTags,
   tagRecord,
 } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -156,20 +157,7 @@ const ContactResource = Resource<Contact>("AWS.SSMContacts.Contact");
 
 export { ContactResource as Contact };
 
-const normalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, normalize(v)]),
-    );
-  }
-  return value;
-};
-const same = (l: unknown, r: unknown) =>
-  JSON.stringify(normalize(l)) === JSON.stringify(normalize(r));
+const same = (l: unknown, r: unknown) => stableJson(l) === stableJson(r);
 
 /** Parse a policy JSON string for structural comparison; fall back to the raw string. */
 const parsePolicy = (policy: string): unknown => {

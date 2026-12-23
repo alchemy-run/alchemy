@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -12,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -41,7 +43,7 @@ export interface EndpointCredentials {
    * Key Vault secret URI holding the SMB password (`SmbMount`).
    * @default not set
    */
-  passwordUri?: string;
+  passwordUri?: Redacted.Redacted<string>;
   /**
    * Key Vault secret URI holding the S3 access key (`S3WithHMAC`).
    * @default not set
@@ -51,7 +53,7 @@ export interface EndpointCredentials {
    * Key Vault secret URI holding the S3 secret key (`S3WithHMAC`).
    * @default not set
    */
-  secretKeyUri?: string;
+  secretKeyUri?: Redacted.Redacted<string>;
 }
 
 export interface EndpointIdentity {
@@ -298,7 +300,13 @@ const credentialType = (endpointType: string) =>
 const desiredCredentials = (props: EndpointProps) =>
   props.credentials === undefined
     ? undefined
-    : { type: credentialType(props.endpointType), ...props.credentials };
+    : {
+        type: credentialType(props.endpointType),
+        ...props.credentials,
+        // The SDK marks the password and secret-key Key Vault URIs sensitive.
+        passwordUri: props.credentials.passwordUri,
+        secretKeyUri: props.credentials.secretKeyUri,
+      };
 
 const desiredIdentity = (identity: EndpointIdentity | undefined) =>
   identity === undefined
@@ -373,7 +381,8 @@ export const EndpointProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         news.storageMover.toLowerCase() !== output.storageMover.toLowerCase() ||

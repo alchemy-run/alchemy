@@ -6,8 +6,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import {
   desiredTags,
   ensureRegistered,
@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { DEVTESTLAB_NAMESPACE, labLocation, vmSettingsInput } from "./Common.ts";
@@ -243,7 +244,7 @@ const computePrivateIp = (subscriptionId: string, computeId: string | undefined)
 const fixedSettings = (props: VirtualMachineProps) =>
   JSON.stringify({
     ...vmSettingsInput({ ...props, size: undefined }),
-    password: props.password === undefined ? undefined : Redacted.value(props.password),
+    password: reveal(props.password),
     expirationDate: props.expirationDate,
     ownerObjectId: props.ownerObjectId,
     ownerUserPrincipalName: props.ownerUserPrincipalName,
@@ -259,7 +260,8 @@ export const VirtualMachineProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         news.lab.toLowerCase() !== output.lab.toLowerCase() ||
@@ -320,7 +322,7 @@ export const VirtualMachineProvider = () =>
           tags,
           properties: {
             ...vmSettingsInput(news),
-            password: news.password === undefined ? undefined : Redacted.value(news.password),
+            password: news.password,
             expirationDate: news.expirationDate,
             ownerObjectId: news.ownerObjectId,
             ownerUserPrincipalName: news.ownerUserPrincipalName,

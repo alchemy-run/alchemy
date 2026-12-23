@@ -1,6 +1,7 @@
 import * as app from "@distilled.cloud/modal/app";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import type { App } from "./App.ts";
 import { makeModalBinding } from "./BindingHttp.ts";
 import { operations, stringMap, timestampOf } from "./internal.ts";
@@ -86,19 +87,21 @@ export const ReadAppHttp = Layer.effect(
           ),
         tail: (query = {}) =>
           Effect.flatMap(appId, (id) =>
-            ops.getLogs({
-              appId: id,
-              timeout: query.timeout ?? 10,
-              lastEntryId: query.cursor,
-              functionId: query.functionId,
-              functionCallId: query.functionCallId,
-              taskId: query.containerId,
-              sandboxId: query.sandboxId,
-              searchText: query.search,
-              fileDescriptor: query.stream ? STREAM[query.stream] : undefined,
-            }),
+            Stream.runCollect(
+              ops.getLogs({
+                appId: id,
+                timeout: query.timeout ?? 10,
+                lastEntryId: query.cursor,
+                functionId: query.functionId,
+                functionCallId: query.functionCallId,
+                taskId: query.containerId,
+                sandboxId: query.sandboxId,
+                searchText: query.search,
+                fileDescriptor: query.stream ? STREAM[query.stream] : undefined,
+              }),
+            ),
           ).pipe(
-            Effect.map(({ items }) => ({
+            Effect.map((items) => ({
               lines: items.flatMap((batch) =>
                 (batch.items ?? []).map((line) => ({
                   data: line.data ?? "",

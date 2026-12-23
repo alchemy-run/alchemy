@@ -301,6 +301,8 @@ const sandbox = yield* AI.Sandbox;
 const result = yield* sandbox.exec(["npm", "test"]);
 ```
 
+Where a session's files live is a [workspace](/ai/workspaces): by default the sandbox's own disk, or storage that outlives the sandbox, like an EFS file system on AWS.
+
 See [Sandboxes](/ai/sandboxes).
 
 ## Hosts: where a session lives

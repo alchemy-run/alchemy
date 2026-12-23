@@ -65,15 +65,24 @@ describe("Domain Vault on SQL", { tags: ["provider:docker", "local"] }, () => {
     "keys in Postgres, wrapped under a root key",
     Effect.gen(function* () {
       expect(yield* runCases("sql-root")).toEqual(passed);
-      // One row per subject that still has a key, and no key in the clear.
+      // One row per subject, and no key in the clear: a shredded subject's row holds none.
       const sql = yield* SqlClient;
       const rows = yield* sql<{
         subject: string;
         key: string;
       }>`SELECT subject, key FROM vault_keys`;
       expect(rows.length).toBeGreaterThan(0);
-      expect(rows.every((row) => row.key.startsWith("r1."))).toBe(true);
-      expect(rows.some((row) => row.subject === "sql-root/e")).toBe(false);
+      const shredded = rows.filter((row) => row.key === Domain.DestroyedKey);
+      expect(shredded.map((row) => row.subject).sort()).toEqual([
+        "sql-root/e",
+        "sql-root/i",
+        "sql-root/j",
+        "sql-root/k",
+        "sql-root/l",
+      ]);
+      expect(
+        rows.every((row) => row.key === Domain.DestroyedKey || row.key.startsWith("r1.")),
+      ).toBe(true);
     }).pipe(
       Effect.provide(
         Domain.VaultLive.pipe(

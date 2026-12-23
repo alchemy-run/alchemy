@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as control from "@distilled.cloud/aws/credentialbroker-control";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
@@ -89,8 +90,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-pool", {
-            value: AWS.CredentialBroker.CredentialProviderPool.lookup({ name })
-              .credentialProviderPoolArn,
+            value: AWS.CredentialBroker.CredentialProviderPool.lookup({
+              name,
+            }).credentialProviderPoolArn.pipe(Output.map(Redacted.make)),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -98,10 +100,12 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-provider", {
-            value: AWS.CredentialBroker.CredentialProvider.lookup({
-              credentialProviderPoolId: poolId,
-              name,
-            }).credentialProviderArn,
+            value: Redacted.make(
+              AWS.CredentialBroker.CredentialProvider.lookup({
+                credentialProviderPoolId: poolId,
+                name,
+              }).credentialProviderArn,
+            ),
           }),
         ),
         ["LookupNotFoundError", name],

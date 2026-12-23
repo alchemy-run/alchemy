@@ -6,6 +6,7 @@ import * as Lambda from "@distilled.cloud/aws/lambda";
 import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import * as Alchemy from "alchemy";
 import * as State from "alchemy/State";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
@@ -75,10 +76,7 @@ test(
 /** A function's env, as deployed, with each value as its text. */
 const plainText = (variables: Record<string, unknown> | undefined) =>
   Object.fromEntries(
-    Object.entries(variables ?? {}).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
+    Object.entries(variables ?? {}).map(([key, value]) => [key, reveal(value)]),
   ) as Record<string, unknown>;
 
 /** The secrets are named, never held: `prefix` is the parameter's name or ARN. */

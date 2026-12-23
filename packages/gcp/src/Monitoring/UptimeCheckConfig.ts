@@ -4,11 +4,12 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -31,7 +32,7 @@ export type BasicAuthentication = {
   /** Username for HTTP basic auth. */
   username?: string;
   /** Password for HTTP basic auth. */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type PingConfig = {
@@ -316,21 +317,7 @@ const userFacingLabels = (
   labels: Record<string, string | undefined> | null | undefined,
 ): Record<string, string> => stripInternalLabels(tagRecord(labels));
 
-const jsonEqual = (left: unknown, right: unknown) =>
-  JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
-
-const canonicalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, item]) => item !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, canonicalize(item)]),
-    );
-  }
-  return value;
-};
+const jsonEqual = (left: unknown, right: unknown) => stableJson(left) === stableJson(right);
 
 const subsetEqual = (observed: unknown, desired: unknown): boolean => {
   if (desired === undefined) return true;
@@ -438,7 +425,7 @@ const toHttpCheck = (check: monitoring.HttpCheck | undefined): HttpCheck | undef
     maskHeaders: check.maskHeaders === true ? true : undefined,
     authInfo: check.authInfo && {
       ...check.authInfo,
-      password: revealOptional(check.authInfo.password),
+      password: check.authInfo.password,
     },
     serviceAgentAuthentication: check.serviceAgentAuthentication,
     contentType:
@@ -547,7 +534,7 @@ const toApiHttpCheck = (check: HttpCheck | undefined): monitoring.HttpCheck | un
     maskHeaders: check.maskHeaders,
     authInfo: check.authInfo && {
       ...check.authInfo,
-      password: revealOptional(check.authInfo.password),
+      password: check.authInfo.password,
     },
     serviceAgentAuthentication: check.serviceAgentAuthentication,
     contentType: check.contentType,

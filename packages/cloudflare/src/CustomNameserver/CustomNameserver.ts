@@ -145,7 +145,7 @@ export const CustomNameserverProvider = () =>
       // Account collection: `getCustomNameserver` is a paginated list
       // endpoint despite its name. Enumerate every page and hydrate each
       // nameserver into the exact `read` Attributes shape.
-      return yield* customNameservers.getCustomNameserver.pages({ accountId }).pipe(
+      return yield* customNameservers.listCustomNameservers.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) => page.result.map((ns) => toAttributes(ns, accountId))),
@@ -240,7 +240,7 @@ export const CustomNameserverProvider = () =>
     }),
   });
 
-type ObservedNameserver = customNameservers.GetCustomNameserverResponse["result"][number];
+type ObservedNameserver = customNameservers.CustomNS;
 
 /**
  * Find a custom nameserver by exact FQDN on the account. The FQDN is the
@@ -249,7 +249,7 @@ type ObservedNameserver = customNameservers.GetCustomNameserverResponse["result"
  */
 const findByName = (accountId: string, nsName: string) =>
   customNameservers
-    .getCustomNameserver({ accountId })
+    .listCustomNameservers({ accountId })
     .pipe(
       Effect.map((page) =>
         page.result.find((ns): ns is ObservedNameserver => ns.nsName === nsName),

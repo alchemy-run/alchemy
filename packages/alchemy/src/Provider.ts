@@ -325,6 +325,8 @@ export interface ProviderService<
     // Note: we do not resolve (Res["Props"]) here because diff runs during plan
     // -> we need a way for the diff handlers to work with Outputs
     news: Input<Props<Res>>;
+    /** True when this plan forces an update even if the resource is unchanged. */
+    force?: boolean;
     oldBindings: BindingData<Res>;
     newBindings: Input<BindingData<Res>>;
     output: Res["Attributes"] | undefined;

@@ -1,4 +1,4 @@
-import type * as d1 from "@distilled.cloud/cloudflare/d1";
+import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -34,14 +34,14 @@ export interface ReadD1MetadataClient {
   /** Read a database by id; `undefined` when the account has none with that id. */
   getDatabase(
     databaseId: string,
-  ): Effect.Effect<D1Database | undefined, d1.GetDatabaseError | SecretError, RuntimeContext>;
+  ): Effect.Effect<D1Database | undefined, d1.GetD1Error | SecretError, RuntimeContext>;
   /**
    * List the account's databases, every page. `name` keeps those whose name
    * contains it, as the D1 API filters.
    */
   listDatabases(options?: {
     name?: string;
-  }): Effect.Effect<D1Database[], d1.ListDatabasesError | SecretError, RuntimeContext>;
+  }): Effect.Effect<D1Database[], d1.ListD1Error | SecretError, RuntimeContext>;
 }
 
 /**
@@ -56,7 +56,7 @@ export interface ReadD1MetadataClient {
  *   const d1 = yield* Cloudflare.D1.ReadD1Metadata();
  *   return {
  *     fetch: Effect.gen(function* () {
- *       const databases = yield* d1.listDatabases({ name: "tenant-" });
+ *       const databases = yield* d1.listD1({ name: "tenant-" });
  *       return yield* HttpServerResponse.json(databases);
  *     }),
  *   };
