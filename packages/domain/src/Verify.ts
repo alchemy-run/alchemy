@@ -1041,6 +1041,11 @@ export interface Rule {
    * engine asked did not look at it.
    */
   readonly standing: Native.Rule["standing"];
+  /**
+   * What the proof takes for granted, where it stands `proved`: see
+   * `Native.Rule.given`. With `Options.strict` no such rule is proved.
+   */
+  readonly given?: Native.Rule["given"];
   /** The commands that break it or reach it, and what reacted to each. */
   readonly trace: ReadonlyArray<string>;
   /** Why it is not proved, where it stands `checked`: see `Native.Rule.unproved`. */
@@ -1425,6 +1430,7 @@ export const report = (
         name: nativeName(model.modelName, rule),
         kind: rule.kind,
         standing: rule.standing,
+        ...(rule.given === undefined ? {} : { given: rule.given }),
         trace: rule.trace ?? [],
         ...(rule.unproved === undefined ? {} : { unproved: rule.unproved }),
         ...(rule.why !== undefined
@@ -1592,8 +1598,7 @@ export const report = (
       ],
       relocked: unlocked.relocked,
       assumptions: [
-        // A whole number is shown to be exact, or nothing is proved of it: only told to
-        // take it so is it taken so.
+        // A whole number is shown to be exact, or each proof of it says it is taken so.
         options.exact === true
           ? "a number is exact: nothing is rounded, and none is too big to hold"
           : "what is added up across instances is exact: no total is too big to hold",
@@ -1960,7 +1965,9 @@ const renderModel = (report: Report): string => {
               : rule.standing === "unreached"
                 ? "not reached"
                 : "not looked at by this engine";
-    out.push(`  ${mark} ${rule.name}: ${said}`);
+    out.push(
+      `  ${mark} ${rule.name}: ${said}${rule.given === undefined ? "" : ", while whole numbers stay below 2^53"}`,
+    );
     if (rule.standing === "broken" || rule.standing === "reached")
       out.push(...rule.trace.map((step) => `      ${shownStep(step)}`));
     if (rule.real !== undefined)
