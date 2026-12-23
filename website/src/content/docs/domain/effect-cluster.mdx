@@ -139,6 +139,95 @@ Give the client `Domain.protocolWebSocket` (see [Api](/domain/api#choose-a-proto
 
 A dropped socket, or an entity that moves to another runner, reconnects and resumes from the last value it delivered. Over `Domain.protocolHttp`, live reads are streamed responses that poll the entity instead.
 
+## Run it on your own infrastructure
+
+Alchemy doesn't have to deploy the runners. `layerRunner` and `layerClient` host the same model with no pool, no stack and no state: you build the image, run it where you already deploy (a Deployment behind Argo CD, a compose file, a systemd unit), and give each process its settings as a Layer.
+
+Build the model on `layerRunner` in the runner, and on `layerClient` in whatever serves your Api. The `name` is the entity's type, and both sides must use the same one.
+
+```typescript
+// packages/server/src/Bank.layers.ts
+import * as DomainCluster from "@alchemy.run/domain/EffectCluster";
+import * as Cluster from "@alchemy.run/effect-cluster";
+import { Bank, BankHandlers } from "@bank/domain/Bank.model";
+import * as Layer from "effect/Layer";
+
+const Model = Bank.layer(BankHandlers).pipe(Layer.provide(DomainCluster.layerEntities()));
+
+export const BankRunner = Model.pipe(Layer.provide(Cluster.layerRunner("Bank")));
+
+export const BankClient = Model.pipe(Layer.provide(Cluster.layerClient("Bank")));
+```
+
+The runner's entry launches it. `Runner.layerConfig` reads the cluster's database and the gateway's token from `Config`; `Runner.layerSettings` takes them as values, from wherever you keep them:
+
+```typescript
+// packages/server/src/runner.ts
+import * as Runner from "@alchemy.run/effect-cluster/Runner";
+import { NodeRuntime } from "@effect/platform-node";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import { BankRunner } from "./Bank.layers.ts";
+
+const Settings = Runner.layerConfig(
+  Config.all({
+    databaseUrl: Config.Redacted("DATABASE_URL"),
+    gatewayToken: Config.Redacted("BANK_GATEWAY_TOKEN"),
+    shardGroup: Config.succeed("bank"),
+  }),
+);
+
+Runner.launch(BankRunner).pipe(Effect.provide(Settings), NodeRuntime.runMain);
+```
+
+Your Api points the client at the runners' gateway with `Gateway.layerConfig`, or `Gateway.layer` for values:
+
+```typescript
+// packages/server/src/api.ts
+const BankGateway = Cluster.Gateway.layerConfig(
+  Config.all({
+    url: Config.String("BANK_GATEWAY"),
+    token: Config.Redacted("BANK_GATEWAY_TOKEN"),
+  }),
+);
+
+const Api = Layer.provide(BankClient, BankGateway);
+```
+
+### Give the runners no DDL rights
+
+By default a runner creates the tables it needs as it starts, so its database user needs `CREATE`. To keep that right out of the runners, run `Runner.migrate` from a job that precedes each rollout, with a user that may create tables, and start the runners with `Runner.launchWithoutMigrations`:
+
+```typescript
+// packages/server/src/migrate.ts
+import * as Runner from "@alchemy.run/effect-cluster/Runner";
+import { NodeRuntime } from "@effect/platform-node";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+
+Config.Redacted("OWNER_DATABASE_URL").pipe(
+  Effect.flatMap((databaseUrl) => Runner.migrate({ databaseUrl })),
+  NodeRuntime.runMain,
+);
+```
+
+```diff lang="typescript"
+// packages/server/src/runner.ts
+-Runner.launch(BankRunner).pipe(Effect.provide(Settings), NodeRuntime.runMain);
++Runner.launchWithoutMigrations(BankRunner).pipe(Effect.provide(Settings), NodeRuntime.runMain);
+```
+
+The runners' user needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the cluster's tables, and nothing else. Run the job from the same version of the package as the runners it precedes: a runner whose tables are missing or older than it fails to start, with a message that names `Runner.migrate`.
+
+Run as many runners as you need, all with the same settings. They join the cluster through the database, create the model's table (unless you migrate separately), and begin the backfill of any consumer you added, so a rollout is the whole deploy.
+
+Four things to get right:
+
+- **Shard groups.** Every runner takes the same `shardGroup`. A cluster that runs several groups gives every runner the same `availableShardGroups`, in the same order, because Effect Cluster numbers each shard's lock by its group's place in that list.
+- **Ports.** Runners talk to each other on `port` (34431) and serve the gateway on `gatewayPort` (34500). Put a Service in front of the gateway and give that URL to the callers. A runner advertises its first non-internal IPv4 address, which is a pod's IP, unless you set `host`.
+- **Connections.** During a rollout old and new runners both hold `databaseConnections`. Keep `2 × replicas × databaseConnections` under the database's `max_connections`.
+- **Rollouts.** A runner that no longer hosts a class (a view you replaced) answers calls for it with `ObjectClassNotHosted` until the old runners are gone. A deploy that only adds consumers doesn't wait for their history: the new runners begin the backfill as they start, and views fill as it runs. See [History at scale](/domain/backfill).
+
 ## Add consumers to a running Domain
 
 A deploy that adds a view or a projection, or bumps a version, doesn't wait for its history. The first call after the deploy starts the backfill, and the new consumer fills from its sources' events. See [History at scale](/domain/backfill).

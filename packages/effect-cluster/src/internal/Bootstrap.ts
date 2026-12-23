@@ -20,14 +20,7 @@ import {
   stackFromEnv,
 } from "alchemy/Runtime/Bootstrap";
 import { readEnvString } from "alchemy/RuntimeContext";
-import {
-  ClusterCron,
-  ClusterSchema,
-  ClusterWorkflowEngine,
-  Entity as EffectEntity,
-  RunnerAddress,
-  Singleton,
-} from "effect/cluster";
+import { Entity as EffectEntity, RunnerAddress } from "effect/cluster";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -39,18 +32,15 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import * as Ref from "effect/Ref";
 import type { Rpc, RpcGroup } from "effect/rpc";
-import type { Workflow as EffectWorkflow } from "effect/workflow";
-import type { HostedCron } from "../Cron.ts";
 import { databaseMaxConnections } from "../Database.ts";
 import { PlatformDeclaration, type HostedEntity } from "../Entity.ts";
 import { RunnerHost } from "../Host.ts";
-import type { HostedSingleton } from "../Singleton.ts";
-import type { HostedWorkflow } from "../Workflow.ts";
 import { GATEWAY_PORT, RUNNER_PORT, gatewayLayer } from "./Gateway.ts";
 import { HasNoPool, type HostedRuntimeContext } from "./HostedRuntime.ts";
+import { collectHosted, type Hosted, launchHosted } from "./Launch.ts";
 import { loadSecretEnv } from "./SecretEnv.ts";
+import { withMigrations } from "./Storage.ts";
 
 /**
  * A variable from the process environment, read fresh: the secret loader
@@ -240,25 +230,11 @@ export const bootstrap = (
   ).pipe(Layer.provideMerge(stackFromEnv), Layer.provideMerge(RuntimeConfigProviderLive));
 
   const program = Effect.gen(function* () {
-    type Hosted = HostedEntity | HostedWorkflow | HostedSingleton | HostedCron;
-    // Every class this runner hosts, and the Layers to launch beside them:
-    // its exported classes, and the entities Layers host themselves.
-    const hostedRef = yield* Ref.make<ReadonlyArray<Hosted>>([]);
-    const launchedRef = yield* Ref.make<ReadonlyArray<Layer.Layer<never, never, any>>>([]);
-    const add = (built: Hosted) =>
-      Ref.update(hostedRef, (all) =>
-        built.kind === "entity" &&
-        all.some((other) => other.kind === "entity" && other.entity.type === built.entity.type)
-          ? all
-          : [...all, built],
-      );
-    const runner = RunnerHost.of({
-      host: (entity, layer) =>
-        Effect.andThen(
-          add(entity),
-          Ref.update(launchedRef, (all) => [...all, layer]),
-        ),
-    });
+    // The classes this runner hosts: its exported classes, and the entities
+    // Layers host themselves.
+    const collected = yield* collectHosted;
+    const runner = collected.host;
+    const add = collected.add;
     for (const entrypoint of entrypoints) {
       const declaration =
         (entrypoint as { [PlatformDeclaration]?: unknown } | undefined)?.[PlatformDeclaration] ??
@@ -281,111 +257,25 @@ export const bootstrap = (
       }
       yield* add(built);
     }
-    const hosted = yield* Ref.get(hostedRef);
-    const launched = yield* Ref.get(launchedRef);
+    const hosted = yield* collected.hosted;
+    const launched = yield* collected.launched;
 
     const host = yield* runnerHost;
-    const group = (yield* env("CLUSTER_SHARD_GROUPS")) ?? "default";
-    // Every hosted entity lives in this pool's own shard group.
-    const placed = hosted
-      .filter((entry): entry is HostedEntity => entry.kind === "entity")
-      .map((entry) => ({
-        ...entry,
-        entity: entry.entity.annotate(ClusterSchema.ShardGroup, () => group),
-      }));
-    const workflows = hosted.filter((entry): entry is HostedWorkflow => entry.kind === "workflow");
-    // Each workflow runs its handler with the services its Construction phase had.
-    const workflowLayers = workflows.map((entry) =>
-      (entry.workflow as EffectWorkflow.Workflow<string, any, any, any>).toLayer(
-        (payload, executionId) =>
-          Effect.provide(entry.execute(payload, executionId), entry.context) as Effect.Effect<
-            any,
-            any,
-            never
-          >,
+    const groups = yield* shardGroupsConfig;
+    return yield* launchHosted(hosted, launched, {
+      runnerAddress: RunnerAddress.make(host, RUNNER_PORT),
+      runnerListenAddress: RunnerAddress.make(
+        (yield* env("CLUSTER_LISTEN_HOST")) ?? "0.0.0.0",
+        RUNNER_PORT,
       ),
-    );
-    const entityLayers = placed.map((entry) =>
-      entry.entity
-        .toLayer(
-          // The instance phase runs with the services its Construction phase had.
-          Effect.provide(entry.instance, entry.context) as Effect.Effect<any, never, any>,
-          {
-            maxIdleTime: entry.options.maxIdleTime,
-            concurrency: entry.options.concurrency,
-            mailboxCapacity: entry.options.mailboxCapacity,
-            disableFatalDefects: entry.options.disableFatalDefects,
-          },
-        )
-        // So does the entity itself: its RPCs' middleware is provided to its Layer.
-        .pipe(Layer.provide(Layer.succeedContext(entry.context))),
-    );
-    const cluster = NodeClusterHttp.layer({
-      transport: "http",
-      storage: "sql",
-      shardingConfig: {
-        runnerAddress: Option.some(RunnerAddress.make(host, RUNNER_PORT)),
-        // Fly's private network is IPv6 only.
-        runnerListenAddress: Option.some(
-          RunnerAddress.make((yield* env("CLUSTER_LISTEN_HOST")) ?? "0.0.0.0", RUNNER_PORT),
-        ),
-        ...(yield* shardGroupsConfig),
-      },
-      // Its client is what is launched beside the entities' too: an object
-      // host keeps its instances' storage through it.
-    }).pipe(Layer.provideMerge(clusterDatabase));
-    // Singletons and crons run in this pool's shard group too, each with
-    // the services its Construction phase had.
-    const scheduled = hosted.flatMap((entry) =>
-      entry.kind === "singleton"
-        ? [
-            Singleton.make(entry.name, Effect.provide(entry.run, entry.context), {
-              shardGroup: group,
-            }),
-          ]
-        : entry.kind === "cron"
-          ? [
-              ClusterCron.make({
-                name: entry.name,
-                cron: entry.cron,
-                execute: Effect.provide(entry.run, entry.context),
-                shardGroup: group,
-                ...entry.options,
-              }),
-            ]
-          : [],
-    );
-    const gateway = gatewayLayer(
-      placed.map((entry) => entry.entity),
-      (yield* env("CLUSTER_GATEWAY_TOKEN")) ?? "",
-      new Map(workflows.map((entry) => [entry.workflow._tag, entry.workflow])),
-    ).pipe(Layer.provide(NodeHttpServer.layer(createServer, { port: GATEWAY_PORT })));
-
-    yield* Effect.logInfo(
-      `Effect Cluster runner ${host}:${RUNNER_PORT}: ${hosted
-        .map((entry) =>
-          entry.kind === "entity"
-            ? entry.entity.type
-            : entry.kind === "workflow"
-              ? entry.workflow._tag
-              : `${entry.kind} ${entry.name}`,
-        )
-        .join(", ")}`,
-    );
-    return yield* Layer.launch(
-      Layer.mergeAll(
-        ...(entityLayers as [Layer.Layer<never>]),
-        ...(workflowLayers as Layer.Layer<never, never, any>[]),
-        ...(scheduled as Layer.Layer<never, never, any>[]),
-        // What the classes' Construction phases handed the runner.
-        ...launched,
-        gateway,
-      ).pipe(
-        // Workflows run on Effect Cluster's own engine, over the cluster.
-        Layer.provide(ClusterWorkflowEngine.layer),
-        Layer.provide(cluster),
-      ),
-    );
+      shardGroup: (yield* env("CLUSTER_SHARD_GROUPS")) ?? "default",
+      assignedShardGroups: groups.assignedShardGroups,
+      availableShardGroups: groups.availableShardGroups,
+      database: clusterDatabase,
+      storage: withMigrations,
+      gatewayToken: (yield* env("CLUSTER_GATEWAY_TOKEN")) ?? "",
+      gatewayPort: GATEWAY_PORT,
+    });
   }).pipe(Effect.provide(platform), Effect.scoped);
 
   return runProcess(

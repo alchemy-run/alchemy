@@ -589,6 +589,15 @@ export const objectStorage = (
   };
 };
 
+/** Whether the storage table has everything this host needs. */
+const isMigrated = (sql: SqlClient) =>
+  sql<{ migrated: boolean }>`SELECT (
+      EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = to_regclass(${TABLE}) AND attname = 'at' AND NOT attisdropped
+      ) AND to_regclass(${`${TABLE}_at`}) IS NOT NULL
+    ) AS migrated`.pipe(Effect.map(([row]) => row?.migrated === true));
+
 /**
  * Create the storage table, or add what a newer host needs to it. Runners
  * start together, so one at a time: the others wait on the lock.
@@ -599,16 +608,29 @@ export const objectStorage = (
  */
 export const migrate = (sql: SqlClient) =>
   Effect.gen(function* () {
-    const [table] = yield* sql<{ migrated: boolean }>`SELECT (
-        EXISTS (
-          SELECT 1 FROM pg_attribute
-          WHERE attrelid = to_regclass(${TABLE}) AND attname = 'at' AND NOT attisdropped
-        ) AND to_regclass(${`${TABLE}_at`}) IS NOT NULL
-      ) AS migrated`;
-    if (table?.migrated) return;
+    if (yield* isMigrated(sql)) return;
     yield* migrateLocked(sql);
   }).pipe(Effect.orDie);
 
+/** The storage table is not there, or is older than this host: run `Runner.migrate` first. */
+export class StorageNotMigrated extends Data.TaggedError("Cluster.StorageNotMigrated")<{
+  readonly message: string;
+}> {}
+
+/**
+ * For a runner that has no right to create tables: read-only, and fails
+ * with {@link StorageNotMigrated} when the table is missing or older than
+ * this host, instead of attempting DDL.
+ */
+export const verifyMigrated = (sql: SqlClient) =>
+  Effect.gen(function* () {
+    if (yield* isMigrated(sql)) return;
+    return yield* new StorageNotMigrated({
+      message:
+        `The table ${TABLE} is missing or out of date, and this runner may not create tables. ` +
+        "Run Runner.migrate, with a user that may, from the same version of the package.",
+    });
+  }).pipe(Effect.orDie);
 const migrateLocked = (sql: SqlClient) =>
   sql.withTransaction(
     Effect.gen(function* () {
