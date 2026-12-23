@@ -70,6 +70,14 @@ impl Names {
     }
 }
 
+/// The names `toString` and `valueOf`, for code that has no program at hand: an object
+/// that holds one of its own is turned into text or a number by calling it.
+pub static TO_STRING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+pub static VALUE_OF: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// The name of a tag, `_tag`, for code that has no program at hand.
+pub static TAG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
 /// A value a handler holds while it runs.
 #[derive(Clone)]
 pub enum Value {
@@ -77,6 +85,8 @@ pub enum Value {
     Null,
     Bool(bool),
     Num(f64),
+    /// A whole number of any size the engine holds: `12n`. One too big for it is not followed.
+    Big(Arc<Whole>),
     Str(Arc<str>),
     Arr(Arc<Vec<Value>>),
     Obj(Arc<Obj>),
@@ -224,6 +234,9 @@ pub enum Lib {
     Schema(Arc<Described>),
     /// A tagged union's `guards.Case`: whether a value is what the case's schema says.
     Is(Arc<Described>),
+    /// `Schema.decodeUnknownOption(schema)` and the like, of a schema read whole: the value
+    /// it is given, as the schema keeps it, by the function of that name.
+    Decode(Arc<Described>, Sym),
     /// Whether a value carries one of these tags: `union.isAnyOf(tags)` and
     /// `Predicate.isTagged(tag)`. The first reads the tag of whatever it is given, and so
     /// throws on nothing: the second says no.
@@ -231,6 +244,20 @@ pub enum Lib {
     /// `union.match(cases)` and `union.matchOrElse(cases, orElse)`: called with a value,
     /// the case its tag names, or the other.
     Match(Value, Option<Value>),
+    /// Something only the engine can do, that the library written in `prelude.ts` is built
+    /// of: what kind of value something is, a list put in order.
+    Native(&'static str),
+    /// `dual(arity, body)`: a function of the library written both ways. Called with all it
+    /// takes it is `body`: called without the value it works on, it waits for that. The
+    /// first is how many arguments are all of them, or a function that says so of them.
+    Dual(Value, Value),
+    /// A function of the library given all but the value it works on.
+    Curried(Value, Vec<Value>),
+    /// A function that holds fields too: what `Brand.nominal()` gives is called, and is
+    /// asked `.is(value)`.
+    Callable(Value, Arc<Obj>),
+    /// A regular expression: `/a+/g`, read once where it is written.
+    Regex(Arc<crate::regex::Regex>),
 }
 
 /// What the code says a schema is. A part that is not read is `Type::Any`: whether a value
@@ -241,11 +268,195 @@ pub struct Described {
     pub tag: Option<Arc<str>>,
     /// The cases of a `Schema.TaggedUnion`, each by its tag, in the order they are written.
     pub cases: Vec<(Arc<str>, Arc<Described>)>,
+    /// What it is to `Schema.is` and to decoding, where that reads more than the type says:
+    /// a field that may be left out, a text held to a length.
+    pub shape: Option<Arc<Shape>>,
+}
+
+/// A schema as it is asked of a value that is known whole: more than a proof reads of one.
+#[derive(Clone)]
+pub enum Shape {
+    /// What the type says, where it is read whole.
+    Ty(crate::model::Type),
+    /// Anything at all: `Schema.Unknown`.
+    Unknown,
+    /// A text, held to checks.
+    Str(Vec<Check>),
+    /// A list of one kind of thing, of a length between two.
+    List(Box<Shape>, usize, Option<usize>),
+    /// A list of this many things, each its own kind.
+    Tuple(Vec<Shape>),
+    /// A list that starts with these things, and goes on with any number of one kind.
+    TupleRest(Vec<Shape>, Box<Shape>),
+    /// An object of any text keys, each holding one kind of thing, with a count of keys
+    /// between two.
+    Record(Box<Shape>, usize, Option<usize>),
+    /// An object with these fields, and any other keys holding one kind of thing.
+    StructRest(Vec<(Arc<str>, Shape)>, Box<Shape>),
+    /// What is read one way and written another: a number from its text.
+    Codec(Codec),
+    /// An option, read from what is nothing or the thing itself: nothing is `null` where
+    /// the flag is set, and `undefined` where it is not.
+    OptionFrom(bool, Box<Shape>),
+    /// An option of one kind of thing.
+    OptionOf(Box<Shape>),
+    /// A schema as what it reads to, and as what it reads from.
+    TypeOf(Box<Shape>),
+    EncodedOf(Box<Shape>),
+    /// Anything, kept as nothing: `Schema.Void`.
+    Void,
+    /// An object, a list or a function.
+    Object,
+    /// A schema held to checks that are asked of what it reads to: a function of the model,
+    /// a number that divides another, a list with nothing in it twice.
+    Checked(Box<Shape>, Vec<Check>),
+    /// A schema a function gives when it is asked: `Schema.suspend`.
+    Suspend(Value),
+    /// One schema read, a function of the model called with what it gave, and another schema
+    /// read of that: with the function that takes it back.
+    Transform(Box<Shape>, Box<Shape>, Value, Value),
+    /// One schema read, and then another of what it gave: `from.pipe(Schema.decodeTo(to))`.
+    Compose(Box<Shape>, Box<Shape>),
+    /// Something the library makes.
+    Made(Made),
+    /// A list, read from a list or from one thing: and written back as the thing where it
+    /// holds one.
+    Ensure(Box<Shape>),
+    /// A whole number of any size, held to checks.
+    Big(Vec<Check>),
+    /// A result of one kind of thing, or a failure of another.
+    ResultOf(Box<Shape>, Box<Shape>),
+    /// An option read from nothing of either kind, and written back as `undefined`.
+    OptionNullish(Box<Shape>),
+    /// A field that is an option: none where it is left out, and where it is `undefined`
+    /// or `null` if the flags say so.
+    OptionField(bool, bool, Box<Shape>),
+    /// A tag that may be left out of what is read, and is left out of what is written.
+    TagOmit(Arc<str>),
+    /// A field that may be left out, read as a value where it is: the value is what the
+    /// field reads to where the first flag is set, and what it is read from where it is
+    /// not; only a field left out takes it where the second is set, and one that holds
+    /// `undefined` too where it is not.
+    Default(Box<Shape>, Value, bool, bool),
+    /// What JSON writes: nothing, a text, a finite number, a truth, and lists and objects of
+    /// them.
+    Json,
+    /// An object with these fields, in the order they are declared.
+    Struct(Vec<(Arc<str>, Shape)>),
+    Union(Vec<Shape>),
+    /// A field that may be left out.
+    Optional(Box<Shape>),
+    /// No schema: a check one is held to.
+    Check(Check),
+}
+
+/// A schema of something the library makes, by the functions of the library that say what
+/// one is, make one, and take one apart.
+#[derive(Clone)]
+pub enum Made {
+    /// One of a kind, as it is: the module, and what says a value is one.
+    Is(&'static str, &'static str),
+    /// One read from something else: the module, what says a value is one, what it is read
+    /// from, what makes it, and what writes it back. A flag says the function gives an
+    /// option, and none is a refusal.
+    From(
+        &'static str,
+        &'static str,
+        Box<Shape>,
+        (&'static str, bool),
+        (&'static str, bool),
+    ),
+    /// Something that holds things of one kind: the module, what says a value is one, what
+    /// gives the things it holds (its own list of them, where none is named), and what
+    /// makes one of them.
+    Each(&'static str, &'static str, &'static str, &'static str, Box<Shape>),
+    /// A value kept from being shown: read from the value itself where the flag is set.
+    Redacted(Box<Shape>, bool),
+}
+
+/// A value read one way and written another.
+#[derive(Clone, Copy)]
+pub enum Codec {
+    /// A number from its text: a finite one where the flag is set.
+    NumberFromString(bool),
+    /// A text without the blanks at its ends.
+    Trim,
+    /// A truth from one or nought.
+    BooleanFromBit,
+    /// A truth from the words for one: `true`, `yes`, `on`, and the like.
+    BooleanLiterals,
+    /// A whole number of any size from its digits.
+    BigIntFromString,
+    /// A text from what base64 writes of its bytes: the letters of a web address where the
+    /// flag is set.
+    Base64(bool),
+    /// A text from what hex writes of its bytes.
+    Hex,
+    /// A text from what `encodeURIComponent` writes of it.
+    Uri,
+    /// Anything from the JSON text of it.
+    Json,
+}
+
+/// What a schema is asked of a value: whether it is one, whether it is what one is read
+/// from, and what it reads to and writes back as.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Way {
+    Is,
+    Encoded,
+    Decode,
+    Encode,
+}
+
+/// What a text or a list is held to.
+#[derive(Clone)]
+pub enum Check {
+    /// A length between two.
+    Len(usize, Option<usize>),
+    /// A count of the characters of a text between two: one of two units is one.
+    Points(usize, Option<usize>),
+    /// A text base64 writes, with the letters of a web address where the flag is set.
+    Base64(bool),
+    /// A whole number of any size between two, each end one of them where its flag is set.
+    BigBound(Option<(Arc<Whole>, bool)>, Option<(Arc<Whole>, bool)>),
+    /// What a function of the model says of a value: a guard where the flag is set, which
+    /// says yes or no, and a filter where it is not, which says nothing for yes.
+    Call(Value, bool),
+    /// A number another divides.
+    Multiple(f64),
+    /// A list with nothing in it twice.
+    Unique,
+    /// What a function of the library says of a value and these: `BigDecimal.isLessThan`.
+    Library(&'static str, &'static str, Vec<Value>),
+    /// An object whose keys a schema takes.
+    Keys(Box<Shape>),
+    /// A list of pairs with no key in two of them.
+    UniqueKey,
+    /// Every one of these.
+    All(Vec<Check>),
+    /// A count of keys between two.
+    Props(usize, Option<usize>),
+    /// A text a pattern matches.
+    Pattern(Arc<crate::regex::Regex>),
+    StartsWith(Arc<str>),
+    EndsWith(Arc<str>),
+    Includes(Arc<str>),
+    Trimmed,
+    Lower,
+    Upper,
+    Capitalized,
+    Uncapitalized,
+    /// A check of a number, which the type holds: here only so that it is known for a check.
+    Number,
 }
 
 pub enum Effect {
     Succeed(Value),
     Fail(Value),
+    /// `Effect.die(defect)`: it ends with a defect, which no handler of failures catches.
+    Die(Value),
+    /// An effect that ends for more than one reason: with the cause that holds them.
+    Cause(Value),
     /// A command sent to an aggregate.
     Send {
         aggregate: Sym,
@@ -369,6 +580,8 @@ pub enum Op {
     CatchAll(Value),
     /// `Effect.result`: how it ended, as a value.
     Result,
+    /// `Effect.exit`: how it ended, as an exit: with a value, a failure or a defect.
+    Exit,
     /// `Effect.tap(f)`: run what `f` makes of the value, and keep the value.
     Tap(Value),
     /// `Effect.filterOrFail(keep, orFail)`.
@@ -495,12 +708,53 @@ fn bits(value: f64) -> u64 {
     }
 }
 
+/// A whole number of any size.
+pub type Whole = num_bigint::BigInt;
+
+/// The most bits a whole number is let grow to: past it, what makes one is not followed.
+pub const MOST_BITS: u64 = 1 << 20;
+
+/// The number nearest a whole number of any size, as `Number(big)` gives it: without end
+/// where it is past every number.
+pub fn number_of_whole(whole: &Whole) -> f64 {
+    use num_traits::ToPrimitive;
+    whole.to_f64().unwrap_or(f64::NAN)
+}
+
+/// The whole number a number is, where it is one: every bit of it, not rounded.
+pub fn whole_of(number: f64) -> Whole {
+    let bits = number.abs().to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i64;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mantissa, shift) = if exponent == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1u64 << 52), exponent - 1075)
+    };
+    let magnitude = if shift >= 0 {
+        Whole::from(mantissa) << (shift as usize)
+    } else if shift > -64 {
+        Whole::from(mantissa >> (-shift))
+    } else {
+        Whole::from(0u8)
+    };
+    if number < 0.0 { -magnitude } else { magnitude }
+}
+
+impl Value {
+    /// A whole number of any size, as a value.
+    pub fn big(whole: Whole) -> Value {
+        Value::Big(Arc::new(whole))
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Value::Undef, Value::Undef) | (Value::Null, Value::Null) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Num(a), Value::Num(b)) => bits(*a) == bits(*b),
+            (Value::Big(a), Value::Big(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Arr(a), Value::Arr(b)) => a == b,
             (Value::Obj(a), Value::Obj(b)) => a.class == b.class && a.fields == b.fields,
@@ -520,6 +774,7 @@ impl Hash for Value {
             Value::Null => 1u8.hash(state),
             Value::Bool(value) => (2u8, value).hash(state),
             Value::Num(value) => (3u8, bits(*value)).hash(state),
+            Value::Big(value) => (9u8, value).hash(state),
             Value::Str(value) => (4u8, value).hash(state),
             Value::Arr(items) => {
                 5u8.hash(state);
@@ -587,7 +842,8 @@ pub fn before(left: &str, right: &str) -> std::cmp::Ordering {
 
 impl Value {
     /// As a step of a trace reads: JSON, with the numbers JSON cannot write as JavaScript
-    /// writes them.
+    /// writes them. A bigint and what the library makes are written as the request writes
+    /// them, so that a step is read back: a report shows them as JavaScript writes them.
     pub fn shown(&self, names: &Names) -> String {
         let mut shown = self.json(names).to_string();
         for name in ["NaN", "Infinity", "-Infinity"] {
@@ -605,14 +861,31 @@ impl Value {
         Some(match (self, other) {
             (Value::Num(a), Value::Num(b)) => a == b,
             (Value::Arr(_), Value::Arr(_)) | (Value::Obj(_), Value::Obj(_)) => return None,
+            // A regular expression written once is another each time it is come to: whether
+            // two are one and the same is not followed.
+            (Value::Lib(a), Value::Lib(b)) if matches!((&**a, &**b), (Lib::Regex(_), Lib::Regex(_))) => {
+                return None;
+            }
             (a, b) => a == b,
         })
+    }
+    /// A value as the key it is where it names a field or a place: a whole number of any
+    /// size names what its digits write, as the number of the same digits does.
+    pub fn keyed(self) -> Value {
+        match self {
+            Value::Big(whole) if whole.bits() <= 53 => Value::Num(number_of_whole(&whole)),
+            Value::Big(whole) => Value::Str(Arc::from(whole.to_string())),
+            other => other,
+        }
     }
     /// The number a value is where a number is asked for: nothing is zero, a truth is one or
     /// zero, and what is not there is no number. A text or something made is not turned into one.
     pub fn number(&self) -> Option<f64> {
         match self {
             Value::Num(value) => Some(*value),
+            // A whole number of any size is not turned into a number without being asked:
+            // JavaScript throws.
+            Value::Big(_) => None,
             Value::Null => Some(0.0),
             Value::Bool(value) => Some(f64::from(u8::from(*value))),
             Value::Undef => Some(f64::NAN),
@@ -624,6 +897,7 @@ impl Value {
         match self {
             Value::Str(value) => Some(value.to_string()),
             Value::Num(value) => Some(written(*value)),
+            Value::Big(value) => Some(value.to_string()),
             Value::Bool(value) => Some(if *value { "true" } else { "false" }.to_string()),
             Value::Null => Some("null".to_string()),
             Value::Undef => Some("undefined".to_string()),
@@ -638,6 +912,25 @@ impl Value {
                 }
                 Some(parts.join(","))
             }
+            // An option or a result writes what it holds, in the library's own words: that
+            // is not followed.
+            Value::Obj(obj)
+                if matches!(
+                    obj.get(Sym(TAG.load(std::sync::atomic::Ordering::Relaxed))),
+                    Some(Value::Str(tag)) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")
+                ) =>
+            {
+                None
+            }
+            // An object that says itself what text it is: calling that is not followed.
+            Value::Obj(obj)
+                if obj.fields.iter().any(|(name, _)| {
+                    name.0 == TO_STRING.load(std::sync::atomic::Ordering::Relaxed)
+                        || name.0 == VALUE_OF.load(std::sync::atomic::Ordering::Relaxed)
+                }) =>
+            {
+                None
+            }
             // An object with no class of its own says only that it is one.
             Value::Obj(obj) if obj.class.is_none() => Some("[object Object]".to_string()),
             _ => None,
@@ -648,6 +941,7 @@ impl Value {
             Value::Undef | Value::Null => false,
             Value::Bool(value) => *value,
             Value::Num(value) => *value != 0.0 && !value.is_nan(),
+            Value::Big(value) => value.sign() != num_bigint::Sign::NoSign,
             Value::Str(value) => !value.is_empty(),
             _ => true,
         }
@@ -668,9 +962,24 @@ impl Value {
                     serde_json::json!({ "$number": written(*value) })
                 }
             }
+            Value::Big(value) => serde_json::json!({ "$bigint": value.to_string() }),
             Value::Str(value) => serde_json::Value::String(value.to_string()),
             Value::Arr(items) => {
                 serde_json::Value::Array(items.iter().map(|item| item.json(names)).collect())
+            }
+            // Something the library makes is written as the call that makes it again, which
+            // either side runs with its own library.
+            Value::Obj(obj) if library_call(obj, names).is_some() => {
+                let (call, args) = library_call(obj, names).unwrap_or_default();
+                let mut written = serde_json::Map::new();
+                written.insert("$library".into(), serde_json::json!(call));
+                if let Some(args) = args {
+                    written.insert(
+                        "args".into(),
+                        serde_json::Value::Array(args.iter().map(|arg| arg.json(names)).collect()),
+                    );
+                }
+                serde_json::Value::Object(written)
             }
             // A report writes fields by name, so that one value is always written one way.
             Value::Obj(obj) => serde_json::Value::Object(
@@ -684,6 +993,46 @@ impl Value {
             Value::Fn(_) => serde_json::Value::String("<function>".into()),
             Value::Lib(_) => serde_json::Value::String("<library>".into()),
         }
+    }
+}
+
+/// The call that makes something of the library again: the module and the function, and
+/// what it is given, or nothing where the member is the value itself. Only the kinds both
+/// sides make the same way are written so.
+type LibraryCall = ([&'static str; 2], Option<Vec<Value>>);
+
+fn library_call(obj: &Obj, names: &Names) -> Option<LibraryCall> {
+    let kind = names.text(obj.class?).strip_prefix('#')?;
+    let field = |name: &str| names.find(name).and_then(|key| obj.get(key)).cloned();
+    match kind {
+        "BigDecimal" => Some((
+            ["BigDecimal", "make"],
+            Some(vec![field("value")?, field("scale")?]),
+        )),
+        "Rational" => Some((
+            ["Rational", "makeUnsafe"],
+            Some(vec![field("numerator")?, field("denominator")?]),
+        )),
+        "Duration" => {
+            let Value::Obj(value) = field("value")? else {
+                return None;
+            };
+            let inside = |name: &str| names.find(name).and_then(|key| value.get(key)).cloned();
+            match inside("_tag")? {
+                Value::Str(tag) if &*tag == "Millis" => {
+                    Some((["Duration", "millis"], Some(vec![inside("millis")?])))
+                }
+                Value::Str(tag) if &*tag == "Nanos" => {
+                    Some((["Duration", "nanos"], Some(vec![inside("nanos")?])))
+                }
+                Value::Str(tag) if &*tag == "Infinity" => Some((["Duration", "infinity"], None)),
+                Value::Str(tag) if &*tag == "NegativeInfinity" => {
+                    Some((["Duration", "negativeInfinity"], None))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 

@@ -5,7 +5,8 @@ import * as Layer from "effect/Layer";
 import type { App } from "./App.ts";
 import { makeModalBinding } from "./BindingHttp.ts";
 import { CreateImage, type ImageBuildOptions, type ImagesClient } from "./CreateImage.ts";
-import { buildImage, ImageBuildOps } from "./ImageBuild.ts";
+import type { Image } from "./Image.ts";
+import { buildImage, ImageBuildOps, imageReference } from "./ImageBuild.ts";
 import { operations } from "./internal.ts";
 
 /** The operations the client calls, resolved by `ModalBindings.withCredentials`. */
@@ -80,10 +81,8 @@ export const makeImagesClient = (
   unpublish: (tag) =>
     Effect.gen(function* () {
       const env = yield* environment;
-      // Modal deletes only an explicit `name:tag`; a bare name is `name:latest`.
-      const named = /:[^/]*$/.test(tag) ? tag : `${tag}:latest`;
       yield* ops
-        .deleteName({ tag: env ? `${env}/${named}` : named })
+        .deleteName({ tag: imageReference(tag, env) })
         .pipe(Effect.catchTag("ImageNotFound", () => Effect.void));
     }),
   build: (options) => Effect.flatMap(appId, (id) => buildFromOptions(ops.build, id, options)),
@@ -108,7 +107,7 @@ export const CreateImageHttp = Layer.effect(
     tag: "Modal.CreateImage",
     operations: ImagesOps,
     role: "contributor",
-    make: Effect.fn(function* (app: App, ops) {
+    make: Effect.fn(function* (app: App | Image, ops) {
       const appId = yield* app.appId;
       const environment = yield* app.environment;
       return makeImagesClient(appId, ops, environment);

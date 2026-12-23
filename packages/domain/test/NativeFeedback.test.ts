@@ -380,7 +380,7 @@ it.effect(
       const file = new URL("Feedback.model.ts", fixtures);
 
       // A whole number a command can take past the ones held exactly: the field, and the check.
-      const boards = yield* check(file, "Boards");
+      const boards = yield* check(file, "Boards", { strict: true });
       const loose = boards.rules["Board.PointsNeedPlays"]!;
       expect(loose.standing).toBe("checked");
       expect(loose.why).toEqual({
@@ -409,6 +409,7 @@ it.effect(
           ),
         ),
         "Boards",
+        { strict: true },
       );
       expect(bounded.rules["Board.PointsNeedPlays"]?.standing).toBe("proved");
 

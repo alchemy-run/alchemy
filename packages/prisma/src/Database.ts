@@ -9,11 +9,9 @@ import {
   getProjectDatabases,
   updateDatabase,
   createDatabase,
-} from "@distilled.cloud/prisma/management";
-import {
   type GetProjectBranchesResponse,
   getProjectBranches,
-} from "@distilled.cloud/prisma/unstable/management";
+} from "@distilled.cloud/prisma/management";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
