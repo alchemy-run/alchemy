@@ -1231,10 +1231,6 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
       })`
         Start a ${Page} on ${Metered} for each page.
       `) {}
-      const unmetered = Response.Usage.make({
-        inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
-        outputTokens: { total: 1, text: 1, reasoning: undefined },
-      });
       /** Starts one metered page, then answers. Without tools, it only answers. */
       const Delegates = Smart.layer(
         Layer.effect(
@@ -1251,13 +1247,9 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
                       name: "start_page",
                       params: { text: "Page 1.", session: "one", model: "metered" },
                     },
-                    { type: "finish", reason: "tool-calls", usage: unmetered },
+                    finish("tool-calls"),
                   )
-                : Stream.make(
-                    { type: "text-start", id: "t" },
-                    { type: "text-delta", id: "t", delta: "ok" },
-                    { type: "text-end", id: "t" },
-                  )) as never,
+                : Stream.fromIterable(ok)) as never,
           }),
         ),
       );
