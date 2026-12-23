@@ -156,6 +156,8 @@ async function refuseUnstarted(bindings: Env, principal: App.Principal, name: st
 type Runner = ReturnType<typeof Split.create<Env>>;
 interface Catalog extends Pick<AgentSettings, "instructions" | "tools"> {
   limits?: Record<string, { maxTokens: number; contextWindow: number }>;
+  /** What a session with these instructions acts as. */
+  actorKeys?: readonly string[];
 }
 // The id of the session last opened here, by account and name, oldest first.
 const opened = new Map<string, string>();
@@ -194,7 +196,10 @@ async function track(runner: Runner, account: string, name: string, id: string) 
   }
 }
 
-function createRunner({ instructions, tools, limits }: Catalog): Runner {
+function createRunner({ instructions, tools, limits, actorKeys = [] }: Catalog): Runner {
+  // A deploy updates the tool Worker first, so for a moment a runner can have the
+  // next revision's instructions. A session then needs what both revisions act as.
+  const required = [...(settings.process?.actorKeys ?? []), ...actorKeys];
   const runner = Split.create<Env>({
     hands: "attached",
     async authenticate(request, bindings) {
@@ -252,14 +257,14 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
     async limits({ authority, provider, model }, bindings) {
       const { account_id, session_name, session_id } = authority;
       // An alarm resumes a turn without `authenticate`, perhaps one from before a deploy.
-      if (settings.process?.actorKeys.length) {
+      if (required.length) {
         const actor =
           session_name === undefined
             ? undefined
             : await sessionObject(bindings.SESSIONS, account_id, session_name).alchemyActor(
                 session_id,
               );
-        if (!hasActor(actor, settings.process.actorKeys))
+        if (!hasActor(actor, required))
           throw new Error("This session was started without all it acts as now");
       }
       if (settings.deleteSessions && session_name !== undefined)

@@ -61,7 +61,7 @@ const answer = (url: string, session: string) =>
     Effect.map(({ ok }) => (ok as { message?: string } | undefined)?.message),
   );
 // The previous revision keeps answering until the next is on every edge host.
-const poll = { schedule: Schedule.spaced("2 seconds"), times: 10 };
+const poll = { schedule: Schedule.spaced("2 seconds"), times: 15 };
 const settled = (expected: number) => ({ ...poll, until: (seen: number) => seen === expected });
 
 /** `session` is from an older revision: refused everywhere, until it is deleted and started again. */
@@ -158,7 +158,11 @@ describe.sequential("A session older than what its process acts as", () => {
         request_id: "one",
         prompt: "never-answer",
         claude_orchestration: "direct",
-      }).pipe(api(first.url, token));
+      }).pipe(
+        // A host with the revision of the test before refuses this session.
+        Effect.retry({ ...poll, while: ({ _tag }) => _tag === "Unauthorized" }),
+        api(first.url, token),
+      );
       expect(
         yield* seen.pipe(Effect.repeat({ ...poll, until: (all) => all.includes("one") })),
       ).toContain("one");

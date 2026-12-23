@@ -303,6 +303,7 @@ export function makeToolService<R>(
               instructions: yield* prepared.instructions,
               tools: catalog,
               limits,
+              actorKeys: declaration?.actorKeys,
             });
           if (declaration && path === "/socket") return Response.fromWeb(httpsOnly());
           if (declaration && path === "/metrics") return yield* Response.json({ ok: true });
