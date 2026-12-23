@@ -10,6 +10,7 @@ import {
   prepareRemote,
   type Acts,
   type DefaultModel,
+  type InlineProcess,
   type ProcessLayer,
   type Requires,
 } from "@alchemy.run/ai/Process";
@@ -41,7 +42,9 @@ type Needed<T, P> = T extends AnyMcpServer
       ? Needed<Nested[number], P>
       : T extends () => infer Ref
         ? Needed<Ref, P>
-        : Exclude<Requires<T>, Harness | DefaultModel | Sandboxes | Requires<typeof CodingTools>>;
+        : T extends InlineProcess<any, any, any, infer Nested>
+          ? Needed<Nested[number], P>
+          : Exclude<Requires<T>, Harness | DefaultModel | Sandboxes | Requires<typeof CodingTools>>;
 
 export type AgentSessions<Service, As = never> = ToolWorker & {
   readonly agent: ReturnType<typeof Agent<As>>;

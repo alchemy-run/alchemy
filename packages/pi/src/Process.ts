@@ -13,7 +13,7 @@ import {
   type SessionState,
 } from "@alchemy.run/ai/Harness";
 import type { AnyModel } from "@alchemy.run/ai/Model";
-import { storedAs } from "@alchemy.run/ai/Process";
+import { actingOn } from "@alchemy.run/ai/Process";
 import type {
   ConversationView,
   EntryId,
@@ -155,8 +155,8 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
           Harness({
             models: options.models as ReadonlyArray<AnyModel>,
             tools: options.tools as ReadonlyArray<Listed>,
-            // A model's middleware is answered with what each round's session acts as.
-            acting: (conversationId) => storedAs(values, conversationId),
+            // Each round runs as its session, which must act as all that is needed now.
+            acting: (conversation, model) => actingOn(values, options, conversation, model),
             grants: options.grants,
           }),
           (harness): Engine => ({

@@ -96,7 +96,7 @@ The same `requestId` on every delivery means code that may run twice gives the s
 yield* research.start("parser", { model: Fast });
 ```
 
-Starting a key that already started does nothing. A process that mentions a guarded command of a [Domain model](/ai/domain) has to be started, because `start` is where you say who its session acts as. Until then, `send` and `prompt` fail with `NotStarted`.
+Starting a key that already started does nothing. A process that lists what its sessions act as in `as`, as one that mentions a guarded command of a [Domain model](/ai/domain) does, has to be started, because `start` is where you say who its session acts as. Until then, `send` and `prompt` fail with `NotStarted`.
 
 ## Steer, withdraw and interrupt
 

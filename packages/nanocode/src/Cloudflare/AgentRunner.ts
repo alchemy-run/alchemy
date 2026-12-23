@@ -235,8 +235,19 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
         }
       : undefined,
     // Called for each session the runner opens, before it holds it.
-    async limits({ authority, provider, model }) {
+    async limits({ authority, provider, model }, bindings) {
       const { account_id, session_name, session_id } = authority;
+      // An alarm resumes a turn without `authenticate`, perhaps one from before a deploy.
+      if (settings.process?.actorKeys.length) {
+        const actor =
+          session_name === undefined
+            ? undefined
+            : await sessionObject(bindings.SESSIONS, account_id, session_name).alchemyActor(
+                session_id,
+              );
+        if (!hasActor(actor, settings.process.actorKeys))
+          throw new Error("This session was started without all it acts as now");
+      }
       if (settings.deleteSessions && session_name !== undefined)
         await track(runner, account_id, session_name, session_id);
       if (provider !== settings.provider || !model || !settings.models.includes(model))

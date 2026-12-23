@@ -24,6 +24,7 @@ import {
   Harness,
   HarnessError,
   type Engine,
+  type EngineOptions,
   type EngineValues,
   type HistoryOptions,
   type Reply,
@@ -491,11 +492,12 @@ export const DefaultModel: Context.Service<DefaultModel, { readonly model: AnyMo
 }, DefaultModelKey);
 
 /** A process whose prose is on its class. Yielding it requires what the prose mentions. */
-export interface InlineProcess<Name extends string, R, As = never> extends Effect.Effect<
-  ProcessClient<As>,
-  never,
-  R
-> {
+export interface InlineProcess<
+  Name extends string,
+  R,
+  As = never,
+  Refs extends ReadonlyArray<unknown> = ReadonlyArray<unknown>,
+> extends Effect.Effect<ProcessClient<As>, never, R> {
   readonly [ProcessTypeId]: "inline";
   readonly processName: Name;
   /** @internal */
@@ -504,6 +506,8 @@ export interface InlineProcess<Name extends string, R, As = never> extends Effec
   readonly "~requires": R;
   /** Phantom: what a session of the process must be started as. */
   readonly "~acts": As;
+  /** Phantom: what the prose mentions, for a host that provides some of it another way. */
+  readonly "~refs"?: Refs;
 }
 
 /** A process declared by name. A Layer gives it its prose. */
@@ -593,7 +597,8 @@ export type Prose<Name extends string, As = never> = <const Refs extends Readonl
     ? TemplateStringsArray
     : NotDeclaredAs<Exclude<Acts<Refs[number]>, As>>,
   ...refs: Refs
-) => InlineProcess<Name, Requires<Refs[number]> | Harness | DefaultModel, As> & (new () => object);
+) => InlineProcess<Name, Requires<Refs[number]> | Harness | DefaultModel, As, Refs> &
+  (new () => object);
 
 /** The request context the tags in `as` stand for. */
 type Declares<As> = [As] extends [never]
@@ -701,6 +706,29 @@ export const storedAs = (
 ): Effect.Effect<Stored | undefined, HarnessError, RuntimeContext> =>
   Effect.map(values.get(`as:${conversationId}`), (stored) =>
     stored === undefined ? undefined : (JSON.parse(stored) as Stored),
+  );
+
+/**
+ * What a session acts as for one round on `model`. Refuses a session that was
+ * started without all of what its tools and that model need now: a deploy may
+ * have asked for more since, also while its turn was running.
+ *
+ * @internal
+ */
+export const actingOn = (
+  values: EngineValues,
+  options: Pick<EngineOptions, "identified">,
+  session: { readonly id: string; readonly name: string },
+  model: string,
+): Effect.Effect<Stored | undefined, HarnessError, RuntimeContext> =>
+  Effect.flatMap(storedAs(values, session.id), (as) =>
+    options.identified(session.name, as, model)
+      ? Effect.succeed(as)
+      : Effect.fail(
+          new HarnessError({
+            message: `The session ${session.name} was started without all it acts as now. Delete it and start it with \`as\`.`,
+          }),
+        ),
   );
 
 /**
@@ -919,8 +947,8 @@ const prepare = (
     const names = new Map<unknown, string>();
     const seen = new Set<Definition>();
 
-    /** Whether a session has to be started as someone: a tool, a model or a mention acts as it. */
-    let needsIdentity = false;
+    /** Whether a session has to be started as someone: the process says so, or something it mentions does. */
+    let needsIdentity = definition.actorKeys.length > 0;
     /**
      * A tool that lists middleware, as one whose every call runs through it
      * as the call's session acts.
@@ -1304,11 +1332,14 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           tools: every,
           model: defaultModel,
           findModel,
-          identified: (as, model) => !unidentified(findModel(model), as),
         }),
       );
     yield* harness.add({
-      sessions: { prefix: definition.name + "/", get: sessionOf },
+      sessions: {
+        prefix: definition.name + "/",
+        get: sessionOf,
+        identified: (as, model) => !unidentified(findModel(model), as),
+      },
       models,
       tools: every,
       context,

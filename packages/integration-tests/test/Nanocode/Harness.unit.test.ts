@@ -489,8 +489,8 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         class Identity extends RpcMiddleware.Service<Identity, { provides: Owner }>()("Id") {}
         class Open extends AI.Model<Open>()("smart") {}
         class Guarded extends AI.Model<Guarded>()("smart", { middleware: [Identity] }) {}
+        class Before extends AI.Process<Before>()("Clerk", {}) {}
         class Clerk extends AI.Process<Clerk>()("Clerk", { as: [Owner] }) {}
-        const clerk = Clerk.toLayer({ description: "Clerk" })`Take notes.`;
         const entered = yield* Deferred.make<void>();
         let rounds = 0;
         const answering = (reply: Effect.Effect<void>) =>
@@ -516,23 +516,24 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
             }),
           );
         const live = (model: AI.AnyModel, models: Layer.Layer<never>) =>
-          clerk.pipe(
-            Layer.provideMerge(
-              Layer.mergeAll(HarnessLive, AI.DefaultModel(model), RuntimeContext.phantom),
-            ),
+          Layer.mergeAll(HarnessLive, AI.DefaultModel(model), RuntimeContext.phantom).pipe(
             Layer.provideMerge(Layer.mergeAll(models, SqliteStorage(path))),
           );
         // The first instance stops while its turn waits for the model.
         yield* Effect.gen(function* () {
-          yield* (yield* Clerk).get("one").send("Hello.", { requestId: "left" });
+          yield* (yield* Before).get("one").send("Hello.", { requestId: "left" });
           yield* Deferred.await(entered);
         }).pipe(
           Effect.provide(
-            live(
-              Open,
-              Open.layer(
-                answering(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never)),
-              ) as unknown as Layer.Layer<never>,
+            Before.toLayer({ description: "Clerk" })`Take notes.`.pipe(
+              Layer.provideMerge(
+                live(
+                  Open,
+                  Open.layer(
+                    answering(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never)),
+                  ) as unknown as Layer.Layer<never>,
+                ),
+              ),
             ),
           ),
         );
@@ -544,11 +545,61 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           expect(rounds).toBe(1);
         }).pipe(
           Effect.provide(
-            live(Guarded, Guarded.layer(answering(Effect.void)) as unknown as Layer.Layer<never>),
+            Clerk.toLayer({ description: "Clerk" })`Take notes.`.pipe(
+              Layer.provideMerge(
+                live(
+                  Guarded,
+                  Guarded.layer(answering(Effect.void)) as unknown as Layer.Layer<never>,
+                ),
+              ),
+            ),
           ),
         );
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
+  );
+  test.effect("keeps no session in memory that nothing uses", () =>
+    Effect.gen(function* () {
+      const read: Array<string> = [];
+      const Reading = Canned.layer(
+        Layer.effect(
+          LanguageModel.LanguageModel,
+          LanguageModel.make({
+            generateText: () => Effect.die("not used"),
+            streamText: ({ prompt }) => {
+              read.push(JSON.stringify(prompt.content));
+              return Stream.make<Array<Response.StreamPartEncoded>>(
+                { type: "text-start", id: "answer" },
+                { type: "text-delta", id: "answer", delta: "Noted." },
+                { type: "text-end", id: "answer" },
+                { type: "finish", reason: "stop", usage },
+              );
+            },
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        yield* Notes;
+        const engine = yield* (yield* AI.Harness).open;
+        const session = (instructions: string) =>
+          engine.session("Loose/one", { instructions, tools: [], model: Canned });
+        // Had this read kept the session, the next would run on what it was read with.
+        expect(yield* session("Say first.").exists).toBe(false);
+        const used = session("Say second.");
+        expect((yield* used.prompt("Hello.")).text).toBe("Noted.");
+        expect(read[0]).toContain("Say second.");
+        // One that was deleted is not made again through who held it.
+        yield* session("").delete;
+        expect((yield* Effect.flip(used.send("Hello."))).message).toContain("deleted");
+        expect(yield* session("").exists).toBe(false);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
+            Layer.provideMerge(Layer.mergeAll(Reading, SqliteStorage(":memory:"))),
+          ),
+        ),
+      );
+    }),
   );
   for (const written of ["named", "inline"])
     test.effect(
@@ -627,7 +678,6 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
             yield* filer.start("partial", { as: Owner.context("ada") });
             yield* filer.start("queued", { as: Owner.context("ada") });
             yield* filer.get("queued").send("File it.", { requestId: "left" });
-            yield* filer.get("nobody").send("File it.", { requestId: "left" });
             yield* Deferred.await(entered);
           }).pipe(
             Effect.provide(
@@ -642,7 +692,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           rounds = 0;
           yield* Effect.gen(function* () {
             const filer = yield* written === "inline" ? InlineAfter : After;
-            for (const key of ["partial", "queued", "nobody"])
+            for (const key of ["partial", "queued"])
               yield* Effect.flip(filer.get(key).prompt("Again."));
             const refused = yield* Effect.flip(filer.get("partial").prompt("Again."));
             expect(refused).toMatchObject({ _tag: "HarnessError" });

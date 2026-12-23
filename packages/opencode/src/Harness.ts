@@ -120,12 +120,15 @@ export interface HarnessOptions<
   /** OpenCode's own configuration (`opencode.json`), merged under what the harness sets. */
   readonly config?: Readonly<Record<string, unknown>>;
   /**
-   * What each session acts as, by its name: what a model's middleware is
-   * answered with on each round.
+   * What the session of this name acts as for a round on a model: what the
+   * model's middleware is answered with. A failure refuses the round.
    *
    * @internal
    */
-  readonly acting?: (session: string) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
+  readonly acting?: (
+    session: string,
+    model: string,
+  ) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
   /**
    * Where each session's state (`AI.ThreadState`) is kept, when the process
    * keeps its sessions' other values there too.
@@ -923,8 +926,11 @@ export const Harness = <
           namesById.set(sessionID, session);
           return session;
         };
-        // A model with middleware is told which session each request is for.
-        if (models.some(({ model }) => model.middleware.length > 0)) {
+        // Each request says which session it is for, to run as it.
+        if (
+          options.acting !== undefined ||
+          models.some(({ model }) => model.middleware.length > 0)
+        ) {
           await ctx.session.hook("model.request", async (request) => {
             request.headers[SESSION_HEADER] = await sessionOf(request.sessionID);
           });
@@ -996,14 +1002,14 @@ export const Harness = <
         // A round runs through its model's middleware, as its session acts.
         const answer = (onDelta?: (delta: ChatDelta) => void) =>
           Effect.runPromiseWith(base!)(
-            (guarded === undefined || guarded.model.middleware.length === 0
-              ? complete(model, body, onDelta)
-              : Effect.flatMap(
-                  session === null || acting === undefined
-                    ? Effect.succeed(undefined)
-                    : Effect.orDie(acting(session)),
-                  (as) => guarded.service.round(as)(complete(model, body, onDelta)),
-                )
+            Effect.flatMap(
+              session === null || acting === undefined
+                ? Effect.succeed(undefined)
+                : Effect.orDie(acting(session, body.model)),
+              (as) => {
+                const reply = complete(model, body, onDelta);
+                return guarded === undefined ? reply : guarded.service.round(as)(reply);
+              },
             ).pipe(
               Effect.map((reply) => ({ reply })),
               Effect.catchCause((cause) =>

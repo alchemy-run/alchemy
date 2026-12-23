@@ -68,11 +68,6 @@ export interface EngineSessionOptions {
    * harness has is allowed.
    */
   readonly findModel?: (name: string) => AnyModel | undefined;
-  /**
-   * Whether a session stored with the identity `as` has all of what its tools
-   * and the model of this name need now. It can be older than either.
-   */
-  readonly identified?: (as: RequestContext.Json | undefined, model: string) => boolean;
 }
 
 /** One session, as a harness runs it. */
@@ -184,6 +179,11 @@ export interface Registration {
     readonly get: (
       key: string,
     ) => Effect.Effect<EngineSession | undefined, HarnessError, RuntimeContext>;
+    /**
+     * Whether a session stored with the identity `as` has all of what its tools
+     * and the model of this name need now. It can be older than either.
+     */
+    readonly identified?: (as: RequestContext.Json | undefined, model: string) => boolean;
   };
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
@@ -247,6 +247,12 @@ export interface EngineOptions {
   readonly tools: ReadonlyArray<unknown>;
   /** What each process's sessions give their sandbox. */
   readonly grants: ReadonlyArray<SessionGrants>;
+  /** Whether the session of this name, stored with the identity `as`, may run on a model now. */
+  readonly identified: (
+    session: string,
+    as: RequestContext.Json | undefined,
+    model: string,
+  ) => boolean;
 }
 
 /** What `makeHarness` opens an engine with. @internal */
@@ -285,12 +291,13 @@ export const makeHarness = <R>(
         const context = registrations
           .reduce<Context.Context<never>>((all, each) => Context.merge(all, each.context), own)
           .pipe(Context.omit(Scope.Scope));
+        const ownerOf = (name: string) =>
+          registrations.find((r) => r.sessions && name.startsWith(r.sessions.prefix))?.sessions;
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the processes' contexts hold what their models and tools need
         const built = yield* make({
+          identified: (name, as, model) => ownerOf(name)?.identified?.(as, model) ?? true,
           resume: (name) => {
-            const owner = registrations.find(
-              (r) => r.sessions && name.startsWith(r.sessions.prefix),
-            )?.sessions;
+            const owner = ownerOf(name);
             return owner
               ? owner.get(name.slice(owner.prefix.length))
               : Effect.fail(new HarnessError({ message: "No registered process owns " + name }));

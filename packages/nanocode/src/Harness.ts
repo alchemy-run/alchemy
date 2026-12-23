@@ -84,6 +84,7 @@ export interface ManagedSession extends EngineSession {
   ) => Effect.Effect<void, HarnessError, RuntimeContext>;
   readonly send: (text: string, options?: Input) => ReturnType<EngineSession["send"]>;
   readonly prompt: (text: string, options?: Input) => ReturnType<EngineSession["prompt"]>;
+  readonly state: NonNullable<EngineSession["state"]>;
   /** The session's child agents, under its lock. */
   readonly subagents: Subagents;
 }
@@ -131,10 +132,24 @@ interface Session {
   entry: Identity;
   inbox: ReturnType<ReturnType<typeof store>["tables"]>["inbox"];
   reusable: boolean;
+  /** Called once another session's runtime took this one's place in the pool. */
+  released: () => void;
   receipts: boolean;
   workspace: Workspace;
   /** Messages stored for the running turn, by request id, and whether it was given them. */
   steers: Map<string, { readonly text: string; given: boolean }>;
+}
+
+/** One session in memory, shared by everything that uses it at once. */
+interface Held {
+  readonly session: ManagedSession;
+  /** The stored session's id, or nothing when there is none. */
+  readonly id: Effect.Effect<string | undefined, HarnessError, RuntimeContext>;
+  /** The id as this last saw it, without reading storage. */
+  readonly lastId: () => string | undefined;
+  /** Whether a turn, or a runtime kept warm, outlives the operation that started it. */
+  readonly busy: () => boolean;
+  users: number;
 }
 
 interface Pool {
@@ -251,7 +266,7 @@ async function denyCellFetch(): Promise<Response> {
 }
 
 function makeEngine(
-  { models, grants, resume: restore }: ResumableEngineOptions,
+  { models, grants, identified: identifiedOn, resume: restore }: ResumableEngineOptions,
   { recover, onMetric, pricing, telemetry, fetch = denyCellFetch }: HarnessOptions,
   pool: Pool,
 ) {
@@ -267,7 +282,8 @@ function makeEngine(
     const emitMetric = telemetry ? Effect.runSyncWith(context) : undefined;
     const metered = emitMetric ?? onMetric;
     const sandboxes = Option.getOrUndefined(yield* Effect.serviceOption(Sandboxes));
-    const sessions = new Map<string, ManagedSession>();
+    /** The sessions something uses now. The rest are read from storage when they are next used. */
+    const sessions = new Map<string, Held>();
 
     let alarm: Callback<string> | undefined;
     const setup = yield* Effect.serviceOption(InstanceSetup);
@@ -288,7 +304,13 @@ function makeEngine(
       );
     }
 
-    function make(name: string, options: EngineSessionOptions): ManagedSession {
+    /** Drop a session from memory once nothing uses it. */
+    const settle = (name: string) => {
+      const held = sessions.get(name);
+      if (held && held.users === 0 && !held.busy()) sessions.delete(name);
+    };
+
+    function make(name: string, options: EngineSessionOptions): Held {
       const key = "session:" + name;
       let current: Identity | undefined;
       let opened: Session | undefined;
@@ -368,7 +390,8 @@ function makeEngine(
         ) {
           const previous = pool.idle;
           pool.idle = session;
-          return previous?.dispose ?? Effect.void;
+          if (!previous) return Effect.void;
+          return Effect.andThen(previous.dispose, Effect.sync(previous.released));
         }
         return session.dispose;
       });
@@ -527,10 +550,7 @@ function makeEngine(
         const { host, inbox, calls } = tables(entry.id);
         const acting = yield* storedAs(values, name);
         // They may be needed only since a deploy after the session was started.
-        if (
-          (model.needsAs && !identified(acting)) ||
-          options.identified?.(acting, entry.model) === false
-        )
+        if ((model.needsAs && !identified(acting)) || !identifiedOn(name, acting, entry.model))
           return yield* new AuthorizationError({
             message:
               "This session needs to act as someone and was started without all of it. Delete it and start it with `as`.",
@@ -683,6 +703,7 @@ function makeEngine(
           receipts: !!receipts,
           workspace,
           steers: new Map(),
+          released: () => settle(name),
           reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
         };
         if (entry.active) {
@@ -974,7 +995,12 @@ function makeEngine(
         driving = true;
         update({ status: "working", queued: [] });
         // The drain outlives the request that started it, so it runs on a fiber of its own.
-        const work = run(Effect.catchCause(drain, (cause) => cause.pipe(Cause.squash, pause)));
+        const work = run(
+          drain.pipe(
+            Effect.catchCause((cause) => cause.pipe(Cause.squash, pause)),
+            Effect.ensuring(Effect.sync(() => settle(name))),
+          ),
+        );
         waitUntil?.(work);
       };
       const continueQueue = Effect.fnUntraced(function* (session: Session, stopped: SessionState) {
@@ -1198,7 +1224,7 @@ function makeEngine(
         interrupt: (id) => child((runtime) => attempt(() => runtime.subagents.interrupt(id))),
         close: (id) => child((runtime) => attempt(() => runtime.subagents.close(id))),
       };
-      return {
+      const session: ManagedSession = {
         subagents,
         snapshot: task(
           Effect.gen(function* () {
@@ -1358,7 +1384,82 @@ function makeEngine(
           }),
         ),
       };
+      return {
+        session,
+        id: task(Effect.map(identity, (entry) => entry?.id)),
+        lastId: () => current?.id,
+        busy: () => driving || !!opened || (!!current && pool.idle?.entry === current),
+        users: 0,
+      };
     }
+
+    /** A session by name. It is held in memory only while one of its operations runs. */
+    const sessionFor = (name: string, options: EngineSessionOptions): ManagedSession => {
+      let seen: string | undefined;
+      const hold = Effect.acquireRelease(
+        Effect.sync(() => {
+          const held = sessions.get(name) ?? make(name, options);
+          sessions.set(name, held);
+          held.users++;
+          return held;
+        }),
+        (held) =>
+          Effect.sync(() => {
+            held.users--;
+            settle(name);
+          }),
+      );
+      /** The session, unless the one this was used with before was deleted since. */
+      const same = Effect.tap(hold, (held) =>
+        Effect.flatMap(held.id, (id) => {
+          if (seen !== undefined && id !== seen) return refuse("Session was deleted");
+          seen = id;
+          return Effect.void;
+        }),
+      );
+      const on = <A, E>(use: (session: ManagedSession) => Effect.Effect<A, E, RuntimeContext>) =>
+        Effect.scoped(
+          Effect.flatMap(same, (held) =>
+            Effect.ensuring(
+              use(held.session),
+              // The operation may have made the session.
+              Effect.sync(() => {
+                seen ??= held.lastId();
+              }),
+            ),
+          ),
+        );
+      return {
+        exists: on((s) => s.exists),
+        open: (opened) => on((s) => s.open(opened)),
+        send: (text, sent) => on((s) => s.send(text, sent)),
+        steer: (text, sent) => on((s) => s.steer(text, sent)),
+        prompt: (text, sent) => on((s) => s.prompt(text, sent)),
+        withdraw: (id) => on((s) => s.withdraw(id)),
+        interrupt: on((s) => s.interrupt),
+        state: on((s) => s.state),
+        history: (options) => on((s) => s.history(options)),
+        events: (options) =>
+          Stream.unwrap(Effect.map(same, ({ session }) => session.events(options))),
+        delete: Effect.scoped(Effect.flatMap(hold, ({ session }) => session.delete)),
+        snapshot: on((s) => s.snapshot),
+        compact: on((s) => s.compact),
+        preconnect: on((s) => s.preconnect),
+        sideQuestion: (question) => on((s) => s.sideQuestion(question)),
+        settings: (settings) => on((s) => s.settings(settings)),
+        subagents: {
+          agents: on((s) => s.subagents.agents),
+          agentsPage: (options) => on((s) => s.subagents.agentsPage(options)),
+          events: (id, options) => on((s) => s.subagents.events(id, options)),
+          sendUserMessage: (id, message, priority) =>
+            on((s) => s.subagents.sendUserMessage(id, message, priority)),
+          sideQuestion: (id, question) => on((s) => s.subagents.sideQuestion(id, question)),
+          setBudget: (id, usd) => on((s) => s.subagents.setBudget(id, usd)),
+          interrupt: (id) => on((s) => s.subagents.interrupt(id)),
+          close: (id) => on((s) => s.subagents.close(id)),
+        },
+      };
+    };
     return {
       values,
       keepsValues: true,
@@ -1369,14 +1470,7 @@ function makeEngine(
         const { options } = Context.getUnsafe(context, offer.model);
         return toolNameOn(tool, options instanceof Native ? options.identity.provider : "claude");
       },
-      session: (name, options) => {
-        let session = sessions.get(name);
-        if (!session) {
-          session = make(name, options);
-          sessions.set(name, session);
-        }
-        return session;
-      },
+      session: sessionFor,
     } satisfies Engine;
   });
 }

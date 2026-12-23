@@ -23,6 +23,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -1338,6 +1339,98 @@ describe("AI.MemorySessions: a model granted to a hosted process", { tags: ["uni
           });
         expect(rounds).toBe(0);
       }).pipe(Effect.provide([Hosted, RuntimeContext.phantom]));
+    }),
+  );
+});
+
+describe("AI.Process: what a process declares its sessions act as", { tags: ["unit"] }, () => {
+  it.effect("needs a start, even when nothing it mentions needs it", () =>
+    Effect.gen(function* () {
+      class Desk extends AI.Process<Desk>()("Desk", { as: [Customer] }) {}
+      const { Kept, values } = yield* keptPi;
+      yield* Effect.gen(function* () {
+        const desk = yield* Desk;
+        const ada = desk.get("ada");
+        // Following it first doesn't make a session that acts as nobody.
+        expect(Option.getOrThrow(yield* Stream.runHead(ada.events()))).toMatchObject({
+          type: "status",
+          status: "idle",
+        });
+        expect(yield* Effect.flip(ada.prompt("Hello"))).toMatchObject({ _tag: "NotStarted" });
+        yield* desk.start("ada", { as: Customer.context("ada") });
+        expect((yield* ada.prompt("Hello")).text).toBe("ok");
+        expect([...values.values()]).toEqual([JSON.stringify({ "Test/Customer": "ada" })]);
+      }).pipe(
+        Effect.provide(
+          Desk.toLayer({ description: "Greet." })`Greet.`.pipe(
+            Layer.provide(Layer.merge(Pi.HarnessLive, AI.DefaultModel(Smart))),
+            Layer.provide(Layer.merge(Smart.layer(Replies), Kept)),
+            Layer.merge(RuntimeContext.phantom),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect("is checked again on the model a session was left on", () =>
+    Effect.gen(function* () {
+      let rounds = 0;
+      class Tenant extends Alchemy.RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
+      class Leaf extends AI.Process<Leaf>()("Leaf", { as: [Customer] }) {}
+      class Binder extends AI.Process<Binder>()("Binder", { as: [Customer] }) {}
+      class Stricter extends AI.Process<Stricter>()("Binder", { as: [Customer, Tenant] }) {}
+      const { Kept } = yield* keptPi;
+      const Counted = Layer.succeed(Meter, (effect) =>
+        Effect.andThen(
+          Effect.sync(() => rounds++),
+          effect,
+        ),
+      );
+      const instance = <S>(binder: Layer.Layer<S, never, AI.Harness | AI.DefaultModel | Leaf>) =>
+        binder.pipe(
+          Layer.provideMerge(Leaf.toLayer({ description: "Write a page." })`Write one page.`),
+          Layer.provide(Layer.merge(Pi.HarnessLive, AI.DefaultModel(Smart))),
+          Layer.provide(
+            Layer.mergeAll(
+              Smart.layer(Replies),
+              Metered.layer(Replies).pipe(Layer.provide(Counted)),
+              Kept,
+            ),
+          ),
+          Layer.merge(RuntimeContext.phantom),
+        );
+      yield* Effect.gen(function* () {
+        const leaf = yield* Leaf;
+        yield* leaf.start("one", { as: Customer.context("ada"), model: Metered });
+        yield* leaf.get("one").prompt("Write.");
+        expect(rounds).toBe(1);
+      }).pipe(
+        Effect.provide(
+          instance(
+            Binder.toLayer({ description: "Bind a book." })`
+              Start a ${Leaf} on ${Metered} for each page.
+            ` as never,
+          ),
+        ),
+      );
+      // What grants the model acts as more after a deploy. This message names no model.
+      yield* Effect.gen(function* () {
+        const one = (yield* Leaf).get("one");
+        yield* one.prompt("More.");
+        expect(Option.getOrThrow(yield* Stream.runHead(one.events()))).toMatchObject({
+          stopReason: "error",
+          error: expect.stringContaining("started without all"),
+        });
+        expect(rounds).toBe(1);
+      }).pipe(
+        Effect.provide(
+          instance(
+            Stricter.toLayer({ description: "Bind a book." })`
+              Start a ${Leaf} on ${Metered} for each page.
+            ` as never,
+          ),
+        ),
+      );
     }),
   );
 });

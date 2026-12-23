@@ -20,21 +20,25 @@ const stack = (declared: typeof TenancyNone | typeof TenancyOne | typeof Tenancy
     "NanocodeTenancy",
     { providers, state: Cloudflare.state() },
     Effect.gen(function* () {
-      yield* Cloudflare.Worker("Model", {
-        main: new URL("./fixtures/ModelWorker.ts", import.meta.url).href,
-        workersDev: false,
+      const model = yield* Cloudflare.Worker("Model", {
+        main: new URL("./fixtures/TenancyModel.ts", import.meta.url).href,
+        env: { REQUESTS: Cloudflare.DurableObject("Requests", { className: "Requests" }) },
       });
       const { runner } = yield* declared.agent;
       const start = yield* Cloudflare.Worker("Start", {
         main: new URL("./fixtures/TenancyStart.ts", import.meta.url).href,
         env: { START: Cloudflare.WorkerEntrypoint(runner, { entrypoint: "SessionStart" }) },
       });
-      return { url: runner.url.as<string>(), start: start.url.as<string>() };
+      return {
+        url: runner.url.as<string>(),
+        start: start.url.as<string>(),
+        model: model.url.as<string>(),
+      };
     }),
   );
 const deployed = beforeAll(
   Effect.andThen(destroy(stack(TenancyNone)), deploy(stack(TenancyNone))).pipe(
-    Effect.tap(({ url, start }) => serving(url, start)),
+    Effect.tap(({ url, start, model }) => serving(url, start, model)),
   ),
   { timeout: 180_000 },
 );
@@ -90,9 +94,7 @@ const refusedUntilRestarted = Effect.fn(function* (
     );
   });
   expect(
-    yield* again.pipe(
-      Effect.repeat({ ...poll, times: 3, until: (message) => message === revision }),
-    ),
+    yield* again.pipe(Effect.repeat({ ...poll, until: (message) => message === revision })),
   ).toBe(revision);
 });
 
@@ -133,6 +135,43 @@ describe.sequential("A session older than what its process acts as", () => {
       const second = yield* deploy(stack(TenancyTwo));
       const both = { ...owner, "Tenancy/Tenant": "acme" };
       yield* refusedUntilRestarted(second, "Tenancy/desk", both, "two");
+    }),
+    options,
+  );
+
+  test(
+    "has a turn from before the deploy stopped, not resumed",
+    Effect.gen(function* () {
+      const first = yield* Effect.andThen(deployed, deploy(stack(TenancyOne)));
+      const session = "Tenancy/held";
+      expect(yield* start(first.start, session, owner).pipe(Effect.repeat(settled(204)))).toBe(204);
+      const seen = requestWorker(
+        HttpClientRequest.get(first.model.replace(/\/$/, "") + "/seen"),
+      ).pipe(
+        Effect.flatMap((response) => response.json),
+        Effect.map((revisions) => revisions as string[]),
+      );
+      yield* Api.createTurn({
+        session,
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        request_id: "one",
+        prompt: "never-answer",
+        claude_orchestration: "direct",
+      }).pipe(api(first.url, token));
+      expect(
+        yield* seen.pipe(Effect.repeat({ ...poll, until: (all) => all.includes("one") })),
+      ).toContain("one");
+      yield* deploy(stack(TenancyTwo));
+      // The object's alarm takes the turn up about a minute after its runner was cut off.
+      const later = yield* seen.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("5 seconds"),
+          times: 11,
+          until: (all) => all.includes("two"),
+        }),
+      );
+      expect(later).not.toContain("two");
     }),
     options,
   );

@@ -40,7 +40,7 @@ const toolRequest =
 class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
 class Guide extends (AI.Process<Guide>()("Guide", {
   description: "Procedure",
-})`Read with ${AI.Read} before editing as ${AI.Self}.`) {}
+})`Consult ${Art}. Read with ${AI.Read} before editing as ${AI.Self}.`) {}
 interface Push extends Binding.Service<Push, "Test.Push", () => Effect.Effect<SandboxGrantable>> {}
 const Push = Binding.Service<Push>("Test.Push");
 
@@ -91,7 +91,7 @@ test.live(
       "Agent",
       Engineer.toLayer({
         description: "Engineer",
-      })`Consult ${Art}. Follow ${Guide} and use ${AI.Bash} for ${Push()}.`,
+      })`Follow ${Guide} and use ${AI.Bash} for ${Push()}.`,
       {
         main: import.meta.url,
         provider: "effect",
@@ -125,7 +125,6 @@ test.live(
         limits: { vision: { maxTokens: number } };
       };
       expect(catalog.instructions).toContain("git push");
-      expect(catalog.instructions).toContain("Consult `art`");
       expect(JSON.stringify(catalog)).not.toContain("private");
       expect(catalog.tools.map((tool) => tool.name).sort()).toEqual([
         "bash",
@@ -135,7 +134,7 @@ test.live(
       expect(catalog.limits.vision.maxTokens).toBe(8192);
       expect(
         yield* json("call", { ...call, name: "follow_engineer", input: { process: "Guide" } }),
-      ).toMatchObject({ instructions: "Read with `read` before editing as Guide." });
+      ).toMatchObject({ instructions: "Consult `art`. Read with `read` before editing as Guide." });
       expect((yield* request("call", { ...call, name: "write" })).status).toBe(404);
       expect(yield* json("call", call)).toMatchObject({ stdout: "pushed" });
       expect(agent.recover).toBe(true);

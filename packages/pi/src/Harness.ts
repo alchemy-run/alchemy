@@ -145,13 +145,14 @@ export interface HarnessOptions<
   /** Pi's run policy: retries, compaction, tool execution, queue modes. */
   readonly settings?: Omit<HarnessSettings, "extensions">;
   /**
-   * What the session of each conversation acts as, by conversation id: what
-   * a model's middleware is answered with on each round.
+   * What the session of a conversation acts as for a round on a model: what
+   * the model's middleware is answered with. A failure refuses the round.
    *
    * @internal
    */
   readonly acting?: (
-    conversationId: string,
+    conversation: { readonly id: string; readonly name: string },
+    model: string,
   ) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
   /**
    * What the sandboxes of conversations are given, by the start of the
@@ -603,6 +604,14 @@ export const Harness = <
     );
     const sandboxes = sandbox;
     const envFor = sandboxes === undefined ? undefined : makeEnvFor(sandboxes);
+    /** The name a conversation was made with. */
+    const nameOf = Effect.fn(function* (conversationId: number | string) {
+      const harness = yield* Effect.promise(() => opened!);
+      const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
+      return Object.entries(doc?.names ?? {}).find(
+        ([, id]) => String(id) === String(conversationId),
+      )?.[0];
+    });
     /**
      * What a conversation's commands run with: what the bindings its process
      * mentions give a sandbox. Pi asks for the environment before each tool
@@ -612,9 +621,7 @@ export const Harness = <
       const all = options.grants ?? [];
       if (all.length === 0) return undefined;
       // A conversation is its process's session, by name.
-      const harness = yield* Effect.promise(() => opened!);
-      const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
-      const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
+      const name = yield* nameOf(conversationId);
       return name === undefined ? undefined : yield* grantedEnv(grantsOf(all, name), undefined);
     });
     const captured = yield* Effect.context<never>();
@@ -672,20 +679,20 @@ export const Harness = <
         // Pi names each conversation's model requests by a provider session
         // id of its own; a round finds its session through it.
         const conversationsBySession = new Map<string, string>();
-        const guardsRounds = models.some(({ model }) => model.middleware.length > 0);
+        const guardsRounds =
+          options.acting !== undefined || models.some(({ model }) => model.middleware.length > 0);
+        const actingAs = Effect.fn(function* (id: string | undefined, model: string) {
+          if (id === undefined || options.acting === undefined) return undefined;
+          const name = yield* nameOf(id);
+          return name === undefined ? undefined : yield* options.acting({ id, name }, model);
+        }, Effect.orDie);
         const roundOf =
-          (service: ModelService): RoundModel =>
+          (service: ModelService, model: string): RoundModel =>
           (sessionId) =>
           <A, E>(effect: Effect.Effect<A, E>) => {
             const conversation =
               sessionId === undefined ? undefined : conversationsBySession.get(sessionId);
-            const acting = options.acting;
-            return Effect.flatMap(
-              conversation === undefined || acting === undefined
-                ? Effect.succeed(undefined)
-                : Effect.orDie(acting(conversation)),
-              (as) => service.round(as)(effect),
-            );
+            return Effect.flatMap(actingAs(conversation, model), (as) => service.round(as)(effect));
           };
 
         // Each model's Layer is built once per instance, with the instance's
@@ -707,7 +714,7 @@ export const Harness = <
                 Context.get(built, LanguageModel.LanguageModel),
                 runModel,
                 languageModel.options,
-                model.middleware.length > 0 ? roundOf(languageModel) : undefined,
+                guardsRounds ? roundOf(languageModel, model.modelName) : undefined,
               ),
             );
           }

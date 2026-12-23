@@ -4,15 +4,14 @@ import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import * as RequestContext from "alchemy/RequestContext";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 
 export const token = Redacted.make(globalThis.__ALCHEMY_RUNTIME__ ? "" : crypto.randomUUID());
 
 export class Owner extends RequestContext.make<Owner>()("Tenancy/Owner", Schema.String) {}
 export class Tenant extends RequestContext.make<Tenant>()("Tenancy/Tenant", Schema.String) {}
-class Guard extends RpcMiddleware.Service<Guard>()("Tenancy/Guard") {}
-class Claude extends AI.Model<Claude>()("claude-haiku-5-5", { middleware: [Guard] }) {}
+// Without middleware, so only the runner itself can refuse its rounds.
+class Claude extends AI.Model<Claude>()("claude-haiku-5-5") {}
 
 /** One Agent whose entry modules differ in what the process's sessions act as. */
 export const tenancy = <Service, As>(
@@ -33,5 +32,5 @@ export const tenancy = <Service, As>(
       workersDev: true,
       egress: { type: "service", worker: Worker.ref("Model") },
     },
-    Layer.succeed(Guard, (effect) => effect),
+    Layer.empty,
   );
