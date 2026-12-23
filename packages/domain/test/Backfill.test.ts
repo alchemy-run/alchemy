@@ -29,3 +29,33 @@ it.effect("a long backfill only polls unfinished runs and reports every target i
     expect(progress.every((run) => run.phase === "complete")).toBe(true);
   }),
 );
+
+it.effect("a consumer the code doesn't host is asked for again after a rest, the others once", () =>
+  Effect.gen(function* () {
+    const log: string[] = [];
+    const missing = yield* Backfill.awaitHosted(["view:A", "view:B"], {
+      asks: 6,
+      missing: (asked, ask) =>
+        Effect.sync(() => {
+          log.push(`ask ${asked.join()}`);
+          return ask < 2 ? asked.filter((target) => target === "view:B") : [];
+        }),
+      rest: () => Effect.sync(() => void log.push("rest")),
+    });
+    expect(missing).toEqual([]);
+    expect(log).toEqual(["ask view:A,view:B", "rest", "ask view:B", "rest", "ask view:B"]);
+  }),
+);
+
+it.effect("a consumer the code never hosts is given up after the last ask, and reported", () =>
+  Effect.gen(function* () {
+    const log: string[] = [];
+    const missing = yield* Backfill.awaitHosted(["view:A", "view:B"], {
+      asks: 3,
+      missing: () => Effect.sync(() => (log.push("ask"), ["view:B"])),
+      rest: () => Effect.sync(() => void log.push("rest")),
+    });
+    expect(missing).toEqual(["view:B"]);
+    expect(log).toEqual(["ask", "rest", "ask", "rest", "ask"]);
+  }),
+);

@@ -354,6 +354,31 @@ export const pollProgress = (
     return run?.target === target && run.phase === "complete" ? Effect.succeed(run) : read(target);
   });
 
+/**
+ * Ask for every target until the code that answers hosts it, resting before
+ * asking again for those it didn't: an object asked without a rest stays on the
+ * code it runs. After `asks` asks, answers the targets still missing.
+ */
+export const awaitHosted = Effect.fn(function* <E, R>(
+  targets: ReadonlyArray<string>,
+  options: {
+    readonly asks: number;
+    /** Which of `asked` the code that answered doesn't host. */
+    readonly missing: (
+      asked: ReadonlyArray<string>,
+      ask: number,
+    ) => Effect.Effect<ReadonlyArray<string>, E, R>;
+    readonly rest: (ask: number) => Effect.Effect<void, E, R>;
+  },
+) {
+  let left = targets;
+  for (let ask = 0; ask < options.asks && left.length > 0; ask++) {
+    if (ask > 0) yield* options.rest(ask);
+    left = yield* options.missing(left, ask);
+  }
+  return left;
+});
+
 /** How the roles reach each other. */
 export interface Network {
   readonly node: NodeRpc;

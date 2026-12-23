@@ -55,10 +55,16 @@ import {
   ObjectState,
   RUN_ROOT,
   runClass,
-  unwrapDefects,
 } from "../DurableObjects.ts";
 import { type Platform, type Subscription } from "../Platform.ts";
-import { Backfill as BackfillRun } from "./Backfill.ts";
+import {
+  askRun,
+  Backfill as BackfillRun,
+  BackfillNotDeployed,
+  CONFIRM_ASKS,
+  CONFIRM_REST_SECONDS,
+  notHosted,
+} from "./Backfill.ts";
 import {
   type Namespace as CloudflareNamespace,
   type ObjectImpl as CloudflareImpl,
@@ -127,7 +133,11 @@ const reachable = <A>(effect: Effect.Effect<A>) =>
   effect.pipe(
     Effect.catchCause((cause) => Effect.fail(new Unreachable({ message: Cause.pretty(cause) }))),
   );
-const REACH_RETRIES = { limit: 3, delay: "1 second", backoff: "constant" } as const;
+const REACH = {
+  retries: { limit: 3, delay: "1 second", backoff: "constant" },
+  // Longer than `askRun` keeps trying; a step's own default is ten minutes.
+  timeout: "90 seconds",
+} as const;
 
 /**
  * The class a model's class takes over: the one it was named before Domain
@@ -460,15 +470,37 @@ const cloudflareHost = (
                       ? Effect.die(new Error(`backfill: ${target} isn't in the code this runs yet`))
                       : Effect.succeed(namespace.getByName(RUN_ROOT));
                   });
+                const progressOf = (target: string) =>
+                  askRun<Backfill.Progress>(
+                    Effect.flatMap(root(target), (stub) => stub.bfRunProgress(target)),
+                  );
+                // No run starts before the deployed code answers for all of them.
+                const missing = yield* Backfill.awaitHosted(targets, {
+                  asks: CONFIRM_ASKS,
+                  missing: (asked, ask) =>
+                    task(
+                      `confirm-${ask}`,
+                      reachable(
+                        Effect.filter(asked, (target) =>
+                          // Without the class's binding this instance is on older code itself, and
+                          // stays there: `root` dies, and the deploy starts another.
+                          root(target).pipe(Effect.andThen(progressOf(target).pipe(notHosted))),
+                        ),
+                      ),
+                      REACH,
+                    ),
+                  rest: (ask) => sleep(`rest-${ask}`, `${CONFIRM_REST_SECONDS} seconds`),
+                });
+                if (missing.length > 0) return yield* Effect.die(BackfillNotDeployed.of(missing));
                 for (const target of targets) {
                   const begun = yield* task(
                     `begin-${target}`,
-                    reachable(
-                      Effect.flatMap(root(target), (stub) =>
-                        unwrapDefects<Backfill.Begin>(stub.bfRunBegin(target, plans[target]!)),
-                      ),
+                    root(target).pipe(
+                      Effect.flatMap((stub) => stub.bfRunBegin(target, plans[target]!)),
+                      (call) => askRun<Backfill.Begin>(call),
+                      reachable,
                     ),
-                    { retries: REACH_RETRIES },
+                    REACH,
                   );
                   // Started reading other sources: waiting on it would report a history
                   // that misses the new ones. The deploy fails, saying to bump the version.
@@ -485,14 +517,8 @@ const cloudflareHost = (
                 for (let check = 0; ; check++) {
                   const progress = yield* task(
                     `check-${check}`,
-                    reachable(
-                      Backfill.pollProgress(targets, previous, (target) =>
-                        Effect.flatMap(root(target), (stub) =>
-                          unwrapDefects<Backfill.Progress>(stub.bfRunProgress(target)),
-                        ),
-                      ),
-                    ),
-                    { retries: REACH_RETRIES },
+                    reachable(Backfill.pollProgress(targets, previous, progressOf)),
+                    REACH,
                   );
                   if (progress.every((run) => run.phase === "complete"))
                     return { complete: true, progress };
@@ -510,6 +536,8 @@ const cloudflareHost = (
             const worker = yield* CloudflareWorker;
             yield* BackfillRun(named(modelName, "DomainBackfillRun"), {
               scriptName: worker.workerName as unknown as string,
+              // Unlike the name, known only once an update is uploaded.
+              workerVersion: worker.versionId as unknown as string | undefined,
               workflowName: backfill.workflowName as string,
               targets: [...targets],
               plans: plansOf(targets) as Record<
