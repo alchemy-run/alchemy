@@ -5,6 +5,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import { AuthorizationError, SessionDeleted, harnessError } from "../Errors.ts";
@@ -12,10 +13,13 @@ import { generationHeader } from "./generation.ts";
 import { bindingFetch, connect, http } from "./sessionsClient.ts";
 import type { Operation, SessionStart } from "./sessionState.ts";
 
+/** How the SDK and the runner answer for a session that was deleted. */
+const deleted = 410;
+
 export const refused = (status: number, text: string) =>
   status === 401 || status === 403
     ? harnessError(new AuthorizationError({ status, message: "Nanocode access denied" }))
-    : status === 410
+    : status === deleted
       ? harnessError(new SessionDeleted())
       : new HarnessError({ message: `The Nanocode runner answered ${status}: ${text}` });
 
@@ -26,9 +30,8 @@ export function remoteFailure(cause: unknown) {
   if (cause instanceof HarnessError) return cause;
   if (cause instanceof Remote.Forbidden) return refused(403, cause.message);
   if (cause instanceof Remote.Unauthorized) return refused(401, cause.message);
-  // Distilled has no class for a 410. The SDK and the runner both answer it with this.
-  if (cause instanceof Remote.UnknownNanocodeError && cause.message === "session deleted")
-    return refused(410, cause.message);
+  if (HttpClientError.isHttpClientError(cause) && cause.response?.status === deleted)
+    return refused(deleted, cause.message);
   return cause instanceof Error
     ? new HarnessError({ message: cause.message, cause })
     : unreadable(cause);
@@ -39,14 +42,16 @@ export const Generation = Context.Reference<string | undefined>("Alchemy.Nanocod
   defaultValue: () => undefined,
 });
 
-const held = Effect.map(
-  http,
-  HttpClient.mapRequestEffect((request) =>
-    Effect.map(Generation, (generation) =>
-      generation === undefined
-        ? request
-        : HttpClientRequest.setHeader(request, generationHeader, generation),
+const held = Effect.map(http, (client) =>
+  client.pipe(
+    HttpClient.mapRequestEffect((request) =>
+      Effect.map(Generation, (generation) =>
+        generation === undefined
+          ? request
+          : HttpClientRequest.setHeader(request, generationHeader, generation),
+      ),
     ),
+    HttpClient.filterStatus((status) => status !== deleted),
   ),
 );
 

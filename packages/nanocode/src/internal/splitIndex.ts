@@ -18,7 +18,7 @@ export interface Append {
   head: Head;
   events: Contracts.LoggedEvent[];
   history?: HistoryOptions;
-  /** Also list the finished requests, for a reader that goes on to follow the log. */
+  /** Also list the finished requests with the last page, for a reader that goes on to follow the log. */
   completed?: boolean;
 }
 
@@ -105,12 +105,13 @@ export function index(storage: NativeDurableObjectState["storage"], append?: App
             .toArray()
             .map(({ seq, body }): SessionEntry => ({ seq, item: JSON.parse(body) }));
     const next = entries.length > take ? entries[take - 1]?.seq : undefined;
-    const completed = append.completed
-      ? sql
-          .exec<{ request: string }>("SELECT request FROM alchemy_completed")
-          .toArray()
-          .map(({ request }) => request)
-      : undefined;
+    const completed =
+      append.completed && next === undefined
+        ? sql
+            .exec<{ request: string }>("SELECT request FROM alchemy_completed")
+            .toArray()
+            .map(({ request }) => request)
+        : undefined;
     return { head, snapshot: { checkpoint, entries: entries.slice(0, take), next, completed } };
   });
 }

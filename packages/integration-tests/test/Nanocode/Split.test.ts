@@ -411,6 +411,46 @@ test(
 );
 
 test(
+  "a socket sends nothing to the session that took its key",
+  Effect.gen(function* () {
+    const { client, native } = yield* deployed;
+    const session = native + "/sessions/Chat%2Fmoved";
+    const history = (query: string) =>
+      requestWorker(
+        HttpClientRequest.get(session + "/alchemy?history=1&completed=1&" + query).pipe(
+          HttpClientRequest.bearerToken(token),
+        ),
+      ).pipe(
+        Effect.flatMap((response) => response.json),
+        Effect.map((page) => page as { entries: unknown[]; next?: number; completed?: string[] }),
+      );
+    const chat = yield* SessionClient.connect(new URL("/replaced-socket", client).href);
+    yield* chat.send("Socket", { requestId: "early" });
+    yield* chat.events.pipe(
+      Stream.filter((e) => e.type === "status" && e.stopReason === "end_turn"),
+      Stream.runHead,
+    );
+    // Only the last page lists the finished requests: a follower reads them once.
+    const first = yield* history("take=1");
+    expect(first.next).toEqual(expect.any(Number));
+    expect(first).not.toHaveProperty("completed");
+    const last = yield* history("take=1&after=" + first.next);
+    expect(last.next).toBeUndefined();
+    expect(last.completed).toHaveLength(1);
+    const removed = yield* requestWorker(
+      HttpClientRequest.delete(session + "?reuse").pipe(HttpClientRequest.bearerToken(token)),
+    );
+    expect(removed.status).toBe(204);
+    // The follower may still be reconnecting, or have closed the socket already.
+    expect((yield* Effect.flip(chat.send("late", { requestId: "late" })))._tag).toMatch(
+      /^Session(RequestFailed|SocketClosed)$/,
+    );
+    expect((yield* history("take=50")).entries).toEqual([]);
+  }).pipe(Effect.scoped),
+  { timeout: 60_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
   "a follower ends with its session, and sees nothing of the next one on its key",
   Effect.gen(function* () {
     const { client } = yield* deployed;

@@ -14,6 +14,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -764,6 +765,88 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(TestClock.layer()),
     );
   });
+  test.effect(
+    "a socket whose follower is reconnecting sends nothing to the session that took its key",
+    () => {
+      let live = "first";
+      const turns: unknown[] = [];
+      const replies: Array<{ id: string; error?: string }> = [];
+      const reconnecting = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      const server = Object.assign(new EventTarget(), {
+        readyState: 1,
+        accept() {},
+        close() {},
+        send(text: string) {
+          const frame = JSON.parse(text);
+          if (frame.type === "reply" && replies.push(frame) === 2) answered.resolve();
+        },
+      });
+      return Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Object.assign(globalThis, {
+              WebSocketPair: function () {
+                return [new EventTarget(), server];
+              },
+            }),
+          ),
+          (scope) => Effect.sync(() => Reflect.deleteProperty(scope, "WebSocketPair")),
+        );
+        yield* (yield* Notes)
+          .get("one")
+          .serve(
+            HttpServerRequest.fromWeb(
+              new Request("https://notes/one", { headers: { upgrade: "websocket" } }),
+            ),
+            { allow: ["send", "interrupt"] },
+          );
+        yield* Effect.promise(() => reconnecting.promise);
+        // The clock stands still, so the follower stays between its attempts.
+        for (const command of [
+          { type: "send", id: "1", text: "late" },
+          { type: "interrupt", id: "2" },
+        ])
+          server.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(command) }));
+        yield* Effect.promise(() => answered.promise);
+        expect(replies).toMatchObject([
+          { id: "1", error: "Session was deleted" },
+          { id: "2", error: "Session was deleted" },
+        ]);
+        expect(turns).toEqual([]);
+        server.dispatchEvent(new Event("close"));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          client(
+            async (request) => {
+              const meant = request.headers.get("alchemy-session-generation");
+              if (meant !== null && meant !== live)
+                return Response.json({ error: "session deleted" }, { status: 410 });
+              const url = new URL(request.url);
+              if (url.searchParams.has("history"))
+                return Response.json({ entries: [], generation: live });
+              if (url.searchParams.has("live")) {
+                live = "second";
+                reconnecting.resolve();
+                return sse("");
+              }
+              if (url.pathname.endsWith("/alchemy"))
+                return Response.json({
+                  generation: live,
+                  result: { model: "claude-haiku-5-5", bound: false },
+                });
+              turns.push(await request.json());
+              return Response.json({ request_id: "s", status: "queued" }, { status: 202 });
+            },
+            ["claude-haiku-5-5"],
+          ),
+        ),
+        Effect.provide(TestClock.layer()),
+      );
+    },
+    { exclusive: true, timeout: 10_000 },
+  );
   test.effect("a turn names no model on a session whose first turn named none", () => {
     const turns: Array<{ model?: string }> = [];
     return Effect.gen(function* () {

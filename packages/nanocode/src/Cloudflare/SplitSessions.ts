@@ -564,7 +564,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const as = given?.["~as"];
           const actor = as && (yield* acting(key, as));
           if (!as) yield* started(key);
-          const chosen = yield* Effect.provideService(select(key, given?.model), Generation, actor);
+          const chosen = yield* Effect.provideService(
+            select(key, given?.model),
+            Generation,
+            actor ?? (yield* Generation),
+          );
           // The message is for the session just asked, and not for one that takes its key.
           return yield* Effect.provideService(
             admit(key, text, chosen, given, delivery),
@@ -742,7 +746,16 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               );
             }),
           ),
-        serve: (request, options) => serveSession(session(key), request, options),
+        serve: (request, given) =>
+          serveSession(
+            session(key),
+            request,
+            given,
+            // A custom Split has no generations, and a snapshot of it reads its whole log.
+            options.models
+              ? Effect.map(snapshot(key), ({ generation }) => generation)
+              : Effect.succeed(undefined),
+          ),
       });
 
       const service: ProcessService<As> = {

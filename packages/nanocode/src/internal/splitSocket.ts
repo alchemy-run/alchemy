@@ -1,3 +1,4 @@
+import type { HarnessError } from "@alchemy.run/ai/Harness";
 import {
   sessionUpgrade,
   performSessionRequest,
@@ -14,13 +15,15 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AuthorizationError } from "../Errors.ts";
+import { Generation } from "./runnerClient.ts";
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(SessionRequest));
 
 export const serveSession = Effect.fn(function* (
   session: Session,
   request: HttpServerRequest,
-  options?: ServeOptions,
+  options: ServeOptions | undefined,
+  generationOf: Effect.Effect<string | undefined, HarnessError, RuntimeContext>,
 ) {
   const after = yield* sessionUpgrade(request, options, session.history);
   if (typeof after !== "number") return after;
@@ -30,16 +33,7 @@ export const serveSession = Effect.fn(function* (
   const server = socket.ws;
   const send = (frame: SessionFrame) => socket.send(JSON.stringify(frame));
   const commands = yield* Queue.bounded<SessionRequest>(32);
-  const follow = session.events({ after }).pipe(
-    Stream.runForEach(send),
-    Effect.tapError((error) =>
-      Effect.sync(() => {
-        if (server.readyState !== 1) return;
-        if (error.cause instanceof AuthorizationError) server.close(1008, "Session access denied");
-        else server.close(1011, "Session stream failed");
-      }),
-    ),
-  );
+  const follow = Stream.runForEach(session.events({ after }), send);
   const respond = Effect.forever(
     Effect.gen(function* () {
       const message = yield* Queue.take(commands);
@@ -48,7 +42,22 @@ export const serveSession = Effect.fn(function* (
     }),
   );
   const run = Effect.runForkWith(yield* Effect.context<RuntimeContext>());
-  const fiber = run(Effect.raceFirst(follow, respond));
+  const fiber = run(
+    // A socket is for the session it was opened on: what it sends must not reach
+    // another that takes the key, also while the follower is still reconnecting.
+    Effect.flatMap(generationOf, (generation) =>
+      Effect.provideService(Effect.raceFirst(follow, respond), Generation, generation),
+    ).pipe(
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          if (server.readyState !== 1) return;
+          if (error.cause instanceof AuthorizationError)
+            server.close(1008, "Session access denied");
+          else server.close(1011, "Session stream failed");
+        }),
+      ),
+    ),
+  );
   const close = () => fiber.interruptUnsafe();
   fiber.addObserver(() => {
     if (server.readyState === 1) server.close(1011, "Session stream ended");
