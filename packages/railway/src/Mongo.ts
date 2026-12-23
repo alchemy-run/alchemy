@@ -27,6 +27,7 @@ import {
   addServiceInstance,
   environmentServiceInstances,
   environmentVolumes,
+  firstVolumeDeployment,
   projectServices,
   sharedWithOtherEnvironments,
   waitUntilDeleted,
@@ -1185,6 +1186,7 @@ export const MongoProvider = () =>
       });
       if (envChanged) needsDeploy = true;
 
+      let newVolume: { previousDeploymentId: string | undefined } | undefined;
       let volume: CloudInstance | undefined =
         output?.volumeInstanceId !== undefined && output.volumeInstanceId.length > 0
           ? yield* getVolumeByInstanceId(output.volumeInstanceId)
@@ -1214,6 +1216,10 @@ export const MongoProvider = () =>
         );
       }
       if (volume === undefined) {
+        newVolume = {
+          previousDeploymentId: (yield* getInstance(environmentId, current.id))?.latestDeployment
+            ?.id,
+        };
         const created = yield* volumeCreate({
           input: {
             projectId,
@@ -1269,28 +1275,34 @@ export const MongoProvider = () =>
         proxy = undefined;
       }
 
-      if (needsDeploy || instance?.latestDeployment == null) {
-        yield* serviceInstanceDeployV2({ environmentId, serviceId: current.id }).pipe(
-          Effect.catchTag("RailwayValidationError", () => Effect.void),
-        );
+      const deploy = serviceInstanceDeployV2({ environmentId, serviceId: current.id }).pipe(
+        Effect.catchTag("RailwayValidationError", () => Effect.void),
+      );
+      if (newVolume !== undefined) {
+        instance =
+          (yield* firstVolumeDeployment({
+            instance: getInstance(environmentId, current.id),
+            previousDeploymentId: newVolume.previousDeploymentId,
+            deploy,
+          })) ?? instance;
+      } else {
+        if (needsDeploy || instance?.latestDeployment == null) yield* deploy;
+        instance = (yield* waitForDeployment(environmentId, current.id)) ?? instance;
       }
-
-      instance = (yield* waitForDeployment(environmentId, current.id)) ?? instance;
       let finalStatus = instance?.latestDeployment?.status;
       // A deployment can wedge in DEPLOYING and never reach SUCCESS — the
       // container may serve, but Railway keeps its per-environment operation
       // lock and the TCP proxy's routing is not committed. Converge: cancel
-      // the wedged deployment, redeploy once, and insist on SUCCESS.
-      if (!deployFailed(finalStatus) && !deployReady(finalStatus)) {
+      // the wedged deployment, redeploy once, and insist on SUCCESS. A new
+      // volume's first deployment is never cancelled (`firstVolumeDeployment`).
+      if (newVolume === undefined && !deployFailed(finalStatus) && !deployReady(finalStatus)) {
         const wedged = instance?.latestDeployment?.id;
         if (wedged != null && wedged.length > 0) {
           yield* deploymentCancel({ id: wedged }).pipe(
             Effect.catchTag("RailwayNotFound", () => Effect.void),
           );
         }
-        yield* serviceInstanceDeployV2({ environmentId, serviceId: current.id }).pipe(
-          Effect.catchTag("RailwayValidationError", () => Effect.void),
-        );
+        yield* deploy;
         instance = (yield* waitForDeployment(environmentId, current.id)) ?? instance;
         finalStatus = instance?.latestDeployment?.status;
       }
