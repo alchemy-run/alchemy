@@ -22,6 +22,23 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { hostTools } from "../../../nanocode/src/internal/hostTools.ts";
 
+/** The server half of a WebSocket pair, which the test drives itself. */
+const fakeSocket = (on: { send: (text: string) => void; close?: (code: number) => void }) =>
+  Object.assign(new EventTarget(), { readyState: 1, accept() {}, close: () => {}, ...on });
+
+/** Workers' `WebSocketPair` with `server` as its server half, for the test's scope. */
+const accepting = (server: EventTarget) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      Object.assign(globalThis, {
+        WebSocketPair: function () {
+          return [new EventTarget(), server];
+        },
+      }),
+    ),
+    (scope) => Effect.sync(() => Reflect.deleteProperty(scope, "WebSocketPair")),
+  );
+
 class Notes extends AI.Process<Notes>()("team-notes.v1", {}) {}
 
 describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
@@ -827,26 +844,14 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       const replies: Array<{ id: string; error?: string }> = [];
       const reconnecting = Promise.withResolvers<void>();
       const answered = Promise.withResolvers<void>();
-      const server = Object.assign(new EventTarget(), {
-        readyState: 1,
-        accept() {},
-        close() {},
-        send(text: string) {
+      const server = fakeSocket({
+        send(text) {
           const frame = JSON.parse(text);
           if (frame.type === "reply" && replies.push(frame) === 2) answered.resolve();
         },
       });
       return Effect.gen(function* () {
-        yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            Object.assign(globalThis, {
-              WebSocketPair: function () {
-                return [new EventTarget(), server];
-              },
-            }),
-          ),
-          (scope) => Effect.sync(() => Reflect.deleteProperty(scope, "WebSocketPair")),
-        );
+        yield* accepting(server);
         yield* (yield* Notes)
           .get("one")
           .serve(
@@ -888,6 +893,64 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
               if (url.pathname.endsWith("/alchemy"))
                 return Response.json({
                   generation: live,
+                  result: { model: "claude-haiku-5-5", bound: false },
+                });
+              turns.push(await request.json());
+              return Response.json({ request_id: "s", status: "queued" }, { status: 202 });
+            },
+            ["claude-haiku-5-5"],
+          ),
+        ),
+        Effect.provide(TestClock.layer()),
+      );
+    },
+    { exclusive: true, timeout: 10_000 },
+  );
+  test.effect(
+    "a socket opened before its session was started sends nothing to one started later",
+    () => {
+      let reads = 0;
+      const turns: unknown[] = [];
+      const closed: number[] = [];
+      const ended = Promise.withResolvers<void>();
+      const server = fakeSocket({
+        // A command that is answered was run.
+        send: (text) => void (JSON.parse(text).type === "reply" && ended.resolve()),
+        close(code) {
+          closed.push(code);
+          ended.resolve();
+        },
+      });
+      return Effect.gen(function* () {
+        yield* accepting(server);
+        yield* (yield* Notes)
+          .get("one")
+          .serve(
+            HttpServerRequest.fromWeb(
+              new Request("https://notes/one", { headers: { upgrade: "websocket" } }),
+            ),
+            { allow: ["send"] },
+          );
+        const command = { type: "send", id: "1", text: "late" };
+        server.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(command) }));
+        yield* Effect.promise(() => ended.promise);
+        expect(turns).toEqual([]);
+        expect(closed[0]).toBe(1011);
+        server.dispatchEvent(new Event("close"));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          client(
+            async (request) => {
+              const url = new URL(request.url);
+              if (url.searchParams.has("history"))
+                return reads++ === 0
+                  ? Response.json({ error: "never started" }, { status: 412 })
+                  : Response.json({ entries: [], generation: "first" });
+              if (url.searchParams.has("live")) return sse("");
+              if (url.pathname.endsWith("/alchemy"))
+                return Response.json({
+                  generation: "first",
                   result: { model: "claude-haiku-5-5", bound: false },
                 });
               turns.push(await request.json());

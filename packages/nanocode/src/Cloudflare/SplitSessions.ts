@@ -354,6 +354,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           }),
         );
 
+      const unstarted = refused(412, "the session was never started");
+
       const snapshot = (key: string, history: HistoryOptions = { take: 0 }, follows = false) =>
         Effect.gen(function* () {
           if (options.models) {
@@ -698,7 +700,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               // The runner's index caps a page. A custom Split has none, so each page reads its whole log.
               const take = options.models ? 500 : Infinity;
               let page = yield* snapshot(key, { after, take }, true);
-              if (page.absent) return yield* refused(412, "the session was never started");
+              if (page.absent) return yield* unstarted;
               const { entries, generation } = page;
               while (page.next !== undefined) {
                 page = yield* snapshot(key, { after: page.next, take }, true).pipe(
@@ -761,7 +763,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             given,
             // A custom Split has no generations, and a snapshot of it reads its whole log.
             options.models
-              ? Effect.map(snapshot(key), ({ generation }) => generation)
+              ? Effect.flatMap(snapshot(key), ({ absent, generation }) =>
+                  absent ? unstarted : Effect.succeed(generation),
+                )
               : Effect.succeed(undefined),
           ),
       });

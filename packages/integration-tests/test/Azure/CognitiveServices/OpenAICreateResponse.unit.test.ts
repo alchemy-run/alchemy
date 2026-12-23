@@ -120,6 +120,18 @@ describe(
         yield* CognitiveServices.OpenAICreateResponse(deferred("Profile", "/accounts/3"), chat);
         yield* CognitiveServices.OpenAICreateResponse(deferred("profile", "/accounts/4"), chat);
         expect(assignments()).toHaveLength(4);
+        // These read the same, and are told apart by what they name.
+        const selected = Output.named(Output.literal("blue"), "prod");
+        for (const accountId of [
+          Output.interpolate`/accounts/${selected}`,
+          Output.interpolate`/accounts/${"prod"}`,
+        ])
+          yield* CognitiveServices.OpenAICreateResponse({ ...account("x"), accountId }, chat);
+        yield* CognitiveServices.OpenAICreateResponse(deferred("/accounts/one", "/a/5"), chat);
+        const named = yield* Effect.forEach(assignments().slice(4), ({ Props }) =>
+          Output.evaluate(Props.scope, {}),
+        );
+        expect(named).toEqual(["/accounts/blue", "/accounts/prod", "/a/5"]);
         // Two calls give one text: what the function captured is not in it.
         const under = (name: string) =>
           Output.map(Output.named(Output.literal("/accounts/"), "Base"), (base) => base + name);
@@ -130,7 +142,7 @@ describe(
           );
           expect(String(yield* Effect.flip(Effect.sandbox(unnamed)))).toContain("Output.named");
         }
-        expect(assignments()).toHaveLength(4);
+        expect(assignments()).toHaveLength(7);
       }).pipe(
         Effect.provideService(RuntimeContext, {
           Type: "Fly.Service",

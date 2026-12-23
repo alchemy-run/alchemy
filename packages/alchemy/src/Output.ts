@@ -504,11 +504,12 @@ const ofComposite = (output: unknown): boolean => {
 };
 
 /**
- * What an Output's environment variable is claimed for. The variable is named
- * after the Output's text, and a literal can have that of another: `true` that
- * of "true", and "Db.url" that of a resource's output.
+ * What tells an Output that isn't {@link isAnonymous} from another with the
+ * same text. A literal can have the text of another Output: `true` that of
+ * "true", and "Db.url" that of a resource's output. An environment variable is
+ * claimed for it, and a binding that names itself after an Output uses it.
  */
-const ownerOf = (output: Expr): string => {
+export const ownerOf = (output: Output | Expr): string => {
   const expr = (output as any)[ExprSymbol] ?? output;
   const text: string = expr[inspect]();
   if (isLiteralExpr(expr)) return JSON.stringify([typeof expr.value, text]);

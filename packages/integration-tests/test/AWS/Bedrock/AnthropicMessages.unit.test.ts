@@ -1,5 +1,6 @@
 import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import { AWSEnvironment } from "@alchemy.run/aws/Environment";
+import * as NanocodeAWS from "@alchemy.run/nanocode/AWS";
 import { describe, expect, test } from "@alchemy.run/test";
 import { Credentials } from "@distilled.cloud/aws/Credentials";
 import { Region } from "@distilled.cloud/aws/Region";
@@ -8,6 +9,8 @@ import * as Output from "alchemy/Output";
 import type { ResourceLike } from "alchemy/Resource";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { State } from "alchemy/State";
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type { HttpClientRequest } from "effect/http/HttpClientRequest";
@@ -105,7 +108,7 @@ describe("Bedrock.AnthropicMessages", { tags: ["unit", "provider:aws:bedrock"] }
     return Effect.gen(function* () {
       yield* Bedrock.AnthropicMessages(profile, claude, claude);
       yield* Bedrock.AnthropicMessages(claude, profile);
-      const label = `Allow(Host, AWS.Bedrock.AnthropicMessages(Profile.arn,${claude}))`;
+      const label = `Allow(Host, AWS.Bedrock.AnthropicMessages(Output("Profile.arn"),${claude}))`;
       expect(grants.map((grant) => grant.label)).toEqual([label, label]);
       expect(yield* Output.evaluate(grants[0]!.data, {})).toMatchObject({
         policyStatements: [
@@ -118,10 +121,58 @@ describe("Bedrock.AnthropicMessages", { tags: ["unit", "provider:aws:bedrock"] }
         String(yield* Effect.flip(Effect.sandbox(Bedrock.AnthropicMessages(looked)))),
       ).toContain("Output.named");
       yield* Bedrock.AnthropicMessages(Output.named(looked, "Team"));
-      expect(grants[2]!.label).toBe("Allow(Host, AWS.Bedrock.AnthropicMessages(Team))");
+      expect(grants[2]!.label).toBe('Allow(Host, AWS.Bedrock.AnthropicMessages(Output("Team")))');
+      // These read the same too, and are told apart by what they name.
+      const selected = Output.named(Output.literal("blue"), "prod");
+      yield* Bedrock.AnthropicMessages(Output.interpolate`anthropic.${selected}`);
+      yield* Bedrock.AnthropicMessages(Output.interpolate`anthropic.${"prod"}`);
+      yield* Bedrock.AnthropicMessages(Output.named(Output.literal("anthropic.blue"), claude));
+      yield* Bedrock.AnthropicMessages(claude);
+      const labels = grants.slice(3).map((grant) => grant.label);
+      expect(new Set(labels).size).toBe(4);
+      const granted = yield* Effect.forEach(grants.slice(3, 5), ({ data }) =>
+        Output.evaluate(data, {}),
+      );
+      expect(granted).toMatchObject(
+        ["blue", "prod"].map((name) => ({
+          policyStatements: [
+            { Resource: [`arn:aws:bedrock:us-west-2::foundation-model/anthropic.${name}`] },
+          ],
+        })),
+      );
     }).pipe(
       Binding.withHost(host(grants)),
       Effect.provide(bound([], () => new Response("{}"))),
+      Effect.provideService(
+        AWSEnvironment,
+        Effect.succeed({ accountId: "123456789012", region: "us-west-2" }) as never,
+      ),
+      Effect.provideService(State, undefined as never),
+    );
+  });
+
+  test.effect("reads its models from configuration", () => {
+    const grants: Array<{ label: string; data: unknown }> = [];
+    const model = Config.NonEmptyString("MODEL");
+    const missing = Config.NonEmptyString("OTHER");
+    return Effect.gen(function* () {
+      yield* Bedrock.AnthropicMessages(model);
+      expect(yield* Output.evaluate(grants[0]!.data, {})).toMatchObject({
+        policyStatements: [
+          { Resource: ["arn:aws:bedrock:us-west-2::foundation-model/anthropic.blue"] },
+        ],
+      });
+      for (const unset of [
+        Bedrock.AnthropicMessages(missing),
+        Bedrock.AnthropicMessages(model, missing),
+        NanocodeAWS.bedrock(missing),
+      ])
+        expect(yield* Effect.flip(unset)).toMatchObject({ _tag: "ConfigError" });
+      expect(grants).toHaveLength(1);
+    }).pipe(
+      Binding.withHost(host(grants)),
+      Effect.provide(bound([], () => new Response("{}"))),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ MODEL: "anthropic.blue" }))),
       Effect.provideService(
         AWSEnvironment,
         Effect.succeed({ accountId: "123456789012", region: "us-west-2" }) as never,

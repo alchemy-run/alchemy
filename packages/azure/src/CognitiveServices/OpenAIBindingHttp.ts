@@ -98,9 +98,8 @@ const labelOf = Effect.fnUntraced(function* (account: OpenAIGrantTarget) {
       ),
     );
   // ARM IDs ignore case. One that is not known yet is named by its expression, which doesn't.
-  // oxlint-disable-next-line typescript/no-base-to-string -- an Output's `toString` is its expression
-  const text = id.toString();
-  const hash = yield* sha256(Output.isLiteralExpr(id) ? text.toLowerCase() : text);
+  const owner = Output.ownerOf(id);
+  const hash = yield* sha256(Output.isLiteralExpr(id) ? owner.toLowerCase() : owner);
   return `Account${hash.slice(0, 16)}`;
 });
 

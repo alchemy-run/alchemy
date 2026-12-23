@@ -2,6 +2,7 @@ import type { List } from "@alchemy.run/ai/Middleware";
 import type { ModelClass } from "@alchemy.run/ai/Model";
 import { AnthropicMessages } from "@alchemy.run/aws/Bedrock/AnthropicMessages";
 import type { Input } from "alchemy/Input";
+import type { ConfigError } from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { IdentityEgress } from "./Egress.ts";
@@ -27,7 +28,7 @@ import { nativeModel, type NativeOptions } from "./Native.ts";
 export const bedrock = (
   model: Input<string>,
   ...additionalModels: Input<string>[]
-): Effect.Effect<IdentityEgress, never, AnthropicMessages> =>
+): Effect.Effect<IdentityEgress, ConfigError, AnthropicMessages> =>
   Effect.map(AnthropicMessages(model, ...additionalModels), (messages) => ({
     type: "bedrock",
     messages,

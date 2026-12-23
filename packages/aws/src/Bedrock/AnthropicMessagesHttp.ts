@@ -60,8 +60,9 @@ export const AnthropicMessagesHttp = Layer.effect(
           region: string;
         }>;
         // A model can be another resource's attribute, unknown until deploy:
-        // the label names it by its expression. Sorted, so the order of the
-        // arguments does not change the binding's identity.
+        // the label names it by its expression, apart from a literal with that
+        // text. Sorted, so the order of the arguments does not change the
+        // binding's identity.
         const models = [model, ...additionalModels];
         if (models.some(Output.isAnonymous))
           return yield* Effect.die(
@@ -69,7 +70,13 @@ export const AnthropicMessagesHttp = Layer.effect(
               "AWS.Bedrock.AnthropicMessages: name a computed model with Output.named, so its grant can be told from others",
             ),
           );
-        const labels = [...new Set(models.map((id) => id.toString()))].sort();
+        const labels = [
+          ...new Set(
+            models.map((id) =>
+              typeof id === "string" ? id : `Output(${JSON.stringify(Output.ownerOf(id))})`,
+            ),
+          ),
+        ].sort();
         yield* bind`AWS.Bedrock.AnthropicMessages(${labels.join(",")})`({
           policyStatements: [
             {
