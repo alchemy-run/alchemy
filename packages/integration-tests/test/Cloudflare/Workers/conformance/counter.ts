@@ -29,6 +29,12 @@ export const CounterLive = Counter.make(
             return [...entries.keys()];
           }),
         removeKey: (key: string) => state.storage.delete(key),
+        putKeys: (prefix: string, n: number) =>
+          state.storage.put(
+            Object.fromEntries(Array.from({ length: n }, (_, i) => [`${prefix}${i}`, i])),
+          ),
+        removeKeys: (prefix: string, n: number) =>
+          state.storage.delete(Array.from({ length: n }, (_, i) => `${prefix}${i}`)),
 
         // ── SQL ─────────────────────────────────────────────────
         sqlClear: () =>

@@ -283,7 +283,7 @@ describe.skipIf(!!process.env.FAST)(
                 domain: R53_SITE,
               });
               return {
-                hostedZoneId: zone.id,
+                hostedZoneId: zone.hostedZoneId,
                 url: site.url,
                 distributionId: site.distribution!.distributionId,
                 domainName: site.distribution!.domainName as unknown as string,

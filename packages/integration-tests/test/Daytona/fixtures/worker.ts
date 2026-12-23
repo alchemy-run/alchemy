@@ -71,7 +71,7 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
           });
           const secret = yield* secrets.put({
             name: `alchemy-tagged-${prefix}`,
-            value: "tagged",
+            value: Redacted.make("tagged"),
             description: "tag test",
           });
           return yield* HttpServerResponse.json({
@@ -201,7 +201,9 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
             Effect.map((e) => e._tag),
           );
           // Re-initializing the daemon sets its auth token; the toolbox keeps working.
-          const initialized = yield* sandbox.server.initialize({ token: `alchemy-${prefix}` });
+          const initialized = yield* sandbox.server.initialize({
+            token: Redacted.make(`alchemy-${prefix}`),
+          });
           const afterInit = yield* sandbox.exec("echo init-ok");
           // Daytona Cloud serves telemetry from its Analytics API (below); the
           // sandbox-scoped endpoints are switched off.
@@ -332,8 +334,16 @@ export default class DaytonaWorker extends Cloudflare.Worker<DaytonaWorker>()(
 
         if (url.pathname === "/secret") {
           const name = `alchemy-bindings-${prefix}`;
-          const first = yield* secrets.put({ name, value: "one", hosts: ["api.github.com"] });
-          const second = yield* secrets.put({ name, value: "two", hosts: ["api.github.com"] });
+          const first = yield* secrets.put({
+            name,
+            value: Redacted.make("one"),
+            hosts: ["api.github.com"],
+          });
+          const second = yield* secrets.put({
+            name,
+            value: Redacted.make("two"),
+            hosts: ["api.github.com"],
+          });
           const found = yield* secrets.get(name);
           yield* secrets.delete(name);
           const after = yield* secrets.get(name);

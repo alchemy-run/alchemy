@@ -32,6 +32,8 @@ export CLOUDFLARE_API_KEY=alchemy-fake-local-cloudflare-key
 export CLOUDFLARE_EMAIL=alchemy-local@example.invalid
 export CLOUDFLARE_ACCOUNT_EMAIL="$CLOUDFLARE_EMAIL"
 
+export DISCORD_BOT_TOKEN=alchemy-fake-local-discord-token
+
 export DOPPLER_TOKEN=alchemy-fake-local-doppler-token
 export E2B_API_KEY=alchemy-fake-local-e2b-api-key
 export FLY_API_TOKEN=alchemy-fake-local-fly-token
@@ -60,6 +62,7 @@ export PRISMA_SERVICE_TOKEN=alchemy-fake-local-prisma-token
 export PRISMA_API_TOKEN="$PRISMA_SERVICE_TOKEN"
 export RAILWAY_API_TOKEN=alchemy-fake-local-railway-token
 export STRIPE_API_KEY=sk_test_alchemy_fake_local
+export POLAR_ACCESS_TOKEN=polar_oat_alchemy_fake_local
 
 # exec preserves arguments, signals, and the wrapped command's exit status.
 exec "$@"

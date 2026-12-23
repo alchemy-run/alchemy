@@ -26,8 +26,8 @@ export type GetCopyrightFromBoundingBoxClient = (
  * On a host with a managed identity (an Azure Function, Function App, Web
  * App, Container App, container group, VM, or AKS workload identity) the
  * role goes to that identity; any other host (a Cloudflare Worker, an AWS
- * Lambda) gets an Entra service principal and client secret (see
- * `AzureBindings`).
+ * Lambda) gets an Entra service principal that trusts the host's OIDC
+ * tokens, or a client secret where it has none (see `AzureBindings`).
  * Provide {@link GetCopyrightFromBoundingBoxHttp}.
  *
  * ### Calling GetCopyrightFromBoundingBox

@@ -18,6 +18,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createLabResourceName, DEVTESTLAB_NAMESPACE, diverges, getLab } from "./Common.ts";
@@ -232,7 +233,8 @@ export const LabProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         (news.name !== undefined && news.name.toLowerCase() !== output.labName.toLowerCase()) ||

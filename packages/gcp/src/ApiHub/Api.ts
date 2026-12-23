@@ -45,7 +45,7 @@ export type ApiProps = {
   /**
    * Location (`us-central1`, …). Must match the ApiHub instance location.
    * Immutable — changing it replaces the API.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

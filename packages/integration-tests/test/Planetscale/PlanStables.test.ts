@@ -88,6 +88,7 @@ const branchAttrs = () => ({
   database: DB_NAME,
   parentBranch: "main",
   production: false,
+  deletionProtection: false,
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
   htmlUrl: `https://app.planetscale.com/${ORG}/${DB_NAME}/${BRANCH_NAME}`,
@@ -133,6 +134,27 @@ const roleAttrs = () => ({
   organization: ORG,
   branch: BRANCH_NAME,
   ttl: null,
+});
+
+const backupPolicyAttrs = () => ({
+  id: "bpol_123",
+  organization: ORG,
+  database: DB_NAME,
+  name: "daily-prod",
+  displayName: "daily-prod",
+  target: "production" as const,
+  retentionValue: 7,
+  retentionUnit: "day",
+  frequencyValue: 1,
+  frequencyUnit: "day",
+  scheduleTime: "02:00",
+  scheduleDay: undefined,
+  scheduleWeek: undefined,
+  required: false,
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+  lastRanAt: undefined,
+  nextRunAt: "2026-01-02T02:00:00Z",
 });
 
 const stateRow = (
@@ -379,6 +401,131 @@ describe(
 
         expect(plan.resources.Branch!.action).toBe("update");
         expect(plan.resources.Role!.action).toBe("replace");
+      }),
+    );
+
+    test(
+      "backup policy updates in place on schedule/database settings changes and replaces on database or organization change",
+      Effect.gen(function* () {
+        const dbAttrs = databaseAttrs({});
+        const dbProps = { name: DB_NAME, clusterSize: "PS_10" as const };
+        const basePolicyProps = {
+          name: "daily-prod",
+          target: "production" as const,
+          frequency: "1 day" as const,
+          retention: "7 days" as const,
+          schedule: { time: "02:00" },
+        };
+
+        yield* seed({
+          Db: stateRow("Db", "Planetscale.PostgresDatabase", dbProps, dbAttrs),
+          Policy: stateRow(
+            "Policy",
+            "Planetscale.BackupPolicy",
+            { ...basePolicyProps, database: dbAttrs },
+            backupPolicyAttrs(),
+          ),
+        });
+
+        // Unchanged stack is a noop; forced deploy updates in place.
+        const unchangedProgram = Effect.gen(function* () {
+          const db = yield* Planetscale.PostgresDatabase("Db", dbProps);
+          yield* Planetscale.BackupPolicy("Policy", { ...basePolicyProps, database: db });
+        });
+        const steady = yield* makePlan(unchangedProgram);
+        expect(steady.resources.Db!.action).toBe("noop");
+        expect(steady.resources.Policy!.action).toBe("noop");
+
+        const forced = yield* makePlan(unchangedProgram, { force: true });
+        expect(forced.resources.Db!.action).toBe("update");
+        expect(forced.resources.Policy!.action).toBe("update");
+
+        // In-place database update + in-place policy schedule/target/retention update.
+        const inPlace = yield* Effect.gen(function* () {
+          const db = yield* Planetscale.PostgresDatabase("Db", {
+            ...dbProps,
+            requireApprovalForDeploy: true,
+          });
+          yield* Planetscale.BackupPolicy("Policy", {
+            ...basePolicyProps,
+            database: db,
+            name: "weekly-dev",
+            target: "development",
+            frequency: "1 week",
+            retention: "4 weeks",
+            schedule: { time: "04:00", day: "monday" },
+          });
+        }).pipe(makePlan);
+        expect(inPlace.resources.Db!.action).toBe("update");
+        expect(inPlace.resources.Policy!.action).toBe("update");
+
+        // Changing organization replaces the policy.
+        const orgChanged = yield* Effect.gen(function* () {
+          const db = yield* Planetscale.PostgresDatabase("Db", dbProps);
+          yield* Planetscale.BackupPolicy("Policy", {
+            ...basePolicyProps,
+            database: db,
+            organization: "other-org",
+          });
+        }).pipe(makePlan);
+        expect(orgChanged.resources.Policy!.action).toBe("replace");
+
+        // Changing database replaces the policy.
+        const dbChanged = yield* Effect.gen(function* () {
+          yield* Planetscale.PostgresDatabase("Db", dbProps);
+          yield* Planetscale.BackupPolicy("Policy", {
+            ...basePolicyProps,
+            organization: ORG,
+            database: "other-db",
+          });
+        }).pipe(makePlan);
+        expect(dbChanged.resources.Policy!.action).toBe("replace");
+      }),
+    );
+
+    // Toggling deletionProtection is an in-place branch update, so `name`
+    // stays stable and downstream roles must not be replaced.
+    test(
+      "role updates (not replaces) when its branch toggles deletionProtection",
+      Effect.gen(function* () {
+        const database = databaseAttrs({});
+
+        yield* seed({
+          Branch: stateRow(
+            "Branch",
+            "Planetscale.PostgresBranch",
+            { name: BRANCH_NAME, database, deletionProtection: false },
+            branchAttrs(),
+          ),
+          Role: stateRow(
+            "Role",
+            "Planetscale.PostgresRole",
+            {
+              name: ROLE_NAME,
+              database,
+              branch: branchAttrs(),
+              inheritedRoles: ["pg_read_all_data"],
+            },
+            roleAttrs(),
+          ),
+        });
+
+        const plan = yield* Effect.gen(function* () {
+          const branch = yield* Planetscale.PostgresBranch("Branch", {
+            name: BRANCH_NAME,
+            database: database as unknown as Planetscale.PostgresDatabase,
+            deletionProtection: true,
+          });
+          yield* Planetscale.PostgresRole("Role", {
+            name: ROLE_NAME,
+            database: database as unknown as Planetscale.PostgresDatabase,
+            branch,
+            inheritedRoles: ["pg_read_all_data"],
+          });
+        }).pipe(makePlan);
+
+        expect(plan.resources.Branch!.action).toBe("update");
+        expect(plan.resources.Role!.action).toBe("update");
       }),
     );
   },

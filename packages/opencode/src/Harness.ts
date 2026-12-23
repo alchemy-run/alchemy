@@ -7,19 +7,28 @@ import {
   type Evaluator,
 } from "@alchemy.run/ai/CodeMode";
 import type { DeclaredNamespace, DeclaredTool, JsonSchema } from "@alchemy.run/ai/Declarations";
-import type {
-  HistoryOptions,
-  QueuedMessage,
-  SessionEntry,
-  SessionEvent,
-  SessionPage,
-  SessionState,
+import {
+  memoryValues,
+  type EngineValues,
+  type HistoryOptions,
+  type QueuedMessage,
+  type SessionEntry,
+  type SessionEvent,
+  type SessionPage,
+  type SessionState,
 } from "@alchemy.run/ai/Harness";
 import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
 import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
+import {
+  ThreadStateStore,
+  threadStateKey,
+  threadStateStoreOf,
+  type AnyThreadState,
+  type ThreadStateOf,
+} from "@alchemy.run/ai/ThreadState";
 import {
   callTool,
   parametersJsonSchema,
@@ -34,6 +43,7 @@ import type { Plugin } from "@opencode/plugin";
 import * as Alchemy from "alchemy";
 import type { Callback } from "alchemy/Callback";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { LanguageModel, McpClient, Tool as AiToolSchema } from "effect/ai";
 import * as Cause from "effect/Cause";
@@ -116,6 +126,13 @@ export interface HarnessOptions<
    * @internal
    */
   readonly acting?: (session: string) => Effect.Effect<Stored | undefined, unknown, RuntimeContext>;
+  /**
+   * Where each session's state (`AI.ThreadState`) is kept, when the process
+   * keeps its sessions' other values there too.
+   * @default the storage's values, or memory
+   * @internal
+   */
+  readonly values?: EngineValues;
   /**
    * What the sandboxes of sessions are given, by the start of the session's
    * name. `OpenCode.HarnessLive` sets it from the bindings each process
@@ -206,6 +223,11 @@ export interface Session {
    * `AI.Sandboxes` Layer names or labels the sandbox by.
    */
   readonly sandboxKey: string;
+  /**
+   * The session's value of a declared state (`AI.ThreadState`): what its tools
+   * read and write as `yield* Phase` and `Phase.set`.
+   */
+  readonly state: <S extends AnyThreadState>(state: S) => ThreadStateOf<S["spec"]["initial"]>;
   /** OpenCode's id for the session. */
   readonly id: Effect.Effect<string, OpenCodeError, RuntimeContext>;
   /** Whether OpenCode has this session. */
@@ -243,7 +265,7 @@ export interface Session {
    * Where the session stands now: whether it is working, what is queued,
    * the tools that are running, and how its newest turn ended.
    */
-  readonly state: Effect.Effect<SessionState, OpenCodeError, RuntimeContext>;
+  readonly status: Effect.Effect<SessionState, OpenCodeError, RuntimeContext>;
   /** A page of the transcript, numbered as `events` numbers it. */
   readonly history: (
     options?: HistoryOptions,
@@ -345,11 +367,6 @@ const sessionIdFor = (name: string) => `ses_${idTail(name)}`;
 /** OpenCode's id for the user message of the prompt with this `requestId`. */
 const messageIdFor = (requestId: string) => `msg_${idTail(requestId)}`;
 
-const messageOf = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String((cause as { message: unknown }).message)
-    : String(cause);
-
 const fail = (message: string, cause?: unknown) =>
   new OpenCodeError({ message, ...(cause !== undefined ? { cause } : {}) });
 
@@ -382,7 +399,7 @@ interface Built {
     server: string,
     tool: string,
     args: unknown,
-    services: Context.Context<Sandbox | ToolCall>,
+    services: Context.Context<Sandbox | ToolCall | ThreadStateStore>,
   ) => Effect.Effect<
     { readonly text: string; readonly structured?: unknown; readonly isError: boolean },
     never,
@@ -440,7 +457,7 @@ const runProgram = (
   programmed: ReadonlyMap<string, Programmed>,
   call: Built["call"],
   code: string,
-  services: Context.Context<Sandbox | ToolCall>,
+  services: Context.Context<Sandbox | ToolCall | ThreadStateStore>,
 ): Effect.Effect<{ readonly text: string; readonly isError: boolean }, never, RuntimeContext> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<RuntimeContext>();
@@ -520,6 +537,9 @@ export const Harness = <
     const name = options.name ?? "alchemy";
     const storage = yield* (yield* Storage).instance;
     const instanceId = storage.id;
+    // Where each session's state is kept: beside OpenCode's own tables.
+    const values: EngineValues = options.values ?? storage.values ?? memoryValues();
+    const threadStateOf = (session: string) => threadStateStoreOf(values, session);
     // Where tools find files and a shell. A harness without sandboxes runs
     // only tools that need neither.
     const sandboxes = Option.getOrUndefined(yield* Effect.serviceOption(Sandboxes));
@@ -925,7 +945,7 @@ export const Harness = <
                   const call = Context.make(ToolCall, {
                     conversationId: session,
                     callId: context.id,
-                  });
+                  }).pipe(Context.add(ThreadStateStore, threadStateOf(session)));
                   const result = await run(
                     state.call(
                       server,
@@ -935,7 +955,7 @@ export const Harness = <
                       (sandbox === undefined
                         ? call
                         : Context.add(call, Sandbox, sandbox)) as Context.Context<
-                        Sandbox | ToolCall
+                        Sandbox | ToolCall | ThreadStateStore
                       >,
                     ),
                   );
@@ -1698,6 +1718,7 @@ export const Harness = <
         }).pipe(lockOf(sessionName).withPermits(1), Effect.ensuring(closeSoon));
       return {
         name: sessionName,
+        state: (declared) => declared.in(threadStateOf(sessionName)),
         sandboxKey: sandboxKey(instanceId, sessionName),
         id: sessionIdOf(sessionName),
         exists: use(
@@ -1733,7 +1754,7 @@ export const Harness = <
               eventsOf(sessionID, eventOptions?.after ?? 0),
             ),
           ),
-        state: Effect.flatMap(sessionIdOf(sessionName), stateOf).pipe(Effect.ensuring(closeSoon)),
+        status: Effect.flatMap(sessionIdOf(sessionName), stateOf).pipe(Effect.ensuring(closeSoon)),
         history: (historyOptions = {}) =>
           Effect.gen(function* () {
             const entries = yield* stored(yield* sessionIdOf(sessionName));
@@ -1788,6 +1809,15 @@ export const Harness = <
             yield* use((client) => client.experimental.session.wait({ sessionID }), "wait");
             yield* onSandbox(sessionName, (sandboxes, key) => sandboxes.remove(key));
             yield* use((client) => client.session.remove({ sessionID }), "remove");
+            // Its state goes with it: the name opened again starts from each state's `initial`.
+            yield* Effect.mapError(
+              values.delete(threadStateKey(sessionName)),
+              (cause) =>
+                new OpenCodeError({
+                  message: `The state of ${sessionName} was not removed`,
+                  cause,
+                }),
+            );
             // What this instance remembers of the session goes with it.
             sessionIds.delete(sessionName);
             namesById.delete(sessionID);

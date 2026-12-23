@@ -75,6 +75,7 @@ test.provider.skipIf(!runLifecycle)(
             tier: "db-f1-micro",
             backup: { enabled: false },
             deletionProtectionEnabled: false,
+            connectorEnforcement: "REQUIRED",
             labels: { env: "test" },
           });
         }),
@@ -87,15 +88,18 @@ test.provider.skipIf(!runLifecycle)(
       expect(created.tier).toEqual("db-f1-micro");
       expect(created.labels).toMatchObject({ env: "test" });
       expect(created.deletionProtectionEnabled).toEqual(false);
-      expect(created.state).toEqual("RUNNABLE");
+      expect(created.connectorEnforcement).toEqual("REQUIRED");
+      expect(created.serverCaCert).toContain("BEGIN CERTIFICATE");
 
       const fetched = yield* sqladmin.getInstances({
         project: created.project,
         instance: created.instanceName,
       });
       expect(fetched.name).toEqual(created.instanceName);
+      expect(fetched.state).toEqual("RUNNABLE");
       expect(fetched.settings?.userLabels?.env).toEqual("test");
       expect(fetched.settings?.tier).toEqual("db-f1-micro");
+      expect(fetched.settings?.connectorEnforcement).toEqual("REQUIRED");
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -106,6 +110,7 @@ test.provider.skipIf(!runLifecycle)(
             tier: "db-f1-micro",
             backup: { enabled: false },
             deletionProtectionEnabled: false,
+            connectorEnforcement: "NOT_REQUIRED",
             labels: { env: "prod", role: "db" },
           });
         }),
@@ -120,6 +125,7 @@ test.provider.skipIf(!runLifecycle)(
       });
       expect(refetched.settings?.userLabels?.env).toEqual("prod");
       expect(refetched.settings?.userLabels?.role).toEqual("db");
+      expect(refetched.settings?.connectorEnforcement).toEqual("NOT_REQUIRED");
 
       yield* stack.destroy();
 

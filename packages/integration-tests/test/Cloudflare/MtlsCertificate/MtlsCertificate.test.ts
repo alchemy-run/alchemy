@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import type { InferEnv } from "@alchemy.run/cloudflare/Workers/InferEnv";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as mtls from "@distilled.cloud/cloudflare/mtls-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Provider from "alchemy/Provider";
 import { poll } from "alchemy/Util/poll";
@@ -54,7 +54,7 @@ describe.sequential(
         expect(cert.name).toBeDefined();
         expect(cert.expiresOn).toBeDefined();
 
-        const actual = yield* mtls.getMtlsCertificate({
+        const actual = yield* ssl.getMtlsCertificate({
           accountId,
           mtlsCertificateId: cert.mtlsCertificateId,
         });
@@ -85,7 +85,7 @@ describe.sequential(
         expect(cert.mtlsCertificateId).toBeDefined();
         expect(cert.ca).toEqual(false);
 
-        const actual = yield* mtls.getMtlsCertificate({
+        const actual = yield* ssl.getMtlsCertificate({
           accountId,
           mtlsCertificateId: cert.mtlsCertificateId,
         });
@@ -125,7 +125,7 @@ describe.sequential(
         // The old certificate must be gone after the replacement completes.
         yield* waitForDelete(accountId, original.mtlsCertificateId);
 
-        const actual = yield* mtls.getMtlsCertificate({
+        const actual = yield* ssl.getMtlsCertificate({
           accountId,
           mtlsCertificateId: replaced.mtlsCertificateId,
         });
@@ -181,7 +181,7 @@ describe.sequential(
 
         yield* waitForDelete(accountId, original.mtlsCertificateId);
 
-        const actual = yield* mtls.getMtlsCertificate({
+        const actual = yield* ssl.getMtlsCertificate({
           accountId,
           mtlsCertificateId: replaced.mtlsCertificateId,
         });
@@ -233,7 +233,7 @@ describe.sequential(
             }),
           );
 
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: worker.workerName,
           });
@@ -274,7 +274,7 @@ describe.sequential(
             }),
           );
 
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: worker.workerName,
           });
@@ -333,7 +333,7 @@ describe.sequential(
 );
 
 const waitForDelete = (accountId: string, mtlsCertificateId: string) =>
-  mtls.getMtlsCertificate({ accountId, mtlsCertificateId }).pipe(
+  ssl.getMtlsCertificate({ accountId, mtlsCertificateId }).pipe(
     Effect.flatMap((cert) =>
       cert.id === mtlsCertificateId
         ? Effect.fail({ _tag: "CertificateNotDeleted" } as const)

@@ -1,4 +1,5 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { stablePrunedValue } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import {
   alchemyLabelKeys,
@@ -159,27 +160,9 @@ export const toDataPolicyId = (id: string, requested: string | undefined, existi
 export const sameText = (left: string | undefined, right: string | undefined) =>
   (left ?? "") === (right ?? "");
 
-const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") return value.length === 0 ? undefined : value;
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
 export const sameJson = (left: unknown, right: unknown) =>
-  JSON.stringify(canonical(left) ?? null) === JSON.stringify(canonical(right) ?? null);
+  JSON.stringify(stablePrunedValue(left) ?? null) ===
+  JSON.stringify(stablePrunedValue(right) ?? null);
 
 export const sortedStrings = (values: readonly string[] | undefined) =>
   [...(values ?? [])]

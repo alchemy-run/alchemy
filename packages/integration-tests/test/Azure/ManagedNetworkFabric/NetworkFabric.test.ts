@@ -3,12 +3,13 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as mnf from "@distilled.cloud/azure/managednetworkfabric";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
 import { logLevel, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 const controllerId = process.env.AZURE_NEXUS_NFC_ID ?? "";
-const terminalServerPassword = process.env.AZURE_NEXUS_TS_PASSWORD ?? "";
+const terminalServerPassword = Redacted.make(process.env.AZURE_NEXUS_TS_PASSWORD ?? "");
 
 const get = (resourceGroupName: string, networkFabricName: string) =>
   Effect.gen(function* () {

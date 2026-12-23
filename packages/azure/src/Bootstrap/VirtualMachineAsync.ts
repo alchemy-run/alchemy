@@ -10,7 +10,7 @@
  */
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
-import { decodeEnvValue } from "./VirtualMachineCore.ts";
+import { revealEnvValue } from "alchemy/Util/EnvValue";
 
 export { loadEnv } from "./VirtualMachineCore.ts";
 
@@ -22,7 +22,9 @@ export interface AsyncHandler {
 /** Serve `handler.fetch` on `PORT` (default 3000). */
 export const serve = (handler: AsyncHandler, envKeys: readonly string[]) => {
   const env: Record<string, unknown> = {};
-  for (const key of envKeys) env[key] = decodeEnvValue(process.env[key]);
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
+  for (const key of envKeys) env[key] = revealEnvValue(process.env[key]);
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   const port = Number(process.env.PORT ?? 3000);
 
   const server = createServer(async (req, res) => {

@@ -5,6 +5,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "query-handler.ts");
@@ -25,7 +26,7 @@ export default RedshiftQueryFunction.make(
     const namespace = yield* RedshiftServerless.Namespace("QueryNamespace", {
       namespaceName: "alchemy-test-rs-ns",
       dbName: "dev",
-      adminUsername: "alchemyadmin",
+      adminUsername: Redacted.make("alchemyadmin"),
       manageAdminPassword: true,
     });
     const workgroup = yield* RedshiftServerless.Workgroup("QueryWorkgroup", {

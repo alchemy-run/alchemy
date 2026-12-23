@@ -223,7 +223,7 @@ export const GoogleTagGatewayProvider = () =>
       if (observed !== undefined && configEquals(observed, desired)) {
         return { zoneId, ...observed, initialConfig };
       }
-      const updated = yield* googleTagGateway.putConfig({
+      const updated = yield* googleTagGateway.updateConfig({
         zoneId,
         enabled: desired.enabled,
         endpoint: desired.endpoint,
@@ -256,7 +256,7 @@ export const GoogleTagGatewayProvider = () =>
       // crashed run).
       if (configEquals(toConfig(observed), target)) return;
       yield* googleTagGateway
-        .putConfig({
+        .updateConfig({
           zoneId,
           enabled: target.enabled,
           endpoint: target.endpoint,
@@ -278,7 +278,7 @@ const resolve = Effect.fn(function* (zone: Reference) {
 });
 
 type ConfigResponse = NonNullable<
-  googleTagGateway.GetConfigResponse | googleTagGateway.PutConfigResponse
+  googleTagGateway.GetConfigResponse | googleTagGateway.UpdateConfigResponse
 >;
 
 const toConfig = (response: ConfigResponse): Config => ({

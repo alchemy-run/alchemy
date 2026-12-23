@@ -41,6 +41,10 @@ export interface CertificateValidation extends Resource<
  * listener, an API Gateway domain) take this resource's `certificateArn`,
  * so they deploy only after issuance. Deleting it deletes nothing.
  *
+ * Pass `certificateArn` through the validation records (as below) so the
+ * wait starts only once they are published: a record that fails to publish
+ * then fails the deploy with its own error instead of a ten-minute wait.
+ *
  * A `CAA_ERROR` fails with `CertificateCaaError`, naming the CAA records to
  * add. Issuance is polled for up to ten minutes.
  * ### Waiting For Issuance
@@ -50,13 +54,17 @@ export interface CertificateValidation extends Resource<
  *   domainName: "app.example.com",
  *   dnsValidation: "external",
  * });
- * yield* Cloudflare.DNS.RecordList("CertValidation", {
+ * const records = yield* Cloudflare.DNS.RecordList("CertValidation", {
  *   records: cert.domainValidationOptions.pipe(
  *     Output.map(AWS.ACM.validationRecordsOf),
  *   ),
  * });
  * const issued = yield* AWS.ACM.CertificateValidation("CertIssued", {
- *   certificateArn: cert.certificateArn,
+ *   // waits for the records before polling ACM
+ *   certificateArn: Output.map(
+ *     Output.all(cert.certificateArn, Output.of(records)),
+ *     ([arn]) => arn,
+ *   ),
  * });
  * // issued.certificateArn is safe to attach to a distribution or listener.
  * ```

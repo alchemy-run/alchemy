@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   listLabeledPages,
   membershipName,
   normalizeLocation,
@@ -359,7 +359,7 @@ export const MembershipsFeatureProvider = () =>
       const observedLabels = tagRecord(current.labels);
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const specChanged =
-        news.spec !== undefined && fingerprint(current.spec) !== fingerprint(news.spec);
+        news.spec !== undefined && stablePrunedJson(current.spec) !== stablePrunedJson(news.spec);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         specChanged && "spec",

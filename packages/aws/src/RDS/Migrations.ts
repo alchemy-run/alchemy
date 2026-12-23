@@ -12,6 +12,7 @@ import * as Lambda from "@distilled.cloud/aws/lambda";
 import * as rds from "@distilled.cloud/aws/rds";
 import * as rdsdata from "@distilled.cloud/aws/rds-data";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -240,12 +241,7 @@ const readSecretCredentials = Effect.fn(function* (secretArn: string) {
   const value = yield* secretsmanager
     .getSecretValue({ SecretId: secretArn })
     .pipe(Effect.mapError(migrationError(`Reading secret ${secretArn}`)));
-  const secretString =
-    value.SecretString === undefined
-      ? "{}"
-      : typeof value.SecretString === "string"
-        ? value.SecretString
-        : Redacted.value(value.SecretString);
+  const secretString = value.SecretString === undefined ? "{}" : reveal(value.SecretString);
   const secret = yield* Effect.try({
     try: () => JSON.parse(secretString) as { username?: string; password?: string },
     catch: (cause) => new MigrationError({ message: `Secret ${secretArn} is not JSON`, cause }),

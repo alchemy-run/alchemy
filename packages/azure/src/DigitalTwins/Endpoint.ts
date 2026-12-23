@@ -1,6 +1,6 @@
 import * as digitaltwins from "@distilled.cloud/azure/digitaltwins";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -20,7 +21,6 @@ import {
   instanceOwnedByStage,
   type ManagedIdentityReference,
   sameIdentityReference,
-  secretValue,
 } from "./Common.ts";
 
 export type EndpointType = "EventHub" | "EventGrid" | "ServiceBus";
@@ -71,12 +71,12 @@ export interface EndpointProps {
    * including `EntityPath`.
    * @default unset (Azure's default)
    */
-  primaryConnectionString?: string | Redacted.Redacted<string>;
+  primaryConnectionString?: Redacted.Redacted<string>;
   /**
    * Event Hubs / Service Bus (`KeyBased`): secondary connection string.
    * @default unset (Azure's default)
    */
-  secondaryConnectionString?: string | Redacted.Redacted<string>;
+  secondaryConnectionString?: Redacted.Redacted<string>;
   /**
    * Event Grid: topic endpoint URL, e.g. `https://{topic}.{region}-1.eventgrid.azure.net/api/events`.
    * @default unset
@@ -86,12 +86,12 @@ export interface EndpointProps {
    * Event Grid: primary access key of the topic.
    * @default unset (Azure's default)
    */
-  accessKey1?: string | Redacted.Redacted<string>;
+  accessKey1?: Redacted.Redacted<string>;
   /**
    * Event Grid: secondary access key of the topic.
    * @default unset (Azure's default)
    */
-  accessKey2?: string | Redacted.Redacted<string>;
+  accessKey2?: Redacted.Redacted<string>;
   /**
    * Dead-letter storage container URL for `IdentityBased` authentication.
    * @default unset
@@ -101,7 +101,7 @@ export interface EndpointProps {
    * Dead-letter storage container SAS URL for `KeyBased` authentication.
    * @default unset (Azure's default)
    */
-  deadLetterSecret?: string | Redacted.Redacted<string>;
+  deadLetterSecret?: Redacted.Redacted<string>;
 }
 
 export interface Endpoint extends Resource<
@@ -222,7 +222,7 @@ const toAttrs = (
   createdTime: observed.properties.createdTime ?? undefined,
 });
 
-/** The full PUT body for the endpoint (secrets unwrapped). */
+/** The full PUT body for the endpoint. */
 const desiredProperties = (
   news: EndpointProps,
 ): digitaltwins.DigitalTwinsEndpointResourcePropertiesInput => {
@@ -231,7 +231,7 @@ const desiredProperties = (
   const base = {
     authenticationType,
     deadLetterUri: news.deadLetterUri,
-    deadLetterSecret: secretValue(news.deadLetterSecret),
+    deadLetterSecret: news.deadLetterSecret,
     identity: identityBased ? (news.identity ?? { type: "SystemAssigned" }) : undefined,
   };
   switch (news.endpointType) {
@@ -242,8 +242,8 @@ const desiredProperties = (
         ...base,
         endpointType: "EventGrid",
         TopicEndpoint: news.topicEndpoint,
-        accessKey1: secretValue(news.accessKey1),
-        accessKey2: secretValue(news.accessKey2),
+        accessKey1: news.accessKey1,
+        accessKey2: news.accessKey2,
       } as digitaltwins.EventGridInput;
     case "EventHub":
       return {
@@ -251,8 +251,8 @@ const desiredProperties = (
         endpointType: "EventHub",
         endpointUri: news.endpointUri,
         entityPath: news.entityPath,
-        connectionStringPrimaryKey: secretValue(news.primaryConnectionString),
-        connectionStringSecondaryKey: secretValue(news.secondaryConnectionString),
+        connectionStringPrimaryKey: news.primaryConnectionString,
+        connectionStringSecondaryKey: news.secondaryConnectionString,
       };
     case "ServiceBus":
       return {
@@ -260,8 +260,8 @@ const desiredProperties = (
         endpointType: "ServiceBus",
         endpointUri: news.endpointUri,
         entityPath: news.entityPath,
-        primaryConnectionString: secretValue(news.primaryConnectionString),
-        secondaryConnectionString: secretValue(news.secondaryConnectionString),
+        primaryConnectionString: news.primaryConnectionString,
+        secondaryConnectionString: news.secondaryConnectionString,
       };
   }
 };
@@ -313,7 +313,7 @@ const secretsOf = (props: EndpointProps | undefined) =>
         props.accessKey1,
         props.accessKey2,
         props.deadLetterSecret,
-      ].map(secretValue);
+      ];
 
 export const EndpointProvider = () =>
   Provider.succeed(Endpoint, {
@@ -325,7 +325,8 @@ export const EndpointProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         news.instance.toLowerCase() !== output.instance.toLowerCase() ||
@@ -383,7 +384,8 @@ export const EndpointProvider = () =>
       // Ensure + sync: the PUT replaces the whole endpoint. Secrets are
       // obfuscated on read, so a secret change is detected against the
       // previous props (and always re-sent on adoption).
-      const secretsChanged = JSON.stringify(secretsOf(olds)) !== JSON.stringify(secretsOf(news));
+      // deepEqual compares the secrets by value.
+      const secretsChanged = !deepEqual(secretsOf(olds), secretsOf(news));
       if (observed === undefined || !observedMatches(observed, properties) || secretsChanged) {
         yield* digitaltwins.DigitalTwinsEndpointCreateOrUpdate({
           subscriptionId,

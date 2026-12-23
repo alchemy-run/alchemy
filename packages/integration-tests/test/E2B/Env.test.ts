@@ -2,9 +2,9 @@ import * as E2B from "@alchemy.run/e2b";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as sandboxes from "@distilled.cloud/e2b/sandboxes";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { expectedEnv } from "../EnvValues.ts";
 import EnvTemplate from "./fixtures/env-program.ts";
@@ -24,9 +24,7 @@ const fetchFromSandbox = (templateId: string) =>
           .get(`https://3000-${sandbox.sandboxID}.${sandbox.domain ?? "e2b.app"}/`, {
             headers: token
               ? {
-                  "e2b-traffic-access-token": Redacted.isRedacted(token)
-                    ? Redacted.value(token)
-                    : token,
+                  "e2b-traffic-access-token": reveal(token),
                 }
               : {},
           })

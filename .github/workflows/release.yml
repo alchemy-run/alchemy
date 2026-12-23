@@ -28,8 +28,14 @@ env:
   ALCHEMY_REPO: alchemy-run/alchemy
 
 jobs:
+  # The engine `Verify.model` runs, for each platform: packed into @alchemy.run/symbolic.
+  engine:
+    name: Native engine
+    uses: ./.github/workflows/engine.yml
+
   build:
     name: Build and pack
+    needs: engine
     runs-on: blacksmith-8vcpu-ubuntu-2404
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
@@ -67,6 +73,50 @@ jobs:
 
       - name: Build release packages
         run: pnpm build:pkg
+
+      - name: Download the native engine
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: symbolic-*
+          path: packages/symbolic/bin
+          merge-multiple: true
+
+      # An artifact keeps no file modes, and every platform has to be there.
+      - name: Check the native engine
+        run: |
+          set -euo pipefail
+          for platform in linux-x64 linux-arm64 darwin-arm64 darwin-x64; do
+            chmod +x "packages/symbolic/bin/$platform/symbolic"
+          done
+          (echo '{}' | packages/symbolic/bin/linux-x64/symbolic || true) | grep -q '"failed"'
+
+      # The engine with the solver in it goes into the package of its platform.
+      - name: Download the engines with the solver in them
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: bundled-symbolic-*
+          path: bundled-engine
+          merge-multiple: true
+
+      - name: Put each in its package
+        run: |
+          set -euo pipefail
+          for platform in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
+            program=symbolic
+            if [ "$platform" = win32-x64 ]; then program=symbolic.exe; fi
+            if [ -f "bundled-engine/$platform/$program" ]; then
+              mkdir -p "packages/symbolic-$platform/bin"
+              cp "bundled-engine/$platform/$program" "packages/symbolic-$platform/bin/$program"
+              chmod +x "packages/symbolic-$platform/bin/$program"
+            else
+              # A release without one publishes a package that holds nothing.
+              echo "::error::no engine with the solver in it was built for $platform"
+              exit 1
+            fi
+          done
+          if [ -f packages/symbolic-linux-x64/bin/symbolic ]; then
+            (echo '{}' | packages/symbolic-linux-x64/bin/symbolic || true) | grep -q '"failed"'
+          fi
 
       - name: Pack release artifacts
         run: |
