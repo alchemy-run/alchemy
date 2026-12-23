@@ -47,17 +47,17 @@ export const serveSession = Effect.fn(function* (
     }),
   );
   const run = Effect.runForkWith(yield* Effect.context<RuntimeContext>());
-  const fiber = run(
-    Effect.provideServiceEffect(Effect.raceFirst(follow, respond), Generation, held).pipe(
-      Effect.tapError((error) =>
-        Effect.sync(() => {
-          if (server.readyState !== 1) return;
-          if (error.cause instanceof AuthorizationError)
-            server.close(1008, "Session access denied");
-          else server.close(1011, "Session stream failed");
-        }),
-      ),
+  const fiber = follow.pipe(
+    Effect.raceFirst(respond),
+    Effect.provideServiceEffect(Generation, held),
+    Effect.tapError((error) =>
+      Effect.sync(() => {
+        if (server.readyState !== 1) return;
+        if (error.cause instanceof AuthorizationError) server.close(1008, "Session access denied");
+        else server.close(1011, "Session stream failed");
+      }),
     ),
+    run,
   );
   const close = () => fiber.interruptUnsafe();
   fiber.addObserver(() => {

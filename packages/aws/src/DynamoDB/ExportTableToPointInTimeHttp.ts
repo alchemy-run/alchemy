@@ -37,7 +37,7 @@ export const ExportTableToPointInTimeHttp = Layer.effect(
       // The export runs in the table's region; the bucket may be elsewhere.
       const exportTableToPointInTime = yield* AWSBindings.withCredentials(
         DynamoDB.exportTableToPointInTime,
-        Effect.succeed(Effect.map(TableArn, regionFromArn)),
+        TableArn.pipe(Effect.map(regionFromArn), Effect.succeed),
       );
       return Effect.fn(
         `AWS.DynamoDB.ExportTableToPointInTime(${table.LogicalId}, ${bucket.LogicalId})`,

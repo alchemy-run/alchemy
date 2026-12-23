@@ -83,7 +83,7 @@ const rpcOf = (name: string): Rpc.AnyWithProps => {
  * @internal
  */
 export const needsAs = (middleware: List | undefined, context: Context.Context<never>): boolean =>
-  (middleware ?? []).some((service) => Option.isNone(Context.getOption(context, service)));
+  (middleware ?? []).some((service) => context.pipe(Context.getOption(service), Option.isNone));
 
 /**
  * Whether a stored identity names someone, and has every key in `keys`. A
@@ -155,7 +155,7 @@ export const around =
     // The last entry wraps first, so the first entry runs outermost.
     let handler: Effect.Effect<unknown, unknown, R> = effect;
     for (const service of [...list].reverse()) {
-      const run = Option.getOrUndefined(Context.getOption(context, service)) as
+      const run = context.pipe(Context.getOption(service), Option.getOrUndefined) as
         | MiddlewareFn
         | undefined;
       handler = run === undefined ? answered(handler) : run(handler, options);

@@ -486,9 +486,10 @@ export const DefaultModel: Context.Service<DefaultModel, { readonly model: AnyMo
   ) => Layer.Layer<DefaultModel, never, Service>) = Object.setPrototypeOf(function DefaultModel(
   model: AnyModel,
 ) {
-  return Layer.effect(
-    DefaultModelKey,
-    Effect.as(Effect.service(model as Context.Key<unknown, unknown>), { model }),
+  return (model as Context.Key<unknown, unknown>).pipe(
+    Effect.service,
+    Effect.as({ model }),
+    Layer.effect(DefaultModelKey),
   );
 }, DefaultModelKey);
 
@@ -1342,13 +1343,16 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     const findModel = (name: string) => allowed().find((model) => model.modelName === name);
 
     const sessionOf = (key: string) =>
-      Effect.map(Effect.tap(harness.open, naming), (engine) =>
-        engine.session(`${definition.name}/${key}`, {
-          instructions: instructionsOn(engine),
-          tools: every,
-          model: defaultModel,
-          findModel,
-        }),
+      harness.open.pipe(
+        Effect.tap(naming),
+        Effect.map((engine) =>
+          engine.session(`${definition.name}/${key}`, {
+            instructions: instructionsOn(engine),
+            tools: every,
+            model: defaultModel,
+            findModel,
+          }),
+        ),
       );
     yield* harness.add({
       sessions: {
@@ -1596,31 +1600,51 @@ const hostedAs = (name: string): Hosted => {
         Effect.fail(new HarnessError({ message: `${name} keeps no state where it runs.` }));
       return {
         start: (options?: { readonly model?: string; readonly as?: Stored }) =>
-          answer(
-            Effect.flatMap(sendOptions({ model: options?.model }), ({ model }) =>
+          sendOptions({ model: options?.model }).pipe(
+            Effect.flatMap(({ model }) =>
               start(key, {
                 ...(model === undefined ? {} : { model }),
                 ...(options?.as === undefined ? {} : { [STORED]: options.as }),
               }),
             ),
+            answer,
           ),
         send: (text: string, options?: WireOptions) =>
-          answer(Effect.flatMap(sendOptions(options), (options) => session.send(text, options))),
+          sendOptions(options).pipe(
+            Effect.flatMap((options) => session.send(text, options)),
+            answer,
+          ),
         steer: (text: string, options?: WireOptions) =>
-          answer(Effect.flatMap(sendOptions(options), (options) => session.steer(text, options))),
+          sendOptions(options).pipe(
+            Effect.flatMap((options) => session.steer(text, options)),
+            answer,
+          ),
         prompt: (text: string, options?: WireOptions) =>
-          answer(Effect.flatMap(sendOptions(options), (options) => session.prompt(text, options))),
+          sendOptions(options).pipe(
+            Effect.flatMap((options) => session.prompt(text, options)),
+            answer,
+          ),
         withdraw: (id: string) => answer(session.withdraw(id)),
         interrupt: () => answer(session.interrupt),
         status: () => answer(session.status),
         history: (options?: HistoryOptions) => answer(session.history(options)),
         exists: () => answer(service["~exists"]?.(key) ?? Effect.succeed(true)),
         // A session's state, as it is stored: the caller holds its schema.
-        stateGet: (name: string) => answer(Effect.flatMap(stateOf, (store) => store.get(name))),
+        stateGet: (name: string) =>
+          stateOf.pipe(
+            Effect.flatMap((store) => store.get(name)),
+            answer,
+          ),
         statePut: (name: string, value: string) =>
-          answer(Effect.flatMap(stateOf, (store) => store.put(name, value))),
+          stateOf.pipe(
+            Effect.flatMap((store) => store.put(name, value)),
+            answer,
+          ),
         stateSwap: (name: string, expected: string | null, next: string) =>
-          answer(Effect.flatMap(stateOf, (store) => store.swap(name, expected ?? undefined, next))),
+          stateOf.pipe(
+            Effect.flatMap((store) => store.swap(name, expected ?? undefined, next)),
+            answer,
+          ),
         delete: () => answer(service.delete(key)),
       };
     },
@@ -1675,10 +1699,9 @@ const hostedAs = (name: string): Hosted => {
               declared,
               Effect.succeed<ThreadStateStore["Service"]>({
                 get: (stored) =>
-                  Effect.orDie(
-                    Effect.map(call<string | null>(key, "stateGet", stored), (value) =>
-                      value === null ? undefined : value,
-                    ),
+                  call<string | null>(key, "stateGet", stored).pipe(
+                    Effect.map((value) => (value === null ? undefined : value)),
+                    Effect.orDie,
                   ),
                 put: (stored, value) => Effect.orDie(call<void>(key, "statePut", stored, value)),
                 swap: (stored, expected, next) =>

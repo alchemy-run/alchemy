@@ -13,8 +13,9 @@ import { Sandbox, Sandboxes, type SandboxError } from "./Sandbox.ts";
 const inSandbox = <Input, Output>(
   handler: (input: Input) => Effect.Effect<Output, SandboxError | string, Sandbox>,
 ) =>
-  Effect.as(Effect.serviceOption(Sandboxes), (input: Input) =>
-    handler(input).pipe(Effect.mapError(messageOf)),
+  Sandboxes.pipe(
+    Effect.serviceOption,
+    Effect.as((input: Input) => handler(input).pipe(Effect.mapError(messageOf))),
   );
 
 /** The most of a command's output or a file the model is given. */

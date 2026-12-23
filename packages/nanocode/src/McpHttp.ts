@@ -10,9 +10,8 @@ import { currentSession } from "./Native.ts";
 export const mcpHttp = (options: Parameters<typeof McpClient.layerHttp>[0]) =>
   Layer.effect(McpClient.McpClient)(McpClient.make(options)).pipe(
     Layer.provide(
-      Layer.effect(
-        McpClient.Transport,
-        Effect.map(McpClient.http(options), (http): McpClient.Transport => ({
+      McpClient.http(options).pipe(
+        Effect.map((http): McpClient.Transport => ({
           ...http,
           request: (message, tool) => {
             if (message.method !== "tools/call") return http.request(message, tool);
@@ -37,6 +36,7 @@ export const mcpHttp = (options: Parameters<typeof McpClient.layerHttp>[0]) =>
             });
           },
         })),
+        Layer.effect(McpClient.Transport),
       ),
     ),
   );

@@ -112,13 +112,15 @@ const keyed = (egress: KeyedEgress, wire: Contracts.WireProvider, send: Send): R
 
 /** The response a binding's client answered, as the SDK reads it. */
 export const webResponse = (response: HttpClientResponse.HttpClientResponse) =>
-  Option.getOrElse(
-    HttpClientResponse.toWeb(response),
-    () =>
-      new Response(Stream.toReadableStream(response.stream), {
-        status: response.status,
-        headers: response.headers,
-      }),
+  response.pipe(
+    HttpClientResponse.toWeb,
+    Option.getOrElse(
+      () =>
+        new Response(Stream.toReadableStream(response.stream), {
+          status: response.status,
+          headers: response.headers,
+        }),
+    ),
   );
 
 const identified =
@@ -243,9 +245,9 @@ export const nativeModel = <Self, Name extends string, Ms extends List>(
   options: NativeOptions,
 ) =>
   tag.layer(
-    Layer.effect(
-      LanguageModel.LanguageModel,
-      Effect.fail(failure("A native Nanocode model requires the Nanocode harness")),
+    failure("A native Nanocode model requires the Nanocode harness").pipe(
+      Effect.fail,
+      Layer.effect(LanguageModel.LanguageModel),
     ),
     new Native(options),
   );

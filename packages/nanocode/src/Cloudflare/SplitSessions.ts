@@ -519,12 +519,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           );
         // The SDK types agents loosely; the runner answers with its own contracts.
         const agentsPage = ({ after, limit = 100 }: AgentsPageOptions = {}) =>
-          Effect.map(
-            read(Remote.listSubagents({ session: nameOf(key), after, limit })),
-            (page) => ({
+          Remote.listSubagents({ session: nameOf(key), after, limit }).pipe(
+            read,
+            Effect.map((page) => ({
               agents: page.agents as ReadonlyArray<Contracts.AgentDirectoryEntry>,
               next_after_agent_id: page.next_after_agent_id ?? null,
-            }),
+            })),
           );
         return {
           agents: Stream.paginate(undefined as number | undefined, (after) =>
@@ -547,29 +547,29 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               }),
             ),
           sendUserMessage: (id, message, priority) =>
-            Effect.map(
-              call(Remote.sendSubagentMessage({ ...agent(id), message, priority })),
-              (receipt) => receipt as Contracts.MessageReceipt,
+            Remote.sendSubagentMessage({ ...agent(id), message, priority }).pipe(
+              call,
+              Effect.map((receipt) => receipt as Contracts.MessageReceipt),
             ),
           sideQuestion: (id, question) =>
-            Effect.map(
-              call(Remote.askSubagentSideQuestion({ ...agent(id), question })),
-              (answer) => answer as Contracts.SideAnswer,
+            Remote.askSubagentSideQuestion({ ...agent(id), question }).pipe(
+              call,
+              Effect.map((answer) => answer as Contracts.SideAnswer),
             ),
           setBudget: (id, budget_usd) =>
-            Effect.map(
-              call(Remote.setSubagentBudget({ ...agent(id), budget_usd })),
-              (r) => r.agent as Contracts.AgentSummary,
+            Remote.setSubagentBudget({ ...agent(id), budget_usd }).pipe(
+              call,
+              Effect.map((r) => r.agent as Contracts.AgentSummary),
             ),
           interrupt: (id) =>
-            Effect.map(
-              call(Remote.interruptSubagent(agent(id))),
-              (r) => r.agents as ReadonlyArray<Contracts.AgentSummary>,
+            Remote.interruptSubagent(agent(id)).pipe(
+              call,
+              Effect.map((r) => r.agents as ReadonlyArray<Contracts.AgentSummary>),
             ),
           close: (id) =>
-            Effect.map(
-              call(Remote.closeSubagent(agent(id))),
-              (r) => r.agents as ReadonlyArray<Contracts.AgentSummary>,
+            Remote.closeSubagent(agent(id)).pipe(
+              call,
+              Effect.map((r) => r.agents as ReadonlyArray<Contracts.AgentSummary>),
             ),
         };
       };

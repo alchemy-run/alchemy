@@ -72,12 +72,13 @@ const cliServices = () =>
  * - otherwise: plain log lines.
  */
 export const selectRenderer = () =>
-  Layer.unwrap(
-    Effect.map(jsonConsole, (json) =>
+  jsonConsole.pipe(
+    Effect.map((json) =>
       json
         ? Layer.provideMerge(cliServices(), Interaction.layerNonInteractive({ json: true })).pipe(
             Layer.merge(Layer.effectDiscard(suppressInterruptMessages)),
           )
         : Layer.provideMerge(cliServices(), Interaction.layer()),
     ),
+    Layer.unwrap,
   );

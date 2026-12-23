@@ -127,10 +127,11 @@ export const connect = <E>(
         Effect.flatMap(services(token), (context) => Effect.provideContext(operation, context)),
       );
     const stream: StreamTransport<E> = (operation) =>
-      Stream.unwrap(
-        Effect.flatMap(credential, (token) =>
+      credential.pipe(
+        Effect.flatMap((token) =>
           Effect.map(services(token), (context) => Stream.provideContext(operation, context)),
         ),
+        Stream.unwrap,
       );
     return { call, stream };
   });

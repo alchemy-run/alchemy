@@ -54,10 +54,9 @@ export const bedrockModel = <Self, Name extends string, Ms extends List>(
   tag: ModelClass<Self, Name, Ms>,
   options: ModelSettings,
 ) =>
-  Layer.unwrap(
-    Effect.map(bedrock(options.model), (egress) =>
-      nativeModel(tag, { ...options, provider: "claude", egress }),
-    ),
+  bedrock(options.model).pipe(
+    Effect.map((egress) => nativeModel(tag, { ...options, provider: "claude", egress })),
+    Layer.unwrap,
   );
 
 /**

@@ -142,7 +142,10 @@ const makeOperations = (
   const inSandbox = <A, E>(effect: Effect.Effect<A, E, Envd>) =>
     Effect.flatMap(reach, (r) => effect.pipe(Effect.provide(connection(r))));
   const streamInSandbox = <A, E>(stream: Stream.Stream<A, E, Envd>) =>
-    Stream.unwrap(Effect.map(reach, (r) => stream.pipe(Stream.provide(connection(r)))));
+    reach.pipe(
+      Effect.map((r) => stream.pipe(Stream.provide(connection(r)))),
+      Stream.unwrap,
+    );
   /** A control-plane call on this sandbox. */
   const onSandbox = <A, E>(
     call: (sandboxID: string) => Effect.Effect<A, E, sandboxes.E2BOpContext>,

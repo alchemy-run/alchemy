@@ -94,10 +94,13 @@ export type Recover<A> = (
 class Caller extends Context.Service<Caller, Call>()("Nanocode.HostToolCaller") {}
 
 /** The account, session, grant and SDK call ID on a private tool invocation. */
-export const currentToolCall = Effect.flatMap(Effect.serviceOption(Caller), (value) =>
-  value._tag === "Some"
-    ? Effect.succeed(value.value)
-    : Effect.die(new Error("No active Nanocode host call")),
+export const currentToolCall = Caller.pipe(
+  Effect.serviceOption,
+  Effect.flatMap((value) =>
+    value._tag === "Some"
+      ? Effect.succeed(value.value)
+      : Effect.die(new Error("No active Nanocode host call")),
+  ),
 );
 
 /**

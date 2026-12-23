@@ -405,7 +405,10 @@ function makeEngine(
         Effect.suspend((): Effect.Effect<A, E | HarnessError, RuntimeContext> =>
           deleted
             ? refuse("Session was deleted")
-            : Effect.flatMap(Effect.exit(body), (exit) => Effect.andThen(closeIdle, exit)),
+            : body.pipe(
+                Effect.exit,
+                Effect.flatMap((exit) => Effect.andThen(closeIdle, exit)),
+              ),
         ).pipe(
           Effect.catchDefect((defect) => Effect.fail(defect)),
           Effect.mapError((error) => (error instanceof HarnessError ? error : failure(error))),
@@ -666,7 +669,11 @@ function makeEngine(
                 uncertain,
                 dispatch,
                 // recoverCalls rethrows into the SDK's dispatch, which reports the log's own error.
-                () => run(Effect.mapError(transcript(runtime, name), (error) => error.cause)),
+                () =>
+                  transcript(runtime, name).pipe(
+                    Effect.mapError((error) => error.cause),
+                    run,
+                  ),
               ),
             )
           : { tools: { ...tools, recover: lookupReceipt }, dispatch };
@@ -798,7 +805,7 @@ function makeEngine(
         const last = calls.at(-1);
         const used = last && last.inputTokens + last.outputTokens;
         const model = models.find((m) => m.modelName === entry.model);
-        const selected = model && Option.getOrUndefined(Context.getOption(context, model));
+        const selected = model && context.pipe(Context.getOption(model), Option.getOrUndefined);
         const usage = used
           ? { used, size: limitsOf(selected?.options ?? {}).contextWindow }
           : entry.usage;
@@ -1294,9 +1301,15 @@ function makeEngine(
               entry.settings = next;
             }),
           ),
-        exists: task(Effect.map(identity, (entry) => !!entry)),
-        open: (opts) => task(Effect.as(ensureIdentity(opts?.model, opts?.as), name)),
-        threadState: task(Effect.map(ensureIdentity(), ({ id }) => threadStateStoreOf(values, id))),
+        exists: identity.pipe(
+          Effect.map((entry) => !!entry),
+          task,
+        ),
+        open: (opts) => ensureIdentity(opts?.model, opts?.as).pipe(Effect.as(name), task),
+        threadState: ensureIdentity().pipe(
+          Effect.map(({ id }) => threadStateStoreOf(values, id)),
+          task,
+        ),
         send: (text, opts) => Effect.asVoid(send(text, opts, "queue")),
         steer: (text, opts) => Effect.asVoid(send(text, opts, "steer")),
         prompt: (text, opts) => Effect.flatten(send(text, opts, "prompt")),
@@ -1330,11 +1343,12 @@ function makeEngine(
           }),
         ),
         history: ({ after, take = 50, order }: HistoryOptions = {}) =>
-          task(
-            Effect.map(read(after, take + 1, order === "desc"), (all) => {
+          read(after, take + 1, order === "desc").pipe(
+            Effect.map((all) => {
               const items = all.slice(0, take);
               return { items, next: all.length > take ? items.at(-1)?.seq : undefined };
             }),
+            task,
           ),
         events: ({ after = 0 } = {}) =>
           Stream.callback((queue) =>
@@ -1399,7 +1413,10 @@ function makeEngine(
       };
       return {
         session,
-        id: task(Effect.map(identity, (entry) => entry?.id)),
+        id: identity.pipe(
+          Effect.map((entry) => entry?.id),
+          task,
+        ),
         lastId: () => current?.id,
         busy: () => driving || !!opened || (!!current && pool.idle?.entry === current),
         users: 0,
@@ -1431,8 +1448,8 @@ function makeEngine(
         }),
       );
       const on = <A, E>(use: (session: ManagedSession) => Effect.Effect<A, E, RuntimeContext>) =>
-        Effect.scoped(
-          Effect.flatMap(same, (held) =>
+        same.pipe(
+          Effect.flatMap((held) =>
             Effect.ensuring(
               use(held.session),
               // The operation may have made the session.
@@ -1441,6 +1458,7 @@ function makeEngine(
               }),
             ),
           ),
+          Effect.scoped,
         );
       return {
         exists: on((s) => s.exists),
@@ -1454,9 +1472,12 @@ function makeEngine(
         state: on((s) => s.state),
         history: (options) => on((s) => s.history(options)),
         events: (options) =>
-          Stream.unwrap(Effect.map(same, ({ session }) => session.events(options))),
-        delete: Effect.scoped(
-          Effect.flatMap(hold, (held) =>
+          same.pipe(
+            Effect.map(({ session }) => session.events(options)),
+            Stream.unwrap,
+          ),
+        delete: hold.pipe(
+          Effect.flatMap((held) =>
             Effect.flatMap(held.id, (id) =>
               // Deleting twice is fine, but not deleting the one started since.
               seen !== undefined && id !== undefined && id !== seen
@@ -1464,6 +1485,7 @@ function makeEngine(
                 : held.session.delete,
             ),
           ),
+          Effect.scoped,
         ),
         snapshot: on((s) => s.snapshot),
         compact: on((s) => s.compact),

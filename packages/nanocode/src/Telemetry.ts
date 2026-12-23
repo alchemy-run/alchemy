@@ -29,7 +29,7 @@ export const record = (event: SessionMetric | TurnMetric) =>
   Effect.gen(function* () {
     switch (event.type) {
       case "turn":
-        yield* Metric.update(Metric.withAttributes(turns, { status: event.status }), 1);
+        yield* turns.pipe(Metric.withAttributes({ status: event.status }), Metric.update(1));
         if ("usage" in event && event.usage) yield* recordTokens(event.usage);
         if ("durationMs" in event && event.durationMs !== undefined)
           yield* Metric.update(turnDuration, event.durationMs);
@@ -49,13 +49,13 @@ export const record = (event: SessionMetric | TurnMetric) =>
         );
         break;
       case "retry":
-        yield* Metric.update(Metric.withAttributes(retries, { reason: event.reason }), 1);
+        yield* retries.pipe(Metric.withAttributes({ reason: event.reason }), Metric.update(1));
         break;
       case "resume":
         yield* Metric.update(resumes, 1);
         break;
       case "recovery":
-        yield* Metric.update(Metric.withAttributes(recoveries, { outcome: event.outcome }), 1);
+        yield* recoveries.pipe(Metric.withAttributes({ outcome: event.outcome }), Metric.update(1));
         break;
     }
   });

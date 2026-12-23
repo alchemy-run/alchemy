@@ -300,7 +300,10 @@ export const Harness = <
           history: (...args: Parameters<EngineSession["history"]>) =>
             Effect.flatMap(existing, (s) => s?.history(...args) ?? Effect.succeed({ items: [] })),
           events: (...args: Parameters<EngineSession["events"]>) =>
-            Stream.unwrap(Effect.flatMap(get, (s) => Effect.as(s.open(), s.events(...args)))),
+            get.pipe(
+              Effect.flatMap((s) => Effect.as(s.open(), s.events(...args))),
+              Stream.unwrap,
+            ),
           delete: Effect.gen(function* () {
             const engine = yield* registry.open;
             const stored = yield* engine.values.get(configKey(name));

@@ -65,8 +65,9 @@ export const azureModel = <Self, Name extends string, Ms extends List>(
   tag: ModelClass<Self, Name, Ms>,
   { account, deployment, ...options }: ModelSettings,
 ) =>
-  Layer.unwrap(
-    Effect.map(azure(account, deployment), (egress) => nativeModel(tag, { ...options, egress })),
+  azure(account, deployment).pipe(
+    Effect.map((egress) => nativeModel(tag, { ...options, egress })),
+    Layer.unwrap,
   );
 
 /**
