@@ -308,5 +308,7 @@ it.effect(
       expect(out.filter((one) => !one.notRun).length).toBeGreaterThan(50);
       expect(out.reduce((sum, one) => sum + one.judged, 0)).toBeGreaterThan(200);
     }).pipe(Effect.provide(NodeServices.layer)),
-  900_000,
+  // An engine built to count what it runs, as the coverage job builds it, is several times
+  // slower than a release build.
+  1_800_000,
 );

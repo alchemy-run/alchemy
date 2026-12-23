@@ -154,7 +154,7 @@ export class Bank extends Domain.Model("Bank", {
 
 ## Say how two instances relate
 
-A model's invariant is given every instance, so it can only be searched. A rule about a fixed few can be proved. That is a relation: it names the aggregates it is about, and says what holds of one instance of each.
+A rule about a fixed few instances is a relation: it names the aggregates it is about, and says what holds of one instance of each.
 
 ```diff lang="typescript" title="packages/domain/src/Bank.model.ts"
 export class Bank extends Domain.Model("Bank", {
@@ -1192,72 +1192,280 @@ A proof also covers two things you didn't write down. Every command leaves the s
 
 ## Write handlers the prover can read
 
-The prover reads `decide`, `evolve` and the rules as written, so what they return has to depend only on their inputs. They can return a value or an Effect, written with `Effect.gen` or `Effect.fn`. Most ordinary TypeScript is supported: conditions, `switch`, spreads, rest patterns, local variables that change, `+=` and `++`, array and string methods, and Effect's own library: effects and their failures, `Option`, `Result`, `Match`, arrays, records, decimals, hash sets and maps, times, and a stream run to a value. The whole list is in [What can be verified](/domain/verifiable-code).
+`Verify.model` proves a rule from the code of your `decide`, `evolve`, policies, sagas and rules. Write them the way the examples below do and the rule is proved for every state and every input. Code a proof doesn't follow is still run by the search, so the rule is checked, and the report names the line.
 
-A package of shared rules is supported like your own files. An exported helper the prover cannot read, such as a hash, is [opaque](/domain/verifiable-code#opaque-functions): rules that do not depend on its result are still proved.
+### decide
 
-Whole numbers are exact, and so is a `bigint`. A division is supported where its result is exact: through `Math.floor`, `Math.ceil` or `Math.trunc`, or compared with a whole number.
+Return the events as a list, or return a rejection:
 
-```typescript title="packages/domain/src/Window.aggregate.ts"
+```typescript title="packages/domain/src/Account/Account.aggregate.ts"
 decide: {
-  Tick: (state, _command, context) => {
-    const bucket = Math.floor(DateTime.toEpochMillis(context.now) / 60_000);
-    return bucket > state.bucket ? [new WindowReset({ bucket })] : [];
-  },
+  OpenAccount: (account, cmd) =>
+    account._tag !== "Unopened"
+      ? new AlreadyOpen()
+      : [new AccountOpened({ customerId: cmd.customerId, owner: cmd.owner })],
+  RefundTransfer: (account, cmd) =>
+    account._tag === "Open"
+      ? [new TransferRefunded({ transferId: cmd.transferId, amount: cmd.amount, balanceAfter: account.balance + cmd.amount })]
+      : [new RefundStranded({ transferId: cmd.transferId, amount: cmd.amount })],
 },
 ```
 
-An `Option` field is read as either case, and so is an optional one: a proof starts from a state with the field and from one without it. The two are told apart where the code first reads the field, so a field nothing reads does not double the work.
+Write a handler as an `Effect.fn` to `yield*` a rejection, read a request context its middleware provides, or call another `Effect.fn`. The third argument holds `now`, the time the command is handled at:
 
-```typescript title="packages/domain/src/Wallet.aggregate.ts"
+```typescript title="packages/domain/src/Account/Account.aggregate.ts"
+const authorized = Effect.fn(function* (s: AccountState) {
+  const o = openFor(s, yield* CurrentActor);
+  if (o._tag !== "Open") return yield* o;
+  return o;
+});
+
+decide: {
+  WithdrawMoney: Effect.fn(function* (account, cmd, { now }) {
+    yield* Effect.annotateCurrentSpan("bank.amount", cmd.amount);
+    const o = yield* authorized(account);
+    if (o.frozen) return yield* new Frozen({ reason: o.frozen });
+    if (cmd.amount > o.balance)
+      return yield* new InsufficientFunds({ balance: o.balance, requested: cmd.amount });
+    const used = o.today.day === DateTime.formatIsoDate(now) ? o.today.withdrawn : 0;
+    if (used + cmd.amount > DAILY_LIMIT)
+      return yield* new DailyLimitExceeded({ remaining: DAILY_LIMIT - used });
+    return [new MoneyWithdrawn({ amount: cmd.amount, balanceAfter: o.balance - cmd.amount })];
+  }),
+},
+```
+
+`NeverOverdrawn` and `WithinDailyLimit` are proved through this handler for every caller the context can name and every `now`.
+
+### evolve
+
+Spread the state, switch its kind, or keep it:
+
+```typescript title="packages/domain/src/Account/Account.aggregate.ts"
+evolve: {
+  AccountOpened: (_, e) => ({
+    _tag: "Open" as const,
+    customerId: e.customerId,
+    owner: e.owner,
+    balance: 0,
+    frozen: null,
+    today: { day: "", withdrawn: 0 },
+  }),
+  AccountClosed: () => ({ _tag: "Closed" as const }),
+  RefundStranded: (s) => s,
+},
+```
+
+Focus on one kind of state with an optic, and read the time the event was recorded at from the third argument:
+
+```typescript title="packages/domain/src/Account/Account.aggregate.ts"
+const open = Optic.id<AccountState>().tag("Open");
+const balance = open.key("balance");
+
+evolve: {
+  MoneyDeposited: (s, e) => Optic.replace(s, balance, e.balanceAfter),
+  MoneyWithdrawn: (s, e, { at }) =>
+    open.modify((o) => {
+      const day = DateTime.formatIsoDate(at);
+      const withdrawn = (o.today.day === day ? o.today.withdrawn : 0) + e.amount;
+      return { ...o, balance: e.balanceAfter, today: { day, withdrawn } };
+    })(s),
+},
+```
+
+### Effect's library
+
+`Option`, `Result`, `Number.clamp` and `Predicate.isTagged` are read in a proof:
+
+```typescript title="packages/domain/src/Volume.model.ts"
+evolve: {
+  Turned: (volume, event) => ({
+    at: Number.clamp(volume.at + event.by, { minimum: 0, maximum: 10 }),
+    last: Option.some(event.by),
+  }),
+},
 invariants: {
-  NeverNegative: (wallet) => !Option.exists(wallet.balance, (balance) => balance < 0),
+  InRange: (volume) => volume.at >= 0 && volume.at <= 10,
+  TurnedOrAtStart: (volume) => Option.isSome(volume.last) || volume.at === 0,
+  TaggedTurn: (volume) =>
+    Predicate.isTagged(volume.last, "Some") || Predicate.isTagged("None")(volume.last),
 },
 ```
 
-A state that is a union can be matched with `effect/Match` in place of `_tag` tests. Each case is read as a branch, in a handler or in a rule.
+Match a state that is a union with `effect/Match`, in a handler or a rule. A matcher built once and called as a function works too:
 
-```typescript title="packages/domain/src/Locker.aggregate.ts"
+```typescript title="packages/domain/src/Cubby.model.ts"
+const held = Match.type<CubbyState>().pipe(
+  Match.tag("New", () => 0),
+  Match.tag("Open", "Sealed", (cubby) => cubby.held),
+  Match.exhaustive,
+);
+
 decide: {
-  Take: (locker, cmd) =>
-    Match.value(locker).pipe(
+  Take: (cubby, cmd) =>
+    Match.value(cubby).pipe(
       Match.when({ _tag: "Open", held: (held) => held >= cmd.amount }, () => [
         new Taken({ amount: cmd.amount }),
       ]),
       Match.tag("Open", () => new NotEnough()),
       Match.orElse(() => new NotOpen()),
     ),
+  Store: (cubby, cmd) =>
+    Match.valueTags(cubby, {
+      New: () => new NotOpen(),
+      Open: () => [new Stored({ amount: cmd.amount })],
+      Sealed: () => new NotOpen(),
+    }),
+},
+invariants: { NeverNegative: (cubby) => held(cubby) >= 0 },
+```
+
+### Money and whole numbers of any size
+
+A `BigDecimal` is proved as the exact number it is. `sum`, `subtract`, `multiply`, the comparisons, `equals`, `min`, `max`, `clamp`, `between`, `sign`, `abs`, `negate` and `isZero`, `isNegative`, `isPositive` are read:
+
+```typescript title="packages/domain/src/Tab.model.ts"
+state: Schema.Struct({ owed: Schema.BigDecimal }),
+invariants: { NeverNegative: (tab) => !BigDecimal.isNegative(tab.owed) },
+decide: {
+  Charge: (tab, cmd) =>
+    BigDecimal.isPositive(cmd.amount)
+      ? [new Owed({ owed: BigDecimal.sum(tab.owed, cmd.amount) })]
+      : new NotPositive({}),
+  Pay: (tab, cmd) =>
+    BigDecimal.isPositive(cmd.amount) && BigDecimal.isLessThanOrEqualTo(cmd.amount, tab.owed)
+      ? [new Owed({ owed: BigDecimal.subtract(tab.owed, cmd.amount) })]
+      : new NotPositive({}),
 },
 ```
 
-A loop runs once per item, so the prover has to know how many items there are. A list the code writes has a known length. A list that comes from the state or a command doesn't, so it's tried with every length up to two items more than its schema asks for.
+A `bigint` has no most, so a rule of one is proved for every value. Its schema's bounds are read:
 
-```typescript title="packages/domain/src/Basket.aggregate.ts"
+```typescript title="packages/domain/src/Jar.model.ts"
+state: Schema.Struct({ cents: Schema.BigInt }),
+invariants: { NeverNegative: (jar) => jar.cents >= 0n },
+decide: {
+  PayIn: (jar, cmd) => [new Counted({ cents: jar.cents + cmd.amount })], // amount: isGreaterThanBigInt(0n)
+  Halve: (jar) => (jar.cents > 1n ? [new Counted({ cents: jar.cents / 2n })] : []),
+},
+```
+
+A rule that reads a decimal's `scale` is held by the search alone: a state is kept through its schema, which writes `2.0` as `2`.
+
+### Rules across the model
+
+Say one thing of every instance, add up what they recorded, or join two lists by id. A join is proved of the one item under each id, whether the lists are aggregates, views, or what a projection was given:
+
+```typescript title="packages/domain/src/Post.model.ts"
 invariants: {
-  TheTotalIsTheSumOfTheLines: (basket) => {
-    let total = 0;
-    for (const line of basket.lines) total += line.price * line.count;
-    return basket.total === total;
-  },
+  APrintedLabelHasAShippedParcel: (post) =>
+    post.Label.every(
+      (label) =>
+        !label.state.printed ||
+        post.Parcel.some((parcel) => parcel.id === label.id && parcel.state.shipped),
+    ),
 },
 ```
 
-That isn't every list, so the rule is checked, not proved, and the report says which list was cut short:
-
-```text
-Checked: in every sequence of up to 3 commands on a new instance
-  ✓ TheTotalIsTheSumOfTheLines
-      not proved for AddLines: state.lines was tried with up to 2 items, command.lines was tried with up to 2 items
+```typescript title="packages/domain/src/Mall.model.ts"
+invariants: {
+  EverySaleHasAReceipt: (mall) =>
+    mall.Sale.every(
+      (sale) =>
+        sale.state._tag === "New" ||
+        mall.Receipts.some((receipt) => receipt.id === sale.id && receipt.event._tag === "Sold"),
+    ),
+},
 ```
 
-A schema's checks are supported where the solver has the words for them: whole numbers, bounds, multiples, the bounds of a decimal, and the length of a string or a list. Any other check is named in the report. A command that writes to a field with such a check is listed too, since nothing proves the new value passes it.
+Write the join with `item.id === key` first in `some`, or `item.id !== key` first in `every`.
 
-```text
-Schema checks not proved kept
-  - Rename writes state.code, which has to be a string matching the RegExp ^[A-Z]+$: the prover does not read that check, so it is not proved kept
+### Policies, sagas and external systems
+
+A policy's and a saga's `toLayer` are run in a proof, with every answer an external system's schema allows:
+
+```typescript title="packages/domain/src/Fraud/FraudReview.policy.ts"
+export const FraudReviewLive = FraudReview.toLayer(
+  Effect.gen(function* () {
+    const fraud = yield* FraudCheck;
+    const accounts = yield* Account;
+    return Effect.fn(function* ({ source, event }) {
+      const { risk } = yield* fraud.score({ accountId: source.id, amount: event.total });
+      if (risk > 0.8) {
+        yield* accounts
+          .send(new FreezeAccount({ accountId: source.id, reason: `fraud risk ${risk}` }))
+          .pipe(
+            Effect.provideService(CurrentActor, system("FraudReview")),
+            Effect.catchTag("NotOpen", () => Effect.void),
+            Effect.catchTag("NotOwner", () => Effect.void),
+          );
+      }
+    });
+  }),
+);
 ```
 
-Code the prover can't read fails with the file, the line and the reason. The common ones are a loop whose number of turns depends on an input, a property read by a key that comes from an input, a record whose keys the schema leaves open, code that changes a value it was given, and anything `async`.
+A saga's compensations, finalizers and durable waits are followed too: the bank's `TransfersLoseNoMoney` is proved through everything `ExecuteTransfer` sends.
+
+### Projections
+
+A projection's `toLayer` writes to a system outside the model, so it isn't run in a proof. A rule speaks of what the projection is given instead, and that is proved through every command, decision, saga and rewrite:
+
+```typescript title="packages/domain/src/Ledger/Ledger.projection.ts"
+export const LedgerLive = Ledger.toLayer(
+  Effect.gen(function* () {
+    const store = yield* LedgerStore;
+    return Effect.fn(function* (batch) {
+      yield* store.record(
+        batch.map(({ key, event, envelope }) => ({
+          id: `${envelope.stream}:${envelope.seq}`,
+          accountId: key.id,
+          kind: event._tag,
+          amount: event.amount,
+          balanceAfter: event.balanceAfter,
+          at: DateTime.toEpochMillis(envelope.at),
+        })),
+      );
+    });
+  }),
+  { batch: { size: 100, wait: "1 second" } },
+);
+```
+
+```typescript title="packages/domain/src/Bank.model.ts"
+invariants: {
+  LedgerIsGivenEveryDeposit: (bank) =>
+    bank.Ledger.filter((row) => row.event._tag === "MoneyDeposited").length ===
+    bank.Account.flatMap((account) => account.events).filter(
+      (event) => event._tag === "MoneyDeposited",
+    ).length,
+},
+```
+
+Test the store's own code with a [story](/domain/story) or an integration test.
+
+### What only the search runs
+
+Each of these is checked, not proved, and the report names its line:
+
+```typescript
+balance: Schema.Int; // a whole number with no most: give it a bound, or use Schema.BigInt
+state.vans[van.id] === true; // a record read by a key
+journal.Log.some((entry) => entry.id === note.id); // a join, on a rewrite's step
+Number.between(a, { minimum: 0, maximum: 9 }); // a library function a proof does not read
+`${t.ratio}`; // a number with a fraction written into text
+for (const line of state.lines) total += line.price; // a loop over a list from the state
+```
+
+And these aren't run at all, so the rule isn't verified:
+
+```typescript
+Effect.race(a, b); // and fibers, Ref, Queue
+try { … } catch { … }
+a ** 0.5; a & b; "key" in o; o instanceof C;
+```
+
+[What can be verified](/domain/verifiable-code) lists everything, function by function.
 
 ## Use the parts on their own
 

@@ -42,6 +42,15 @@
     "Glass.ThreeGlassesAreNeverFiftySeven": "broken",
     "Clock.NeverSeven": "proved, assuming CountIsNotBelowNothing, what the solver found"
   },
+  "Cents.Jars": {
+    "Jar.NeverNegative": "broken",
+    "Jar.WholeAfterHalving": "proved",
+    "models reached": 9
+  },
+  "Cents.Safes": {
+    "Safe.NeverNegative": "proved",
+    "models reached": 1
+  },
   "Checkout.Checkout": {
     "NoPaymentIsCharged": "broken",
     "NoPaymentIsRefused": "broken",
@@ -88,6 +97,16 @@
     "TicketDoneIsWhatWasDrawn": "checked (not-inductive): DrawVat is not shown to keep it",
     "TicketEndsOnce": "proved",
     "TicketAskedOfAStore": "checked (not-inductive): FinishTicket is not shown to keep it"
+  },
+  "Cubby.Cubbies": {
+    "Cubby.NeverNegative": "proved",
+    "Cubby.AtMostFiveHundred": "broken",
+    "Cubby.SealedKeepsItsHold": "proved",
+    "models reached": 597
+  },
+  "Cubby.Grabby": {
+    "GrabbyCubby.NeverNegative": "broken",
+    "models reached": 12
   },
   "Depot.Depots": {
     "ACrateIsLoaded": "reached",
@@ -226,11 +245,8 @@
     "CrateFilledNoMoreThanPurseDrawn": "checked (not-inductive): FillCrate is not shown to keep it"
   },
   "Gate.Gates": {
-    "NoGateFires": "checked (not-followed): the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
-    "models reached": 4,
-    "not run": [
-      "Gate.model.ts:34: LATE, which the engine did not make: Gate.model.ts:23: DateTime.makeUnsafe, which the engine has no model for"
-    ]
+    "NoGateFires": "checked (not-followed): the proof is not followed through Arm: line 9000007, `.identical(…)` is something only a search runs",
+    "models reached": 16
   },
   "Guestbook.Visits": {
     "SignedTheDayItOpened": "reached",
@@ -268,7 +284,7 @@
     "models reached": 132
   },
   "Journal.Journal": {
-    "EveryNoteIsLogged": "checked (not-followed): the proof is not followed through Write: line 78, `.some(…)` is something only a search runs",
+    "EveryNoteIsLogged": "checked (not-followed): the proof is not followed through Redact: line 78, `.some(…)` is something only a search runs",
     "Note.EditsAreCounted": "proved",
     "not run": [
       "what compacts Note is not run in a search: a view or a projection is built from its events"
@@ -338,10 +354,10 @@
     "Page.NoPlaceIsBetweenTwo": "proved",
     "Page.AChainStopsAtNothing": "checked (not-followed): the proof is not followed through the rule: line 159, a value read by its place, `list[i]` is something only a search runs",
     "Page.AConditionalPicksOne": "proved",
-    "Page.AnObjectKeepsTheOrderItWasWrittenIn": "checked (not-followed): the proof is not followed through the rule: line 164, `Object.keys(…)` is something only a search runs",
+    "Page.AnObjectKeepsTheOrderItWasWrittenIn": "checked (not-followed): the proof is not followed through the rule: line 164, a text written with `${…}` is something only a search runs",
     "Page.AnObjectListsItsValuesInOrder": "checked (not-followed): the proof is not followed through the rule: line 165, `Object.values(…)` is something only a search runs",
     "Page.AnObjectListsItsEntriesInOrder": "checked (not-followed): the proof is not followed through the rule: line 167, `Object.entries(…)` is something only a search runs",
-    "Page.AnObjectHasAsManyKeysAsNames": "checked (not-followed): the proof is not followed through the rule: line 169, `Object.keys(…)` is something only a search runs",
+    "Page.AnObjectHasAsManyKeysAsNames": "proved",
     "Page.ALaterFieldWins": "proved",
     "Page.AnEarlierSpreadLoses": "proved",
     "Page.ASpreadKeepsTheRest": "proved",
@@ -361,7 +377,7 @@
     "Page.AListFlattensOneLevel": "proved",
     "Page.AListAddsUp": "proved",
     "Page.AListOfTextHoldsOne": "checked (not-followed): the proof is not followed through the rule: line 192, `.includes(…)` is something only a search runs",
-    "Page.TheMostOfAList": "checked (not-followed): the proof is not followed through the rule: line 193, `...list` is something only a search runs",
+    "Page.TheMostOfAList": "checked (not-followed): the proof is not followed through the rule: line 193, `Math.max(…)` is something only a search runs",
     "Page.AListTakenApart": "checked (not-followed): the proof is not followed through the rule: line 194, `firstOf(…)` is something only a search runs",
     "Page.AShortListTakenApart": "proved",
     "Page.ATextJoins": "checked (not-followed): the proof is not followed through the rule: line 198, `+` is something only a search runs",
@@ -376,11 +392,11 @@
     "Page.ALoopSkipsAtAContinue": "proved",
     "Page.ALoopCountsUp": "proved",
     "Page.ALoopRunsWhileItHolds": "proved",
-    "Page.AnArgumentLeftOutTakesWhatItIsGiven": "checked (not-followed): the proof is not followed through the rule: a function that takes `...rest` is something only a search runs",
+    "Page.AnArgumentLeftOutTakesWhatItIsGiven": "checked (not-followed): the proof is not followed through the rule: line 212, `given(…)` is something only a search runs",
     "Page.AnArgumentThatIsNotThereTakesItToo": "proved",
     "Page.TheRestOfTheArguments": "proved",
     "Page.AFunctionKeepsWhatItWasMadeWith": "proved",
-    "Page.ATextIsText": "skipped",
+    "Page.ANumberHasBits": "skipped",
     "Page.AFunctionReturnsEarly": "proved",
     "Blot.AnEmptyListIsFalse": "broken",
     "Blot.OrGivesATruth": "broken",
@@ -396,7 +412,7 @@
     "Blot.APlaceBetweenTwoIsTheFirst": "broken",
     "models reached": 11,
     "not run": [
-      "Page.ATextIsText is a rule the engine does not run: Language.model.ts:217: the operator typeof"
+      "Page.ANumberHasBits is a rule the engine does not run: Language.model.ts:217: the operator |"
     ]
   },
   "Language.Drafts": {
@@ -415,7 +431,7 @@
     "not run": [".commandId of what a handler is given, which the engine does not give one"]
   },
   "Language.Folios": {
-    "Folio.HoldsOnlyWhatItsSchemaSays": "checked (not-followed): the proof is not followed through the rule: line 395, `Object.keys(…)` is something only a search runs",
+    "Folio.HoldsOnlyWhatItsSchemaSays": "checked (not-followed): the proof is not followed through the rule: line 395, a text written with `${…}` is something only a search runs",
     "models reached": 8
   },
   "LazyClub.LazyClub": {
@@ -438,11 +454,11 @@
   },
   "Mall.Mall": {
     "TakingsAreTheSales": "checked (not-followed): the proof is not followed through Sell: line 109, `.reduce(…)` is something only a search runs",
-    "AShopWithASaleHasTakings": "checked (not-followed): the proof is not followed through Sell: line 126, `.some(…)` is something only a search runs",
+    "AShopWithASaleHasTakings": "proved",
     "BestIsAtLeastNow": "checked (not-followed): the proof is not followed through Sell: line 130, `.some(…)` is something only a search runs",
-    "EverySaleHasAReceipt": "checked (not-followed): the proof is not followed through Sell: line 136, `.some(…)` is something only a search runs",
+    "EverySaleHasAReceipt": "proved",
     "TakingsNeverFall": "broken",
-    "models reached": 630
+    "models reached": 420
   },
   "Meter.Meters": {
     "NeverOverTheCapInAll": "broken",
@@ -581,10 +597,10 @@
     "TheMostIsNow": "broken"
   },
   "Parcel.Post": {
-    "APrintedLabelHasAShippedParcel": "checked (not-followed): the proof is not followed through Lose: line 72, `.some(…)` is something only a search runs",
+    "APrintedLabelHasAShippedParcel": "proved",
     "APrintedLabelHasAParcelThatIsNotLost": "broken",
     "EveryParcelButTwoIsShipped": "checked (not-inductive): Lose is not shown to keep it",
-    "models reached": 48
+    "models reached": 47
   },
   "Patient.Patient": {
     "APlacedOrderIsHeld": "checked (not-inductive): Place is not shown to keep it",
@@ -720,10 +736,9 @@
   },
   "Shop.Shop": {
     "OnlyBigOrdersAreHeld": "checked (not-inductive): Hold is not shown to keep it",
-    "SpendIsTheTotal": "checked (not-followed): the proof is not followed through Place: line 131, `.some(…)` is something only a search runs",
+    "SpendIsTheTotal": "proved",
     "NoOrderIsBig": "broken",
-    "NoOrderIsHeld": "broken",
-    "models reached": 194
+    "NoOrderIsHeld": "broken"
   },
   "Shop.Hasty": {
     "OnlyBigOrdersAreHeld": "broken",
@@ -813,6 +828,16 @@
     "Coffer.NeverOverdrawn": "broken",
     "Coffer.CountsItsDeposits": "checked (unbounded-whole-number): a step is not shown to leave a state its schema allows"
   },
+  "Tab.Tabs": {
+    "Tab.NeverNegative": "proved",
+    "Tab.AtMostOneAndAHalf": "broken",
+    "models reached": 24
+  },
+  "Tab.Meters": {
+    "Meter.InRange": "proved",
+    "Meter.BelowTen": "broken",
+    "models reached": 466
+  },
   "Tally.Tally": {
     "AnOpenRoundScoresTwo": "broken",
     "models reached": 21
@@ -852,6 +877,18 @@
     "Coffer.CountsItsDeposits": "checked (unbounded-whole-number): Deposit is not shown to keep it",
     "models reached": 1
   },
+  "Volume.Volumes": {
+    "Volume.InRange": "proved",
+    "Volume.TurnedOrAtStart": "proved",
+    "Volume.BigTurnsKeepItInRange": "proved",
+    "Volume.AtMostFive": "broken",
+    "Volume.NeverTurned": "broken",
+    "Volume.ReadBackInRange": "proved",
+    "Volume.ReadBackFails": "broken",
+    "Volume.TaggedTurn": "proved",
+    "Volume.TaggedTurnOnce": "broken",
+    "Volume.BetweenBounds": "checked (not-followed): the proof is not followed through the rule: line 9000007, `.identical(…)` is something only a search runs"
+  },
   "Vote.Election": {
     "CastBallotsAreCounted": "proved",
     "WeightIsWhatWasCast": "proved",
@@ -869,7 +906,7 @@
   "Wary.Wary": {
     "APlacedOrderIsHeld": "checked (not-inductive): Place is not shown to keep it",
     "models reached": 26,
-    "not run": ["Wary.model.ts:19: Duration.millis, which the engine has no model for"]
+    "not run": ["Wary.model.ts:17: Effect.race, which the engine has no model for"]
   },
   "Wire.Wires": {
     "NoMoneyIsLostInFlight": "broken",
