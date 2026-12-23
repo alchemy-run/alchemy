@@ -247,10 +247,12 @@ it.effect(
                   : // What a proof leans on that nobody declared: a proof that comes to lean
                     // on something, or stops, is a change to see.
                     (rule.inferred ?? []).length > 0
-                    ? `${rule.standing}, assuming ${rule
+                    ? `${rule.standing}${rule.given === undefined ? "" : `, given ${rule.given}`}, assuming ${rule
                         .inferred!.map((one) => one.name ?? "what the solver found")
                         .join(", ")}`
-                    : rule.standing,
+                    : rule.given === undefined
+                      ? rule.standing
+                      : `${rule.standing}, given ${rule.given}`,
               ]),
             );
           // A search cut short stops wherever its workers had got to: only one that ended is counted.

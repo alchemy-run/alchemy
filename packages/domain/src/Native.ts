@@ -228,14 +228,21 @@ export interface Options {
   readonly leans?: "named" | "proved";
   /**
    * Take whole numbers to stay ones JavaScript holds exactly, none past
-   * `Number.MAX_SAFE_INTEGER`, where no step is shown to keep them so. Left
-   * out, a rule of an aggregate whose whole numbers a command can take past
-   * there is not proved, and says which command: past it `n + 1 === n`, and
-   * a proof of whole numbers says nothing of the real code. A handler that
-   * refuses what would take a number past a limit of its own is shown to.
+   * `Number.MAX_SAFE_INTEGER`, and do not look for which proofs lean on it.
+   * Left out, each rule whose proof does has {@link Rule.given}.
    * @default false
    */
   readonly exact?: boolean;
+  /**
+   * Prove no rule that holds only while whole numbers stay ones JavaScript
+   * holds exactly. A rule of an aggregate whose whole numbers a command can
+   * take past there is then not proved, and says which command: past it
+   * `n + 1 === n`. It is searched for with the most that is exact, and is
+   * `broken` where rounding breaks it. A handler that refuses what would take
+   * a number past a limit of its own is shown to keep it exact.
+   * @default false
+   */
+  readonly strict?: boolean;
   /**
    * The solver's program. Left out, it is the one the engine carries where
    * it was built with one, then `z3` where that is on the path, and
@@ -281,6 +288,13 @@ export interface Rule {
    * as many commands as were searched.
    */
   readonly standing: "broken" | "checked" | "proved" | "reached" | "unreached" | "skipped";
+  /**
+   * What the proof of a rule that stands `proved` takes for granted.
+   * `exact-numbers`: that whole numbers stay ones JavaScript holds exactly,
+   * below 2^53, where a command can take one past there. Left out, it takes
+   * nothing. `Report.assumed` says which command, and what would show it.
+   */
+  readonly given?: "exact-numbers";
   readonly trace?: ReadonlyArray<string>;
   /**
    * Why a rule that stands `checked` is not proved: what could break it from
@@ -1356,6 +1370,7 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     ...(options.passes === undefined ? {} : { passes: options.passes }),
     ...(options.leans === "proved" ? { leans: "proved" } : {}),
     ...(options.exact === true ? { exact: true } : {}),
+    ...(options.strict === true ? { strict: true } : {}),
     ...(options.solver === undefined ? fallback() : { solver: options.solver }),
     ...(cacheOf(options.cache, kept) === undefined ? {} : { cache: cacheOf(options.cache, kept) }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),
