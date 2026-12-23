@@ -247,10 +247,12 @@ it.effect(
                   : // What a proof leans on that nobody declared: a proof that comes to lean
                     // on something, or stops, is a change to see.
                     (rule.inferred ?? []).length > 0
-                    ? `${rule.standing}, assuming ${rule
+                    ? `${rule.standing}${rule.given === undefined ? "" : `, given ${rule.given}`}, assuming ${rule
                         .inferred!.map((one) => one.name ?? "what the solver found")
                         .join(", ")}`
-                    : rule.standing,
+                    : rule.given === undefined
+                      ? rule.standing
+                      : `${rule.standing}, given ${rule.given}`,
               ]),
             );
           // A search cut short stops wherever its workers had got to: only one that ended is counted.
@@ -308,5 +310,7 @@ it.effect(
       expect(out.filter((one) => !one.notRun).length).toBeGreaterThan(50);
       expect(out.reduce((sum, one) => sum + one.judged, 0)).toBeGreaterThan(200);
     }).pipe(Effect.provide(NodeServices.layer)),
-  900_000,
+  // An engine built to count what it runs, as the coverage job builds it, is several times
+  // slower than a release build.
+  1_800_000,
 );

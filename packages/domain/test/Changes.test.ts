@@ -47,6 +47,7 @@ it.effect(
       const strongroom = yield* Verify.report(Strongroom, {
         source: fixture("Strongroom.model.ts"),
         apis: [StrongroomApi],
+        strict: true,
       });
       expect(
         strongroom.changes.map((change) => [change.name, change.kind, change.standing]),

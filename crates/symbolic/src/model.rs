@@ -75,6 +75,10 @@ pub struct Request {
     /// Whether to prove what can be proved: the rules an aggregate declares of itself.
     #[serde(default = "yes")]
     pub proofs: bool,
+    /// How many of the calls of each handler and each rule a search makes to write down,
+    /// with what each was given and what it gave: for holding them to the code as it runs.
+    #[serde(default)]
+    pub samples: usize,
     /// The ways of proving to try, each by its name in `prove::PASSES`: all of them, left
     /// out. For holding each to what it proves by itself.
     pub passes: Option<Vec<String>>,
@@ -85,9 +89,14 @@ pub struct Request {
     pub leans: Option<String>,
     /// Take whole numbers to stay ones JavaScript holds exactly where no step is shown to
     /// keep them so. Left out, a rule of an aggregate whose numbers are not shown to stay
-    /// exact is not proved: the proof would be of numbers the real code does not have.
+    /// exact says so of its proof, or with `strict` is not proved.
     #[serde(default)]
     pub exact: bool,
+    /// Prove nothing that leans on that: a rule that holds only of whole numbers that are
+    /// exact is not proved, and is searched for with the most that is. Left out, such a rule
+    /// is proved, and says so.
+    #[serde(default)]
+    pub strict: bool,
     /// The solver's program. Left out, it is the one this program carries, then `z3` on
     /// the path, then `fallback`.
     pub solver: Option<String>,
@@ -157,6 +166,15 @@ pub enum Type {
         max: Option<f64>,
         xmin: Option<f64>,
         xmax: Option<f64>,
+    },
+    /// A `BigDecimal`: a proof reads it as the exact number it is, and its scale.
+    Decimal,
+    /// A `bigint`, and the bounds its schema holds it to, each a whole number written out.
+    Big {
+        min: Option<String>,
+        max: Option<String>,
+        xmin: Option<String>,
+        xmax: Option<String>,
     },
     Struct {
         fields: indexmap::IndexMap<String, Type>,
@@ -522,6 +540,8 @@ pub struct Model {
     pub histories: Vec<Sym>,
     /// Some code reads a `version`: each instance keeps how many events it has recorded.
     pub versioned: bool,
+    /// How many calls of each handler and rule to write down: see `Request.samples`.
+    pub samples: usize,
     /// The views some policy or saga reads, each with what reads it. A platform gives a view
     /// an event a moment after it is recorded, so what reads one of these can read it as it
     /// was before: a search has such a view catch up as a step of its own.
@@ -556,6 +576,10 @@ pub struct RuleReport {
     /// declared, that the engine tried or the solver found. Each is one a proof needs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inferred: Vec<Suggested>,
+    /// It is `proved` of whole numbers that stay ones JavaScript holds exactly, and a
+    /// command can take one past them: what the proof takes for granted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given: Option<&'static str>,
 }
 
 /// Code the engine did not run.
@@ -755,6 +779,10 @@ pub struct Report {
     /// of its fields, and who sends them.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub tried: serde_json::Value,
+    /// Calls of the model's handlers and rules a search made, each with what it was given
+    /// and what it gave, where the request asks for some.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<serde_json::Value>,
     /// What the commands sent came to, where the request asks: each event a command
     /// recorded, each rejection it was refused with and each state an instance came to be
     /// in, with the shortest sequence found that gets there.
@@ -1032,15 +1060,15 @@ fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Resu
             .fields
             .iter()
             .map(|(name, values)| {
-                (
+                Ok((
                     program.names.find(name).unwrap(),
                     values
                         .iter()
-                        .map(|value| value_of(value, &program.names))
-                        .collect(),
-                )
+                        .map(|value| value_of(value, program))
+                        .collect::<Result<_, _>>()?,
+                ))
             })
-            .collect(),
+            .collect::<Result<_, String>>()?,
     })
 }
 
@@ -1134,29 +1162,76 @@ pub fn unwritable(json: &serde_json::Value) -> Option<f64> {
     }
 }
 
-fn value_of(json: &serde_json::Value, names: &Names) -> Value {
-    match json {
+/// A value of the request: a whole number of any size is written `{"$bigint": "12"}`, and
+/// something the library makes as the call that makes it, `{"$library": ["BigDecimal",
+/// "make"], "args": [...]}`, which the library's own code is run for.
+fn value_of(json: &serde_json::Value, program: &Program) -> Result<Value, String> {
+    let names = &program.names;
+    Ok(match json {
         serde_json::Value::String(text) => Value::str(text),
         serde_json::Value::Bool(value) => Value::Bool(*value),
         serde_json::Value::Number(number) => Value::Num(number.as_f64().unwrap_or(f64::NAN)),
-        serde_json::Value::Array(items) => {
-            Value::Arr(Arc::new(items.iter().map(|item| value_of(item, names)).collect()))
-        }
-        serde_json::Value::Object(fields) if unwritable(json).is_some() => {
-            let _ = fields;
+        serde_json::Value::Array(items) => Value::Arr(Arc::new(
+            items
+                .iter()
+                .map(|item| value_of(item, program))
+                .collect::<Result<_, _>>()?,
+        )),
+        serde_json::Value::Object(_) if unwritable(json).is_some() => {
             Value::Num(unwritable(json).unwrap_or(f64::NAN))
         }
+        serde_json::Value::Object(fields)
+            if fields.len() == 1 && fields.get("$bigint").is_some_and(|digits| digits.is_string()) =>
+        {
+            let digits = fields["$bigint"].as_str().unwrap_or_default();
+            Value::big(
+                digits
+                    .parse()
+                    .map_err(|_| format!("{digits} is no whole number"))?,
+            )
+        }
+        serde_json::Value::Object(fields) if fields.contains_key("$library") => {
+            let call = fields["$library"]
+                .as_array()
+                .and_then(|call| match call.as_slice() {
+                    [module, member] => Some((module.as_str()?, member.as_str()?)),
+                    _ => None,
+                })
+                .ok_or("a value made by the library names no module and function")?;
+            let function = program
+                .library_of(names.met(call.0), names.met(call.1))
+                .and_then(Result::ok)
+                .ok_or_else(|| format!("the engine has no {}.{}", call.0, call.1))?;
+            match fields.get("args") {
+                None => function,
+                Some(serde_json::Value::Array(args)) => {
+                    let args = args
+                        .iter()
+                        .map(|arg| value_of(arg, program))
+                        .collect::<Result<_, _>>()?;
+                    program
+                        .call(&function, args, 0, &mut None)
+                        .map_err(|_| format!("{}.{} of what it was given does not run", call.0, call.1))?
+                }
+                Some(_) => return Err(format!("{}.{} is given no list", call.0, call.1)),
+            }
+        }
         serde_json::Value::Object(fields) => {
-            let mut fields: Vec<(Sym, Value)> = fields
-                .iter()
-                .filter_map(|(name, value)| names.find(name).map(|name| (name, value_of(value, names))))
-                .collect();
+            let mut made: Vec<(Sym, Value)> = Vec::with_capacity(fields.len());
+            for (name, value) in fields {
+                if let Some(name) = names.find(name) {
+                    made.push((name, value_of(value, program)?));
+                }
+            }
             // In the order it was written in, as the request gives it.
-            fields.dedup_by_key(|(name, _)| *name);
-            Value::Obj(Arc::new(Obj { class: None, fields }))
+            made.dedup_by_key(|(name, _)| *name);
+            Value::Obj(Arc::new(Obj {
+                class: None,
+                fields: made,
+            }))
         }
         serde_json::Value::Null => Value::Null,
-    }
+    })
 }
 
 /// Every name a value of the request holds is one the program can look up.
@@ -1639,17 +1714,14 @@ impl Model {
         let mut externals = Vec::new();
         for (system, operations) in &request.externals {
             for (operation, answers) in operations {
-                let read = |values: &[serde_json::Value]| -> Vec<Value> {
-                    values
-                        .iter()
-                        .map(|value| value_of(value, &program.names))
-                        .collect()
+                let read = |values: &[serde_json::Value]| -> Result<Vec<Value>, String> {
+                    values.iter().map(|value| value_of(value, &program)).collect()
                 };
                 externals.push((
                     sym(system)?,
                     program.names.find(operation).unwrap(),
-                    read(&answers.success),
-                    read(&answers.errors),
+                    read(&answers.success)?,
+                    read(&answers.errors)?,
                 ));
             }
         }
@@ -1733,16 +1805,14 @@ impl Model {
             .iter()
             .filter_map(|(name, values)| {
                 program.names.find(name).map(|sym| {
-                    (
-                        sym,
-                        values
-                            .iter()
-                            .map(|value| value_of(value, &program.names))
-                            .collect(),
-                    )
+                    values
+                        .iter()
+                        .map(|value| value_of(value, &program))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map(|values| (sym, values))
                 })
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         // Time passing changes nothing where nothing reads it: it is not searched then.
         let reads = |handlers: &Obj, from: usize| {
             handlers
@@ -2003,11 +2073,14 @@ impl Model {
                         .filter_map(|(name, values)| {
                             let values = values
                                 .iter()
-                                .map(|value| value_of(value, &program.names))
-                                .collect();
-                            program.names.find(name).map(|name| (name, values))
+                                .map(|value| value_of(value, &program))
+                                .collect::<Result<Vec<_>, _>>();
+                            program
+                                .names
+                                .find(name)
+                                .map(|name| values.map(|values| (name, values)))
                         })
-                        .collect(),
+                        .collect::<Result<_, String>>()?,
                     handlers: match field(&program, &defined, "events") {
                         Value::Obj(handlers) => handlers,
                         _ => Arc::new(Obj {
@@ -2088,6 +2161,7 @@ impl Model {
                 .collect(),
             histories,
             versioned: program.module.versioned,
+            samples: request.samples,
             lagged: views
                 .iter()
                 .map(|view| {
