@@ -18,7 +18,7 @@
  * - Property diffs (`detailed`) render in every mode, and the window is
  *   line-budget aware so multi-line rows never overflow the terminal.
  */
-import { useMemo, useSyncExternalStore } from "@alchemy.run/sigil/react";
+import { useMemo, useState, useSyncExternalStore } from "@alchemy.run/sigil/react";
 import type { JSX, ReactNode } from "react";
 import type { ApplyStatus } from "../../../Events.ts";
 import type { Plan as AlchemyPlan } from "../../../Plan.ts";
@@ -39,6 +39,7 @@ import {
   useGlyphs,
   useKeyGlyphs,
 } from "../ui/index.ts";
+import { type DevLogHistory, LogViewer } from "./DevLogs.tsx";
 import { NamespaceRow, namespaceStyle } from "./PlanRow.tsx";
 import {
   PlanTree,
@@ -84,6 +85,8 @@ export interface PlanProps {
   tree: PlanTree;
   /** Allow the tree to collapse behind `p`. */
   collapsible?: boolean;
+  /** Shared history for the interactive dev session. */
+  history?: DevLogHistory;
   /** Widget rendered before the summary block. */
   before?: ReactNode;
   /** Widget rendered on the summary row before the summary. */
@@ -108,6 +111,7 @@ export function Plan(props: PlanProps): JSX.Element {
   const keyGlyphs = useKeyGlyphs();
   const borderStyle = useBorderStyle();
   const state = usePlanTree(tree);
+  const [editingFilter, setEditingFilter] = useState(false);
   const { tasks, label, viewport, busy, elapsedMs } = state;
   const {
     progress: { completed, total: workRows },
@@ -134,6 +138,7 @@ export function Plan(props: PlanProps): JSX.Element {
     tree,
     state,
     lineBudget,
+    editingFilter,
     collapsible,
     collapsed,
   });
@@ -175,6 +180,14 @@ export function Plan(props: PlanProps): JSX.Element {
   return (
     <Box flexDirection="column">
       <Box ref={beforeRef} flexDirection="column">
+        {props.history ? (
+          <LogViewer
+            history={props.history}
+            expanded={!collapsed}
+            editing={editingFilter}
+            setEditing={setEditingFilter}
+          />
+        ) : null}
         {before}
       </Box>
       {collapsed ? null : (

@@ -9,8 +9,10 @@ import type { ApplyEvent } from "../../../Events.ts";
 import { Interaction } from "../../../Interaction.ts";
 import type { Plan } from "../../../Plan.ts";
 import { type PlanStatusSession, Cli } from "../../../Report.ts";
+import { ResourceLogViewer } from "../../../Util/ConsoleSink.ts";
 import { formatElapsed } from "../../Format.ts";
 import { approvePlanScreen } from "./ApprovePlan.tsx";
+import { DevLogHistory } from "./DevLogs.tsx";
 import { Plan as PlanComponent, PlanTree } from "./PlanView.tsx";
 
 /**
@@ -20,20 +22,31 @@ import { Plan as PlanComponent, PlanTree } from "./PlanView.tsx";
  */
 interface SessionPreferences {
   planExpanded: boolean;
+  history?: DevLogHistory;
 }
 
 export const sigilCli = () =>
-  Layer.effect(
-    Cli,
+  Layer.unwrap(
     Effect.map(Interaction, (cli) => {
       const preferences: SessionPreferences = { planExpanded: true };
-      return Cli.of({
-        startPlanningSession: (label, detail, title) =>
-          startPlanningSession(cli, label, detail, title),
-        approvePlan: (plan, options) => approvePlan(cli, plan, options),
-        displayPlan: (plan, options) => displayPlan(cli, plan, options),
-        startApplySession: (plan, options) => startApplySession(cli, plan, options, preferences),
-      });
+      return Layer.merge(
+        Layer.succeed(
+          ResourceLogViewer,
+          (fqn, level, line, write) =>
+            preferences.history?.append(fqn, level, line, write) ?? false,
+        ),
+        Layer.succeed(
+          Cli,
+          Cli.of({
+            startPlanningSession: (label, detail, title) =>
+              startPlanningSession(cli, label, detail, title),
+            approvePlan: (plan, options) => approvePlan(cli, plan, options),
+            displayPlan: (plan, options) => displayPlan(cli, plan, options),
+            startApplySession: (plan, options) =>
+              startApplySession(cli, plan, options, preferences),
+          }),
+        ),
+      );
     }),
   );
 
@@ -116,7 +129,7 @@ const startApplySession = Effect.fn(function* <P extends Plan>(
 ) {
   // Detailed applies render their YAML diffs inline in the progress tree.
   // One-shot operations persist the final render; dev keeps its live block
-  // mounted so logs remain static above the collapsible plan and keybar.
+  // mounted with a scrollable log history above the collapsible plan.
   const labels = plan.destroy
     ? {
         active: "Destroying stack",
@@ -154,8 +167,17 @@ const startApplySession = Effect.fn(function* <P extends Plan>(
   // generation is interrupted (a reload or Ctrl+C), so a replaced
   // generation never leaves its widget behind.
   const scope = yield* Scope.make();
+  const view = options?.dev ? (
+    <PlanComponent
+      collapsible
+      tree={progress}
+      history={(preferences.history ??= new DevLogHistory())}
+    />
+  ) : (
+    <PlanComponent tree={progress} />
+  );
   const live = yield* cli
-    .live(<PlanComponent tree={progress} collapsible={options?.dev} />, {
+    .live(view, {
       persistOnClose: !options?.dev,
     })
     .pipe(Scope.provide(scope));
