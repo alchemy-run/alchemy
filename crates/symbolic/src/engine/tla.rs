@@ -991,6 +991,7 @@ impl Engine for Tla {
             unproved: None,
             why: None,
             inferred: Vec::new(),
+            given: None,
         };
         for (name, _) in &model.rules {
             rules.push(skipped(name, "invariant"));
@@ -1032,6 +1033,7 @@ impl Engine for Tla {
             watched: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
+            samples: Vec::new(),
             reach: None,
             reached: Vec::new(),
         };
