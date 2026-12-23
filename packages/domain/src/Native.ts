@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import type * as Api from "./Api.ts";
+import { replacer } from "./internal/Wire.ts";
 import type * as Model from "./Model.ts";
 
 /** The values a search tries for the fields of the commands it sends. */
@@ -192,6 +193,14 @@ export interface Options {
    */
   readonly proofs?: boolean;
   /**
+   * How many calls of each `decide` and of each rule the search makes to
+   * write down in `Report.samples`, with what each was given and what it
+   * gave: `Verify` makes them again of the code itself, and says where the
+   * engine read it otherwise.
+   * @default 0
+   */
+  readonly samples?: number;
+  /**
    * Also report what the commands come to: each event a command records, each
    * rejection it is refused with and each state an instance comes to be in,
    * with the shortest sequence found that gets there. This is a search of
@@ -219,14 +228,21 @@ export interface Options {
   readonly leans?: "named" | "proved";
   /**
    * Take whole numbers to stay ones JavaScript holds exactly, none past
-   * `Number.MAX_SAFE_INTEGER`, where no step is shown to keep them so. Left
-   * out, a rule of an aggregate whose whole numbers a command can take past
-   * there is not proved, and says which command: past it `n + 1 === n`, and
-   * a proof of whole numbers says nothing of the real code. A handler that
-   * refuses what would take a number past a limit of its own is shown to.
+   * `Number.MAX_SAFE_INTEGER`, and do not look for which proofs lean on it.
+   * Left out, each rule whose proof does has {@link Rule.given}.
    * @default false
    */
   readonly exact?: boolean;
+  /**
+   * Prove no rule that holds only while whole numbers stay ones JavaScript
+   * holds exactly. A rule of an aggregate whose whole numbers a command can
+   * take past there is then not proved, and says which command: past it
+   * `n + 1 === n`. It is searched for with the most that is exact, and is
+   * `broken` where rounding breaks it. A handler that refuses what would take
+   * a number past a limit of its own is shown to keep it exact.
+   * @default false
+   */
+  readonly strict?: boolean;
   /**
    * The solver's program. Left out, it is the one the engine carries where
    * it was built with one, then `z3` where that is on the path, and
@@ -272,6 +288,13 @@ export interface Rule {
    * as many commands as were searched.
    */
   readonly standing: "broken" | "checked" | "proved" | "reached" | "unreached" | "skipped";
+  /**
+   * What the proof of a rule that stands `proved` takes for granted.
+   * `exact-numbers`: that whole numbers stay ones JavaScript holds exactly,
+   * below 2^53, where a command can take one past there. Left out, it takes
+   * nothing. `Report.assumed` says which command, and what would show it.
+   */
+  readonly given?: "exact-numbers";
   readonly trace?: ReadonlyArray<string>;
   /**
    * Why a rule that stands `checked` is not proved: what could break it from
@@ -487,6 +510,8 @@ export interface Report {
     readonly complete: boolean;
     readonly reached: ReadonlyArray<Reached>;
   };
+  /** Calls of the model's handlers and rules the search made: see `Options.samples`. */
+  readonly samples?: ReadonlyArray<unknown>;
   /**
    * What a search sends: each command a caller can send, with the values tried
    * for each field of its input, and who sends them.
@@ -612,7 +637,8 @@ interface Writer {
 
 /** What a schema says a value is, as far as the engine's proofs read it. */
 type Type =
-  | { readonly t: "string" | "bool" | "null" | "undef" | "any" }
+  /** `decimal` is a `BigDecimal`: a proof reads it as the exact number it is, and its scale. */
+  | { readonly t: "string" | "bool" | "null" | "undef" | "decimal" | "any" }
   /** A list: `of` is what each thing in it is, or anything where its places differ. */
   | { readonly t: "list"; readonly of: Type }
   | { readonly t: "lit"; readonly value: string | number | boolean | null }
@@ -625,6 +651,14 @@ type Type =
       readonly max?: number;
       readonly xmin?: number;
       readonly xmax?: number;
+    }
+  /** A `bigint`, with each bound its schema holds it to written out in full. */
+  | {
+      readonly t: "big";
+      readonly min?: string;
+      readonly max?: string;
+      readonly xmin?: string;
+      readonly xmax?: string;
     }
   | { readonly t: "struct"; readonly fields: Readonly<Record<string, Type>> }
   | { readonly t: "union"; readonly of: ReadonlyArray<Type> };
@@ -712,6 +746,31 @@ const typeOf = (ast: unknown): Type => {
       }
       return type;
     }
+    case "BigInt": {
+      const bounds: { min?: bigint; max?: bigint; xmin?: bigint; xmax?: bigint } = {};
+      const tighter = (key: keyof typeof bounds, given: unknown, below: boolean) => {
+        if (typeof given !== "string" && typeof given !== "bigint") return;
+        const bound = BigInt(given);
+        const held = bounds[key];
+        bounds[key] = held === undefined || (below ? bound > held : bound < held) ? bound : held;
+      };
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        if (!id?.endsWith("BigInt")) continue;
+        tighter("min", payload?.minimum, true);
+        tighter("xmin", payload?.exclusiveMinimum, true);
+        tighter("max", payload?.maximum, false);
+        tighter("xmax", payload?.exclusiveMaximum, false);
+      }
+      const written = (bound: bigint | undefined) => (bound === undefined ? undefined : `${bound}`);
+      return {
+        t: "big",
+        ...(bounds.min === undefined ? {} : { min: written(bounds.min) }),
+        ...(bounds.max === undefined ? {} : { max: written(bounds.max) }),
+        ...(bounds.xmin === undefined ? {} : { xmin: written(bounds.xmin) }),
+        ...(bounds.xmax === undefined ? {} : { xmax: written(bounds.xmax) }),
+      };
+    }
     case "Union":
       return { t: "union", of: (node.types ?? []).map(typeOf) };
     case "Objects":
@@ -761,6 +820,8 @@ const typeOf = (ast: unknown): Type => {
             },
           ],
         };
+      if (node.annotations?.representation?.id === "effect/schema/BigDecimal")
+        return { t: "decimal" };
       return { t: "any" };
     default:
       return { t: "any" };
@@ -838,6 +899,13 @@ const shapeOf = (ast: unknown): Shape => {
       const { t: _, ...bounds } = type as { readonly t: string };
       return { k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
     }
+    case "BigInt": {
+      const { t: _, ...bounds } = typeOf(ast) as { readonly t: string };
+      const opaque = (node.checks ?? []).some(
+        (check) => !(check.annotations?.representation?.id ?? "").endsWith("BigInt"),
+      );
+      return { k: "bigint", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+    }
     case "Boolean":
       return { k: "boolean" };
     case "Null":
@@ -881,6 +949,11 @@ const shapeOf = (ast: unknown): Shape => {
       };
     case "TemplateLiteral":
       return { k: "template", parts: (node.parts ?? []).map(shapeOf) };
+    case "Declaration":
+      return (node.annotations as { readonly representation?: { readonly id?: string } })
+        ?.representation?.id === "effect/schema/BigDecimal"
+        ? { k: "decimal", ...given, ...((node.checks ?? []).length > 0 ? { opaque: true } : {}) }
+        : { k: "unknown", ...given };
     default:
       return { k: "unknown", ...given };
   }
@@ -1293,9 +1366,11 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     })),
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
+    ...(options.samples === undefined ? {} : { samples: options.samples }),
     ...(options.passes === undefined ? {} : { passes: options.passes }),
     ...(options.leans === "proved" ? { leans: "proved" } : {}),
     ...(options.exact === true ? { exact: true } : {}),
+    ...(options.strict === true ? { strict: true } : {}),
     ...(options.solver === undefined ? fallback() : { solver: options.solver }),
     ...(cacheOf(options.cache, kept) === undefined ? {} : { cache: cacheOf(options.cache, kept) }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),
@@ -1440,11 +1515,7 @@ const run = (
           : Effect.succeed(parsed.depth === ANY ? { ...parsed, depth: "any" as const } : parsed),
       );
     });
-    // JSON has no way to write `NaN` or an infinity: a value given to try is named instead.
-    child.stdin.end(
-      JSON.stringify(request(model, options, kept), (_, value: unknown) =>
-        typeof value === "number" && !Number.isFinite(value) ? { $number: String(value) } : value,
-      ),
-    );
+    // JSON has no way to write `NaN`, a bigint or what the library makes: each is named.
+    child.stdin.end(JSON.stringify(request(model, options, kept), replacer));
     return Effect.sync(() => void child.kill());
   });

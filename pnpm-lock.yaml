@@ -11533,6 +11533,9 @@ importers:
       foldkit:
         specifier: 'catalog:'
         version: 0.170.0(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0)
+      oxc-parser:
+        specifier: 'catalog:'
+        version: 0.141.0
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
@@ -16446,6 +16449,25 @@ importers:
         specifier: 'catalog:'
         version: 26.6.5
 
+  submodules/distilled/packages/surrealdb-cloud:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
+
   submodules/distilled/packages/tailscale:
     dependencies:
       '@distilled.cloud/core':
@@ -16531,6 +16553,25 @@ importers:
       '@distilled.cloud/core':
         specifier: workspace:*
         version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+
+  submodules/distilled/packages/tiktok:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      '@distilled.cloud/upload':
+        specifier: workspace:*
+        version: link:../upload
       effect:
         specifier: 4.2.0
         version: 4.2.0
@@ -16855,6 +16896,22 @@ importers:
         version: 2.9.1
 
   submodules/distilled/packages/x:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+
+  submodules/distilled/packages/x-ads:
     dependencies:
       '@distilled.cloud/core':
         specifier: workspace:*
