@@ -212,7 +212,7 @@ catalog:
   oauth2-mock-server: "9.1.0"
   octane: "0.16.0"
   oxc-parser: "0.141.0"
-  oxfmt: "^0.83.0"
+  oxfmt: "^0.84.0"
   oxlint: "1.98.0"
   pathe: "^2.0.3"
   pg: "^8.22.0"
@@ -240,7 +240,7 @@ catalog:
   takumi-js: "^2.15.1"
   termcut: "1.4.4"
   toucan-js: "4.1.1"
-  tsdown: "0.23.11"
+  tsdown: "0.23.12"
   tsrs: "7.1.0"
   tsx: "^4.23.15"
   typescript: "7.1.2"
@@ -331,21 +331,21 @@ patchedDependencies:
   starlight-blog@0.29.0: patches/starlight-blog@0.29.0.patch
 
 minimumReleaseAgeExclude:
-  - typescript@7.1.2
+  - typescript@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1 || 7.1.2
   - "@typescript/typescript-aix-ppc64@7.1.2"
-  - "@typescript/typescript-linux-arm@7.1.2"
-  - "@typescript/typescript-linux-x64@7.1.2"
+  - "@typescript/typescript-linux-arm@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1 || 7.1.2"
+  - "@typescript/typescript-linux-x64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1 || 7.1.2"
   - "@typescript/typescript-sunos-x64@7.1.2"
-  - "@typescript/typescript-win32-x64@7.1.2"
-  - "@typescript/typescript-darwin-x64@7.1.2"
+  - "@typescript/typescript-win32-x64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1 || 7.1.2"
+  - "@typescript/typescript-darwin-x64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1 || 7.1.2"
   - "@typescript/typescript-netbsd-x64@7.1.2"
   - "@typescript/typescript-freebsd-x64@7.1.2"
-  - "@typescript/typescript-linux-arm64@7.1.2"
+  - "@typescript/typescript-linux-arm64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1 || 7.1.2"
   - "@typescript/typescript-linux-ppc64@7.1.2"
   - "@typescript/typescript-linux-s390x@7.1.2"
   - "@typescript/typescript-openbsd-x64@7.1.2"
-  - "@typescript/typescript-win32-arm64@7.1.2"
-  - "@typescript/typescript-darwin-arm64@7.1.2"
+  - "@typescript/typescript-win32-arm64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1 || 7.1.2"
+  - "@typescript/typescript-darwin-arm64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1 || 7.1.2"
   - "@typescript/typescript-netbsd-arm64@7.1.2"
   - "@typescript/typescript-android-arm64@7.1.2"
   - "@typescript/typescript-freebsd-arm64@7.1.2"
@@ -353,18 +353,10 @@ minimumReleaseAgeExclude:
   - "@typescript/typescript-linux-riscv64@7.1.2"
   - "@typescript/typescript-openbsd-arm64@7.1.2"
   - "@typescript/typescript-linux-mips64el@7.1.2"
-  - typescript@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1
   - "@alchemy.run/sigil@0.1.0-alpha.6"
   - "@foldkit/vite-plugin@0.29.0"
   - foldkit@0.170.0
   - "@solidjs/start@2.0.6"
-  - "@typescript/typescript-darwin-arm64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1"
-  - "@typescript/typescript-darwin-x64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1"
-  - "@typescript/typescript-linux-arm64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1"
-  - "@typescript/typescript-linux-arm@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1"
-  - "@typescript/typescript-linux-x64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1"
-  - "@typescript/typescript-win32-arm64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1"
-  - "@typescript/typescript-win32-x64@7.1.0-dev.20260923.1 || 7.1.0-dev.20261105.1"
   - "@neon/config-runtime@1.6.1"
   - "@neon/config@1.7.1"
   - neon@4.21.1
@@ -418,6 +410,24 @@ minimumReleaseAgeExclude:
   - "@cloudflare/workerd-windows-64@1.20261216.1"
   - "@cloudflare/workers-types@5.20261216.1"
   - workerd@1.20261216.1
+  - "@rolldown/binding-android-arm-eabi@1.6.0"
+  - "@rolldown/binding-android-arm64@1.6.0"
+  - "@rolldown/binding-darwin-arm64@1.6.0"
+  - "@rolldown/binding-darwin-x64@1.6.0"
+  - "@rolldown/binding-freebsd-x64@1.6.0"
+  - "@rolldown/binding-linux-arm-gnueabihf@1.6.0"
+  - "@rolldown/binding-linux-arm64-gnu@1.6.0"
+  - "@rolldown/binding-linux-arm64-musl@1.6.0"
+  - "@rolldown/binding-linux-ppc64-gnu@1.6.0"
+  - "@rolldown/binding-linux-s390x-gnu@1.6.0"
+  - "@rolldown/binding-linux-x64-gnu@1.6.0"
+  - "@rolldown/binding-linux-x64-musl@1.6.0"
+  - "@rolldown/binding-openharmony-arm64@1.6.0"
+  - "@rolldown/binding-wasm32-wasi@1.6.0"
+  - "@rolldown/binding-win32-arm64-msvc@1.6.0"
+  - "@rolldown/binding-win32-x64-msvc@1.6.0"
+  - rolldown@1.6.0
+  - tsdown@0.23.12
 
 catalogPrune: true
 
