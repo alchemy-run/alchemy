@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 import * as Stream from "effect/Stream";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
 import { report } from "./fixtures/Pdf.ts";
@@ -39,7 +40,22 @@ const pdf = { mediaType: "application/pdf", data: report, fileName: "q3.pdf" } a
 
 class Owner extends RequestContext<Owner>()("Test/Owner", Schema.String) {}
 class Desk extends AI.Process<Desk>()("OwnedDesk", { as: [Owner] }) {}
-class Visits extends AI.ThreadState("visits", { schema: Schema.Number, initial: 0 }) {}
+/** Holds a write of `Visits` back before it reaches the store. */
+let encoding: Effect.Effect<void> = Effect.void;
+class Visits extends AI.ThreadState("visits", {
+  schema: Schema.Number.pipe(
+    Schema.decodeTo(Schema.Number, {
+      decode: SchemaGetter.passthrough(),
+      encode: SchemaGetter.transformEffect((seen: number) =>
+        Effect.as(
+          Effect.suspend(() => encoding),
+          seen,
+        ),
+      ),
+    }),
+  ),
+  initial: 0,
+}) {}
 /** Who a session of the desk acts as. */
 const ownerOf = (key: string) =>
   Effect.gen(function* () {
@@ -133,22 +149,32 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         expect(yield* visits).toBe(0);
 
         // A change that is still under way when its session is deleted doesn't reach the next one.
-        for (const change of ["write", "update"] as const) {
+        for (const change of ["encode", "write", "update"] as const) {
           const reached = yield* Deferred.make<void>();
           let resume!: (value?: unknown) => void;
           const resumed = new Promise((resolve) => (resume = resolve));
           const hold = (on: string) => (held = { on, reached, resume: resumed });
           const late = yield* Effect.forkChild(
-            change === "write"
-              ? Effect.suspend(() => (hold("INSERT"), visits.set(7)))
-              : // Held after it read the value, before it stores the next.
-                visits.update((seen) => (hold("SELECT"), seen + 7)),
+            change === "encode"
+              ? // Held before it first reads or writes the store.
+                Effect.suspend(() => {
+                  encoding = Effect.andThen(
+                    Deferred.succeed(reached, undefined),
+                    Effect.promise(() => resumed),
+                  );
+                  return visits.set(7);
+                })
+              : change === "write"
+                ? Effect.suspend(() => (hold("INSERT"), visits.set(7)))
+                : // Held after it read the value, before it stores the next.
+                  visits.update((seen) => (hold("SELECT"), seen + 7)),
           );
           yield* Deferred.await(reached);
           yield* desk.delete("one");
           yield* desk.start("one", owner(change));
           resume();
           yield* Fiber.join(late);
+          encoding = Effect.void;
           expect(yield* visits).toBe(0);
         }
       }).pipe(Effect.provide(live));

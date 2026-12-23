@@ -1,5 +1,6 @@
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Binding from "alchemy/Binding";
+import type { ConfigError } from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { AuthorizationError } from "../Errors.ts";
@@ -110,7 +111,7 @@ export interface ReadSessionsClient extends Bound<ReadOperations, AuthorizationE
 export interface ReadSessions extends Binding.Service<
   ReadSessions,
   "Nanocode.ReadSessions",
-  (runner: Worker, token: SessionsCredential) => Effect.Effect<ReadSessionsClient>
+  (runner: Worker, token: SessionsCredential) => Effect.Effect<ReadSessionsClient, ConfigError>
 > {}
 
 export const ReadSessions = Binding.Service<ReadSessions>("Nanocode.ReadSessions");

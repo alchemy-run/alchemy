@@ -125,6 +125,13 @@ export interface EngineSession {
     options?: HistoryOptions,
   ) => Effect.Effect<SessionPage, HarnessError, RuntimeContext>;
   /**
+   * Make the session as `open` does, and give where it keeps its
+   * `AI.ThreadState`. The store stays with this session: one that takes the
+   * name after it is deleted is never reached through it. Without it, the
+   * engine's `state` is used.
+   */
+  readonly threadState?: Effect.Effect<ThreadStateStore["Service"], HarnessError, RuntimeContext>;
+  /**
    * Stop the session, then remove everything the harness stored for it: its
    * transcript, what is queued, and its sandbox. The harness no longer has
    * the session afterwards, so its name can be opened again, empty. Does

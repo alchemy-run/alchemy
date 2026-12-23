@@ -129,7 +129,12 @@ const claimedKeys = new WeakMap<object, Map<string, string>>();
  * resources with one logical ID in two namespaces). The second would replace the
  * first's value, and both would read it, so refuse at deploy.
  */
-const claimKey = (host: object, key: string, owner: string): Effect.Effect<void> =>
+export const claimKey = (
+  host: object,
+  key: string,
+  owner: string,
+  remedy = "Give one of them another name with Output.named.",
+): Effect.Effect<void> =>
   Effect.suspend(() => {
     if (globalThis.__ALCHEMY_RUNTIME__) return Effect.void;
     let claimed = claimedKeys.get(host);
@@ -138,12 +143,7 @@ const claimKey = (host: object, key: string, owner: string): Effect.Effect<void>
     claimed.set(key, holder ?? owner);
     return holder === undefined || holder === owner
       ? Effect.void
-      : Effect.die(
-          new Error(
-            `Two different Outputs are bound to this host as ${key}. ` +
-              "Give one of them another name with Output.named.",
-          ),
-        );
+      : Effect.die(new Error(`Two different Outputs are bound to this host as ${key}. ${remedy}`));
   });
 
 export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
@@ -484,7 +484,8 @@ export const named = <A, Req>(expr: Output<A, Req>, name: string): Output<A, Req
  * Whether an Output's text can't tell it from others. The text of a mapped
  * Output has its function's source but not what the function captured, that of a
  * {@link fromEffect} is the same for every effect, a `Redacted` or an object
- * hides its value, and an array's text can be another's. A binding that names
+ * hides its value, and an array's text can be another's. A looked-up resource is
+ * told by what it is looked up with. A binding that names
  * itself after such an Output would overwrite another's grant, so it asks for a
  * {@link named} one instead.
  */
@@ -493,14 +494,24 @@ export const isAnonymous = (output: unknown): boolean =>
   (/\.(?:map|mapEffect|flatMap)\(|<redacted|\[object /.test(output[inspect]()) ||
     ofComposite(output));
 
-/** Whether an Output's text has a literal's that isn't a primitive, such as `["a,b"]`. */
+/**
+ * Whether an Output's text has a literal's that isn't a primitive, such as
+ * `["a,b"]`, or it reads a resource that is looked up with an anonymous value.
+ */
 const ofComposite = (output: unknown): boolean => {
   const expr = isExpr(output) ? ((output as any)[ExprSymbol] ?? output) : undefined;
   if (isLiteralExpr(expr)) return !isPrimitive(expr.value);
   if (isPropExpr(expr) || isApplyExpr(expr)) return ofComposite(expr.expr);
   if (isNamedExpr(expr)) return expr.derived !== undefined && ofComposite(expr.expr);
   if (isAllExpr(expr)) return expr.outs.some(ofComposite);
+  if (isLookupExpr(expr)) return anonymousInput((expr as LookupExpr<unknown>).expr);
   return false;
+};
+
+const anonymousInput = (value: unknown): boolean => {
+  if (isExpr(value)) return isAnonymous(value);
+  if (isPlainData(value)) return Object.values(value).some(anonymousInput);
+  return !isPrimitive(value);
 };
 
 /**
@@ -521,7 +532,23 @@ const identityOf = (output: Output | Expr): unknown => {
   if (isAllExpr(expr)) return expr.outs.map(identityOf);
   if (isPropExpr(expr)) return { of: identityOf(expr.expr), attr: expr.identifier };
   if (isApplyExpr(expr)) return { of: identityOf(expr.expr), text };
+  if (isLookupExpr(expr)) {
+    const { lookupType, expr: props } = expr as LookupExpr<unknown>;
+    return { lookup: lookupType, props: identityOfInput(props) };
+  }
   return text;
+};
+
+const identityOfInput = (value: unknown): unknown => {
+  if (isExpr(value)) return identityOf(value);
+  if (Array.isArray(value)) return value.map(identityOfInput);
+  if (isPlainData(value))
+    return {
+      fields: Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, child]) => [key, identityOfInput(child)]),
+    };
+  return { [typeof value]: String(value) };
 };
 
 /**

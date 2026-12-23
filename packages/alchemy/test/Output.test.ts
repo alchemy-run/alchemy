@@ -1301,6 +1301,8 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       Output.literal([["east,west"]])[0]!,
       Output.all(Output.literal(["east,west"])),
       Output.interpolate`${Output.literal([["east,west"]])[0]!}/a`,
+      LookupTarget.lookup({ name: effect.arn }).value,
+      LookupTarget.lookup({ name: vpcOut.vpcId.pipe(Output.map((id) => id + "a")) }).value,
     ]) {
       expect(Output.isAnonymous(anonymous)).toBe(true);
       expect(Output.isAnonymousBinding(anonymous)).toBe(true);
@@ -1327,6 +1329,7 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       vpcOut.vpcId,
       Output.interpolate`${vpcOut.vpcId}/a`,
       LookupTarget.lookup({ name: "a" }).value,
+      LookupTarget.lookup({ name: vpcOut.vpcId }).value,
     ]) {
       expect(Output.isAnonymous(named)).toBe(false);
       expect(Output.isAnonymousBinding(named)).toBe(false);
@@ -1382,6 +1385,16 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
         expect(String(yield* Effect.flip(Effect.sandbox(west as Effect.Effect<void>)))).toContain(
           "bound to this host as Chat_deploymentName",
         );
+      // What a lookup is given can be known only at deploy, and is not in its text.
+      const found = (name: any): any => LookupTarget.lookup({ name }).value;
+      const named = (region: string) => Output.named(Output.literal("runner"), region);
+      yield* found(named("East")).asEffect();
+      yield* found(named("East")).asEffect();
+      yield* found("east").asEffect();
+      expect(found(named("East")).toString()).toBe(found(named("West")).toString());
+      expect(
+        String(yield* Effect.flip(Effect.sandbox(found(named("West")).asEffect() as typeof other))),
+      ).toContain("Output.named");
       yield* Output.interpolate`port-${80}`.asEffect();
       yield* Output.interpolate`port-${"80"}`.asEffect();
     }).pipe(

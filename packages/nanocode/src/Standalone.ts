@@ -9,13 +9,10 @@ import {
   guardTools,
   stateIn,
   storedAs,
+  threadStateStoreIn,
   type Requires,
 } from "@alchemy.run/ai/Process";
-import {
-  threadStateStoreOf,
-  type AnyThreadState,
-  type ThreadStateOf,
-} from "@alchemy.run/ai/ThreadState";
+import { type AnyThreadState, type ThreadStateOf } from "@alchemy.run/ai/ThreadState";
 import {
   isToolGroup,
   isTool,
@@ -297,9 +294,7 @@ export const Harness = <
             stateIn(
               declared,
               Effect.gen(function* () {
-                const id = yield* (yield* get).open();
-                const engine = yield* registry.open;
-                return engine.state?.(id) ?? threadStateStoreOf(engine.values, id);
+                return yield* threadStateStoreIn(yield* registry.open, yield* get);
               }),
             ),
           status: Effect.flatMap(

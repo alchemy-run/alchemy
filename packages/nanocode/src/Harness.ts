@@ -72,6 +72,7 @@ export interface Attachment {
 type Input = SendOptions & { readonly attachments?: readonly Attachment[] };
 
 export interface ManagedSession extends EngineSession {
+  readonly threadState: NonNullable<EngineSession["threadState"]>;
   readonly snapshot: Effect.Effect<Contracts.Snapshotted, HarnessError, RuntimeContext>;
   readonly compact: Effect.Effect<Contracts.Compacted, HarnessError, RuntimeContext>;
   readonly preconnect: Effect.Effect<void, HarnessError, RuntimeContext>;
@@ -1288,6 +1289,7 @@ function makeEngine(
           ),
         exists: task(Effect.map(identity, (entry) => !!entry)),
         open: (opts) => task(Effect.as(ensureIdentity(opts?.model, opts?.as), name)),
+        threadState: task(Effect.map(ensureIdentity(), ({ id }) => threadStateStoreOf(values, id))),
         send: (text, opts) => Effect.asVoid(send(text, opts, "queue")),
         steer: (text, opts) => Effect.asVoid(send(text, opts, "steer")),
         prompt: (text, opts) => Effect.flatten(send(text, opts, "prompt")),
@@ -1436,6 +1438,7 @@ function makeEngine(
       return {
         exists: on((s) => s.exists),
         open: (opened) => on((s) => s.open(opened)),
+        threadState: on((s) => s.threadState),
         send: (text, sent) => on((s) => s.send(text, sent)),
         steer: (text, sent) => on((s) => s.steer(text, sent)),
         prompt: (text, sent) => on((s) => s.prompt(text, sent)),
@@ -1473,37 +1476,8 @@ function makeEngine(
         },
       };
     };
-    /**
-     * A session's state, kept under its id. The store stays with the session it
-     * was first used on, so a change that began before that one was deleted
-     * never reaches the next one of the same name.
-     */
-    const stateOf = (name: string): ThreadStateStore["Service"] => {
-      let found: ThreadStateStore["Service"] | undefined;
-      const store = Effect.suspend(() =>
-        found !== undefined
-          ? Effect.succeed(found)
-          : values.get("session:" + name).pipe(
-              Effect.flatMap((row) =>
-                row === undefined
-                  ? refuse("Session was deleted")
-                  : Effect.sync(
-                      () => (found = threadStateStoreOf(values, (JSON.parse(row) as Identity).id)),
-                    ),
-              ),
-              Effect.orDie,
-            ),
-      );
-      return {
-        get: (key) => Effect.flatMap(store, (state) => state.get(key)),
-        put: (key, value) => Effect.flatMap(store, (state) => state.put(key, value)),
-        swap: (key, expected, next) =>
-          Effect.flatMap(store, (state) => state.swap(key, expected, next)),
-      };
-    };
     return {
       values,
-      state: stateOf,
       keepsValues: true,
       toolName: (tool, offer) => {
         if (!isTool(tool) && !isToolTag(tool)) return String(tool);

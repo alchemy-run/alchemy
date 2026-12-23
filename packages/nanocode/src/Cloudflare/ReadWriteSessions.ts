@@ -2,6 +2,7 @@ import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worke
 import * as Remote from "@distilled.cloud/nanocode";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type { ConfigError } from "effect/Config";
 import * as Effect from "effect/Effect";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as Layer from "effect/Layer";
@@ -132,7 +133,7 @@ export interface ReadWriteSessionsClient
 export interface ReadWriteSessions extends Binding.Service<
   ReadWriteSessions,
   "Nanocode.ReadWriteSessions",
-  (runner: Worker, token: SessionsCredential) => Effect.Effect<ReadWriteSessionsClient>
+  (runner: Worker, token: SessionsCredential) => Effect.Effect<ReadWriteSessionsClient, ConfigError>
 > {}
 
 export const ReadWriteSessions = Binding.Service<ReadWriteSessions>("Nanocode.ReadWriteSessions");

@@ -192,20 +192,22 @@ export type SessionsCredential =
       >;
     };
 
+/** What the host reads from its environment, which it has to tell from others. */
+const bound = <A>(output: Output.Output<A, never>, what: string): Effect.Effect<Effect.Effect<A>> =>
+  Output.isAnonymousBinding(output)
+    ? Effect.die(
+        new ConfigurationError({
+          message: `Name a computed Nanocode ${what} with Output.named, so the host can tell it from others`,
+        }),
+      )
+    : output.asEffect();
+
 /** The credential as the host reads it: an Output is bound into the host's environment. */
 const credentialOf = (
   token: SessionsCredential,
 ): Effect.Effect<Effect.Effect<Redacted.Redacted<string>, AuthorizationError, RuntimeContext>> => {
-  if (Output.isOutput(token)) {
-    if (Output.isAnonymousBinding(token))
-      return Effect.die(
-        new ConfigurationError({
-          message:
-            "Name a computed Nanocode token with Output.named, so the host can tell it from others",
-        }),
-      );
-    return (token as unknown as Output.Output<Redacted.Redacted<string>, never>).asEffect();
-  }
+  if (Output.isOutput(token))
+    return bound(token as unknown as Output.Output<Redacted.Redacted<string>, never>, "token");
   if ("credential" in token) return Effect.succeed(token.credential);
   const literal = Effect.succeed(token);
   return Effect.succeed(literal);
@@ -216,9 +218,18 @@ export const bindingName = (runner: Worker) => "NanocodeRunner_" + escapeKey(run
 
 /** Register the runner as a service binding of the host Worker. */
 export const bindRunner = (host: Worker, runner: Worker) =>
-  host.bind`${runner}`({
-    bindings: [{ type: "service", name: bindingName(runner), service: runner.workerName }],
-  });
+  Output.claimKey(
+    host,
+    bindingName(runner),
+    Output.ownerOf(Output.asOutput(runner.workerName)),
+    "Give the runners different logical IDs, or call them over their public URLs.",
+  ).pipe(
+    Effect.andThen(
+      host.bind`${runner}`({
+        bindings: [{ type: "service", name: bindingName(runner), service: runner.workerName }],
+      }),
+    ),
+  );
 
 /** Calls go to the runner over a service binding, so the runner needs no public URL. */
 export const serviceBinding = Effect.fn(function* (
@@ -236,7 +247,7 @@ export const serviceBinding = Effect.fn(function* (
 
 /** Calls go to the runner's public URL, from a host on any platform. */
 export const publicUrl = Effect.fn(function* (runner: Worker, token: SessionsCredential) {
-  const url = yield* (runner.url as Output.Output<string | undefined, never>).asEffect();
+  const url = yield* bound(runner.url as Output.Output<string | undefined, never>, "runner");
   const baseUrl = Effect.flatMap(url, (value) =>
     value
       ? Effect.succeed(value)

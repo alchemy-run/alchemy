@@ -24,6 +24,7 @@ import {
   Harness,
   HarnessError,
   type Engine,
+  type EngineSession,
   type ResumableEngineOptions,
   type EngineValues,
   type HistoryOptions,
@@ -1411,10 +1412,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     /** Where the session `key` keeps its state: the store its tool calls are given. */
     const storeOf = (key: string) =>
       Effect.gen(function* () {
-        const engine = yield* harness.open;
-        // A tool call carries the session's id, so its state is kept under it.
-        const id = yield* (yield* started(key)).open();
-        return engine.state?.(id) ?? threadStateStoreOf(engine.values, id);
+        return yield* threadStateStoreIn(yield* harness.open, yield* started(key));
       });
 
     service = {
@@ -1496,6 +1494,12 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     state.services.set(definition, service);
     return service;
   });
+
+/** Where `session` keeps its state. Makes the session if there is none. @internal */
+export const threadStateStoreIn = (engine: Engine, session: EngineSession) =>
+  session.threadState ??
+  // A tool call carries the session's id, so its state is kept under it.
+  Effect.map(session.open(), (id) => engine.state?.(id) ?? threadStateStoreOf(engine.values, id));
 
 /** A declared state over a store that is found on each use, and may not be. */
 export const stateIn = <S extends AnyThreadState, E>(

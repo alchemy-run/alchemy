@@ -11,6 +11,8 @@ import {
 import { describe, expect, test } from "@alchemy.run/test";
 import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -91,6 +93,70 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
       ]);
     }).pipe(Effect.provide(ReadWriteSessionsBinding), Effect.provide(layer));
   });
+
+  test.effect("two looked-up runners never share what a host reads", () => {
+    const bound: unknown[] = [];
+    const env: Record<string, Output.Output<unknown>> = {};
+    const target = {
+      bind: () => (binding: unknown) => Effect.sync(() => bound.push(binding)),
+    };
+    // Its name is known only at deploy, so both have one logical ID.
+    const runner = (region: string) =>
+      Worker.lookup({ name: Output.named(Output.literal(region), region) }) as unknown as Worker;
+    const computed = Worker.lookup({
+      name: Output.fromEffect(Effect.succeed("east")),
+    }) as unknown as Worker;
+    const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.map(Effect.flip(Effect.sandbox(effect)), String);
+    return Effect.gen(function* () {
+      for (const [layer, clash] of [
+        [ReadSessionsBinding, "different logical IDs"],
+        [ReadSessionsHttp, "Output.named"],
+      ] as const)
+        yield* Effect.gen(function* () {
+          yield* ReadSessions(runner("east"), owner);
+          yield* ReadSessions(runner("east"), reader);
+          expect(yield* refused(ReadSessions(runner("west"), owner))).toContain(clash);
+        }).pipe(Effect.provide(layer));
+      expect(bound).toHaveLength(2);
+      expect(Object.keys(env)).toHaveLength(1);
+      expect(
+        yield* refused(ReadSessions(computed, owner)).pipe(Effect.provide(ReadSessionsHttp)),
+      ).toContain("computed Nanocode runner");
+    }).pipe(
+      Effect.provide([
+        Layer.succeed(Context.Service<Worker, typeof target>(Worker.Self.key), target),
+        Layer.succeed(WorkerEnvironment, {}),
+        Layer.succeed(RuntimeContext, {
+          Type: "Test.Host",
+          id: "host",
+          env: {},
+          get: () => Effect.succeed(undefined),
+          set: (key, output) =>
+            Effect.sync(() => {
+              env[key] = output;
+              return key;
+            }),
+        }),
+      ]),
+    );
+  });
+
+  test.effect("a token missing from the configuration is a ConfigError", () =>
+    Effect.gen(function* () {
+      const missing = Config.Redacted("RUNNER_TOKEN");
+      const target = runnerAt("https://runner.example");
+      expect(yield* Effect.flip(ReadSessions(target, missing))).toMatchObject({
+        _tag: "ConfigError",
+      });
+      expect(yield* Effect.flip(ReadWriteSessions(target, missing))).toMatchObject({
+        _tag: "ConfigError",
+      });
+    }).pipe(
+      Effect.provide([ReadSessionsHttp, ReadWriteSessionsHttp, anyHost(undefined)]),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
+    ),
+  );
 
   test.effect("two clients on one host keep their own runner and token", () => {
     const sent: string[] = [];
