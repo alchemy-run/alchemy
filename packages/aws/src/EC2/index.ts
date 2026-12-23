@@ -14,6 +14,7 @@ export * from "./DescribeInstanceStatusHttp.ts";
 export * from "./DhcpOptions.ts";
 export * from "./EgressOnlyInternetGateway.ts";
 export * from "./EIP.ts";
+export * from "./EIPAssociation.ts";
 export * from "./FlowLog.ts";
 export * from "./GetAmi.ts";
 export * from "./GetAmiHttp.ts";

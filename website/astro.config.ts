@@ -1829,6 +1829,7 @@ export default defineConfig({
               label: "Self-hosted",
               items: [
                 { label: "Backend", link: "/convex/self-hosted/backend" },
+                { label: "One EC2 instance", link: "/convex/self-hosted/ec2" },
                 { label: "Platform", link: "/convex/self-hosted/platform" },
                 { label: "Two AWS accounts", link: "/convex/self-hosted/two-accounts" },
               ],

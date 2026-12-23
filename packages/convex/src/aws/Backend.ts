@@ -1,4 +1,5 @@
 import { resolveDomainDns } from "@alchemy.run/aws/CustomDomain";
+import type { SecurityGroupId, SubnetId } from "@alchemy.run/aws/EC2";
 import * as ECS from "@alchemy.run/aws/ECS";
 import * as ELBv2 from "@alchemy.run/aws/ELBv2";
 import * as IAM from "@alchemy.run/aws/IAM";
@@ -14,6 +15,8 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
+  CLOUD_PORT,
+  SITE_PORT,
   assertNoReservedEnv,
   assertPinnedImage,
   assertStageHosts,
@@ -32,6 +35,7 @@ import {
   storagePrefixPattern,
 } from "../internal/selfhosted.ts";
 import { AdminKey } from "./AdminKey.ts";
+import { type Ec2Compute, Ec2Service } from "./Ec2Service.ts";
 import {
   type CreatedDatabase,
   type DatabaseEngine,
@@ -46,15 +50,14 @@ const CONTAINER = "backend";
 const RDS_CA_PATH = "/tmp/rds-ca.pem";
 /** The image has no RDS CA, and Convex verifies whatever a server offers. */
 const RDS_CA_URL = "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem";
-const CLOUD_PORT = 3210;
-const SITE_PORT = 3211;
 
 export type BackendDb =
   | {
       /**
        * SQLite on the task's own disk, for development and tests. The data
        * starts empty whenever a new task does, which includes a deploy that
-       * changes the backend. Refused when `production` is true.
+       * changes the backend. On EC2 it's on the instance's disk, and lasts
+       * until the instance is replaced. Refused when `production` is true.
        */
       engine: "sqlite";
     }
@@ -97,12 +100,12 @@ interface BackendCommonProps {
   env?: BackendEnv;
   /**
    * CPU units, where 1024 is one vCPU.
-   * @default 1024
+   * @default 1024, or all of an EC2 instance's
    */
   cpu?: number;
   /**
    * Memory in MiB.
-   * @default 2048
+   * @default 2048, or what an EC2 instance has left beside the system
    */
   memory?: number;
   /**
@@ -141,6 +144,13 @@ export interface OwnedBackendProps extends BackendCommonProps {
   /** Where the backend stores its data. */
   db: BackendDb;
   /**
+   * What runs the backend. `{ type: "ec2" }` is one public EC2 instance that
+   * serves its own TLS, with no load balancer or NAT gateway to pay for. A
+   * backend can't move from one to the other.
+   * @default { type: "fargate" }
+   */
+  compute?: { type: "fargate" } | Ec2Compute;
+  /**
    * Protect a created database from deletion and refuse to delete buckets with
    * objects. Turn it off and deploy before destroying.
    * @default true
@@ -159,6 +169,8 @@ export interface PlatformBackendProps extends BackendCommonProps {
    */
   dns?: DnsConfig;
   domain?: never;
+  /** A platform's backends run on Fargate. */
+  compute?: never;
   /**
    * The app's name in its hosts, which fills `{app}` in the platform's host
    * template. Required when the template uses `{app}`, refused when it doesn't.
@@ -248,9 +260,9 @@ const hostsOn = (
 };
 
 /**
- * Self-hosted Convex on AWS: one Fargate task behind a load balancer, with
- * buckets, TLS and DNS. On its own it owns all of that. Given a shared
- * `Convex.Platform`, it adds only what's per stage.
+ * Self-hosted Convex on AWS: one Fargate task behind a load balancer, or one
+ * EC2 instance, with buckets, TLS and DNS. On its own it owns all of that. Given
+ * a shared `Convex.Platform`, it adds only what's per stage.
  *
  * @see https://github.com/convex/convex-backend/tree/main/self-hosted
  *
@@ -287,6 +299,42 @@ const hostsOn = (
  *   image,
  *   domain,
  *   db: { engine: "sqlite" },
+ * });
+ * ```
+ *
+ * ### Running on one EC2 instance
+ * `compute: { type: "ec2" }` runs the same backend on one public instance, which
+ * costs less: there's no load balancer, no NAT gateway and no Fargate task. The
+ * instance keeps a fixed address that both hosts point at. Caddy runs beside the
+ * backend, and gets and renews its certificates from Let's Encrypt. Only ports
+ * 80 and 443 are open.
+ *
+ * **Example:** Postgres, with the backend on EC2
+ * ```typescript
+ * const backend = yield* Convex.Backend("Backend", {
+ *   image,
+ *   domain: { cloud: "cloud.example.com", site: "site.example.com" },
+ *   db: { engine: "postgres", instanceClass: "db.t4g.micro", storage: 20 },
+ *   compute: { type: "ec2", instanceType: "t4g.medium" },
+ * });
+ * ```
+ *
+ * Both hosts need DNS that resolves publicly, and the first deploy waits until
+ * they serve HTTPS. The machine is yours to keep up to date: it stays on the AMI
+ * it started with until `compute.imageId` names another. That replaces the
+ * instance, and so does a new `instanceType`: the backend is down for about 80
+ * seconds, and a SQLite one starts empty. To look around on the instance,
+ * connect with Session Manager.
+ *
+ * **Example:** A second certificate authority
+ * ```typescript
+ * // Let's Encrypt gives a host five certificates a week, and each replaced
+ * // instance asks for new ones. With an email, Caddy falls back to ZeroSSL.
+ * const backend = yield* Convex.Backend("Backend", {
+ *   image,
+ *   domain,
+ *   db,
+ *   compute: { type: "ec2", email: "ops@example.com" },
  * });
  * ```
  *
@@ -396,6 +444,7 @@ export const Backend = (id: string, props: BackendProps) =>
 
       const instanceName = props.instanceName ?? instanceNameOf(stackName, stage);
       const database = databaseName(instanceName);
+      const compute = props.compute ?? { type: "fargate" };
       const cpu = props.cpu ?? 1024;
       const memory = props.memory ?? 2048;
       const tags = props.tags;
@@ -414,6 +463,7 @@ export const Backend = (id: string, props: BackendProps) =>
               db: props.db.engine === "sqlite" || "url" in props.db ? undefined : props.db,
               dbName: database,
               shared: false,
+              publicInstance: compute.type === "ec2",
               deletionProtection: props.deletionProtection ?? true,
               tags,
             })
@@ -448,6 +498,7 @@ export const Backend = (id: string, props: BackendProps) =>
       const adminKey = yield* AdminKey("AdminKey", {
         instanceName,
         instanceSecret: secret.text,
+        ...(compute.type === "ec2" ? { compute: compute.type } : {}),
       });
 
       // Where the data lives.
@@ -520,70 +571,6 @@ export const Backend = (id: string, props: BackendProps) =>
         };
       }
 
-      // Traffic. These stay in this stage on a shared listener.
-      const cloudTarget = yield* ELBv2.TargetGroup("CloudTarget", {
-        vpcId: platform.vpcId,
-        port: CLOUD_PORT,
-        protocol: "HTTP",
-        targetType: "ip",
-        healthCheckPath: "/version",
-        healthCheckInterval: "10 seconds",
-        attributes: { "deregistration_delay.timeout_seconds": "10" },
-        tags,
-      });
-      const siteTarget = yield* ELBv2.TargetGroup("SiteTarget", {
-        vpcId: platform.vpcId,
-        port: SITE_PORT,
-        protocol: "HTTP",
-        targetType: "ip",
-        healthCheckPath: "/",
-        healthCheckInterval: "10 seconds",
-        // The site port returns 404 until an app defines HTTP routes.
-        matcher: { HttpCode: "200-499" },
-        attributes: { "deregistration_delay.timeout_seconds": "10" },
-        tags,
-      });
-      const priority =
-        (props.platform !== undefined ? props.listenerPriority : undefined) ??
-        listenerPriority(instanceName);
-      const cloudRule = yield* ELBv2.ListenerRule("CloudRule", {
-        listenerArn: platform.listenerArn,
-        priority,
-        conditions: [{ hostHeader: { values: [hosts.cloud] } }],
-        actions: [
-          { type: "forward", targetGroups: [{ targetGroupArn: cloudTarget.targetGroupArn }] },
-        ],
-      });
-      const siteRule = yield* ELBv2.ListenerRule("SiteRule", {
-        listenerArn: platform.listenerArn,
-        priority: priority + 1,
-        conditions: [{ hostHeader: { values: [hosts.site] } }],
-        actions: [
-          { type: "forward", targetGroups: [{ targetGroupArn: siteTarget.targetGroupArn }] },
-        ],
-      });
-      const dns = yield* resolveDomainDns(
-        props.platform === undefined ? props.domain.dns : props.dns,
-        platform.hostedZoneId as Input<string> | undefined,
-      );
-      for (const [recordId, name] of [
-        ["CloudRecord", hosts.cloud],
-        ["SiteRecord", hosts.site],
-      ] as const) {
-        yield* dns.alias(recordId, {
-          // An Output when the platform is another stack's. The adapters pass
-          // the name into record props, which resolve it.
-          name: name as string,
-          target: {
-            hostname: platform.albDnsName,
-            route53Alias: {
-              hostedZoneId: platform.albZoneId,
-              evaluateTargetHealth: true,
-            },
-          },
-        });
-      }
-
       // Storage. On a platform, only this stage's prefix of the shared buckets.
       const objects = STORAGE_KEYS.map((key) =>
         props.platform === undefined
@@ -626,6 +613,135 @@ export const Backend = (id: string, props: BackendProps) =>
         },
       });
 
+      const container = {
+        // As PID 1 the backend ignores SIGTERM, which would add ECS's 30 second
+        // grace period to the outage of each deploy.
+        linuxParameters: { initProcessEnabled: true },
+        ...(onRds
+          ? {
+              entryPoint: ["sh", "-c"],
+              command: [
+                `curl -fsS --retry 5 -o ${RDS_CA_PATH} ${RDS_CA_URL} && exec ./run_backend.sh`,
+              ],
+            }
+          : {}),
+      };
+      const healthCheck: ECS.ServiceContainerHealthCheck = {
+        command: ["CMD-SHELL", `curl -f http://localhost:${CLOUD_PORT}/version || exit 1`],
+        interval: "5 seconds",
+        timeout: "4 seconds",
+        retries: 3,
+        startPeriod: "30 seconds",
+      };
+      const resourceEnv = {
+        ...databaseEnv,
+        INSTANCE_NAME: adminKey.instanceName,
+        CONVEX_CLOUD_ORIGIN: cloudUrl,
+        CONVEX_SITE_ORIGIN: siteUrl,
+        AWS_REGION: yield* CurrentRegion,
+        ...Object.fromEntries(
+          STORAGE_KEYS.map((key) => [STORAGE_ENV[key], platform.storage[key].name]),
+        ),
+      };
+      const dns = yield* resolveDomainDns(
+        props.platform === undefined ? props.domain.dns : props.dns,
+        platform.hostedZoneId as Input<string> | undefined,
+      );
+
+      if (props.platform === undefined && compute.type === "ec2") {
+        const { service, endpoint, instance } = yield* Ec2Service({
+          compute,
+          image: props.image,
+          mirror: props.mirror ?? false,
+          size: { cpu: props.cpu, memory: props.memory },
+          hosts: { cloud: props.domain.cloud, site: props.domain.site },
+          dns,
+          clusterArn: platform.clusterArn,
+          subnetId: platform.subnetId as Input<SubnetId>,
+          securityGroupId: platform.backendSecurityGroupId as Input<SecurityGroupId>,
+          onSqlite,
+          container,
+          healthCheck,
+          env: (size) => backendEnv({ size, env }),
+          resourceEnv,
+          secrets,
+          storagePolicyArn: storagePolicy.policyArn,
+          logRetention: props.logRetention,
+          tags,
+        });
+        return {
+          url: endpoint.url,
+          siteUrl: endpoint.siteUrl,
+          endpoints: { url: cloudUrl, siteUrl },
+          // SQLite is on the instance's disk, so its data lasts as long as that.
+          dataRevision: onSqlite ? instance.instanceId : undefined,
+          adminKey: adminKey.value,
+          instanceName,
+          databaseName: database,
+          service,
+        };
+      }
+
+      // Traffic. These stay in this stage on a shared listener.
+      const cloudTarget = yield* ELBv2.TargetGroup("CloudTarget", {
+        vpcId: platform.vpcId,
+        port: CLOUD_PORT,
+        protocol: "HTTP",
+        targetType: "ip",
+        healthCheckPath: "/version",
+        healthCheckInterval: "10 seconds",
+        attributes: { "deregistration_delay.timeout_seconds": "10" },
+        tags,
+      });
+      const siteTarget = yield* ELBv2.TargetGroup("SiteTarget", {
+        vpcId: platform.vpcId,
+        port: SITE_PORT,
+        protocol: "HTTP",
+        targetType: "ip",
+        healthCheckPath: "/",
+        healthCheckInterval: "10 seconds",
+        // The site port returns 404 until an app defines HTTP routes.
+        matcher: { HttpCode: "200-499" },
+        attributes: { "deregistration_delay.timeout_seconds": "10" },
+        tags,
+      });
+      const priority =
+        (props.platform !== undefined ? props.listenerPriority : undefined) ??
+        listenerPriority(instanceName);
+      const cloudRule = yield* ELBv2.ListenerRule("CloudRule", {
+        listenerArn: platform.listenerArn,
+        priority,
+        conditions: [{ hostHeader: { values: [hosts.cloud] } }],
+        actions: [
+          { type: "forward", targetGroups: [{ targetGroupArn: cloudTarget.targetGroupArn }] },
+        ],
+      });
+      const siteRule = yield* ELBv2.ListenerRule("SiteRule", {
+        listenerArn: platform.listenerArn,
+        priority: priority + 1,
+        conditions: [{ hostHeader: { values: [hosts.site] } }],
+        actions: [
+          { type: "forward", targetGroups: [{ targetGroupArn: siteTarget.targetGroupArn }] },
+        ],
+      });
+      for (const [recordId, name] of [
+        ["CloudRecord", hosts.cloud],
+        ["SiteRecord", hosts.site],
+      ] as const) {
+        yield* dns.alias(recordId, {
+          // An Output when the platform is another stack's. The adapters pass
+          // the name into record props, which resolve it.
+          name: name as string,
+          target: {
+            hostname: platform.albDnsName,
+            route53Alias: {
+              hostedZoneId: platform.albZoneId,
+              evaluateTargetHealth: true,
+            },
+          },
+        });
+      }
+
       // ECS refuses a target group no load balancer uses yet, and the rule is
       // what attaches it, so the service waits for each rule.
       const attached = <A extends string>(
@@ -660,14 +776,7 @@ export const Backend = (id: string, props: BackendProps) =>
         ],
         container: {
           name: CONTAINER,
-          ...(onRds
-            ? {
-                entryPoint: ["sh", "-c"],
-                command: [
-                  `curl -fsS --retry 5 -o ${RDS_CA_PATH} ${RDS_CA_URL} && exec ./run_backend.sh`,
-                ],
-              }
-            : {}),
+          ...container,
           portMappings: [
             { containerPort: CLOUD_PORT, protocol: "tcp" },
             { containerPort: SITE_PORT, protocol: "tcp" },
@@ -676,24 +785,8 @@ export const Backend = (id: string, props: BackendProps) =>
         // One task, always: the backend holds an exclusive lease on its database.
         deploymentConfiguration: { minimumHealthyPercent: 0, maximumPercent: 100 },
         healthCheckGracePeriod: "120 seconds",
-        healthCheck: {
-          command: ["CMD-SHELL", `curl -f http://localhost:${CLOUD_PORT}/version || exit 1`],
-          interval: "5 seconds",
-          timeout: "4 seconds",
-          retries: 3,
-          startPeriod: "30 seconds",
-        },
-        env: {
-          ...backendEnv({ size: { cpu, memory }, env }),
-          ...databaseEnv,
-          INSTANCE_NAME: adminKey.instanceName,
-          CONVEX_CLOUD_ORIGIN: cloudUrl,
-          CONVEX_SITE_ORIGIN: siteUrl,
-          AWS_REGION: yield* CurrentRegion,
-          ...Object.fromEntries(
-            STORAGE_KEYS.map((key) => [STORAGE_ENV[key], platform.storage[key].name]),
-          ),
-        },
+        healthCheck,
+        env: { ...backendEnv({ size: { cpu, memory }, env }), ...resourceEnv },
         secrets: secrets,
         taskRoleManagedPolicyArns: [storagePolicy.policyArn],
         logging: { retention: props.logRetention },

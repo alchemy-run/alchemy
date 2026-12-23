@@ -69,6 +69,17 @@ export class InvalidHosts extends Data.TaggedError("InvalidHosts")<{
   readonly message: string;
 }> {}
 
+/** How `Convex.Backend` runs the backend. */
+export type ComputeType = "fargate" | "ec2";
+
+export class ComputeChanged extends Data.TaggedError("ComputeChanged")<{
+  readonly message: string;
+}> {}
+
+export class InstanceTooSmall extends Data.TaggedError("InstanceTooSmall")<{
+  readonly message: string;
+}> {}
+
 const MAX_INSTANCE_NAME = 48;
 /** A stage is one hostname label, which holds at most 63 characters. */
 const MAX_STAGE_LENGTH = 63;
@@ -100,7 +111,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 export const isStagePrefix = (instance: string, key: string) =>
   key.startsWith(`${instance}-`) && new RegExp(`^${UUID}/`).test(key.slice(instance.length + 1));
 
-/** Settings that follow the task's size. Ported from sentia's `backendTuning()`. */
+/** Settings that follow the backend's size. Ported from sentia's `backendTuning()`. */
 export const backendTuning = ({ cpu, memory }: BackendSize): Record<string, string> => {
   const vcpu = cpu / 1024;
   const atLeast = (min: number, n: number) => String(Math.max(min, Math.ceil(n)));
@@ -172,6 +183,95 @@ export const assertInstanceNameUnchanged = Effect.fn(function* (
     });
   }
 });
+
+/**
+ * Moving a backend would run two of them against one database for a while, and
+ * its hosts would change record type under live traffic.
+ */
+export const assertComputeUnchanged = Effect.fn(function* (
+  old: ComputeType | undefined,
+  next: ComputeType | undefined,
+) {
+  const [from, to] = [old ?? "fargate", next ?? "fargate"];
+  if (from !== to) {
+    return yield* new ComputeChanged({
+      message: `This backend runs on ${from}, and moving it to ${to} isn't supported. Deploy a second backend with its own hosts, copy the data with \`convex export\` and \`convex import\`, then destroy this one.`,
+    });
+  }
+});
+
+/** The backend's ports: the Convex API, and HTTP actions. */
+export const CLOUD_PORT = 3210;
+export const SITE_PORT = 3211;
+
+/** Memory in MiB set aside for Caddy beside the backend. */
+export const CADDY_MEMORY = 256;
+
+/**
+ * What the backend gets of an EC2 instance. It runs alone there, so unless told
+ * otherwise it takes every vCPU, and the memory left after the system, the ECS
+ * agent and Caddy.
+ */
+export const instanceBackendSize = Effect.fn(function* (
+  instance: { type: string; vcpus: number; memory: number },
+  requested: Partial<BackendSize>,
+) {
+  // ECS counts the memory Linux reports, which is up to a tenth less.
+  const usable = instance.memory - Math.max(256, Math.ceil(instance.memory / 10)) - CADDY_MEMORY;
+  const available = {
+    cpu: instance.vcpus * 1024,
+    memory: Math.min(usable, instance.memory - 1024),
+  };
+  const size = {
+    cpu: requested.cpu ?? available.cpu,
+    memory: requested.memory ?? available.memory,
+  };
+  if (available.memory < 512) {
+    return yield* new InstanceTooSmall({
+      message: `${instance.type} has ${instance.memory} MiB of memory, and a backend's instance needs at least 2048. Use a larger instanceType.`,
+    });
+  }
+  // ECS would wait for room that never comes, so say so instead.
+  if (size.memory < 512 || size.cpu > available.cpu || size.memory > usable) {
+    return yield* new InstanceTooSmall({
+      message: `A backend on ${instance.type} can have up to cpu ${available.cpu}, and memory from 512 to ${usable}, because Caddy and the system need the rest. This one asks for cpu ${size.cpu} and memory ${size.memory}. Change them, or use a larger instanceType.`,
+    });
+  }
+  return size;
+});
+
+/** The instance, as its containers see it on Docker's default bridge. */
+const DOCKER_HOST = "172.17.0.1";
+
+/**
+ * Caddy's config: TLS for both hosts, forwarded to the backend's ports on the
+ * instance. HTTP/3 is off because only TCP is open to the instance. Caddy sets
+ * the X-Forwarded headers itself, but passes on the others that name a client or
+ * host, and the backend believes `Forwarded`.
+ *
+ * Caddy only turns to ZeroSSL, its second CA, when it has an email address.
+ */
+export const caddyfile = (hosts: { cloud: string; site: string }, email?: string) => `{
+${email === undefined ? "" : `\temail ${email}\n`}	servers {
+		protocols h1 h2
+	}
+}
+
+(backend) {
+	reverse_proxy ${DOCKER_HOST}:{args[0]} {
+		header_up -Forwarded
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+${hosts.cloud} {
+	import backend ${CLOUD_PORT}
+}
+
+${hosts.site} {
+	import backend ${SITE_PORT}
+}
+`;
 
 /**
  * The backend adds its own database name and query string to its URL. The error

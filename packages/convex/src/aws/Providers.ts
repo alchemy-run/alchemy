@@ -3,6 +3,8 @@ import * as Provider from "alchemy/Provider";
 import * as Layer from "effect/Layer";
 import * as Cloud from "../Providers.ts";
 import { AdminKey, AdminKeyProvider } from "./AdminKey.ts";
+import { InstanceSpec, InstanceSpecProvider } from "./InstanceSpec.ts";
+import { PublicEndpoint, PublicEndpointProvider } from "./PublicEndpoint.ts";
 import { StageDatabase, StageDatabaseProvider } from "./StageDatabase.ts";
 import { StageStorage, StageStorageProvider } from "./StageStorage.ts";
 
@@ -24,9 +26,18 @@ export class Providers extends Provider.ProviderCollection<Providers>()("ConvexA
  * ```
  */
 export const providers = () =>
-  Layer.effect(Providers, Provider.collection([AdminKey, StageDatabase, StageStorage])).pipe(
+  Layer.effect(
+    Providers,
+    Provider.collection([AdminKey, InstanceSpec, PublicEndpoint, StageDatabase, StageStorage]),
+  ).pipe(
     Layer.provide(
-      Layer.mergeAll(AdminKeyProvider(), StageDatabaseProvider(), StageStorageProvider()),
+      Layer.mergeAll(
+        AdminKeyProvider(),
+        InstanceSpecProvider(),
+        PublicEndpointProvider(),
+        StageDatabaseProvider(),
+        StageStorageProvider(),
+      ),
     ),
     Layer.provideMerge(Cloud.providers()),
     Layer.provideMerge(AWS.providers()),

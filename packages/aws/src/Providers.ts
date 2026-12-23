@@ -553,6 +553,7 @@ export const providers = () =>
         EC2.DhcpOptions,
         EC2.EgressOnlyInternetGateway,
         EC2.EIP,
+        EC2.EIPAssociation,
         EC2.FlowLog,
         EC2.Instance,
         EC2.InternetGateway,
@@ -1350,6 +1351,7 @@ export const providers = () =>
             flociDual(EC2.DhcpOptions, () => EC2.DhcpOptionsProvider()),
             flociDual(EC2.EgressOnlyInternetGateway, () => EC2.EgressOnlyInternetGatewayProvider()),
             flociDual(EC2.EIP, () => EC2.EIPProvider()),
+            flociDual(EC2.EIPAssociation, () => EC2.EIPAssociationProvider()),
             flociDual(EC2.FlowLog, () => EC2.FlowLogProvider()),
             flociDual(EC2.Instance, () => EC2.InstanceProvider()),
             // Dual EC2 networking glue: local (floci) ECS services/tasks run

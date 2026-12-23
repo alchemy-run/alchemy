@@ -102,6 +102,12 @@ export interface InstanceProps extends PlatformProps {
    */
   rootVolumeSize?: number;
   /**
+   * Whether to encrypt the root EBS volume, with the account's default EBS key.
+   * Changing it replaces the instance.
+   * @default the AMI's setting, or the account's encryption by default
+   */
+  rootVolumeEncrypted?: boolean;
+  /**
    * Whether to associate a public IPv4 address on launch.
    */
   associatePublicIpAddress?: boolean;
@@ -944,14 +950,20 @@ export const InstanceProvider = () =>
 
       // The root device's name is the AMI's (`/dev/sda1`, `/dev/xvda`, …).
       const rootVolumeMappings = (news: InstanceProps) =>
-        news.rootVolumeSize === undefined
+        news.rootVolumeSize === undefined && news.rootVolumeEncrypted === undefined
           ? Effect.succeed(undefined)
           : ec2.describeImages({ ImageIds: [news.imageId] }).pipe(
               Effect.flatMap((images) => {
                 const deviceName = images.Images?.[0]?.RootDeviceName;
                 return deviceName
                   ? Effect.succeed([
-                      { DeviceName: deviceName, Ebs: { VolumeSize: news.rootVolumeSize } },
+                      {
+                        DeviceName: deviceName,
+                        Ebs: {
+                          VolumeSize: news.rootVolumeSize,
+                          Encrypted: news.rootVolumeEncrypted,
+                        },
+                      },
                     ])
                   : Effect.fail(
                       new RootVolumeUnresolved({
@@ -1069,6 +1081,7 @@ export const InstanceProvider = () =>
             userDataChanged ||
             launchConfigChanged(raw.associatePublicIpAddress, olds.associatePublicIpAddress) ||
             launchConfigChanged(raw.privateIpAddress, olds.privateIpAddress) ||
+            launchConfigChanged(raw.rootVolumeEncrypted, olds.rootVolumeEncrypted) ||
             launchConfigChanged(raw.availabilityZone, olds.availabilityZone) ||
             launchConfigChanged(raw.hostId, olds.hostId) ||
             launchConfigChanged(raw.tenancy, olds.tenancy) ||

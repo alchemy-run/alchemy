@@ -122,6 +122,12 @@ type Inputs<T> = {
 /** A platform inside a stack, where its values are Outputs until it deploys. */
 export type PlatformInputs = Inputs<PlatformHandle>;
 
+/**
+ * An EC2 backend's address in its network's first public subnet, 10.0.0.0/24.
+ * AWS keeps the first four addresses of a subnet.
+ */
+export const PRIVATE_ADDRESS = "10.0.0.10";
+
 const MASTER_USERNAME = "convex_admin";
 
 const ENGINE = {
@@ -149,52 +155,23 @@ export interface InfrastructureProps {
   dbName?: string;
   /** Creates the in-VPC runner, which only a shared database needs. */
   shared: boolean;
+  /**
+   * The backend is a public instance that serves its own TLS, so there's no
+   * certificate, load balancer or NAT gateway, and the handle has none.
+   */
+  publicInstance?: boolean;
   deletionProtection: boolean;
   tags?: Record<string, string>;
 }
 
-/** Everything that isn't per stage. `Platform` and an owning `Backend` both use it. */
-export const Infrastructure = Effect.fn(function* (props: InfrastructureProps) {
+/** The load balancer in front of the Fargate tasks, and its certificate. */
+const PublicListener = Effect.fn(function* (
+  props: InfrastructureProps,
+  hostedZoneId: Input<string> | undefined,
+  network: EC2.Network,
+  securityGroup: EC2.SecurityGroup,
+) {
   const { tags } = props;
-  const network = yield* EC2.Network("Network", {
-    cidrBlock: "10.0.0.0/16",
-    availabilityZones: 2,
-    nat: "single",
-    gatewayEndpoints: ["s3"],
-    tags,
-  });
-  const subnetId = network.privateSubnetIds[0]!;
-  const availabilityZone = network.availabilityZones[0]!;
-
-  const albSecurityGroup = yield* EC2.SecurityGroup("LoadBalancerSecurityGroup", {
-    vpcId: network.vpcId,
-    description: "Convex load balancer",
-    ingress: [
-      { ipProtocol: "tcp", fromPort: 80, toPort: 80, cidrIpv4: "0.0.0.0/0" },
-      { ipProtocol: "tcp", fromPort: 443, toPort: 443, cidrIpv4: "0.0.0.0/0" },
-    ],
-    egress: [{ ipProtocol: "-1", cidrIpv4: "0.0.0.0/0" }],
-    tags,
-  });
-  const backendSecurityGroup = yield* EC2.SecurityGroup("BackendSecurityGroup", {
-    vpcId: network.vpcId,
-    description: "Convex backend, reachable from the load balancer only",
-    ingress: [
-      {
-        ipProtocol: "tcp",
-        fromPort: 3210,
-        toPort: 3211,
-        referencedGroupId: albSecurityGroup.groupId,
-      },
-    ],
-    egress: [{ ipProtocol: "-1", cidrIpv4: "0.0.0.0/0" }],
-    tags,
-  });
-
-  const cluster = yield* ECS.Cluster("Cluster", { tags });
-
-  // Unset, the certificate and each stage's records find the zone by name.
-  const hostedZoneId = isRoute53Dns(props.dns) ? props.hostedZoneId : undefined;
   const { certificateArn } = yield* domainCertificate(
     "Certificate",
     {
@@ -212,7 +189,7 @@ export const Infrastructure = Effect.fn(function* (props: InfrastructureProps) {
     scheme: "internet-facing",
     type: "application",
     subnets: network.publicSubnetIds,
-    securityGroups: [albSecurityGroup.groupId],
+    securityGroups: [securityGroup.groupId],
     // Under this, an idle websocket gets cut.
     attributes: { "idle_timeout.timeout_seconds": "300" },
     tags,
@@ -238,6 +215,70 @@ export const Infrastructure = Effect.fn(function* (props: InfrastructureProps) {
       },
     ],
   });
+  return {
+    listenerArn: listener.listenerArn,
+    albDnsName: loadBalancer.dnsName,
+    albZoneId: loadBalancer.canonicalHostedZoneId,
+  };
+});
+
+/** Everything that isn't per stage. `Platform` and an owning `Backend` both use it. */
+export const Infrastructure = Effect.fn(function* (props: InfrastructureProps) {
+  const { tags } = props;
+  const network = yield* EC2.Network("Network", {
+    cidrBlock: "10.0.0.0/16",
+    availabilityZones: 2,
+    // A public instance has its own way out, and reaches S3 through it.
+    ...(props.publicInstance
+      ? { nat: "none" as const }
+      : { nat: "single" as const, gatewayEndpoints: ["s3" as const] }),
+    tags,
+  });
+  const subnetId = (props.publicInstance ? network.publicSubnetIds : network.privateSubnetIds)[0]!;
+  const availabilityZone = network.availabilityZones[0]!;
+
+  const publicPorts = [
+    { ipProtocol: "tcp", fromPort: 80, toPort: 80, cidrIpv4: "0.0.0.0/0" },
+    { ipProtocol: "tcp", fromPort: 443, toPort: 443, cidrIpv4: "0.0.0.0/0" },
+  ];
+  const albSecurityGroup = props.publicInstance
+    ? undefined
+    : yield* EC2.SecurityGroup("LoadBalancerSecurityGroup", {
+        vpcId: network.vpcId,
+        description: "Convex load balancer",
+        ingress: publicPorts,
+        egress: [{ ipProtocol: "-1", cidrIpv4: "0.0.0.0/0" }],
+        tags,
+      });
+  const backendSecurityGroup = yield* EC2.SecurityGroup("BackendSecurityGroup", {
+    vpcId: network.vpcId,
+    description:
+      albSecurityGroup === undefined
+        ? "Convex backend, public over HTTP and HTTPS"
+        : "Convex backend, reachable from the load balancer only",
+    ingress:
+      albSecurityGroup === undefined
+        ? publicPorts
+        : [
+            {
+              ipProtocol: "tcp",
+              fromPort: 3210,
+              toPort: 3211,
+              referencedGroupId: albSecurityGroup.groupId,
+            },
+          ],
+    egress: [{ ipProtocol: "-1", cidrIpv4: "0.0.0.0/0" }],
+    tags,
+  });
+
+  const cluster = yield* ECS.Cluster("Cluster", { tags });
+
+  // Unset, the certificate and each stage's records find the zone by name.
+  const hostedZoneId = isRoute53Dns(props.dns) ? props.hostedZoneId : undefined;
+  const listener =
+    albSecurityGroup === undefined
+      ? undefined
+      : yield* PublicListener(props, hostedZoneId, network, albSecurityGroup);
 
   const storage = {} as PlatformInputs["storage"];
   for (const key of STORAGE_KEYS) {
@@ -248,19 +289,18 @@ export const Infrastructure = Effect.fn(function* (props: InfrastructureProps) {
     storage[key] = { name: bucket.bucketName, arn: bucket.bucketArn };
   }
 
-  const handle: PlatformInputs = {
+  const handle = {
     domain: props.domain,
     ...(props.hosts === undefined ? {} : { hosts: props.hosts }),
     hostedZoneId,
     vpcId: network.vpcId,
     subnetId,
     clusterArn: cluster.clusterArn,
-    listenerArn: listener.listenerArn,
-    albDnsName: loadBalancer.dnsName,
-    albZoneId: loadBalancer.canonicalHostedZoneId,
+    ...listener,
     backendSecurityGroupId: backendSecurityGroup.groupId,
     storage,
-  };
+    // Only a public instance has no listener, and its backend never reads one.
+  } as PlatformInputs;
   if (props.db === undefined) return { handle, password: undefined };
 
   const engine = ENGINE[props.db.engine];

@@ -5,7 +5,7 @@ description: Run one self-hosted Convex backend on AWS, with its own network, bu
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-`Convex.Backend` runs the open-source Convex backend as one Fargate task behind a load balancer. Import it from `@alchemy.run/convex/aws`, whose `providers()` already include AWS.
+`Convex.Backend` runs the open-source Convex backend as one Fargate task behind a load balancer, or on [one EC2 instance](/convex/self-hosted/ec2), which costs less. Import it from `@alchemy.run/convex/aws`, whose `providers()` already include AWS.
 
 You need a Route 53 hosted zone for the domain in the same account. Deploying needs no Docker: Alchemy computes the admin key itself, and the task pulls the image from its registry.
 
@@ -73,7 +73,8 @@ db: { engine: "mysql", instanceClass: "db.t4g.micro", storage: 20 }
 db: { engine: "postgres", url: yield* Config.Redacted("DATABASE_URL") }
 db: { engine: "mysql", url: yield* Config.Redacted("DATABASE_URL") }
 
-// A file on the task's disk, for development; it starts empty with each new task
+// A file on disk, for development. On Fargate it starts empty with each new task;
+// on EC2 it lasts as long as the instance
 db: { engine: "sqlite" }
 ```
 
@@ -95,6 +96,29 @@ yield* Convex.Backend("Backend", {
 ```
 
 There's always one task, because the backend holds an exclusive lease on its database. A rollout stops the old task first, so expect a short outage on each deploy.
+
+## Run it on one EC2 instance
+
+```typescript
+yield* Convex.Backend("Backend", {
+  image,
+  domain,
+  db,
+  compute: { type: "ec2", instanceType: "t4g.medium" },
+});
+```
+
+This drops the load balancer, the NAT gateway and the Fargate task, and runs the same backend on one public instance.
+
+| | Fargate, the default | EC2 |
+| --- | --- | --- |
+| Runs all the time | Load balancer, NAT gateway, task | Instance |
+| TLS | ACM certificate on the load balancer | Caddy on the instance, with Let's Encrypt |
+| Default size | 1 vCPU, 2 GB | 2 vCPUs, about 3 GB for the backend |
+| SQLite data | Lost with each new task | Kept until the instance is replaced |
+| System updates | AWS | You |
+
+Choose before you deploy, because a backend can't move from one to the other. See [One EC2 instance](/convex/self-hosted/ec2).
 
 ## Push functions
 
