@@ -31,6 +31,14 @@ export interface ServicesPoolOptions extends ServicesPoolSettings {
    * @default "2Gi"
    */
   memory?: string;
+  /**
+   * Replication of the Secret Manager secrets the pool keeps (the control
+   * plane's token), such as
+   * `{ userManaged: { replicas: [{ location: "europe-west1" }] } }` to keep
+   * them in one region. Changing it replaces them.
+   * @default automatic replication
+   */
+  secretReplication?: SecretManager.Replication;
 }
 
 /**
@@ -82,6 +90,7 @@ export const ServicesPool = (id: string, options: ServicesPoolOptions = {}) =>
         // never the worker pool's config.
         const token = yield* SecretManager.Secret(`${id}Token`, {
           value: nodes.environment.RIVET_TOKEN,
+          replication: options.secretReplication,
         });
         // By id: the secret is in the pool's project, and Cloud Run caps the
         // reference at 255 characters.

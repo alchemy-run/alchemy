@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import * as Compute from "@alchemy.run/gcp/Compute";
+import { regionZones } from "@alchemy.run/gcp/Compute/Zones";
 import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import * as IAM from "@alchemy.run/gcp/IAM";
 import * as SecretManager from "@alchemy.run/gcp/SecretManager";
@@ -44,7 +45,7 @@ export interface ComputeEnginePoolOptions extends PoolSettings {
   machineType?: string;
   /**
    * Zones the nodes are spread across, in the stack's region.
-   * @default the region's `-a`, `-b` and `-c` zones
+   * @default the first three zones GCP lists for the region
    */
   zones?: string[];
   /**
@@ -92,6 +93,14 @@ export interface ComputeEnginePoolOptions extends PoolSettings {
    * @default a service account of the pool's own
    */
   serviceAccount?: Input<string>;
+  /**
+   * Replication of the Secret Manager secrets the pool keeps (the control
+   * plane's token, and the secrets its classes read as config), such as
+   * `{ userManaged: { replicas: [{ location: "europe-west1" }] } }` to keep
+   * them in one region. Changing it replaces them.
+   * @default automatic replication
+   */
+  secretReplication?: SecretManager.Replication;
 }
 
 const asOutput = (value: Input<string>): Output.Output<string> =>
@@ -296,7 +305,13 @@ export const ComputeEnginePool = (id: string, options: ComputeEnginePoolOptions 
         Effect.map((env) => env.region),
         Effect.orDie,
       );
-      const zones = options.zones ?? [`${region}-a`, `${region}-b`, `${region}-c`];
+      // Regions don't all have an `-a` zone: spread across the ones GCP lists.
+      const zones =
+        options.zones ??
+        (yield* regionZones(region).pipe(
+          Effect.map((all) => all.slice(0, 3)),
+          Effect.orDie,
+        ));
 
       // The pool joins its control plane's network, or brings its own.
       let network: Input<string>;
@@ -359,6 +374,7 @@ export const ComputeEnginePool = (id: string, options: ComputeEnginePoolOptions 
         options.secrets?.RIVET_TOKEN === undefined
           ? (yield* SecretManager.Secret(`${id}Token`, {
               value: nodes.environment.RIVET_TOKEN,
+              replication: options.secretReplication,
             })).version.pipe(Output.map((version) => version ?? ""))
           : undefined;
       // Nodes read each secret themselves: grant the secret, not the project.
@@ -367,6 +383,7 @@ export const ComputeEnginePool = (id: string, options: ComputeEnginePoolOptions 
       const split = splitNodeEnvironment(nodes);
       const secretEnvVersion = (yield* SecretManager.Secret(`${id}SecretEnv`, {
         value: split.pipe(Output.map(({ secrets }) => Redacted.make(JSON.stringify(secrets)))),
+        replication: options.secretReplication,
       })).version.pipe(Output.map((version) => version ?? ""));
       const secrets = Object.entries({
         ...(token === undefined ? {} : { RIVET_TOKEN: token }),

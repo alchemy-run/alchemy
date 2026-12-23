@@ -109,3 +109,4 @@ export * from "./StoragePool.ts";
 export * from "./WireGroup.ts";
 export * from "./ZoneVmExtensionPolicy.ts";
 export * from "./ProjectMetadataItem.ts";
+export * from "./Zones.ts";

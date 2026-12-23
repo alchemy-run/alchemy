@@ -1,6 +1,7 @@
 import * as Railway from "@alchemy.run/railway";
 import * as Rivet from "@alchemy.run/rivet";
 import * as RivetRailway from "@alchemy.run/rivet/Railway";
+import { DEFAULT_ENGINE_IMAGE } from "@alchemy.run/rivet/Railway/ServiceControlPlane";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
@@ -137,7 +138,7 @@ const engine = Effect.gen(function* () {
   const service = yield* Railway.Service("Engine", {
     project,
     environment,
-    image: "rivetdev/engine:3.1.1",
+    image: DEFAULT_ENGINE_IMAGE,
     port: 6420,
     publicDomain: true,
     env: {

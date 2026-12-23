@@ -284,7 +284,9 @@ const durableObjectActors = (
           services: hosted.context,
         },
         shape: () => ({}),
-        telemetry: () => undefined,
+        // The Layers the class registered with `Telemetry.layer` while it
+        // was built, beside the destinations bound to the node.
+        telemetry: () => hosted.runtime.telemetry,
       };
       // One instance per actor activation, built on its first call. RivetKit
       // hands every request its own context object, so the instance lives

@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { Cluster } from "../Cluster.ts";
 import { adminToken } from "../internal/AdminToken.ts";
+import { DEFAULT_ENGINE_IMAGE as ENGINE_IMAGE } from "../internal/EngineImage.ts";
 import { objectStorageEnvironment, type ObjectStorage } from "../internal/ObjectStorage.ts";
 import { Namespace } from "../Namespace.ts";
 import { Network } from "./Network.ts";
@@ -12,7 +13,7 @@ import { Network } from "./Network.ts";
 export { type ObjectStorage } from "../internal/ObjectStorage.ts";
 
 /** The engine release `RivetRailway.ServiceControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
+export const DEFAULT_ENGINE_IMAGE = ENGINE_IMAGE;
 
 const DATA_PATH = "/var/lib/rivet";
 const API_PORT = 6420;
@@ -41,7 +42,7 @@ export interface ServiceControlPlaneProps {
   limits?: Railway.ServiceLimits;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.2-rc.12"
+   * @default "rivetdev/engine:3.1.2", pinned by digest
    */
   image?: string;
   /**

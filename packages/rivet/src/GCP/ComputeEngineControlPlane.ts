@@ -1,4 +1,5 @@
 import * as Compute from "@alchemy.run/gcp/Compute";
+import { regionZones } from "@alchemy.run/gcp/Compute/Zones";
 import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import * as IAM from "@alchemy.run/gcp/IAM";
 import * as Run from "@alchemy.run/gcp/Run";
@@ -11,12 +12,13 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { Cluster } from "../Cluster.ts";
 import { adminToken } from "../internal/AdminToken.ts";
+import { DEFAULT_ENGINE_IMAGE as ENGINE_IMAGE } from "../internal/EngineImage.ts";
 import { stackDnsLabel } from "../internal/PoolHost.ts";
 import { Namespace } from "../Namespace.ts";
 import { Network } from "./Network.ts";
 
 /** The engine release `RivetGCP.ComputeEngineControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
+export const DEFAULT_ENGINE_IMAGE = ENGINE_IMAGE;
 
 /** Container-Optimized OS: Docker preinstalled, a read-only root. */
 const COS_IMAGE = "projects/cos-cloud/global/images/family/cos-stable";
@@ -68,12 +70,12 @@ export interface ComputeEngineControlPlaneProps {
   diskSize?: number;
   /**
    * Zones the instances are spread across, in the stack's region.
-   * @default the region's `-a`, `-b` and `-c` zones
+   * @default the first three zones GCP lists for the region
    */
   zones?: string[];
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.2-rc.12"
+   * @default "rivetdev/engine:3.1.2", pinned by digest
    */
   image?: string;
   /**
@@ -87,6 +89,13 @@ export interface ComputeEngineControlPlaneProps {
    * @default "10.44.16.0/28"
    */
   connectorCidrBlock?: string;
+  /**
+   * Replication of the Secret Manager secret that holds the admin token,
+   * such as `{ userManaged: { replicas: [{ location: "europe-west1" }] } }`
+   * to keep it in one region. Changing it replaces the secret.
+   * @default automatic replication
+   */
+  secretReplication?: SecretManager.Replication;
 }
 
 /**
@@ -178,7 +187,13 @@ export const ComputeEngineControlPlane = (id: string, props: ComputeEngineContro
         Effect.map((env) => env.region),
         Effect.orDie,
       );
-      const zones = props.zones ?? [`${region}-a`, `${region}-b`, `${region}-c`];
+      // Regions don't all have an `-a` zone: spread across the ones GCP lists.
+      const zones =
+        props.zones ??
+        (yield* regionZones(region).pipe(
+          Effect.map((all) => all.slice(0, 3)),
+          Effect.orDie,
+        ));
       const tag = yield* stackDnsLabel(`${id}-engine`, 63);
 
       const token = yield* adminToken(id);
@@ -227,6 +242,7 @@ export const ComputeEngineControlPlane = (id: string, props: ComputeEngineContro
       // own account: never in their metadata.
       const tokenSecret = yield* SecretManager.Secret(`${id}AdminTokenSecret`, {
         value: token.text,
+        replication: props.secretReplication,
       });
       const tokenGrant = yield* IAM.Member(`${id}TokenGrant`, {
         kind: "secretmanager.secret",

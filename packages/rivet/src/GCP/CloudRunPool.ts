@@ -83,6 +83,14 @@ export interface CloudRunPoolOptions extends PoolSettings {
    * @default the control plane's subnetwork, or the one named like `network`
    */
   subnetwork?: Input<string>;
+  /**
+   * Replication of the Secret Manager secrets the pool keeps (the control
+   * plane's token, and the secrets its classes read as config), such as
+   * `{ userManaged: { replicas: [{ location: "europe-west1" }] } }` to keep
+   * them in one region. Changing it replaces them.
+   * @default automatic replication
+   */
+  secretReplication?: SecretManager.Replication;
 }
 
 const asOutput = (value: Input<string>): Output.Output<string> =>
@@ -240,6 +248,7 @@ export const CloudRunPool = (id: string, options: CloudRunPoolOptions = {}) =>
           options.secrets?.RIVET_TOKEN === undefined
             ? (yield* SecretManager.Secret(`${id}Token`, {
                 value: nodes.environment.RIVET_TOKEN,
+                replication: options.secretReplication,
               })).version.pipe(Output.map((version) => version ?? ""))
             : undefined;
         // Secrets the classes read as config: one secret of the pool's, loaded
@@ -247,6 +256,7 @@ export const CloudRunPool = (id: string, options: CloudRunPoolOptions = {}) =>
         const split = splitNodeEnvironment(nodes);
         const secretEnvVersion = (yield* SecretManager.Secret(`${id}SecretEnv`, {
           value: split.pipe(Output.map(({ secrets }) => Redacted.make(JSON.stringify(secrets)))),
+          replication: options.secretReplication,
         })).version.pipe(Output.map((version) => version ?? ""));
         const secretMap: Record<string, Input<string>> = {
           ...(token === undefined ? {} : { RIVET_TOKEN: token }),
