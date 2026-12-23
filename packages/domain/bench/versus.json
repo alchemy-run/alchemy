@@ -1,31 +1,32 @@
 {
-  "commit": "72024a20b3",
-  "head": "ec8d317b88",
+  "commit": "dcfcb24b3a",
+  "head": "2b36e9ff80",
   "seeds": [1, 40],
   "tally": {
     "theirs": {
       "fixtures": {
-        "checked": 153,
-        "broken": 70,
-        "files not verified": 10,
-        "proved": 36,
-        "unreached": 5,
-        "unseen": 7,
-        "reached": 2
+        "proved": 105,
+        "checked": 220,
+        "broken": 134,
+        "models not verified": 4,
+        "reached": 11,
+        "unreached": 2,
+        "skipped": 3
       },
       "generated": {
-        "checked": 396,
-        "broken": 139,
-        "false, and not found": 52
+        "proved": 180,
+        "checked": 137,
+        "broken": 218,
+        "false, and not found": 3
       }
     },
     "ours": {
       "fixtures": {
-        "checked": 198,
-        "proved": 96,
-        "broken": 132,
-        "reached": 7,
-        "unreached": 1,
+        "proved": 121,
+        "checked": 196,
+        "broken": 149,
+        "reached": 11,
+        "unreached": 2,
         "skipped": 3
       },
       "generated": {
@@ -37,11 +38,11 @@
     },
     "exact": {
       "fixtures": {
-        "proved": 157,
-        "broken": 117,
-        "checked": 152,
-        "reached": 7,
-        "unreached": 1,
+        "proved": 183,
+        "broken": 134,
+        "checked": 149,
+        "reached": 11,
+        "unreached": 2,
         "skipped": 3
       },
       "generated": {
@@ -55,116 +56,83 @@
   "cpu": {
     "theirs": {
       "fixtures": {
-        "files": 70,
-        "median": 22.959999999999997,
-        "longest": 120,
-        "total": 2554.02,
+        "files": 81,
+        "median": 1.1400000000000001,
+        "longest": 184.81,
+        "total": 1577.4999999999998,
         "wall": {
-          "median": 22.959999999999997,
-          "longest": 120,
-          "total": 2553.77
+          "median": 0.82,
+          "longest": 19.81,
+          "total": 245.42000000000004
         }
       },
       "generated": {
         "files": 40,
-        "median": 25.98,
-        "longest": 49.03,
-        "total": 1060.2799999999997,
+        "median": 34.27,
+        "longest": 166.38,
+        "total": 1579.8799999999999,
         "wall": {
-          "median": 25.98,
-          "longest": 49.03,
-          "total": 1060.2799999999997
+          "median": 7.36,
+          "longest": 33.72,
+          "total": 332.8299999999999
         }
       }
     },
     "ours": {
       "fixtures": {
-        "files": 70,
-        "median": 0.91,
-        "longest": 186.51,
-        "total": 1513.8300000000002,
+        "files": 81,
+        "median": 1,
+        "longest": 261.7,
+        "total": 1637.5799999999997,
         "wall": {
-          "median": 0.56,
-          "longest": 18.11,
-          "total": 193.39000000000004
+          "median": 0.63,
+          "longest": 26.62,
+          "total": 236.56000000000006
         }
       },
       "generated": {
         "files": 40,
-        "median": 36.699999999999996,
-        "longest": 178.7,
-        "total": 1686.8600000000006,
+        "median": 43.44,
+        "longest": 225.82000000000002,
+        "total": 2022.96,
         "wall": {
-          "median": 4.46,
-          "longest": 21.11,
-          "total": 221.70000000000005
+          "median": 8.08,
+          "longest": 80.94,
+          "total": 534.4100000000001
         }
       }
     },
     "exact": {
       "fixtures": {
-        "files": 70,
-        "median": 0.93,
-        "longest": 182.4,
-        "total": 1375.2300000000002,
+        "files": 81,
+        "median": 1.02,
+        "longest": 249.58,
+        "total": 1503.42,
         "wall": {
-          "median": 0.56,
-          "longest": 18.33,
-          "total": 178.1500000000001
+          "median": 0.63,
+          "longest": 27,
+          "total": 221.14999999999992
         }
       },
       "generated": {
         "files": 40,
-        "median": 2.19,
-        "longest": 173.87,
-        "total": 1147.1900000000003,
+        "median": 6.49,
+        "longest": 220.48,
+        "total": 1480.5600000000002,
         "wall": {
-          "median": 1.19,
-          "longest": 20.12,
-          "total": 159.28000000000003
+          "median": 5.86,
+          "longest": 64.83,
+          "total": 442.69
         }
       }
     }
   },
-  "wrong": [
-    "Lever.model.ts Levers Lever.NeverBelowNothing: proved there, broken here: one of them is wrong",
-    "Strongroom.model.ts Burgled Coffer.NeverOverdrawn: proved there, broken here: one of them is wrong"
-  ],
-  "lost": [
-    "Booking.model.ts Booking Booking.OneTicketPerSeat: broken there, checked here",
-    "Booth.model.ts Booth Booth.OneTicketPerSeat: broken there, checked here",
-    "Emptied.model.ts Emptied Coffer.NeverOverdrawn: proved there, checked here",
-    "Emptied.model.ts Emptied Coffer.CountsItsDeposits: proved there, checked here",
-    "Face.model.ts Faces Face.LabelIsShort: proved there, checked here",
-    "Forget.model.ts Patrons Patrons.WhoAskedIsForgotten: broken there, checked here",
-    "Foyer.model.ts Foyer Foyer.NoPatronIsLeftQueued: broken there, checked here",
-    "Gate.model.ts Gates Gates.NoGateFires: broken there, checked here",
-    "Idle.model.ts Springs Spring.IsWound: broken there, checked here",
-    "Idle.model.ts Springs WindBoth.BothAreWoundFurther: proved there, not reported here",
-    "Language.model.ts Drafts Draft.HasFewMarks: broken there, checked here",
-    "Language.model.ts Stubs Stub.IsStampedByNobody: broken there, checked here",
-    "Scale.model.ts Scale Load.TheWholeWeightGoesOn: proved there, not reported here",
-    "Scale.model.ts Scale Load.TheRightPanIsLeftAlone: broken there, not reported here",
-    "Spout.model.ts Spout Spout.CrateFilledNoMoreThanPurseDrawn: broken there, checked here",
-    "Stride.model.ts Strides Tag.NeverLong: broken there, checked here",
-    "Strongroom.model.ts Burgled Coffer.CountsItsDeposits: proved there, checked here",
-    "Till.model.ts Leaky Till.NeverNegative: proved there, checked here",
-    "Till.model.ts Leaky SkimMoney.MoneyIsConserved: broken there, not reported here",
-    "Till.model.ts Tills Till.NeverNegative: proved there, checked here",
-    "Till.model.ts Tills MoveMoney.MoneyIsConserved: proved there, not reported here",
-    "Usher.model.ts Theatre Theatre.NoGuestIsLeftWaiting: broken there, checked here",
-    "Wary.model.ts Wary Wary.APlacedOrderIsHeld: broken there, checked here"
-  ],
+  "wrong": [],
+  "lost": [],
   "unverified": [
-    "theirs: Board.model.ts: over 120s",
-    "theirs: Errand.model.ts: over 120s",
-    "theirs: Meter.model.ts: over 120s",
-    "theirs: Numbers.model.ts: over 120s",
-    "theirs: Pantry.model.ts: over 120s",
-    "theirs: Redo.model.ts: over 120s",
-    "theirs: Remit.model.ts: over 120s",
-    "theirs: Row.model.ts: over 120s",
-    "theirs: Safe.model.ts: over 120s",
-    "theirs: Vault.model.ts: over 120s"
+    "theirs: Cents.model.ts Jars: Cents.model.ts:31: a literal that is no text, number, boolean or null",
+    "theirs: Cents.model.ts Safes: Cents.model.ts:57: a literal that is no text, number, boolean or null",
+    "theirs: Tab.model.ts Meters: Tab.model.ts:59: zero, which the engine did not make: Tab.model.ts:23: BigDecimal, which is not declared in the model's file",
+    "theirs: Tab.model.ts Tabs: Tab.model.ts:30: zero, which the engine did not make: Tab.model.ts:23: BigDecimal, which is not declared in the model's file"
   ]
 }

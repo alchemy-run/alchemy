@@ -1,0 +1,6517 @@
+{
+  "effect": "4.2.0",
+  "internals": {
+    "internal/array.js": "b070463d9a963228",
+    "internal/core.js": "98af54dd8eb9c0e0",
+    "internal/count.js": "2fcf24a3d9af88b8",
+    "internal/dateTime.js": "a596487af32313c4",
+    "internal/doNotation.js": "3e4f1d028778b92b",
+    "internal/effect.js": "4e418e8c1f1edefa",
+    "internal/equal.js": "5031ab49ac412e23",
+    "internal/executionPlan.js": "5b15c3c0d4d232aa",
+    "internal/fiberCachedKeys.js": "30b939bbc180e468",
+    "internal/graph.js": "8143bd43aa752b6c",
+    "internal/graphCsr.js": "f0ffb0e5a5341193",
+    "internal/hashMap.js": "492c7ddf5d8cb421",
+    "internal/hashSet.js": "592fda6c9e869a85",
+    "internal/layer.js": "efe8de9f42e58aee",
+    "internal/matcher.js": "0912469065805a7c",
+    "internal/option.js": "b18540ef47acb0c7",
+    "internal/predicate.js": "c4340db5b9cd13ab",
+    "internal/record.js": "812740308d04ddd6",
+    "internal/redacted.js": "d1517195ce4d8dca",
+    "internal/request.js": "cc57c70ec7c30103",
+    "internal/result.js": "4c3ecfdeb2dac642",
+    "internal/schedule.js": "7c8507c6323bab15",
+    "internal/schema/annotations.js": "b3ea2ba4f4645f52",
+    "internal/schema/content.js": "4bba87661e747fc7",
+    "internal/schema/make.js": "0846d5f1fa8aed3c",
+    "internal/schema/standardSchema.js": "8d82e2399cf62538",
+    "internal/schema/toCodec.js": "fe0f972da20696a6",
+    "internal/schema/toDifferJsonPatch.js": "b20a6304d7b8413f",
+    "internal/schema/toEncoderXml.js": "2f31abd7b98f30ce",
+    "internal/schema/toEquivalence.js": "0efb4890e2cb1b55",
+    "internal/schema/toFormatter.js": "a2b12bbaa39b5097",
+    "internal/schema/toIso.js": "164b0107d77e3b02",
+    "internal/schema/toJsonSchemaDocument.js": "305556d191e14ea5",
+    "internal/schema/toRepresentation.js": "595331b42b4f6d60",
+    "internal/schemaError.js": "0abc583dd082930e",
+    "internal/stackTraceLimit.js": "43f4e6d7e4810108",
+    "internal/stream.js": "7da271be83159711",
+    "internal/tracer.js": "958c24773925d9ea",
+    "internal/trie.js": "7bb651c16c08930b"
+  },
+  "modules": {
+    "Option": {
+      "all": {
+        "source": "646cb8f41c1a6602",
+        "same": false
+      },
+      "andThen": {
+        "source": "5ba67991adaae0cb",
+        "same": true
+      },
+      "as": {
+        "source": "95733cc265c69404",
+        "same": true
+      },
+      "asVoid": {
+        "source": "338732f53f4572a5",
+        "same": true
+      },
+      "bind": {
+        "source": "070d8d1e72023519",
+        "same": true
+      },
+      "bindTo": {
+        "source": "dfc43f1081d02897",
+        "same": true
+      },
+      "composeK": {
+        "source": "f0ce19d25fe3ba32",
+        "same": true
+      },
+      "contains": {
+        "source": "d9055a3be7de6098",
+        "same": true
+      },
+      "containsWith": {
+        "source": "f90e97d91f856b1a",
+        "same": true
+      },
+      "Do": {
+        "source": "16e4dd6c3b8ad984",
+        "same": true
+      },
+      "exists": {
+        "source": "f1c3e41f56ef2c72",
+        "same": true
+      },
+      "filter": {
+        "source": "3a47a775de74ab7f",
+        "same": "contract"
+      },
+      "filterMap": {
+        "source": "63598059951d97d5",
+        "same": true
+      },
+      "firstSomeOf": {
+        "source": "c360c09921c13b3f",
+        "same": false
+      },
+      "flatMap": {
+        "source": "c1a6281ccf6272e4",
+        "same": "contract"
+      },
+      "flatMapNullishOr": {
+        "source": "9cc845ce255d5725",
+        "same": false
+      },
+      "flatten": {
+        "source": "e2624a1b228c8819",
+        "same": true
+      },
+      "fromIterable": {
+        "source": "faa0ae568b517b57",
+        "same": true
+      },
+      "fromNullishOr": {
+        "source": "5aedbfc67a8c68a8",
+        "same": "contract"
+      },
+      "fromNullOr": {
+        "source": "a57444998931f045",
+        "same": "native"
+      },
+      "fromUndefinedOr": {
+        "source": "afb7fde40eb3cb31",
+        "same": "native"
+      },
+      "gen": {
+        "source": "837b5b96d499909c",
+        "same": false
+      },
+      "getFailure": {
+        "source": "88fc368ad6b1e8d6",
+        "same": false
+      },
+      "getOrElse": {
+        "source": "129e8b55c43504ae",
+        "same": "contract"
+      },
+      "getOrNull": {
+        "source": "ac1c63b6b6e41599",
+        "same": "contract"
+      },
+      "getOrThrow": {
+        "source": "d5700112730e3483",
+        "same": false
+      },
+      "getOrThrowWith": {
+        "source": "a6a3ee366313098b",
+        "same": false
+      },
+      "getOrUndefined": {
+        "source": "b92fa6f34ee92dc6",
+        "same": "contract"
+      },
+      "getSuccess": {
+        "source": "0851138b89de73f0",
+        "same": false
+      },
+      "isNone": {
+        "source": "86cd3ff495d9ad81",
+        "same": "contract"
+      },
+      "isOption": {
+        "source": "85c247e507a60611",
+        "same": false
+      },
+      "isSome": {
+        "source": "d20ee6888a76dc71",
+        "same": "contract"
+      },
+      "let": {
+        "source": "fb2fc1dc660f90d7",
+        "same": false
+      },
+      "lift2": {
+        "source": "5bd055e0179c74b1",
+        "same": true
+      },
+      "liftNullishOr": {
+        "source": "fa6899dc040ded1e",
+        "same": false
+      },
+      "liftPredicate": {
+        "source": "321b19c5d803bd9c",
+        "same": true
+      },
+      "liftThrowable": {
+        "source": "ae09ffa1001c81dd",
+        "same": false
+      },
+      "makeCombinerFailFast": {
+        "source": "2ddbc7eff1cda270",
+        "same": true
+      },
+      "makeEquivalence": {
+        "source": "7ff6412ca5465691",
+        "same": true
+      },
+      "makeOrder": {
+        "source": "122c62db9c68c99d",
+        "same": true
+      },
+      "makeReducer": {
+        "source": "794c8ba084253138",
+        "same": true
+      },
+      "makeReducerFailFast": {
+        "source": "179b932cb3942821",
+        "same": true
+      },
+      "map": {
+        "source": "12c886dc20234a7c",
+        "same": "contract"
+      },
+      "match": {
+        "source": "a8c2831531d2a39d",
+        "same": "contract"
+      },
+      "none": {
+        "source": "2d2db45f88696703",
+        "same": "contract"
+      },
+      "orElse": {
+        "source": "8b717818531c5314",
+        "same": true
+      },
+      "orElseResult": {
+        "source": "fd70e75e082c2a4d",
+        "same": true
+      },
+      "orElseSome": {
+        "source": "7a68644e767a39c0",
+        "same": true
+      },
+      "partitionMap": {
+        "source": "88ac76ed452b83ad",
+        "same": true
+      },
+      "product": {
+        "source": "c08a49d712b50c25",
+        "same": true
+      },
+      "productMany": {
+        "source": "28ed981e165fcfd9",
+        "same": true
+      },
+      "reduceCompact": {
+        "source": "1a1bde2cf090ec26",
+        "same": true
+      },
+      "some": {
+        "source": "52b5add6a2bd6cb8",
+        "same": "contract"
+      },
+      "tap": {
+        "source": "5832f901b7ad89f7",
+        "same": true
+      },
+      "toArray": {
+        "source": "fe8e52fec7022c83",
+        "same": true
+      },
+      "toRefinement": {
+        "source": "50f568f7a905e6fc",
+        "same": true
+      },
+      "void": {
+        "source": "079f8e6e30b2bf95",
+        "same": true
+      },
+      "zipLeft": {
+        "source": "b9c89c5b32d7e680",
+        "same": true
+      },
+      "zipRight": {
+        "source": "6891982b1c0c401c",
+        "same": true
+      },
+      "zipWith": {
+        "source": "7b089c2f1ad27616",
+        "same": true
+      }
+    },
+    "Exit": {
+      "asVoid": {
+        "source": "96dd302be1e91e56",
+        "same": false
+      },
+      "asVoidAll": {
+        "source": "b704a7679189dd6d",
+        "same": false
+      },
+      "die": {
+        "source": "297828b1c14600fa",
+        "same": false
+      },
+      "fail": {
+        "source": "59ec64df897059f1",
+        "same": false
+      },
+      "failCause": {
+        "source": "37e152d2a1b54f7b",
+        "same": false
+      },
+      "filterCause": {
+        "source": "244a71d05c7ac8fe",
+        "same": false
+      },
+      "filterFailure": {
+        "source": "170c3b1504ea659c",
+        "same": false
+      },
+      "filterSuccess": {
+        "source": "0dd2c0efd9744d24",
+        "same": false
+      },
+      "filterValue": {
+        "source": "777f4d67c869b6ca",
+        "same": false
+      },
+      "findDefect": {
+        "source": "f0a7afd279bd7cbd",
+        "same": false
+      },
+      "findError": {
+        "source": "753b8f270e04c885",
+        "same": false
+      },
+      "findErrorOption": {
+        "source": "da9b7223ab986ff3",
+        "same": false
+      },
+      "getCause": {
+        "source": "c4f9c2961c7ea3c1",
+        "same": false
+      },
+      "getSuccess": {
+        "source": "0600bde596100159",
+        "same": false
+      },
+      "hasDies": {
+        "source": "7afd2c8ed750a070",
+        "same": false
+      },
+      "hasFails": {
+        "source": "1b5a76c1b660730c",
+        "same": false
+      },
+      "hasInterrupts": {
+        "source": "3d631cc892f79608",
+        "same": false
+      },
+      "interrupt": {
+        "source": "73520779d302e107",
+        "same": false
+      },
+      "isExit": {
+        "source": "7f760c14431ec2e9",
+        "same": false
+      },
+      "isFailure": {
+        "source": "0192779c27844a20",
+        "same": "native"
+      },
+      "isSuccess": {
+        "source": "1f386b4cce0c2503",
+        "same": "native"
+      },
+      "map": {
+        "source": "5d313e76a45fdbba",
+        "same": false
+      },
+      "mapBoth": {
+        "source": "ebf19ae8bb65c407",
+        "same": false
+      },
+      "mapError": {
+        "source": "09dd5a8c47de36c3",
+        "same": false
+      },
+      "match": {
+        "source": "cf829e986fbc4379",
+        "same": false
+      },
+      "succeed": {
+        "source": "2bf5e68d98e01162",
+        "same": false
+      },
+      "void": {
+        "source": "cda4404cc89f7aea",
+        "same": false
+      }
+    },
+    "Effect": {
+      "acquireUseRelease": {
+        "source": "48789ad4a744fc68",
+        "same": false
+      },
+      "all": {
+        "source": "d5e229c6cf67d4a7",
+        "same": "native"
+      },
+      "andThen": {
+        "source": "9a6653dad51f14ed",
+        "same": "native"
+      },
+      "annotateCurrentSpan": {
+        "source": "9128335e0dbca3e1",
+        "same": "native"
+      },
+      "annotateLogs": {
+        "source": "655620f702e72d0b",
+        "same": false
+      },
+      "annotateSpans": {
+        "source": "9167a3124cbefffc",
+        "same": false
+      },
+      "as": {
+        "source": "68add8e86d158048",
+        "same": "native"
+      },
+      "asSome": {
+        "source": "88c2c95bc99d4fdd",
+        "same": false
+      },
+      "asVoid": {
+        "source": "575da70a98084214",
+        "same": "native"
+      },
+      "bind": {
+        "source": "39d3b08a7a2fff2f",
+        "same": false
+      },
+      "bindTo": {
+        "source": "aff0e9b1e25c384d",
+        "same": false
+      },
+      "catch": {
+        "source": "540e6524472ab1d5",
+        "same": "native"
+      },
+      "catchCause": {
+        "source": "5f8802b79709a1ab",
+        "same": false
+      },
+      "catchCauseFilter": {
+        "source": "4359f5bb3bec83e8",
+        "same": false
+      },
+      "catchCauseIf": {
+        "source": "65bd56a27715e1d0",
+        "same": false
+      },
+      "catchDefect": {
+        "source": "a586c0231630b50f",
+        "same": false
+      },
+      "catchEager": {
+        "source": "33077adb491ae745",
+        "same": false
+      },
+      "catchFilter": {
+        "source": "edd421cb273139ee",
+        "same": false
+      },
+      "catchIf": {
+        "source": "373da5c4adf3b5bc",
+        "same": false
+      },
+      "catchNoSuchElement": {
+        "source": "f419a428c44b24ca",
+        "same": false
+      },
+      "catchReason": {
+        "source": "4d720bbc9cc31c92",
+        "same": false
+      },
+      "catchReasons": {
+        "source": "df0ce1bc4bacee63",
+        "same": false
+      },
+      "catchTag": {
+        "source": "9309ab7ded5c50f2",
+        "same": "native"
+      },
+      "catchTags": {
+        "source": "f0a18a9661f35579",
+        "same": false
+      },
+      "context": {
+        "source": "e225bc37723dca76",
+        "same": false
+      },
+      "contextWith": {
+        "source": "236611a7b6cf0cb9",
+        "same": false
+      },
+      "delay": {
+        "source": "7f823b2e3b657362",
+        "same": false
+      },
+      "die": {
+        "source": "8eba9fc36b65475d",
+        "same": "native"
+      },
+      "Do": {
+        "source": "468f9e8e2aaddf23",
+        "same": false
+      },
+      "ensuring": {
+        "source": "817263fa944f4889",
+        "same": false
+      },
+      "exit": {
+        "source": "d07b1f604c023117",
+        "same": "native"
+      },
+      "fail": {
+        "source": "2f58315ecd2b2b4e",
+        "same": "native"
+      },
+      "failCause": {
+        "source": "b1d2cc44807d5586",
+        "same": false
+      },
+      "failCauseSync": {
+        "source": "147ccbcc1c83d12b",
+        "same": false
+      },
+      "failSync": {
+        "source": "5a844e95791b5ebb",
+        "same": false
+      },
+      "filter": {
+        "source": "ae23c96e631fdf87",
+        "same": false
+      },
+      "filterMap": {
+        "source": "84e0fec33495a230",
+        "same": false
+      },
+      "filterMapEffect": {
+        "source": "b6505820b893a1b8",
+        "same": false
+      },
+      "filterMapOrElse": {
+        "source": "3b9f12fef719ff36",
+        "same": false
+      },
+      "filterMapOrFail": {
+        "source": "679999f3642538a4",
+        "same": false
+      },
+      "filterOrElse": {
+        "source": "eecb0440303acd81",
+        "same": false
+      },
+      "filterOrFail": {
+        "source": "890d58eb5a4ab717",
+        "same": "native"
+      },
+      "findFirst": {
+        "source": "00c33114eba27e9f",
+        "same": false
+      },
+      "findFirstFilter": {
+        "source": "10d45c3c9fb84e51",
+        "same": false
+      },
+      "firstSuccessOf": {
+        "source": "b0ac2b097fcd6bee",
+        "same": false
+      },
+      "flatMap": {
+        "source": "268e99baec194457",
+        "same": "native"
+      },
+      "flatMapEager": {
+        "source": "9643ce702049cb82",
+        "same": false
+      },
+      "flatten": {
+        "source": "cedec707b2a9860d",
+        "same": false
+      },
+      "flip": {
+        "source": "dfa5b00984b67d62",
+        "same": false
+      },
+      "fn": {
+        "source": "8bd319c8b09f1e23",
+        "same": "native"
+      },
+      "fnUntraced": {
+        "source": "1d02f83c633ec6fa",
+        "same": "native"
+      },
+      "fnUntracedEager": {
+        "source": "0c1e422c9fea11c8",
+        "same": false
+      },
+      "forEach": {
+        "source": "1e76647d440a2b78",
+        "same": "native"
+      },
+      "fromNullishOr": {
+        "source": "ee85e48d029ed3f6",
+        "same": false
+      },
+      "fromOption": {
+        "source": "f53900e1f00b90e8",
+        "same": false
+      },
+      "fromResult": {
+        "source": "d9c62574def9ed5f",
+        "same": "native"
+      },
+      "gen": {
+        "source": "97842773280c900a",
+        "same": "native"
+      },
+      "head": {
+        "source": "94d83da0c2dd1e30",
+        "same": false
+      },
+      "ignore": {
+        "source": "05a9ef54cc08ae14",
+        "same": "native"
+      },
+      "ignoreCause": {
+        "source": "efdf5ae0b00112a7",
+        "same": false
+      },
+      "interruptible": {
+        "source": "1233bf05c6921aa4",
+        "same": false
+      },
+      "interruptibleMask": {
+        "source": "f79ae9b398069fb6",
+        "same": false
+      },
+      "isEffect": {
+        "source": "943ea5fd7209f3a3",
+        "same": false
+      },
+      "isFailure": {
+        "source": "3dd90c832679a4bd",
+        "same": false
+      },
+      "isSuccess": {
+        "source": "d5369d6360eddf5b",
+        "same": false
+      },
+      "let": {
+        "source": "81104c17731d8acf",
+        "same": false
+      },
+      "log": {
+        "source": "a2d68cb733e18b54",
+        "same": "native"
+      },
+      "logDebug": {
+        "source": "e10cf59b2f163152",
+        "same": "native"
+      },
+      "logError": {
+        "source": "eae0330242ad5acd",
+        "same": "native"
+      },
+      "logFatal": {
+        "source": "705048d8aa2813bf",
+        "same": false
+      },
+      "logInfo": {
+        "source": "13ff7d00f8f5cc3a",
+        "same": "native"
+      },
+      "logTrace": {
+        "source": "6f5fd7dc445c422d",
+        "same": false
+      },
+      "logWarning": {
+        "source": "34bd7d741f97f7ed",
+        "same": "native"
+      },
+      "logWithLevel": {
+        "source": "4c022002ae1b1fda",
+        "same": false
+      },
+      "map": {
+        "source": "fdabf79d30a244ab",
+        "same": "native"
+      },
+      "mapBoth": {
+        "source": "5e3354f0a23d3290",
+        "same": false
+      },
+      "mapBothEager": {
+        "source": "58e6660463806fe2",
+        "same": false
+      },
+      "mapEager": {
+        "source": "1e39099d61e43ed9",
+        "same": false
+      },
+      "mapError": {
+        "source": "2d3ab12ea5e53a1c",
+        "same": "native"
+      },
+      "mapErrorEager": {
+        "source": "ee41bf2cd8fcdcc2",
+        "same": false
+      },
+      "match": {
+        "source": "44a403c3084f16b0",
+        "same": false
+      },
+      "matchCause": {
+        "source": "59fc359f628f4bb0",
+        "same": false
+      },
+      "matchCauseEager": {
+        "source": "4922ee23f0f87c72",
+        "same": false
+      },
+      "matchCauseEffect": {
+        "source": "7584fdf0dc2ed442",
+        "same": false
+      },
+      "matchCauseEffectEager": {
+        "source": "7c1ccf5fb7fbfbc4",
+        "same": false
+      },
+      "matchEager": {
+        "source": "6d18fe5c06963507",
+        "same": false
+      },
+      "matchEffect": {
+        "source": "1ee767b0575f7cce",
+        "same": false
+      },
+      "onError": {
+        "source": "41bfb1494628913f",
+        "same": false
+      },
+      "onErrorFilter": {
+        "source": "c2892667d6635ca5",
+        "same": false
+      },
+      "onErrorIf": {
+        "source": "0b57b0de0f51e0c2",
+        "same": false
+      },
+      "onExit": {
+        "source": "b5f30beb0bb8b3f2",
+        "same": false
+      },
+      "onExitFilter": {
+        "source": "7ceaf5db1887f897",
+        "same": false
+      },
+      "onExitIf": {
+        "source": "e433ae12e57426c3",
+        "same": false
+      },
+      "onExitPrimitive": {
+        "source": "d10a1c7db1eeaa65",
+        "same": false
+      },
+      "option": {
+        "source": "e22d1235be806c97",
+        "same": false
+      },
+      "orDie": {
+        "source": "047f083f2d4b7965",
+        "same": "native"
+      },
+      "orElseSucceed": {
+        "source": "de91400526385f9e",
+        "same": "native"
+      },
+      "partition": {
+        "source": "18b9bfbc7bb80e55",
+        "same": false
+      },
+      "provide": {
+        "source": "7afdb79c128315b4",
+        "same": false
+      },
+      "provideContext": {
+        "source": "d061cf17957a99d3",
+        "same": false
+      },
+      "provideService": {
+        "source": "be22c5a0ab415edf",
+        "same": "native"
+      },
+      "provideServiceEffect": {
+        "source": "1556bdfeb1e76056",
+        "same": false
+      },
+      "reduce": {
+        "source": "5f002c8932f08897",
+        "same": false
+      },
+      "replicate": {
+        "source": "9e5efd2354edac21",
+        "same": false
+      },
+      "replicateEffect": {
+        "source": "c5462276465b9b13",
+        "same": false
+      },
+      "result": {
+        "source": "54d62bfd16d14bf8",
+        "same": "native"
+      },
+      "runSync": {
+        "source": "29ffa11a8272fb63",
+        "same": false
+      },
+      "runSyncExit": {
+        "source": "ffaf917386c2c1f7",
+        "same": false
+      },
+      "sandbox": {
+        "source": "2f7cc9649fcaa9cb",
+        "same": false
+      },
+      "satisfiesErrorType": {
+        "source": "26431279dbc5f55d",
+        "same": false
+      },
+      "satisfiesServicesType": {
+        "source": "10e8e6ad15c8cac6",
+        "same": false
+      },
+      "satisfiesSuccessType": {
+        "source": "6ff32efe29474b04",
+        "same": false
+      },
+      "service": {
+        "source": "e63021ebc3c1d5d5",
+        "same": false
+      },
+      "serviceOption": {
+        "source": "dac5021ac7e762d6",
+        "same": false
+      },
+      "setContext": {
+        "source": "171d86f8d73768a2",
+        "same": false
+      },
+      "sleep": {
+        "source": "92f1c9e906d4e4a4",
+        "same": "native"
+      },
+      "succeed": {
+        "source": "5e8b148f297f7403",
+        "same": "native"
+      },
+      "succeedNone": {
+        "source": "2e3982a863cf241e",
+        "same": false
+      },
+      "succeedSome": {
+        "source": "34808c30cbf8f0bc",
+        "same": false
+      },
+      "suspend": {
+        "source": "c3a17d65cf00f531",
+        "same": false
+      },
+      "sync": {
+        "source": "3433579583832c3e",
+        "same": "native"
+      },
+      "tap": {
+        "source": "95d4c78ff0b170e1",
+        "same": "native"
+      },
+      "tapCause": {
+        "source": "66b2f8f170001847",
+        "same": false
+      },
+      "tapCauseFilter": {
+        "source": "8e5295c5e93230dc",
+        "same": false
+      },
+      "tapCauseIf": {
+        "source": "d16a666abcb7ba1e",
+        "same": false
+      },
+      "tapDefect": {
+        "source": "6950f4d144ab647f",
+        "same": false
+      },
+      "tapError": {
+        "source": "be2402423a67093f",
+        "same": false
+      },
+      "tapErrorTag": {
+        "source": "29e57739bf7be84f",
+        "same": false
+      },
+      "transposeOption": {
+        "source": "50947762f42f7c84",
+        "same": false
+      },
+      "try": {
+        "source": "5bc9addbc6674c70",
+        "same": false
+      },
+      "undefined": {
+        "source": "21bcfcb9e4609802",
+        "same": false
+      },
+      "uninterruptible": {
+        "source": "52e1e632db118c1f",
+        "same": false
+      },
+      "uninterruptibleMask": {
+        "source": "16d2bff3bb21cd87",
+        "same": false
+      },
+      "unwrapReason": {
+        "source": "22aada219b27ec8b",
+        "same": false
+      },
+      "updateContext": {
+        "source": "3388a774b01edae3",
+        "same": false
+      },
+      "updateService": {
+        "source": "54815660371b5540",
+        "same": false
+      },
+      "validate": {
+        "source": "716064c110eff141",
+        "same": false
+      },
+      "void": {
+        "source": "e5d4eab7e27c0506",
+        "same": "native"
+      },
+      "when": {
+        "source": "27a112d464a3e77c",
+        "same": false
+      },
+      "withLogSpan": {
+        "source": "455f5a278b46fe2a",
+        "same": false
+      },
+      "withSpan": {
+        "source": "e2f4ee9380eaeaad",
+        "same": false
+      },
+      "withTracerEnabled": {
+        "source": "77ba2f3359f561a1",
+        "same": false
+      },
+      "withTracerTiming": {
+        "source": "e7c9ede52e76dc8d",
+        "same": false
+      },
+      "yieldNow": {
+        "source": "a993ec115fb4e36a",
+        "same": false
+      },
+      "yieldNowWith": {
+        "source": "348a3671e93a640d",
+        "same": false
+      },
+      "zip": {
+        "source": "40c321462ef3e289",
+        "same": false
+      },
+      "zipWith": {
+        "source": "076b16884905d1f8",
+        "same": false
+      }
+    },
+    "Stream": {
+      "filter": {
+        "source": "9ea650e951e25f4b",
+        "same": "native"
+      },
+      "fromIterable": {
+        "source": "e85caf10d10fd378",
+        "same": "native"
+      },
+      "make": {
+        "source": "64705fd74735bf2f",
+        "same": "native"
+      },
+      "map": {
+        "source": "c7c9deb59fe9c800",
+        "same": "native"
+      },
+      "runCollect": {
+        "source": "8d1e45ba9a6c4610",
+        "same": "native"
+      },
+      "runDrain": {
+        "source": "3843b50654ce343b",
+        "same": "native"
+      },
+      "runHead": {
+        "source": "b093952debe49a68",
+        "same": "native"
+      }
+    },
+    "Optic": {
+      "entries": {
+        "source": "30a532ee050a5dfe",
+        "same": "native"
+      },
+      "failure": {
+        "source": "ec707625bb42f7c6",
+        "same": "native"
+      },
+      "fromChecks": {
+        "source": "e7fd88fa1c830aa4",
+        "same": "native"
+      },
+      "get": {
+        "source": "4fa208e657a372cc",
+        "same": "native"
+      },
+      "getAll": {
+        "source": "0cd03ce1707f35ba",
+        "same": "native"
+      },
+      "getResult": {
+        "source": "bf9fa34acae3760b",
+        "same": "native"
+      },
+      "id": {
+        "source": "87a8b1cec6b96039",
+        "same": "native"
+      },
+      "makeIso": {
+        "source": "ff4707e7285c83d3",
+        "same": "native"
+      },
+      "makeLens": {
+        "source": "64f7d00b2ae64d48",
+        "same": "native"
+      },
+      "makeOptional": {
+        "source": "d3f6dd38f956b257",
+        "same": "native"
+      },
+      "makePrism": {
+        "source": "236b36018101b0f3",
+        "same": "native"
+      },
+      "modify": {
+        "source": "f2e53d763e933c06",
+        "same": "native"
+      },
+      "modifyAll": {
+        "source": "5e376f84b27c22a6",
+        "same": "native"
+      },
+      "none": {
+        "source": "91050b0cd06c9ef5",
+        "same": "native"
+      },
+      "replace": {
+        "source": "672fce32d2d19bad",
+        "same": "native"
+      },
+      "replaceResult": {
+        "source": "de07eae4b8f49134",
+        "same": "native"
+      },
+      "set": {
+        "source": "42ebda9da87ad3bd",
+        "same": "native"
+      },
+      "some": {
+        "source": "ee96f111c62f9dec",
+        "same": "native"
+      },
+      "success": {
+        "source": "9b8c7f8df389cce5",
+        "same": "native"
+      }
+    },
+    "Data": {
+      "Class": {
+        "source": "1226f769c05f1306",
+        "same": "native"
+      },
+      "Error": {
+        "source": "5d56566bf01b02eb",
+        "same": "native"
+      },
+      "TaggedClass": {
+        "source": "1282348c6fda3ce1",
+        "same": "native"
+      },
+      "taggedEnum": {
+        "source": "17f3fc0bd91e6a09",
+        "same": false
+      },
+      "TaggedError": {
+        "source": "dd6f9017a58d5ae9",
+        "same": "native"
+      }
+    },
+    "Layer": {},
+    "Schema": {
+      "annotate": {
+        "source": "6df61ab970ba3427",
+        "same": "native"
+      },
+      "annotateEncoded": {
+        "source": "61856be523d36802",
+        "same": "native"
+      },
+      "annotateKey": {
+        "source": "0b6112d75216f526",
+        "same": "native"
+      },
+      "Any": {
+        "source": "594d2ef4ec42861a",
+        "same": "native"
+      },
+      "Array": {
+        "source": "5284f9b12219fca3",
+        "same": "native"
+      },
+      "ArrayEnsure": {
+        "source": "1c70ddd4fb2c246a",
+        "same": "native"
+      },
+      "BigDecimal": {
+        "source": "c3a72db26f29df58",
+        "same": "native"
+      },
+      "BigDecimalFromString": {
+        "source": "b8e04bc1c758095f",
+        "same": "native"
+      },
+      "BigInt": {
+        "source": "3207c02d944fc6a9",
+        "same": "native"
+      },
+      "BigIntFromString": {
+        "source": "9dbcc1f4e957e13a",
+        "same": "native"
+      },
+      "Boolean": {
+        "source": "5d3faba66d49e401",
+        "same": "native"
+      },
+      "BooleanFromBit": {
+        "source": "4ae3c7e3972ac9bc",
+        "same": "native"
+      },
+      "BooleanLiterals": {
+        "source": "18a1e234dd114673",
+        "same": "native"
+      },
+      "brand": {
+        "source": "0380cf3ec1263037",
+        "same": "native"
+      },
+      "Char": {
+        "source": "0434986eef653e89",
+        "same": "native"
+      },
+      "check": {
+        "source": "a45fad41ef2f4f06",
+        "same": "native"
+      },
+      "Chunk": {
+        "source": "da7648d29266834d",
+        "same": "native"
+      },
+      "Class": {
+        "source": "aa29d0b949447064",
+        "same": "native"
+      },
+      "DateTimeUtc": {
+        "source": "c183cca12746eb9b",
+        "same": "native"
+      },
+      "DateTimeUtcFromMillis": {
+        "source": "b95683ee3c64bf4c",
+        "same": "native"
+      },
+      "DateTimeZoned": {
+        "source": "13d8322705ea6282",
+        "same": "native"
+      },
+      "decode": {
+        "source": "98897f96796a8cfa",
+        "same": "native"
+      },
+      "decodeEffect": {
+        "source": "0d990f13c252a4c0",
+        "same": "native"
+      },
+      "decodeExit": {
+        "source": "17e0e9bc50905625",
+        "same": "native"
+      },
+      "decodeOption": {
+        "source": "e9e0642fff0053aa",
+        "same": "native"
+      },
+      "decodeResult": {
+        "source": "42dad9f5fd55faf1",
+        "same": "native"
+      },
+      "decodeSync": {
+        "source": "86fb1f8ccc2cd87a",
+        "same": "native"
+      },
+      "decodeTo": {
+        "source": "60d2fb6a47b82694",
+        "same": "native"
+      },
+      "decodeUnknownEffect": {
+        "source": "9445514eaba0b949",
+        "same": "native"
+      },
+      "decodeUnknownExit": {
+        "source": "c07e32f4b4803936",
+        "same": "native"
+      },
+      "decodeUnknownOption": {
+        "source": "018a3d9a8fce0f15",
+        "same": "native"
+      },
+      "decodeUnknownResult": {
+        "source": "c7eb4dd6daa43195",
+        "same": "native"
+      },
+      "decodeUnknownSync": {
+        "source": "526e7a70bb97d4f7",
+        "same": "native"
+      },
+      "Duration": {
+        "source": "83f42393c409f467",
+        "same": "native"
+      },
+      "DurationFromMillis": {
+        "source": "6f823298768be20a",
+        "same": "native"
+      },
+      "DurationFromNanos": {
+        "source": "d2e373d5010b1649",
+        "same": "native"
+      },
+      "DurationFromString": {
+        "source": "71b6d12ced3671f1",
+        "same": "native"
+      },
+      "encode": {
+        "source": "ab3b4c38b6aa2e10",
+        "same": "native"
+      },
+      "encodeEffect": {
+        "source": "4462dee19665e8ff",
+        "same": "native"
+      },
+      "encodeExit": {
+        "source": "af8c8ae2b05161f0",
+        "same": "native"
+      },
+      "encodeOption": {
+        "source": "7b950b4a2234bafb",
+        "same": "native"
+      },
+      "encodeResult": {
+        "source": "9565a451d0429026",
+        "same": "native"
+      },
+      "encodeSync": {
+        "source": "cb39146351fb4d84",
+        "same": "native"
+      },
+      "encodeTo": {
+        "source": "e87bb17c029555c0",
+        "same": "native"
+      },
+      "encodeUnknownEffect": {
+        "source": "356cfda709277d8f",
+        "same": "native"
+      },
+      "encodeUnknownExit": {
+        "source": "4c3d8e31e6f4e038",
+        "same": "native"
+      },
+      "encodeUnknownOption": {
+        "source": "5d32810a6def87ef",
+        "same": "native"
+      },
+      "encodeUnknownResult": {
+        "source": "af99947258c7ac3c",
+        "same": "native"
+      },
+      "encodeUnknownSync": {
+        "source": "ed85f7eb943cc71c",
+        "same": "native"
+      },
+      "Enum": {
+        "source": "23fdb6567c1734c8",
+        "same": "native"
+      },
+      "FalseLiterals": {
+        "source": "46b33223c4df8613",
+        "same": "native"
+      },
+      "fieldsAssign": {
+        "source": "b144c53ef0f1d35d",
+        "same": "native"
+      },
+      "Finite": {
+        "source": "1260765c629ce15f",
+        "same": "native"
+      },
+      "FiniteFromString": {
+        "source": "2e45eaa8d1ba69ce",
+        "same": "native"
+      },
+      "fromJsonString": {
+        "source": "f2d7c6c909c3e3d1",
+        "same": "native"
+      },
+      "HashMap": {
+        "source": "d840542517f5c578",
+        "same": "native"
+      },
+      "HashSet": {
+        "source": "526b0e0aede7a067",
+        "same": "native"
+      },
+      "Int": {
+        "source": "bebc7f28e28712d4",
+        "same": "native"
+      },
+      "is": {
+        "source": "560be53b3cf9286c",
+        "same": "native"
+      },
+      "isAscii": {
+        "source": "1dff758e6d7a1a5a",
+        "same": "native"
+      },
+      "isBase64": {
+        "source": "9e8b1ca214cbb4f0",
+        "same": "native"
+      },
+      "isBase64Url": {
+        "source": "bda2dbbaf7aed3cb",
+        "same": "native"
+      },
+      "isBetween": {
+        "source": "0e4be44ab19336c5",
+        "same": "native"
+      },
+      "isBetweenBigDecimal": {
+        "source": "fb90a1bb195d4cbb",
+        "same": "native"
+      },
+      "isBetweenBigInt": {
+        "source": "9cdc9a1015908880",
+        "same": "native"
+      },
+      "isBetweenCodePoints": {
+        "source": "fa9fc738abd4476f",
+        "same": "native"
+      },
+      "isBetweenLength": {
+        "source": "ed1fc7e3190dad55",
+        "same": "native"
+      },
+      "isBetweenProperties": {
+        "source": "8b6fe0287ffa94f2",
+        "same": "native"
+      },
+      "isCapitalized": {
+        "source": "858a4b3df8f5f7ba",
+        "same": "native"
+      },
+      "isEndingWith": {
+        "source": "8bdd974353c0ae1f",
+        "same": "native"
+      },
+      "isFinite": {
+        "source": "f578c5a561675a68",
+        "same": "native"
+      },
+      "isGreaterThan": {
+        "source": "084f81212b32e3a2",
+        "same": "native"
+      },
+      "isGreaterThanBigDecimal": {
+        "source": "2420d08456d9c24e",
+        "same": "native"
+      },
+      "isGreaterThanBigInt": {
+        "source": "8b16b839ab63f0aa",
+        "same": "native"
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "d0a65cacbacfd8da",
+        "same": "native"
+      },
+      "isGreaterThanOrEqualToBigDecimal": {
+        "source": "0f7df6064dc24ae7",
+        "same": "native"
+      },
+      "isGreaterThanOrEqualToBigInt": {
+        "source": "02a8d847d6c7c07e",
+        "same": "native"
+      },
+      "isGUID": {
+        "source": "a33b4993b1003c26",
+        "same": "native"
+      },
+      "isIncluding": {
+        "source": "65cfa00dec81caeb",
+        "same": "native"
+      },
+      "isInt": {
+        "source": "cdaba9f90b265de2",
+        "same": "native"
+      },
+      "isInt32": {
+        "source": "17f01a3134b2998c",
+        "same": "native"
+      },
+      "isLessThan": {
+        "source": "b4ef16be6049812d",
+        "same": "native"
+      },
+      "isLessThanBigDecimal": {
+        "source": "18244c0c5ca81ac6",
+        "same": "native"
+      },
+      "isLessThanBigInt": {
+        "source": "674d2d7a9f5ab62c",
+        "same": "native"
+      },
+      "isLessThanOrEqualTo": {
+        "source": "3dc853de635becf6",
+        "same": "native"
+      },
+      "isLessThanOrEqualToBigDecimal": {
+        "source": "f2dd178a667e7d57",
+        "same": "native"
+      },
+      "isLessThanOrEqualToBigInt": {
+        "source": "cf7317e3990151ef",
+        "same": "native"
+      },
+      "isLowercased": {
+        "source": "d2725add6c84e62e",
+        "same": "native"
+      },
+      "isMaxCodePoints": {
+        "source": "41df4e8244379c47",
+        "same": "native"
+      },
+      "isMaxLength": {
+        "source": "f6c724c963452974",
+        "same": "native"
+      },
+      "isMaxProperties": {
+        "source": "910f8c780eaa74c6",
+        "same": "native"
+      },
+      "isMinCodePoints": {
+        "source": "7627b5a45cf9d7f0",
+        "same": "native"
+      },
+      "isMinLength": {
+        "source": "b5f91eaebd4ab34e",
+        "same": "native"
+      },
+      "isMinProperties": {
+        "source": "d2952fa4d7a314b6",
+        "same": "native"
+      },
+      "isMultipleOf": {
+        "source": "65e09e8af52a9a8a",
+        "same": "native"
+      },
+      "isNonEmpty": {
+        "source": "d747ea146a5f0186",
+        "same": "native"
+      },
+      "isPattern": {
+        "source": "5742e0b9ffa7b838",
+        "same": "native"
+      },
+      "isPropertyNames": {
+        "source": "4e478a14b9d92b77",
+        "same": "native"
+      },
+      "isSchema": {
+        "source": "ead18b61319bb29a",
+        "same": "native"
+      },
+      "isSchemaError": {
+        "source": "262b9bcd8f1b71d8",
+        "same": "native"
+      },
+      "isStartingWith": {
+        "source": "6279d237d53757cf",
+        "same": "native"
+      },
+      "isStringBigInt": {
+        "source": "3b3a1b6e9f0e941b",
+        "same": "native"
+      },
+      "isStringFinite": {
+        "source": "b0479e8d707f6daf",
+        "same": "native"
+      },
+      "isTrimmed": {
+        "source": "3bd70098964ca18c",
+        "same": "native"
+      },
+      "isUint32": {
+        "source": "8ce42e2aa06f8e99",
+        "same": "native"
+      },
+      "isULID": {
+        "source": "0a94efe6dd6a756e",
+        "same": "native"
+      },
+      "isUncapitalized": {
+        "source": "aa3263e80b7ecf07",
+        "same": "native"
+      },
+      "isUnique": {
+        "source": "b3c2ead82594087b",
+        "same": "native"
+      },
+      "isUniqueKey": {
+        "source": "5ef31090c0e4b971",
+        "same": "native"
+      },
+      "isUppercased": {
+        "source": "060e42489c7f4d01",
+        "same": "native"
+      },
+      "isUUID": {
+        "source": "ea1a449081ee2428",
+        "same": "native"
+      },
+      "Json": {
+        "source": "b646f6de27dbb8b3",
+        "same": "native"
+      },
+      "JsonObject": {
+        "source": "3b1b9ead64db8744",
+        "same": "native"
+      },
+      "Literal": {
+        "source": "916f24ae010fefe8",
+        "same": "native"
+      },
+      "Literals": {
+        "source": "1c3c6173676c0c04",
+        "same": "native"
+      },
+      "makeFilter": {
+        "source": "dba54df5f0865713",
+        "same": "native"
+      },
+      "makeFilterGroup": {
+        "source": "a2c024b9e89fb73a",
+        "same": "native"
+      },
+      "mutable": {
+        "source": "7d91bd6314f99c8b",
+        "same": "native"
+      },
+      "MutableJson": {
+        "source": "2ba30949b57a37ea",
+        "same": "native"
+      },
+      "mutableKey": {
+        "source": "700f7517f7e2da82",
+        "same": "native"
+      },
+      "Natural": {
+        "source": "b3592266a826d4bb",
+        "same": "native"
+      },
+      "Never": {
+        "source": "c33b9938624431b6",
+        "same": "native"
+      },
+      "NonEmptyArray": {
+        "source": "80c56eb024607786",
+        "same": "native"
+      },
+      "NonEmptyString": {
+        "source": "8dc42385a097a5c8",
+        "same": "native"
+      },
+      "Null": {
+        "source": "00569d5af111a46c",
+        "same": "native"
+      },
+      "NullishOr": {
+        "source": "58a00491f517e2cd",
+        "same": "native"
+      },
+      "NullOr": {
+        "source": "b12f7787de887876",
+        "same": "native"
+      },
+      "Number": {
+        "source": "cdc9ea6bf2a7bff9",
+        "same": "native"
+      },
+      "NumberFromString": {
+        "source": "ec81475a6315cfb2",
+        "same": "native"
+      },
+      "ObjectKeyword": {
+        "source": "ce869d6328070a6e",
+        "same": "native"
+      },
+      "Opaque": {
+        "source": "fd43da3be0f88ec5",
+        "same": "native"
+      },
+      "Option": {
+        "source": "5b63e137de140d9e",
+        "same": "native"
+      },
+      "optional": {
+        "source": "44ab00c6aa951bd5",
+        "same": "native"
+      },
+      "optionalKey": {
+        "source": "2c28ebf83658c89f",
+        "same": "native"
+      },
+      "OptionFromNullishOr": {
+        "source": "984af328e8dce227",
+        "same": "native"
+      },
+      "OptionFromNullOr": {
+        "source": "f71645c57b8f5ec7",
+        "same": "native"
+      },
+      "OptionFromOptional": {
+        "source": "ff8778e65c225c6f",
+        "same": "native"
+      },
+      "OptionFromOptionalKey": {
+        "source": "6a72cbd391edc54a",
+        "same": "native"
+      },
+      "OptionFromOptionalNullOr": {
+        "source": "4a44f56b98b6b321",
+        "same": "native"
+      },
+      "OptionFromUndefinedOr": {
+        "source": "eaec0fbbf8693779",
+        "same": "native"
+      },
+      "Port": {
+        "source": "a5dc775b0256e1e2",
+        "same": "native"
+      },
+      "PropertyKey": {
+        "source": "39d2e72021346d7d",
+        "same": "native"
+      },
+      "Rational": {
+        "source": "fe99037c50256342",
+        "same": "native"
+      },
+      "RationalFromString": {
+        "source": "2be5fcfda34f5c4f",
+        "same": "native"
+      },
+      "readonlyKey": {
+        "source": "2aa5e3ed8eec2155",
+        "same": "native"
+      },
+      "Record": {
+        "source": "92f7c72046980d2e",
+        "same": "native"
+      },
+      "Redacted": {
+        "source": "92a0de2c8eae2b1c",
+        "same": "native"
+      },
+      "RedactedFromValue": {
+        "source": "d01c7087b93e88ec",
+        "same": "native"
+      },
+      "refine": {
+        "source": "2cff895f673d99d1",
+        "same": "native"
+      },
+      "required": {
+        "source": "3bbb89b0c8e0ff8f",
+        "same": "native"
+      },
+      "requiredKey": {
+        "source": "17ce2541252d3011",
+        "same": "native"
+      },
+      "Result": {
+        "source": "e230b6e71af6d784",
+        "same": "native"
+      },
+      "revealBottom": {
+        "source": "c42f845e5a9967ef",
+        "same": "native"
+      },
+      "revealCodec": {
+        "source": "ca8cf51cd2fc74b7",
+        "same": "native"
+      },
+      "String": {
+        "source": "8e1a08aba6de3493",
+        "same": "native"
+      },
+      "StringForLiteralAutocomplete": {
+        "source": "66e0214660ed71d4",
+        "same": "native"
+      },
+      "StringFromBase64": {
+        "source": "e9b9575659d6f033",
+        "same": "native"
+      },
+      "StringFromBase64Url": {
+        "source": "4438b5fce7297f68",
+        "same": "native"
+      },
+      "StringFromHex": {
+        "source": "3afa25f33eedcad6",
+        "same": "native"
+      },
+      "StringFromUriComponent": {
+        "source": "f3b5ff54e0ec5e5b",
+        "same": "native"
+      },
+      "Struct": {
+        "source": "227c0656c044ab5f",
+        "same": "native"
+      },
+      "StructWithRest": {
+        "source": "66d1796b22330886",
+        "same": "native"
+      },
+      "suspend": {
+        "source": "68e14e1dad293698",
+        "same": "native"
+      },
+      "Symbol": {
+        "source": "cd6a07f134520465",
+        "same": "native"
+      },
+      "tag": {
+        "source": "ec2e763b4fbd05a6",
+        "same": "native"
+      },
+      "tagDefaultOmit": {
+        "source": "b2485221f93b1458",
+        "same": "native"
+      },
+      "TaggedClass": {
+        "source": "138b8af296b1551e",
+        "same": "native"
+      },
+      "TaggedStruct": {
+        "source": "5fa0418bcf43e6c8",
+        "same": "native"
+      },
+      "TaggedUnion": {
+        "source": "245f9900e5fd928e",
+        "same": "native"
+      },
+      "TimeZone": {
+        "source": "860fda48d1a3575f",
+        "same": "native"
+      },
+      "TimeZoneOffset": {
+        "source": "f8528615944e3475",
+        "same": "native"
+      },
+      "toEncoded": {
+        "source": "987a9aeb0f2e62da",
+        "same": "native"
+      },
+      "toIso": {
+        "source": "3e7408989c2061c5",
+        "same": "native"
+      },
+      "toType": {
+        "source": "8a46db9d09469b3e",
+        "same": "native"
+      },
+      "Trim": {
+        "source": "a3b196fe9552f802",
+        "same": "native"
+      },
+      "Trimmed": {
+        "source": "f49dbf98484b005b",
+        "same": "native"
+      },
+      "TrueLiterals": {
+        "source": "31dd0ee155be3e1e",
+        "same": "native"
+      },
+      "Tuple": {
+        "source": "81e328db4a036548",
+        "same": "native"
+      },
+      "TupleWithRest": {
+        "source": "41ccf1e5b073a999",
+        "same": "native"
+      },
+      "Undefined": {
+        "source": "011fa79f31d5cc83",
+        "same": "native"
+      },
+      "UndefinedOr": {
+        "source": "9effce2c6d668426",
+        "same": "native"
+      },
+      "Union": {
+        "source": "22a204bb5a8c5eb1",
+        "same": "native"
+      },
+      "UniqueArray": {
+        "source": "4925f8dadbc97d6d",
+        "same": "native"
+      },
+      "Unknown": {
+        "source": "fd28124d2dd8c5d4",
+        "same": "native"
+      },
+      "UnknownFromJsonString": {
+        "source": "43b9504aa85c58be",
+        "same": "native"
+      },
+      "Void": {
+        "source": "7a26485f84e34a45",
+        "same": "native"
+      },
+      "withDecodingDefault": {
+        "source": "cf65a59060692726",
+        "same": "native"
+      },
+      "withDecodingDefaultKey": {
+        "source": "7d662e64408f159b",
+        "same": "native"
+      },
+      "withDecodingDefaultType": {
+        "source": "287a2f3ca13d1095",
+        "same": "native"
+      },
+      "withDecodingDefaultTypeKey": {
+        "source": "f79c08af3b1511e2",
+        "same": "native"
+      }
+    },
+    "Function": {
+      "absurd": {
+        "source": "9ca61ca212e32e89",
+        "same": true
+      },
+      "apply": {
+        "source": "a31ea261a217967f",
+        "same": true
+      },
+      "cast": {
+        "source": "b058810806ed055f",
+        "same": true
+      },
+      "compose": {
+        "source": "d4e3b1c2c5a9c80b",
+        "same": true
+      },
+      "constant": {
+        "source": "c93abf78b124b085",
+        "same": true
+      },
+      "constFalse": {
+        "source": "e80689ba18e06327",
+        "same": true
+      },
+      "constNull": {
+        "source": "407942386d0514c9",
+        "same": true
+      },
+      "constTrue": {
+        "source": "422608aab051b703",
+        "same": true
+      },
+      "constUndefined": {
+        "source": "f855deff17fc6144",
+        "same": true
+      },
+      "constVoid": {
+        "source": "d82022f1c07c0166",
+        "same": true
+      },
+      "dual": {
+        "source": "5426f62c1d5a627c",
+        "same": false
+      },
+      "flip": {
+        "source": "7a941e44f85543f1",
+        "same": true
+      },
+      "flow": {
+        "source": "36576a8a5b7f70c4",
+        "same": false
+      },
+      "hole": {
+        "source": "42d888844468c0c1",
+        "same": false
+      },
+      "identity": {
+        "source": "5cd376301864124a",
+        "same": true
+      },
+      "memoize": {
+        "source": "57d7e28f3735abee",
+        "same": false
+      },
+      "memoizeIdempotent": {
+        "source": "8214872d3e01b3e4",
+        "same": false
+      },
+      "pipe": {
+        "source": "a45c414a1d732189",
+        "same": false
+      },
+      "satisfies": {
+        "source": "3609fd721ebe18bc",
+        "same": true
+      },
+      "SK": {
+        "source": "05cfdfabe26079d3",
+        "same": true
+      },
+      "tupled": {
+        "source": "682fce1d0c15ad0c",
+        "same": true
+      },
+      "untupled": {
+        "source": "734159011ff3b10d",
+        "same": true
+      }
+    },
+    "Reducer": {
+      "flip": {
+        "source": "58e7865d8d63cd67",
+        "same": true
+      },
+      "make": {
+        "source": "1e38448d08f3dd01",
+        "same": true
+      }
+    },
+    "Combiner": {
+      "constant": {
+        "source": "df23bf16129ed169",
+        "same": true
+      },
+      "first": {
+        "source": "87d3ef541a99b420",
+        "same": true
+      },
+      "flip": {
+        "source": "f4eafe33b0631c05",
+        "same": true
+      },
+      "intercalate": {
+        "source": "7898513f76ae11dd",
+        "same": true
+      },
+      "last": {
+        "source": "e00023a8da4b97d9",
+        "same": true
+      },
+      "make": {
+        "source": "b9f56a01ecda0e21",
+        "same": false
+      },
+      "max": {
+        "source": "fba6bf6ff7d465ad",
+        "same": true
+      },
+      "min": {
+        "source": "843bad99caf257d9",
+        "same": true
+      }
+    },
+    "Predicate": {
+      "and": {
+        "source": "67b0397131bf4fd2",
+        "same": true
+      },
+      "compose": {
+        "source": "694dc1d35579a437",
+        "same": true
+      },
+      "eqv": {
+        "source": "7b3c75e53df80c8e",
+        "same": true
+      },
+      "every": {
+        "source": "f639f828613562da",
+        "same": true
+      },
+      "hasProperty": {
+        "source": "705a4ee9f83004d5",
+        "same": false
+      },
+      "implies": {
+        "source": "49aa89de3dd45a0c",
+        "same": true
+      },
+      "isBigInt": {
+        "source": "cb065c51dbe5ee15",
+        "same": true
+      },
+      "isBoolean": {
+        "source": "3e188341502017f5",
+        "same": true
+      },
+      "isDate": {
+        "source": "05076d13dbf98239",
+        "same": false
+      },
+      "isError": {
+        "source": "9b13e667a2c4e70f",
+        "same": false
+      },
+      "isFunction": {
+        "source": "83abd35da6b7c3ab",
+        "same": true
+      },
+      "isIterable": {
+        "source": "ace36912676c889f",
+        "same": false
+      },
+      "isMap": {
+        "source": "5d89c27970eee197",
+        "same": false
+      },
+      "isNever": {
+        "source": "4dcf302f0690ef78",
+        "same": true
+      },
+      "isNotNull": {
+        "source": "c12697c27070b4ae",
+        "same": true
+      },
+      "isNotNullish": {
+        "source": "95deed61aa64ecf8",
+        "same": true
+      },
+      "isNotUndefined": {
+        "source": "1e3c2e0c408e2fd4",
+        "same": true
+      },
+      "isNull": {
+        "source": "afd8de9e92779c7e",
+        "same": true
+      },
+      "isNullish": {
+        "source": "49bd94e0e612b26c",
+        "same": true
+      },
+      "isNumber": {
+        "source": "cab821eb9fc47052",
+        "same": true
+      },
+      "isObject": {
+        "source": "a37e2cf93c58b6b8",
+        "same": true
+      },
+      "isObjectKeyword": {
+        "source": "9a73573f7d9689fd",
+        "same": true
+      },
+      "isObjectOrArray": {
+        "source": "fa89e52a305adc29",
+        "same": true
+      },
+      "isPromise": {
+        "source": "26082ac87862e1cb",
+        "same": false
+      },
+      "isPromiseLike": {
+        "source": "931aa293c7ea7522",
+        "same": false
+      },
+      "isPropertyKey": {
+        "source": "ff4592bf24fad603",
+        "same": true
+      },
+      "isReadonlyObject": {
+        "source": "9637e223b84e7870",
+        "same": true
+      },
+      "isRegExp": {
+        "source": "747f9f77a2b0ba49",
+        "same": false
+      },
+      "isSet": {
+        "source": "222a7bc5d6e58d37",
+        "same": false
+      },
+      "isString": {
+        "source": "0815d71942c1016b",
+        "same": true
+      },
+      "isSymbol": {
+        "source": "ea11b7247399fb13",
+        "same": true
+      },
+      "isTagged": {
+        "source": "30c964c32980dc36",
+        "same": "contract"
+      },
+      "isTruthy": {
+        "source": "4e466a15e553bc67",
+        "same": true
+      },
+      "isTupleOf": {
+        "source": "d54bbbe6a419c79a",
+        "same": true
+      },
+      "isTupleOfAtLeast": {
+        "source": "ed965af9a8fc1e60",
+        "same": true
+      },
+      "isUint8Array": {
+        "source": "10452f690f09cdb4",
+        "same": false
+      },
+      "isUndefined": {
+        "source": "0c8aca71b6a8cae8",
+        "same": true
+      },
+      "isUnknown": {
+        "source": "9f3b9580fe641e92",
+        "same": true
+      },
+      "mapInput": {
+        "source": "f09b723d95842fe3",
+        "same": true
+      },
+      "nand": {
+        "source": "51afa189c19d16fb",
+        "same": true
+      },
+      "nor": {
+        "source": "62433d76ef8967e6",
+        "same": true
+      },
+      "not": {
+        "source": "c53ec19443bc1b09",
+        "same": true
+      },
+      "or": {
+        "source": "c04c3c8f34a2a51e",
+        "same": true
+      },
+      "some": {
+        "source": "4a7702a674248f86",
+        "same": true
+      },
+      "Struct": {
+        "source": "87ceef58f590fb8a",
+        "same": false
+      },
+      "Tuple": {
+        "source": "3d6e4d9d6c19a512",
+        "same": true
+      },
+      "xor": {
+        "source": "8e29e230453ea783",
+        "same": true
+      }
+    },
+    "Boolean": {
+      "and": {
+        "source": "f56f9d06378bd5f4",
+        "same": true
+      },
+      "Boolean": {
+        "source": "58bb3d47b251bf96",
+        "same": false
+      },
+      "Equivalence": {
+        "source": "c98dbdf66f25ab88",
+        "same": false
+      },
+      "eqv": {
+        "source": "1794ef2496479250",
+        "same": true
+      },
+      "every": {
+        "source": "0db4301148d10f9c",
+        "same": true
+      },
+      "implies": {
+        "source": "ce70524048bfbaab",
+        "same": true
+      },
+      "isBoolean": {
+        "source": "59274c13f89d2871",
+        "same": false
+      },
+      "match": {
+        "source": "62114086db0c363f",
+        "same": true
+      },
+      "nand": {
+        "source": "eb38ada34f342ae3",
+        "same": true
+      },
+      "nor": {
+        "source": "01111ac7fb0c97e9",
+        "same": true
+      },
+      "not": {
+        "source": "b6cda95ffb8e704a",
+        "same": true
+      },
+      "or": {
+        "source": "d82790ee1f0d1010",
+        "same": true
+      },
+      "Order": {
+        "source": "a1c9a4f82b7e20a2",
+        "same": false
+      },
+      "ReducerAnd": {
+        "source": "1fadfecf29ecec00",
+        "same": true
+      },
+      "ReducerOr": {
+        "source": "feec0c8d623a24b3",
+        "same": true
+      },
+      "some": {
+        "source": "5835a1167680e7c5",
+        "same": true
+      },
+      "xor": {
+        "source": "b932248cc2d9cfc5",
+        "same": true
+      }
+    },
+    "Number": {
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": true
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": "contract"
+      },
+      "decrement": {
+        "source": "bf3d49e610379e67",
+        "same": true
+      },
+      "divide": {
+        "source": "5a20dddfbec166b6",
+        "same": true
+      },
+      "divideUnsafe": {
+        "source": "c0261e6ff80375f5",
+        "same": false
+      },
+      "Equivalence": {
+        "source": "d5ce36a5015c6034",
+        "same": true
+      },
+      "increment": {
+        "source": "89e170d3625559a0",
+        "same": true
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": true
+      },
+      "isNumber": {
+        "source": "875cd2e11da13551",
+        "same": false
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": true
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": true
+      },
+      "multiply": {
+        "source": "edf02dbf87684d0f",
+        "same": true
+      },
+      "multiplyAll": {
+        "source": "3ee41137320e939c",
+        "same": true
+      },
+      "nextPow2": {
+        "source": "f5992c48e75a4608",
+        "same": false
+      },
+      "Number": {
+        "source": "ab1e7cd7de7a6645",
+        "same": false
+      },
+      "Order": {
+        "source": "5fb2757c20a8ca8a",
+        "same": true
+      },
+      "parse": {
+        "source": "7d24f429d47708a8",
+        "same": false
+      },
+      "ReducerMax": {
+        "source": "fcd99b35c816d1a0",
+        "same": true
+      },
+      "ReducerMin": {
+        "source": "423ec7f58e45ef82",
+        "same": true
+      },
+      "ReducerMultiply": {
+        "source": "e5fb377fd53c6c8f",
+        "same": true
+      },
+      "ReducerSum": {
+        "source": "8887f04bb3626fe7",
+        "same": true
+      },
+      "remainder": {
+        "source": "e5f67a738733aa9a",
+        "same": false
+      },
+      "round": {
+        "source": "771143907453452b",
+        "same": false
+      },
+      "sign": {
+        "source": "434d730a4908324a",
+        "same": true
+      },
+      "subtract": {
+        "source": "837cb33a9467904d",
+        "same": true
+      },
+      "sum": {
+        "source": "49a5f38308a8a84c",
+        "same": true
+      },
+      "sumAll": {
+        "source": "3d1fde2f201fdb05",
+        "same": true
+      }
+    },
+    "Ordering": {
+      "match": {
+        "source": "589956636d145483",
+        "same": true
+      },
+      "Reducer": {
+        "source": "41820b7909b34aab",
+        "same": false
+      },
+      "reverse": {
+        "source": "67c51dd56342ecb9",
+        "same": true
+      }
+    },
+    "Order": {
+      "alwaysEqual": {
+        "source": "4d080fabe0531443",
+        "same": true
+      },
+      "Array": {
+        "source": "f347e7e52a8b5842",
+        "same": true
+      },
+      "BigInt": {
+        "source": "8909f92f3c6af42c",
+        "same": true
+      },
+      "Boolean": {
+        "source": "0175a91cd137e610",
+        "same": true
+      },
+      "clamp": {
+        "source": "248b27b179b6fc51",
+        "same": true
+      },
+      "combine": {
+        "source": "dd802543fa5982c5",
+        "same": true
+      },
+      "combineAll": {
+        "source": "014d23c24d919cef",
+        "same": false
+      },
+      "flip": {
+        "source": "9cfa95c11350ccdc",
+        "same": true
+      },
+      "isBetween": {
+        "source": "e074e52acae35223",
+        "same": true
+      },
+      "isGreaterThan": {
+        "source": "f7930c251989393b",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "e3d47b1042f9a93d",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "e9eb256b6611d2d6",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "54a1ffa258dc96c3",
+        "same": true
+      },
+      "make": {
+        "source": "329c95eef884116c",
+        "same": false
+      },
+      "makeReducer": {
+        "source": "ccd7d7d16df2010f",
+        "same": true
+      },
+      "mapInput": {
+        "source": "f504e52e5b27bdb0",
+        "same": true
+      },
+      "max": {
+        "source": "866a9699ddfa994a",
+        "same": false
+      },
+      "min": {
+        "source": "ba45980befe73a07",
+        "same": false
+      },
+      "Number": {
+        "source": "836894a44ded5d15",
+        "same": false
+      },
+      "String": {
+        "source": "a61b73d5bda5348d",
+        "same": true
+      },
+      "Struct": {
+        "source": "4c327383554a46c7",
+        "same": false
+      },
+      "Tuple": {
+        "source": "a01b3bd7212ee960",
+        "same": true
+      }
+    },
+    "Equivalence": {
+      "Array": {
+        "source": "33d5358ed32b28df",
+        "same": true
+      },
+      "BigInt": {
+        "source": "3af3905af956e205",
+        "same": true
+      },
+      "Boolean": {
+        "source": "e65cf4e0ca56e846",
+        "same": true
+      },
+      "combine": {
+        "source": "294be8c28bd69cb1",
+        "same": true
+      },
+      "combineAll": {
+        "source": "12c08e6b56742095",
+        "same": false
+      },
+      "make": {
+        "source": "feddfb18576bf141",
+        "same": false
+      },
+      "makeReducer": {
+        "source": "66754c092de3f455",
+        "same": true
+      },
+      "mapInput": {
+        "source": "f9c8519505aa6f0f",
+        "same": true
+      },
+      "Number": {
+        "source": "bc5561e16641ccf7",
+        "same": false
+      },
+      "Record": {
+        "source": "9a93d0f431771c12",
+        "same": false
+      },
+      "strictEqual": {
+        "source": "32c22dd7a94b8379",
+        "same": true
+      },
+      "String": {
+        "source": "f76d6e1bde35dbe9",
+        "same": true
+      },
+      "Struct": {
+        "source": "6485b571088584ef",
+        "same": false
+      },
+      "Tuple": {
+        "source": "94135362d3cb0e87",
+        "same": true
+      }
+    },
+    "Equal": {
+      "asEquivalence": {
+        "source": "8269885240553783",
+        "same": true
+      },
+      "equals": {
+        "source": "ec13ab73e65c6864",
+        "same": false
+      },
+      "isEqual": {
+        "source": "17b683951392ca79",
+        "same": false
+      },
+      "symbol": {
+        "source": "244450641a751dc3",
+        "same": true
+      }
+    },
+    "Result": {
+      "all": {
+        "source": "c13b5d4bc56802cf",
+        "same": false
+      },
+      "andThen": {
+        "source": "af89e61a016a7416",
+        "same": true
+      },
+      "bind": {
+        "source": "070d8d1e72023519",
+        "same": true
+      },
+      "bindTo": {
+        "source": "dfc43f1081d02897",
+        "same": true
+      },
+      "Do": {
+        "source": "b9496a4b60848a25",
+        "same": true
+      },
+      "fail": {
+        "source": "3b728316053fb8a1",
+        "same": "contract"
+      },
+      "failVoid": {
+        "source": "f7613e6fab79b25e",
+        "same": false
+      },
+      "filterOrFail": {
+        "source": "7b5833cb8ac7c80f",
+        "same": true
+      },
+      "flatMap": {
+        "source": "21819e06baefd047",
+        "same": "contract"
+      },
+      "flip": {
+        "source": "0f0e2043eac360b6",
+        "same": "contract"
+      },
+      "fromNullishOr": {
+        "source": "886b5a3b1084c07b",
+        "same": "contract"
+      },
+      "fromOption": {
+        "source": "a7bb5344b2620fde",
+        "same": false
+      },
+      "gen": {
+        "source": "aab12488d62a46c3",
+        "same": false
+      },
+      "getFailure": {
+        "source": "88fc368ad6b1e8d6",
+        "same": "contract"
+      },
+      "getOrElse": {
+        "source": "a17fb4dc8715dc05",
+        "same": "contract"
+      },
+      "getOrNull": {
+        "source": "ac1c63b6b6e41599",
+        "same": "contract"
+      },
+      "getOrThrow": {
+        "source": "833b8b9e54c0f33f",
+        "same": false
+      },
+      "getOrThrowWith": {
+        "source": "b05dfa711890b494",
+        "same": false
+      },
+      "getOrUndefined": {
+        "source": "b92fa6f34ee92dc6",
+        "same": "contract"
+      },
+      "getSuccess": {
+        "source": "0851138b89de73f0",
+        "same": "contract"
+      },
+      "isFailure": {
+        "source": "d2724869cf0814b9",
+        "same": "contract"
+      },
+      "isResult": {
+        "source": "649c71f917cac301",
+        "same": false
+      },
+      "isSuccess": {
+        "source": "e809f6b29ff4e6b6",
+        "same": "contract"
+      },
+      "let": {
+        "source": "fb2fc1dc660f90d7",
+        "same": false
+      },
+      "liftPredicate": {
+        "source": "274b9bd23bf0525d",
+        "same": true
+      },
+      "makeEquivalence": {
+        "source": "268adb422f51d364",
+        "same": true
+      },
+      "map": {
+        "source": "cf9e0d34a6597471",
+        "same": "contract"
+      },
+      "mapBoth": {
+        "source": "e878a044a77a44eb",
+        "same": "contract"
+      },
+      "mapError": {
+        "source": "97d355afc14c6dc0",
+        "same": "contract"
+      },
+      "match": {
+        "source": "c8002e2cb1f9634d",
+        "same": "contract"
+      },
+      "merge": {
+        "source": "1ffabf484b5fcdd4",
+        "same": "contract"
+      },
+      "orElse": {
+        "source": "c3de9599a53f1065",
+        "same": "contract"
+      },
+      "succeed": {
+        "source": "27a5b5e0d4af93f0",
+        "same": "contract"
+      },
+      "succeedNone": {
+        "source": "5a1a0fb4fe1778eb",
+        "same": false
+      },
+      "succeedSome": {
+        "source": "05ad1c83f564511e",
+        "same": true
+      },
+      "tap": {
+        "source": "e1d06dec92756d81",
+        "same": true
+      },
+      "transposeMapOption": {
+        "source": "7ec43b8c6434ce9b",
+        "same": true
+      },
+      "transposeOption": {
+        "source": "7af88d69b3c812ed",
+        "same": false
+      },
+      "try": {
+        "source": "2c191a3eae6c01ce",
+        "same": false
+      },
+      "void": {
+        "source": "3ceb8fda1e259c0c",
+        "same": false
+      }
+    },
+    "Array": {
+      "append": {
+        "source": "87f7d845bf19ee8a",
+        "same": true
+      },
+      "appendAll": {
+        "source": "c8db08d1cc20bb16",
+        "same": true
+      },
+      "Array": {
+        "source": "84cbb86238ca82c9",
+        "same": false
+      },
+      "bind": {
+        "source": "029c4e13ee7961bb",
+        "same": false
+      },
+      "bindTo": {
+        "source": "4485a90b763fe33e",
+        "same": false
+      },
+      "cartesian": {
+        "source": "690655e776899876",
+        "same": true
+      },
+      "cartesianWith": {
+        "source": "fd33ead074ab7e5f",
+        "same": true
+      },
+      "chop": {
+        "source": "2d1b378f408870a4",
+        "same": false
+      },
+      "chunksOf": {
+        "source": "a7f1b1d8a935feb6",
+        "same": true
+      },
+      "contains": {
+        "source": "d9055a3be7de6098",
+        "same": true
+      },
+      "containsWith": {
+        "source": "b5d9db459ccd9468",
+        "same": true
+      },
+      "copy": {
+        "source": "bfdd0f416c337fd0",
+        "same": true
+      },
+      "countBy": {
+        "source": "7ca06718c37cc086",
+        "same": false
+      },
+      "dedupe": {
+        "source": "58b08967c069f91b",
+        "same": false
+      },
+      "dedupeAdjacent": {
+        "source": "59356ab6b44b3eb5",
+        "same": true
+      },
+      "dedupeAdjacentWith": {
+        "source": "4a3c705fe23a1709",
+        "same": true
+      },
+      "dedupeWith": {
+        "source": "58d6c57538f22eec",
+        "same": false
+      },
+      "difference": {
+        "source": "2d3676de9b5e4442",
+        "same": false
+      },
+      "differenceWith": {
+        "source": "14d20a1122f236d7",
+        "same": true
+      },
+      "Do": {
+        "source": "1f21ff59c5c15954",
+        "same": false
+      },
+      "drop": {
+        "source": "be973f2128b0f695",
+        "same": true
+      },
+      "dropRight": {
+        "source": "e9b9352a2e2554d5",
+        "same": true
+      },
+      "dropWhile": {
+        "source": "e2c6adee35dcf6d3",
+        "same": true
+      },
+      "dropWhileFilter": {
+        "source": "274f511d03bb04e1",
+        "same": true
+      },
+      "empty": {
+        "source": "f06df43e2a50d9a6",
+        "same": true
+      },
+      "ensure": {
+        "source": "c10883986f60cc3d",
+        "same": false
+      },
+      "every": {
+        "source": "96c62a3be9a397a4",
+        "same": true
+      },
+      "extend": {
+        "source": "e0dd38f9186d6c3f",
+        "same": false
+      },
+      "filter": {
+        "source": "0108db929cc87d9c",
+        "same": true
+      },
+      "filterMap": {
+        "source": "3ffe06a9e6931ae7",
+        "same": true
+      },
+      "findFirst": {
+        "source": "1a34e881574f638a",
+        "same": false
+      },
+      "findFirstIndex": {
+        "source": "0e29125874b7bc89",
+        "same": true
+      },
+      "findFirstWithIndex": {
+        "source": "6207eff07b3c7354",
+        "same": true
+      },
+      "findLast": {
+        "source": "04b3d647bad7b432",
+        "same": true
+      },
+      "findLastIndex": {
+        "source": "c39c85d88ef6a700",
+        "same": true
+      },
+      "flatMap": {
+        "source": "39be6ad1e2f4370a",
+        "same": false
+      },
+      "flatMapNullishOr": {
+        "source": "93a77b694fa27224",
+        "same": true
+      },
+      "flatten": {
+        "source": "e2624a1b228c8819",
+        "same": true
+      },
+      "forEach": {
+        "source": "e482a4cc11d52332",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "69d8242817f9d5be",
+        "same": false
+      },
+      "fromNullishOr": {
+        "source": "0e1c3537ff04829b",
+        "same": true
+      },
+      "fromOption": {
+        "source": "69b651fcb25ef906",
+        "same": true
+      },
+      "fromRecord": {
+        "source": "7ff985995a5f2cc1",
+        "same": true
+      },
+      "get": {
+        "source": "6085b40c7964c724",
+        "same": true
+      },
+      "getFailures": {
+        "source": "2824f9beae759a46",
+        "same": true
+      },
+      "getReadonlyReducerConcat": {
+        "source": "66541b4082b1553f",
+        "same": true
+      },
+      "getSomes": {
+        "source": "74c90d370e721602",
+        "same": true
+      },
+      "getSuccesses": {
+        "source": "2bb2d3baeb5a4069",
+        "same": true
+      },
+      "getUnsafe": {
+        "source": "5a65427ca193e78b",
+        "same": false
+      },
+      "group": {
+        "source": "0be247afa766e371",
+        "same": true
+      },
+      "groupBy": {
+        "source": "9b4cef8d26e1acf4",
+        "same": false
+      },
+      "groupWith": {
+        "source": "2efa838d76ab55fe",
+        "same": false
+      },
+      "head": {
+        "source": "65de0128fad83fbb",
+        "same": true
+      },
+      "headNonEmpty": {
+        "source": "11af6e3814778d84",
+        "same": true
+      },
+      "init": {
+        "source": "6f4eae5d69e3cc21",
+        "same": true
+      },
+      "initNonEmpty": {
+        "source": "403fa29980e0bec0",
+        "same": true
+      },
+      "insertAt": {
+        "source": "ba16a265644740a5",
+        "same": false
+      },
+      "intersection": {
+        "source": "a76979cbd62de2ac",
+        "same": false
+      },
+      "intersectionWith": {
+        "source": "3c3c638f5c228208",
+        "same": true
+      },
+      "intersperse": {
+        "source": "7bab1a22bf245756",
+        "same": false
+      },
+      "isArray": {
+        "source": "b41f56ddf61e35b4",
+        "same": false
+      },
+      "isArrayEmpty": {
+        "source": "6189d8b0f56222e4",
+        "same": true
+      },
+      "isArrayNonEmpty": {
+        "source": "d21cc3a584663014",
+        "same": false
+      },
+      "isCanonicalArrayIndex": {
+        "source": "28b666bd221d7543",
+        "same": false
+      },
+      "isOutOfBounds": {
+        "source": "064a06d98978294a",
+        "same": false
+      },
+      "isReadonlyArrayEmpty": {
+        "source": "5d84dd0a08ea0ca9",
+        "same": true
+      },
+      "isReadonlyArrayNonEmpty": {
+        "source": "48f2d4abde547629",
+        "same": false
+      },
+      "join": {
+        "source": "83fc1884512cf35d",
+        "same": true
+      },
+      "last": {
+        "source": "9e976c6709e418e3",
+        "same": true
+      },
+      "lastNonEmpty": {
+        "source": "55810e49df7bf5dd",
+        "same": true
+      },
+      "length": {
+        "source": "9c439bd71b207730",
+        "same": true
+      },
+      "let": {
+        "source": "10854ba84771d63c",
+        "same": false
+      },
+      "liftNullishOr": {
+        "source": "fa6899dc040ded1e",
+        "same": true
+      },
+      "liftOption": {
+        "source": "23742fbacd24a680",
+        "same": true
+      },
+      "liftPredicate": {
+        "source": "729805ffcaac3df9",
+        "same": true
+      },
+      "liftResult": {
+        "source": "599e79e3ed5c3916",
+        "same": true
+      },
+      "make": {
+        "source": "4806abc528aacb25",
+        "same": true
+      },
+      "makeBy": {
+        "source": "5b6f401d87d78a76",
+        "same": false
+      },
+      "makeEquivalence": {
+        "source": "9056273704351d7d",
+        "same": true
+      },
+      "makeOrder": {
+        "source": "60f18b076784ddc6",
+        "same": true
+      },
+      "makeReducerConcat": {
+        "source": "62f753a6b2e7652d",
+        "same": true
+      },
+      "map": {
+        "source": "646e2e4770bb120c",
+        "same": true
+      },
+      "mapAccum": {
+        "source": "7bfdfd74b8b849f6",
+        "same": true
+      },
+      "match": {
+        "source": "3669fad53fddc39f",
+        "same": true
+      },
+      "matchLeft": {
+        "source": "431bbc7e805b8b06",
+        "same": true
+      },
+      "matchRight": {
+        "source": "3e5bf9928bba9613",
+        "same": true
+      },
+      "max": {
+        "source": "e8fbc228f1b493ff",
+        "same": true
+      },
+      "min": {
+        "source": "7404028a678ee995",
+        "same": true
+      },
+      "modify": {
+        "source": "142e25f8c1cc5e3d",
+        "same": false
+      },
+      "modifyHeadNonEmpty": {
+        "source": "1f4a81207e0a68ea",
+        "same": true
+      },
+      "modifyLastNonEmpty": {
+        "source": "8d36357227276d13",
+        "same": true
+      },
+      "of": {
+        "source": "f74d82d334398d34",
+        "same": false
+      },
+      "pad": {
+        "source": "42f32ac6319341bf",
+        "same": false
+      },
+      "partition": {
+        "source": "3368dafc4c85b63f",
+        "same": false
+      },
+      "prepend": {
+        "source": "82a630597314d069",
+        "same": true
+      },
+      "prependAll": {
+        "source": "a465570685200a2f",
+        "same": true
+      },
+      "range": {
+        "source": "cfd1c0cf147fbafd",
+        "same": true
+      },
+      "reduce": {
+        "source": "5befc2706fcd3557",
+        "same": true
+      },
+      "reduceRight": {
+        "source": "d02bf40b7835dfbf",
+        "same": false
+      },
+      "remove": {
+        "source": "395c65143aed33f6",
+        "same": false
+      },
+      "replace": {
+        "source": "febdba517d57cc8a",
+        "same": true
+      },
+      "replicate": {
+        "source": "24e3385393561659",
+        "same": true
+      },
+      "reverse": {
+        "source": "b4db2cf0c064ae39",
+        "same": false
+      },
+      "rotate": {
+        "source": "6444871ce1277388",
+        "same": true
+      },
+      "scan": {
+        "source": "5851750de0b83717",
+        "same": false
+      },
+      "scanRight": {
+        "source": "2d15226e7a8250cc",
+        "same": false
+      },
+      "separate": {
+        "source": "b1dd3716b34062ac",
+        "same": true
+      },
+      "setHeadNonEmpty": {
+        "source": "729178b43d30558d",
+        "same": true
+      },
+      "setLastNonEmpty": {
+        "source": "e4842174429e4b92",
+        "same": true
+      },
+      "some": {
+        "source": "ebd605775fcedf52",
+        "same": true
+      },
+      "sort": {
+        "source": "87d6489953177343",
+        "same": false
+      },
+      "sortBy": {
+        "source": "e376b54de8eef9b6",
+        "same": true
+      },
+      "sortWith": {
+        "source": "65bbb755c8128e8c",
+        "same": false
+      },
+      "span": {
+        "source": "38b2f1619bfa9d60",
+        "same": true
+      },
+      "split": {
+        "source": "36e9007eb4d7ec88",
+        "same": false
+      },
+      "splitAt": {
+        "source": "8c124e627a82b672",
+        "same": false
+      },
+      "splitAtNonEmpty": {
+        "source": "489f16d74f863ca1",
+        "same": false
+      },
+      "splitWhere": {
+        "source": "c2395fd3d484ee05",
+        "same": true
+      },
+      "tail": {
+        "source": "d3b023087d04a747",
+        "same": true
+      },
+      "tailNonEmpty": {
+        "source": "8c18499535e7e38c",
+        "same": true
+      },
+      "take": {
+        "source": "c5eaa889a0327035",
+        "same": true
+      },
+      "takeRight": {
+        "source": "c5b57733561ebf2f",
+        "same": true
+      },
+      "takeWhile": {
+        "source": "a05db9c85f0e0bc9",
+        "same": true
+      },
+      "takeWhileFilter": {
+        "source": "a8fe6f6e63071e84",
+        "same": true
+      },
+      "unappend": {
+        "source": "7e69fed53b6e507e",
+        "same": true
+      },
+      "unfold": {
+        "source": "eee0db7d9d37b1ed",
+        "same": false
+      },
+      "union": {
+        "source": "7c38f3f32c2dda88",
+        "same": true
+      },
+      "unionWith": {
+        "source": "713074d4c3739dc4",
+        "same": false
+      },
+      "unprepend": {
+        "source": "b7d94238fe14a23e",
+        "same": true
+      },
+      "unzip": {
+        "source": "eb34d524d4ab9967",
+        "same": false
+      },
+      "window": {
+        "source": "27b3c8fa1e96b4d7",
+        "same": false
+      },
+      "zip": {
+        "source": "98811498bfd73c0e",
+        "same": false
+      },
+      "zipWith": {
+        "source": "17d14b106b77aa4e",
+        "same": false
+      }
+    },
+    "Record": {
+      "collect": {
+        "source": "c6173dc547960924",
+        "same": true
+      },
+      "difference": {
+        "source": "c06898c69a7f661e",
+        "same": false
+      },
+      "empty": {
+        "source": "5d3ee006a78fd84f",
+        "same": true
+      },
+      "every": {
+        "source": "bd9a4e75c8e1988e",
+        "same": true
+      },
+      "filter": {
+        "source": "18d858a1ec48f471",
+        "same": false
+      },
+      "filterMap": {
+        "source": "afa773fba764ec6c",
+        "same": false
+      },
+      "findFirst": {
+        "source": "1bfcf0a2dfd3ad15",
+        "same": true
+      },
+      "fromEntries": {
+        "source": "0a221070e052c337",
+        "same": false
+      },
+      "fromIterableBy": {
+        "source": "e94e4e646d725cbf",
+        "same": true
+      },
+      "fromIterableWith": {
+        "source": "2a2843e957196447",
+        "same": false
+      },
+      "get": {
+        "source": "f7ae7bcb0032d318",
+        "same": false
+      },
+      "getFailures": {
+        "source": "9a42b99b27999b45",
+        "same": false
+      },
+      "getSomes": {
+        "source": "9735a7c1f01cb043",
+        "same": false
+      },
+      "getSuccesses": {
+        "source": "51e86de42ec7bfb9",
+        "same": false
+      },
+      "has": {
+        "source": "c96cf6625bdc61bc",
+        "same": false
+      },
+      "intersection": {
+        "source": "d584d7fc0522bd88",
+        "same": false
+      },
+      "isEmptyReadonlyRecord": {
+        "source": "f6cf3d9024e4e225",
+        "same": true
+      },
+      "isEmptyRecord": {
+        "source": "4ad26ed2a0a83fd4",
+        "same": true
+      },
+      "isSubrecord": {
+        "source": "6ee4a10b44bb1c2a",
+        "same": true
+      },
+      "isSubrecordBy": {
+        "source": "8bcfe571106c856e",
+        "same": true
+      },
+      "keys": {
+        "source": "42aad5630aff1cf8",
+        "same": true
+      },
+      "makeEquivalence": {
+        "source": "92fb46e94db7f664",
+        "same": true
+      },
+      "makeReducerIntersection": {
+        "source": "9b0ac4c6b094ca8a",
+        "same": true
+      },
+      "makeReducerUnion": {
+        "source": "bd7b8b644982548f",
+        "same": true
+      },
+      "map": {
+        "source": "84d4878380b09c6f",
+        "same": false
+      },
+      "mapEntries": {
+        "source": "f0fee172287bc950",
+        "same": false
+      },
+      "mapKeys": {
+        "source": "dc12286a9d87e07d",
+        "same": false
+      },
+      "modify": {
+        "source": "a282f63eb24b4d9d",
+        "same": false
+      },
+      "partition": {
+        "source": "c5046a280781f91f",
+        "same": false
+      },
+      "pop": {
+        "source": "95bbf2a390c796de",
+        "same": true
+      },
+      "reduce": {
+        "source": "d28312c956f4a4c1",
+        "same": true
+      },
+      "remove": {
+        "source": "e72dc2265a48db88",
+        "same": false
+      },
+      "replace": {
+        "source": "c417d5c832549591",
+        "same": true
+      },
+      "separate": {
+        "source": "b1dd3716b34062ac",
+        "same": true
+      },
+      "set": {
+        "source": "de33fc52379e1612",
+        "same": false
+      },
+      "singleton": {
+        "source": "a03022ecc99694d7",
+        "same": false
+      },
+      "size": {
+        "source": "5de5c08c435e4088",
+        "same": true
+      },
+      "some": {
+        "source": "f2812041717fec15",
+        "same": true
+      },
+      "toEntries": {
+        "source": "94f88e67d576e404",
+        "same": true
+      },
+      "union": {
+        "source": "bc351d04b41fa26e",
+        "same": false
+      },
+      "values": {
+        "source": "29283fa9a5388391",
+        "same": true
+      }
+    },
+    "Struct": {
+      "assign": {
+        "source": "be63b9a8eeff9c47",
+        "same": false
+      },
+      "evolve": {
+        "source": "22f8b0c4700e67a4",
+        "same": false
+      },
+      "evolveEntries": {
+        "source": "cd11e42e1ca435fe",
+        "same": false
+      },
+      "evolveKeys": {
+        "source": "4b5931e3a7677d5c",
+        "same": false
+      },
+      "get": {
+        "source": "ef6952b401efe8a2",
+        "same": true
+      },
+      "keys": {
+        "source": "42aad5630aff1cf8",
+        "same": true
+      },
+      "lambda": {
+        "source": "691e5af216a50307",
+        "same": true
+      },
+      "makeCombiner": {
+        "source": "606a29f5c6cf6ec0",
+        "same": false
+      },
+      "makeEquivalence": {
+        "source": "8ca701358048d108",
+        "same": true
+      },
+      "makeOrder": {
+        "source": "0f4dbabbf76ec3fa",
+        "same": true
+      },
+      "makeReducer": {
+        "source": "17e10c65ff48e3af",
+        "same": false
+      },
+      "map": {
+        "source": "7dab80152c8a243e",
+        "same": false
+      },
+      "mapOmit": {
+        "source": "17fa129607fc51de",
+        "same": false
+      },
+      "mapPick": {
+        "source": "ece42745f98b965e",
+        "same": false
+      },
+      "omit": {
+        "source": "d872f1364405f0f7",
+        "same": false
+      },
+      "pick": {
+        "source": "bdb118fa2f91c4f4",
+        "same": false
+      },
+      "Record": {
+        "source": "edb26bae5295811c",
+        "same": false
+      },
+      "renameKeys": {
+        "source": "a56dd6492c72d1cf",
+        "same": false
+      }
+    },
+    "Tuple": {
+      "appendElement": {
+        "source": "d730d3c3a8b72c5a",
+        "same": true
+      },
+      "appendElements": {
+        "source": "122304e5c714ac50",
+        "same": true
+      },
+      "evolve": {
+        "source": "66ce5ab758fc3ddf",
+        "same": false
+      },
+      "get": {
+        "source": "7d824aba31c46b18",
+        "same": true
+      },
+      "isTupleOf": {
+        "source": "e3b0c44298fc1c14",
+        "same": false
+      },
+      "isTupleOfAtLeast": {
+        "source": "e3b0c44298fc1c14",
+        "same": false
+      },
+      "make": {
+        "source": "4806abc528aacb25",
+        "same": true
+      },
+      "makeCombiner": {
+        "source": "3a7fab22ded101d1",
+        "same": true
+      },
+      "makeEquivalence": {
+        "source": "9787588fcac50e68",
+        "same": true
+      },
+      "makeOrder": {
+        "source": "7ad3e385fdb2f988",
+        "same": true
+      },
+      "makeReducer": {
+        "source": "f2722589bb3036cf",
+        "same": true
+      },
+      "map": {
+        "source": "67d756583c0978b9",
+        "same": false
+      },
+      "mapOmit": {
+        "source": "e21a89903e24a515",
+        "same": false
+      },
+      "mapPick": {
+        "source": "67c06a95fc23306a",
+        "same": false
+      },
+      "omit": {
+        "source": "ca3375371747bca1",
+        "same": false
+      },
+      "pick": {
+        "source": "45761ec01dc648bd",
+        "same": false
+      },
+      "renameIndices": {
+        "source": "47c5d7f10c6a392b",
+        "same": false
+      }
+    },
+    "UndefinedOr": {
+      "getOrThrow": {
+        "source": "1fb1fb315b802c72",
+        "same": false
+      },
+      "getOrThrowWith": {
+        "source": "c9ad3be68fcdf0b6",
+        "same": false
+      },
+      "liftThrowable": {
+        "source": "af5b6f96182be704",
+        "same": false
+      },
+      "makeCombinerFailFast": {
+        "source": "b9e853c40cb5c92d",
+        "same": true
+      },
+      "makeReducer": {
+        "source": "51864428e8ad8d0f",
+        "same": true
+      },
+      "makeReducerFailFast": {
+        "source": "ec34207e1f635847",
+        "same": true
+      },
+      "map": {
+        "source": "2e44551b59b15a0a",
+        "same": true
+      },
+      "match": {
+        "source": "da34a9da204b8692",
+        "same": true
+      }
+    },
+    "String": {
+      "at": {
+        "source": "690a862e607ff54e",
+        "same": true
+      },
+      "camelCase": {
+        "source": "ae7bf8aa51e89782",
+        "same": false
+      },
+      "camelToSnake": {
+        "source": "b64c1e57a72eb169",
+        "same": false
+      },
+      "capitalize": {
+        "source": "c4f3b3d83c88f6c5",
+        "same": false
+      },
+      "charAt": {
+        "source": "a2bb37a6d58475a9",
+        "same": true
+      },
+      "charCodeAt": {
+        "source": "378473dcc3011f04",
+        "same": false
+      },
+      "codePointAt": {
+        "source": "e96d716a8a13626c",
+        "same": true
+      },
+      "concat": {
+        "source": "a08241ae06309257",
+        "same": true
+      },
+      "configCase": {
+        "source": "d3751ce8b2335086",
+        "same": false
+      },
+      "constantCase": {
+        "source": "e4528c6a9c495abf",
+        "same": false
+      },
+      "empty": {
+        "source": "754f0a2b398932a3",
+        "same": true
+      },
+      "endsWith": {
+        "source": "fd8e890f3e99d96b",
+        "same": true
+      },
+      "Equivalence": {
+        "source": "ce07ce89a60eeff5",
+        "same": true
+      },
+      "hasNonWhitespace": {
+        "source": "f0df0ceeb3ccd231",
+        "same": false
+      },
+      "includes": {
+        "source": "1c96ea7cf0543ce0",
+        "same": true
+      },
+      "indexOf": {
+        "source": "0d8cc2167020f3fa",
+        "same": true
+      },
+      "isEmpty": {
+        "source": "b81943cc718fefd0",
+        "same": true
+      },
+      "isNonEmpty": {
+        "source": "a8eb245b79dda0c8",
+        "same": true
+      },
+      "isString": {
+        "source": "3ca6e3219774c4de",
+        "same": true
+      },
+      "isWellFormed": {
+        "source": "b1ada66ad4109821",
+        "same": false
+      },
+      "kebabCase": {
+        "source": "fb8c7050395c3ace",
+        "same": false
+      },
+      "kebabToSnake": {
+        "source": "10fb01b812ad776e",
+        "same": false
+      },
+      "lastIndexOf": {
+        "source": "750628a2b12a52f4",
+        "same": true
+      },
+      "length": {
+        "source": "9c439bd71b207730",
+        "same": true
+      },
+      "linesIterator": {
+        "source": "aadfc110dd584667",
+        "same": true
+      },
+      "linesWithSeparators": {
+        "source": "bdbb85005d5d523a",
+        "same": true
+      },
+      "match": {
+        "source": "fc09d95bdad7ccf4",
+        "same": true
+      },
+      "matchAll": {
+        "source": "c16f86ea53643780",
+        "same": true
+      },
+      "noCase": {
+        "source": "0705f124ed57cee1",
+        "same": false
+      },
+      "Order": {
+        "source": "1a501f872204c8c0",
+        "same": true
+      },
+      "padEnd": {
+        "source": "fcf047f6c891b088",
+        "same": true
+      },
+      "padStart": {
+        "source": "cbc0d72861d7263e",
+        "same": true
+      },
+      "pascalCase": {
+        "source": "e175cc67dbfa429c",
+        "same": false
+      },
+      "pascalToSnake": {
+        "source": "6384551b0dc8bba3",
+        "same": false
+      },
+      "ReducerConcat": {
+        "source": "03771697bca37f2a",
+        "same": true
+      },
+      "repeat": {
+        "source": "387f692d38275168",
+        "same": false
+      },
+      "replace": {
+        "source": "ab0e7bdb01c0f68d",
+        "same": true
+      },
+      "replaceAll": {
+        "source": "7c0a0549c1f1636a",
+        "same": true
+      },
+      "search": {
+        "source": "f5286501628c75fb",
+        "same": true
+      },
+      "slice": {
+        "source": "f498717708e45eae",
+        "same": true
+      },
+      "snakeCase": {
+        "source": "e7cc2629fe6b80ea",
+        "same": false
+      },
+      "snakeToCamel": {
+        "source": "4f1ef424b116479f",
+        "same": false
+      },
+      "snakeToKebab": {
+        "source": "6a36576074e8f9dc",
+        "same": false
+      },
+      "snakeToPascal": {
+        "source": "d7e27ab02a7d5f92",
+        "same": false
+      },
+      "split": {
+        "source": "1a9a6b40be729581",
+        "same": false
+      },
+      "startsWith": {
+        "source": "20ed375e7a84d578",
+        "same": true
+      },
+      "String": {
+        "source": "e71ecf36dabf2422",
+        "same": false
+      },
+      "stripMargin": {
+        "source": "a888aa1615936e8a",
+        "same": true
+      },
+      "stripMarginWith": {
+        "source": "0b39c2216b364a35",
+        "same": true
+      },
+      "substring": {
+        "source": "191a3d1906f13fce",
+        "same": true
+      },
+      "takeLeft": {
+        "source": "2207a6b03f466c97",
+        "same": false
+      },
+      "takeRight": {
+        "source": "0a505348b0e5c7b3",
+        "same": false
+      },
+      "toLowerCase": {
+        "source": "ca0583abbb46aab2",
+        "same": true
+      },
+      "toUpperCase": {
+        "source": "f5fdcd1c83f404d0",
+        "same": true
+      },
+      "toWellFormed": {
+        "source": "bc33cd159031cb04",
+        "same": false
+      },
+      "trim": {
+        "source": "8bb32447905b30d3",
+        "same": true
+      },
+      "trimEnd": {
+        "source": "ce99b9a18fbd1525",
+        "same": true
+      },
+      "trimStart": {
+        "source": "48ed7533463d970d",
+        "same": true
+      },
+      "uncapitalize": {
+        "source": "072f90707f13dea8",
+        "same": false
+      }
+    },
+    "Filter": {
+      "andLeft": {
+        "source": "712e26153b1fe03c",
+        "same": true
+      },
+      "andRight": {
+        "source": "231585065b96e13f",
+        "same": true
+      },
+      "bigint": {
+        "source": "330c2a90008d1d1b",
+        "same": true
+      },
+      "boolean": {
+        "source": "8c39f403a5dca0ed",
+        "same": true
+      },
+      "compose": {
+        "source": "8f45ab303d57e431",
+        "same": true
+      },
+      "composePassthrough": {
+        "source": "65cccaeb650ed126",
+        "same": true
+      },
+      "date": {
+        "source": "7c24f66f4f8123b9",
+        "same": true
+      },
+      "equals": {
+        "source": "c191fbe6fb0157aa",
+        "same": true
+      },
+      "equalsStrict": {
+        "source": "21e10c682d4a2cfa",
+        "same": true
+      },
+      "fromPredicate": {
+        "source": "2be2d11e839c7c0e",
+        "same": true
+      },
+      "fromPredicateOption": {
+        "source": "4b2f6abe5b441f7f",
+        "same": true
+      },
+      "instanceOf": {
+        "source": "4ed2c30e1ce4a980",
+        "same": false
+      },
+      "make": {
+        "source": "bff4c8db4220f20f",
+        "same": true
+      },
+      "makeEffect": {
+        "source": "0f2921a262eae130",
+        "same": true
+      },
+      "map": {
+        "source": "93ec72aa0bcb32b7",
+        "same": true
+      },
+      "mapFail": {
+        "source": "b02fdd0aae5128e3",
+        "same": true
+      },
+      "number": {
+        "source": "ff8352485baec2f6",
+        "same": true
+      },
+      "or": {
+        "source": "e42bee41a281b05a",
+        "same": true
+      },
+      "reason": {
+        "source": "c8bbcb564da2d1ef",
+        "same": false
+      },
+      "string": {
+        "source": "0a66dbf98abd1ec2",
+        "same": true
+      },
+      "symbol": {
+        "source": "bae5777f1e91b1dc",
+        "same": true
+      },
+      "tagged": {
+        "source": "c1e7cd003b37babd",
+        "same": false
+      },
+      "toOption": {
+        "source": "6546ecf052f6f486",
+        "same": true
+      },
+      "toPredicate": {
+        "source": "b159340061566540",
+        "same": true
+      },
+      "toResult": {
+        "source": "2a4b78d6f5a5b37a",
+        "same": true
+      },
+      "try": {
+        "source": "d1507640c9568321",
+        "same": false
+      },
+      "zip": {
+        "source": "3accc5fea94582d3",
+        "same": true
+      },
+      "zipWith": {
+        "source": "7ef48b6e69f3063c",
+        "same": true
+      }
+    },
+    "Match": {
+      "any": {
+        "source": "cdc633a665a0850b",
+        "same": "contract"
+      },
+      "bigint": {
+        "source": "b8d8d09cf31db000",
+        "same": "contract"
+      },
+      "boolean": {
+        "source": "9c69ece4b188975a",
+        "same": "contract"
+      },
+      "date": {
+        "source": "5a90208d46ed0e5a",
+        "same": true
+      },
+      "defined": {
+        "source": "3d86a7d7463b494e",
+        "same": "contract"
+      },
+      "discriminator": {
+        "source": "bc26bf608d902d96",
+        "same": "contract"
+      },
+      "discriminators": {
+        "source": "406ef86abf359cf5",
+        "same": "contract"
+      },
+      "discriminatorsExhaustive": {
+        "source": "8293bec03585cd54",
+        "same": "contract"
+      },
+      "discriminatorStartsWith": {
+        "source": "c9563a3a5f2f4a9d",
+        "same": false
+      },
+      "exhaustive": {
+        "source": "014645b45f1488c5",
+        "same": "contract"
+      },
+      "fn": {
+        "source": "8bd319c8b09f1e23",
+        "same": false
+      },
+      "instanceOf": {
+        "source": "20f0a4b2cc7078f9",
+        "same": false
+      },
+      "instanceOfUnsafe": {
+        "source": "1272c9307dadc316",
+        "same": false
+      },
+      "is": {
+        "source": "8e568cacc2154ac5",
+        "same": "contract"
+      },
+      "literals": {
+        "source": "055f8bdc0b75d2b2",
+        "same": false
+      },
+      "literalsExhaustive": {
+        "source": "43b489753a10c5e0",
+        "same": false
+      },
+      "nonEmptyString": {
+        "source": "3dbc1bbff0b335d5",
+        "same": "contract"
+      },
+      "not": {
+        "source": "ac7534ef806dac99",
+        "same": "contract"
+      },
+      "null": {
+        "source": "58564068ef6527e4",
+        "same": false
+      },
+      "number": {
+        "source": "a883d8fd81f14512",
+        "same": "contract"
+      },
+      "option": {
+        "source": "e22d1235be806c97",
+        "same": "contract"
+      },
+      "orElse": {
+        "source": "10ed84dc1acecd82",
+        "same": "contract"
+      },
+      "orElseAbsurd": {
+        "source": "affce2b974fefaaa",
+        "same": false
+      },
+      "record": {
+        "source": "cb25747afbd966c2",
+        "same": true
+      },
+      "result": {
+        "source": "54d62bfd16d14bf8",
+        "same": "contract"
+      },
+      "string": {
+        "source": "0936894f4fa7ae80",
+        "same": "contract"
+      },
+      "symbol": {
+        "source": "49133c94cdb23072",
+        "same": true
+      },
+      "tag": {
+        "source": "0f76e5e5e7882822",
+        "same": "contract"
+      },
+      "tags": {
+        "source": "04af30933e977800",
+        "same": "contract"
+      },
+      "tagsExhaustive": {
+        "source": "d45b7132ae4a3db6",
+        "same": "contract"
+      },
+      "tagStartsWith": {
+        "source": "dedde3ab0176c54b",
+        "same": false
+      },
+      "type": {
+        "source": "8b2699e69e85a94b",
+        "same": "contract"
+      },
+      "typeTags": {
+        "source": "5e6d22afe4cb23a4",
+        "same": false
+      },
+      "undefined": {
+        "source": "a9af4fa175df50c7",
+        "same": false
+      },
+      "value": {
+        "source": "025706968ca99c2d",
+        "same": "contract"
+      },
+      "valueTags": {
+        "source": "bdf98068ad4f35c6",
+        "same": "contract"
+      },
+      "when": {
+        "source": "27a112d464a3e77c",
+        "same": "contract"
+      },
+      "whenAnd": {
+        "source": "e71724d9899c9520",
+        "same": "contract"
+      },
+      "whenFilter": {
+        "source": "192f63d04a709fbc",
+        "same": false
+      },
+      "whenOr": {
+        "source": "e7764af3100983f0",
+        "same": "contract"
+      },
+      "withReturnType": {
+        "source": "7ccb1870491aff57",
+        "same": "contract"
+      }
+    },
+    "Brand": {
+      "all": {
+        "source": "d3f7d734c735bf64",
+        "same": false
+      },
+      "BrandError": {
+        "source": "a56d6194279b1217",
+        "same": false
+      },
+      "check": {
+        "source": "163ec0fac59dab26",
+        "same": false
+      },
+      "make": {
+        "source": "4fbb2d0dd1d75768",
+        "same": false
+      },
+      "nominal": {
+        "source": "29af3fb8f5e6af09",
+        "same": false
+      }
+    },
+    "BigInt": {
+      "abs": {
+        "source": "10748ea4662543a4",
+        "same": false
+      },
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": true
+      },
+      "BigInt": {
+        "source": "d6d92fea7eed327e",
+        "same": false
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": true
+      },
+      "CombinerMax": {
+        "source": "84a19209827e7f98",
+        "same": true
+      },
+      "CombinerMin": {
+        "source": "722acf177a3f8b52",
+        "same": true
+      },
+      "decrement": {
+        "source": "5338c10edd713b29",
+        "same": false
+      },
+      "divide": {
+        "source": "5aa039c6218c084c",
+        "same": false
+      },
+      "divideUnsafe": {
+        "source": "896cb371aa4da07c",
+        "same": true
+      },
+      "Equivalence": {
+        "source": "e66706a060dc96b3",
+        "same": true
+      },
+      "fromNumber": {
+        "source": "ac2268824920ae20",
+        "same": false
+      },
+      "fromString": {
+        "source": "38cffc4634b7109e",
+        "same": false
+      },
+      "gcd": {
+        "source": "af0535c9fbe90c4f",
+        "same": false
+      },
+      "increment": {
+        "source": "d05caa4e18fef8e7",
+        "same": false
+      },
+      "isBigInt": {
+        "source": "ca017b5e47b9e2cd",
+        "same": false
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": true
+      },
+      "lcm": {
+        "source": "d40fed36ad8b1706",
+        "same": false
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": true
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": true
+      },
+      "multiply": {
+        "source": "edf02dbf87684d0f",
+        "same": true
+      },
+      "multiplyAll": {
+        "source": "3e6736fd7eb543e1",
+        "same": false
+      },
+      "nthRoot": {
+        "source": "aa4cb94d12a5c325",
+        "same": false
+      },
+      "nthRootUnsafe": {
+        "source": "3873422fa89e4de2",
+        "same": true
+      },
+      "Order": {
+        "source": "36cab3d7d95e49f4",
+        "same": true
+      },
+      "ReducerMultiply": {
+        "source": "7fd810a3408264b6",
+        "same": false
+      },
+      "ReducerSum": {
+        "source": "94ac35564aca8e82",
+        "same": false
+      },
+      "remainder": {
+        "source": "44161f52574bb9c4",
+        "same": true
+      },
+      "sign": {
+        "source": "8b1cb17a48ab010d",
+        "same": false
+      },
+      "sqrt": {
+        "source": "1d92d9119ca1c879",
+        "same": false
+      },
+      "sqrtUnsafe": {
+        "source": "6f7fd263d308661d",
+        "same": false
+      },
+      "subtract": {
+        "source": "837cb33a9467904d",
+        "same": true
+      },
+      "sum": {
+        "source": "49a5f38308a8a84c",
+        "same": true
+      },
+      "sumAll": {
+        "source": "699fc9628bfd91b0",
+        "same": false
+      },
+      "toNumber": {
+        "source": "d6b22abb73bfeb9f",
+        "same": false
+      }
+    },
+    "BigDecimal": {
+      "abs": {
+        "source": "780b1aafc57f1a95",
+        "same": "contract"
+      },
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": "contract"
+      },
+      "ceil": {
+        "source": "74112c1804c92a11",
+        "same": true
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": "contract"
+      },
+      "digitAt": {
+        "source": "ab71747c33c724c7",
+        "same": true
+      },
+      "divide": {
+        "source": "77ac13ae73061636",
+        "same": true
+      },
+      "divideUnsafe": {
+        "source": "0cc557269e714575",
+        "same": true
+      },
+      "equals": {
+        "source": "2bcb10b726ee014b",
+        "same": "contract"
+      },
+      "Equivalence": {
+        "source": "d92a67600f96dbc5",
+        "same": "contract"
+      },
+      "floor": {
+        "source": "1fa6ab7a9b74a83e",
+        "same": true
+      },
+      "format": {
+        "source": "dcb6b71dfa28cda3",
+        "same": true
+      },
+      "fromBigInt": {
+        "source": "22152e473c87d9fc",
+        "same": true
+      },
+      "fromNumber": {
+        "source": "e176181501b8db83",
+        "same": false
+      },
+      "fromNumberUnsafe": {
+        "source": "6261877b479842b8",
+        "same": true
+      },
+      "fromString": {
+        "source": "f62c34ae3096b6a0",
+        "same": false
+      },
+      "fromStringUnsafe": {
+        "source": "6db0db649563ae2b",
+        "same": true
+      },
+      "isBigDecimal": {
+        "source": "69e2e82f35373478",
+        "same": false
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": "contract"
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": "contract"
+      },
+      "isInteger": {
+        "source": "2076d17227320d2c",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": "contract"
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": "contract"
+      },
+      "isNegative": {
+        "source": "32d0631d5762aaf4",
+        "same": "contract"
+      },
+      "isPositive": {
+        "source": "e459642671f3b2d3",
+        "same": "contract"
+      },
+      "isZero": {
+        "source": "1da6f95b50027748",
+        "same": "contract"
+      },
+      "make": {
+        "source": "1a153e91a0b4578d",
+        "same": false
+      },
+      "makeNormalizedUnsafe": {
+        "source": "9bb94ca7cb250ed9",
+        "same": true
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": "contract"
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": "contract"
+      },
+      "multiply": {
+        "source": "8674bf05a7f167b8",
+        "same": "contract"
+      },
+      "multiplyAll": {
+        "source": "2ab70586bc4f1ca2",
+        "same": true
+      },
+      "negate": {
+        "source": "db82cfd6c8f18973",
+        "same": "contract"
+      },
+      "normalize": {
+        "source": "903516ce2ceb1774",
+        "same": false
+      },
+      "Order": {
+        "source": "347a09641ddefd4a",
+        "same": "contract"
+      },
+      "remainder": {
+        "source": "fac8bf1b55a3a898",
+        "same": true
+      },
+      "remainderUnsafe": {
+        "source": "aaeab947b9534bfc",
+        "same": true
+      },
+      "round": {
+        "source": "dbd0d0b73ef27e5e",
+        "same": true
+      },
+      "roundTerminal": {
+        "source": "ecf75c9f6eb92e3d",
+        "same": false
+      },
+      "scale": {
+        "source": "6c4f198cd216581a",
+        "same": true
+      },
+      "sign": {
+        "source": "da822ae2728b03c2",
+        "same": "contract"
+      },
+      "subtract": {
+        "source": "5f36cc786d5404b6",
+        "same": "contract"
+      },
+      "sum": {
+        "source": "a2a49252b41ee32a",
+        "same": "contract"
+      },
+      "sumAll": {
+        "source": "c8aa388db1dc9962",
+        "same": true
+      },
+      "toExponential": {
+        "source": "7e15d31ce9eb6fed",
+        "same": true
+      },
+      "toNumberUnsafe": {
+        "source": "3bff6dd5e207862c",
+        "same": false
+      },
+      "truncate": {
+        "source": "ed21eb71eaebd087",
+        "same": false
+      }
+    },
+    "Rational": {
+      "abs": {
+        "source": "1098ddec028867a4",
+        "same": true
+      },
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": true
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": true
+      },
+      "divide": {
+        "source": "58468c7156e9fc39",
+        "same": true
+      },
+      "divideUnsafe": {
+        "source": "cc90b2fcbfcf6dd2",
+        "same": true
+      },
+      "equals": {
+        "source": "2bcb10b726ee014b",
+        "same": true
+      },
+      "Equivalence": {
+        "source": "f969420cd7f4a61a",
+        "same": true
+      },
+      "format": {
+        "source": "6b0c0b8dad28e8a8",
+        "same": true
+      },
+      "fromBigDecimal": {
+        "source": "85fccace3bae78fd",
+        "same": false
+      },
+      "fromBigInt": {
+        "source": "26cf32e5f99899be",
+        "same": true
+      },
+      "fromNumber": {
+        "source": "95b61b66eaae345a",
+        "same": false
+      },
+      "fromNumberUnsafe": {
+        "source": "4a988250e071fb5c",
+        "same": true
+      },
+      "fromString": {
+        "source": "eb948fce1b18e5b8",
+        "same": false
+      },
+      "fromStringUnsafe": {
+        "source": "39a1fc5ccfdbf517",
+        "same": true
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": true
+      },
+      "isInteger": {
+        "source": "53dc9c1d3b67c47e",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": true
+      },
+      "isNegative": {
+        "source": "5dcbcf04e9ca382e",
+        "same": true
+      },
+      "isPositive": {
+        "source": "c9a026100a839f5f",
+        "same": true
+      },
+      "isRational": {
+        "source": "834aec5c6421d8b6",
+        "same": false
+      },
+      "isZero": {
+        "source": "4e4e36312aa5324b",
+        "same": true
+      },
+      "make": {
+        "source": "2617f65c22c90929",
+        "same": true
+      },
+      "makeUnsafe": {
+        "source": "c266484ee862a402",
+        "same": true
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": true
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": true
+      },
+      "multiply": {
+        "source": "eb26d6713e6fecc0",
+        "same": true
+      },
+      "multiplyAll": {
+        "source": "ef740c633f35e3d2",
+        "same": true
+      },
+      "negate": {
+        "source": "a9ae765ae421421d",
+        "same": true
+      },
+      "nthRoot": {
+        "source": "80f5d7a2ebd67e0b",
+        "same": true
+      },
+      "nthRootUnsafe": {
+        "source": "7928ef05cb3b7afc",
+        "same": true
+      },
+      "Order": {
+        "source": "347a09641ddefd4a",
+        "same": true
+      },
+      "pow": {
+        "source": "0197b6b51b16ede0",
+        "same": false
+      },
+      "powUnsafe": {
+        "source": "52e18c84f9e3f4fb",
+        "same": true
+      },
+      "sign": {
+        "source": "6ca8b92715529a92",
+        "same": true
+      },
+      "subtract": {
+        "source": "9e5f4695a3586831",
+        "same": true
+      },
+      "sum": {
+        "source": "b79e733392802948",
+        "same": true
+      },
+      "sumAll": {
+        "source": "c8aa388db1dc9962",
+        "same": true
+      },
+      "toBigDecimal": {
+        "source": "8f68bb1532591b8f",
+        "same": false
+      },
+      "toNumberUnsafe": {
+        "source": "364746b10b49a81d",
+        "same": false
+      }
+    },
+    "Duration": {
+      "abs": {
+        "source": "3ee70582763302a4",
+        "same": false
+      },
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": true
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": true
+      },
+      "CombinerMax": {
+        "source": "84a19209827e7f98",
+        "same": true
+      },
+      "CombinerMin": {
+        "source": "722acf177a3f8b52",
+        "same": true
+      },
+      "days": {
+        "source": "462353589931bf2e",
+        "same": true
+      },
+      "divide": {
+        "source": "8f479ae7fc7566da",
+        "same": false
+      },
+      "divideUnsafe": {
+        "source": "e624fd0956244325",
+        "same": false
+      },
+      "equals": {
+        "source": "2bcb10b726ee014b",
+        "same": true
+      },
+      "Equivalence": {
+        "source": "19ccc0f4c6713c9a",
+        "same": true
+      },
+      "format": {
+        "source": "52b6acebb91ef3be",
+        "same": true
+      },
+      "formatIso": {
+        "source": "f9a5176905c17daa",
+        "same": false
+      },
+      "fromInput": {
+        "source": "bfcacac3a3a70c8c",
+        "same": false
+      },
+      "fromInputUnsafe": {
+        "source": "541a8cb853431eda",
+        "same": false
+      },
+      "fromIso": {
+        "source": "ac3be92a6a5e56c4",
+        "same": false
+      },
+      "hours": {
+        "source": "02668a53a748648a",
+        "same": true
+      },
+      "infinity": {
+        "source": "787114bcc818d7ed",
+        "same": true
+      },
+      "isDuration": {
+        "source": "748b2ecad032f229",
+        "same": false
+      },
+      "isFinite": {
+        "source": "73c6d3c1794218f4",
+        "same": true
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": true
+      },
+      "isNegative": {
+        "source": "a0b6e7951b88b33c",
+        "same": false
+      },
+      "isPositive": {
+        "source": "6c425adba47cb807",
+        "same": false
+      },
+      "isZero": {
+        "source": "2de6eb294568e123",
+        "same": false
+      },
+      "match": {
+        "source": "d1d880e8163558f5",
+        "same": true
+      },
+      "matchPair": {
+        "source": "0055e0f58ef8d30a",
+        "same": true
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": true
+      },
+      "micros": {
+        "source": "bcf6b2a8929936b1",
+        "same": false
+      },
+      "millis": {
+        "source": "430ec693c42f7463",
+        "same": true
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": true
+      },
+      "minutes": {
+        "source": "da2e12d933fc5882",
+        "same": true
+      },
+      "nanos": {
+        "source": "2fc770179893c0dd",
+        "same": true
+      },
+      "negate": {
+        "source": "552de9f302080d22",
+        "same": false
+      },
+      "negativeInfinity": {
+        "source": "9188265563241938",
+        "same": true
+      },
+      "Order": {
+        "source": "874c831b27196e8a",
+        "same": false
+      },
+      "parts": {
+        "source": "fa975e3274b05e65",
+        "same": false
+      },
+      "ReducerSum": {
+        "source": "32a032915244de13",
+        "same": true
+      },
+      "seconds": {
+        "source": "3655ba58388012e9",
+        "same": true
+      },
+      "subtract": {
+        "source": "fae420c9d5605396",
+        "same": true
+      },
+      "sum": {
+        "source": "d1ba2034e3351b42",
+        "same": false
+      },
+      "times": {
+        "source": "32d7cc841e0ad2fa",
+        "same": false
+      },
+      "toDays": {
+        "source": "6b7946b43851dccc",
+        "same": true
+      },
+      "toHours": {
+        "source": "e68d0eb61f19eac0",
+        "same": true
+      },
+      "toHrTime": {
+        "source": "0263d439de904d9c",
+        "same": true
+      },
+      "toMicros": {
+        "source": "e706f6aa0a5efa24",
+        "same": true
+      },
+      "toMillis": {
+        "source": "afb897d74aa5410e",
+        "same": true
+      },
+      "toMinutes": {
+        "source": "9953414f45b4989e",
+        "same": true
+      },
+      "toNanos": {
+        "source": "328506157f6ca365",
+        "same": false
+      },
+      "toNanosUnsafe": {
+        "source": "cbef1ae9dda08d57",
+        "same": true
+      },
+      "toSeconds": {
+        "source": "42d0643068e9124e",
+        "same": true
+      },
+      "toWeeks": {
+        "source": "eb5ec115cc149274",
+        "same": true
+      },
+      "weeks": {
+        "source": "9f3185806f26a596",
+        "same": true
+      },
+      "zero": {
+        "source": "eb802ea5c7b9321d",
+        "same": true
+      }
+    },
+    "Iterable": {
+      "append": {
+        "source": "02dfa16ce533f725",
+        "same": true
+      },
+      "appendAll": {
+        "source": "2dc7a293c3dc7370",
+        "same": false
+      },
+      "cartesian": {
+        "source": "690655e776899876",
+        "same": true
+      },
+      "cartesianWith": {
+        "source": "5c1fa7a6cd119980",
+        "same": false
+      },
+      "chunksOf": {
+        "source": "704883c00d206a62",
+        "same": false
+      },
+      "contains": {
+        "source": "d9055a3be7de6098",
+        "same": true
+      },
+      "containsWith": {
+        "source": "b5d9db459ccd9468",
+        "same": false
+      },
+      "countBy": {
+        "source": "397f242d37f22996",
+        "same": false
+      },
+      "dedupeAdjacent": {
+        "source": "59356ab6b44b3eb5",
+        "same": true
+      },
+      "dedupeAdjacentWith": {
+        "source": "6ea02bc12ea3ef66",
+        "same": false
+      },
+      "drop": {
+        "source": "23831ec499967e58",
+        "same": false
+      },
+      "empty": {
+        "source": "aaf6b735cecd9d6b",
+        "same": false
+      },
+      "filter": {
+        "source": "d67a05458ba7a481",
+        "same": false
+      },
+      "filterMap": {
+        "source": "ee74220f5aecff92",
+        "same": false
+      },
+      "filterMapWhile": {
+        "source": "acb2572d62e0a1a9",
+        "same": false
+      },
+      "findFirst": {
+        "source": "69cc0e2a588c5086",
+        "same": false
+      },
+      "findLast": {
+        "source": "71c477e0a6d456f2",
+        "same": false
+      },
+      "flatMap": {
+        "source": "ae1019e14a6b9ef2",
+        "same": true
+      },
+      "flatMapNullishOr": {
+        "source": "d8e3c066df4024fc",
+        "same": true
+      },
+      "flatten": {
+        "source": "e7749d43886cd1be",
+        "same": false
+      },
+      "forEach": {
+        "source": "00247c72810c5574",
+        "same": false
+      },
+      "fromRecord": {
+        "source": "2210530fc0ff9109",
+        "same": false
+      },
+      "getFailures": {
+        "source": "235c719336360036",
+        "same": false
+      },
+      "getSomes": {
+        "source": "cbc6dfeaf806598c",
+        "same": false
+      },
+      "getSuccesses": {
+        "source": "1e5fe27d36173910",
+        "same": false
+      },
+      "group": {
+        "source": "0be247afa766e371",
+        "same": true
+      },
+      "groupBy": {
+        "source": "9b4cef8d26e1acf4",
+        "same": false
+      },
+      "groupWith": {
+        "source": "38538f45425b2a23",
+        "same": false
+      },
+      "head": {
+        "source": "ef590351e69cb075",
+        "same": false
+      },
+      "headUnsafe": {
+        "source": "f12ba00083050563",
+        "same": false
+      },
+      "intersperse": {
+        "source": "8aef543fc5bb794c",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "14d49c811603e3f5",
+        "same": false
+      },
+      "makeBy": {
+        "source": "82f5ce1c37fb899c",
+        "same": false
+      },
+      "map": {
+        "source": "ba009637730656ff",
+        "same": false
+      },
+      "of": {
+        "source": "f74d82d334398d34",
+        "same": true
+      },
+      "prepend": {
+        "source": "32cd1203786115bf",
+        "same": true
+      },
+      "prependAll": {
+        "source": "c6e1ef05d44e0898",
+        "same": true
+      },
+      "range": {
+        "source": "e65bf2add1f12829",
+        "same": false
+      },
+      "reduce": {
+        "source": "457dc275bec9d3cf",
+        "same": false
+      },
+      "repeat": {
+        "source": "c17385e478395baa",
+        "same": false
+      },
+      "replicate": {
+        "source": "04447dde30f42c5f",
+        "same": false
+      },
+      "scan": {
+        "source": "0cc2705338f6d164",
+        "same": false
+      },
+      "size": {
+        "source": "c5312ddc7bacde6a",
+        "same": false
+      },
+      "some": {
+        "source": "e8b9bca9c92f1b86",
+        "same": false
+      },
+      "take": {
+        "source": "8a95d30a34d432f1",
+        "same": false
+      },
+      "takeWhile": {
+        "source": "850d0d15db65091c",
+        "same": false
+      },
+      "unfold": {
+        "source": "17ec76202bf019a8",
+        "same": false
+      },
+      "zip": {
+        "source": "98811498bfd73c0e",
+        "same": false
+      },
+      "zipWith": {
+        "source": "e0f7750245270647",
+        "same": false
+      }
+    },
+    "Cause": {
+      "combine": {
+        "source": "bf5258abd9c7e81f",
+        "same": false
+      },
+      "die": {
+        "source": "0e145ff52420e000",
+        "same": false
+      },
+      "done": {
+        "source": "bf65eae4c0f7bfd4",
+        "same": false
+      },
+      "Done": {
+        "source": "006ab020966574c1",
+        "same": false
+      },
+      "empty": {
+        "source": "19c05e7759b2905b",
+        "same": false
+      },
+      "ExceededCapacityError": {
+        "source": "7004534a2531ff67",
+        "same": false
+      },
+      "fail": {
+        "source": "51aa341b75feb725",
+        "same": false
+      },
+      "findDefect": {
+        "source": "fe647bf4583070d1",
+        "same": false
+      },
+      "findDie": {
+        "source": "6aa9d014f6bfc68c",
+        "same": false
+      },
+      "findError": {
+        "source": "12939cd313f220b5",
+        "same": false
+      },
+      "findErrorOption": {
+        "source": "81c51e09d67ac284",
+        "same": false
+      },
+      "findFail": {
+        "source": "ce4c2dcefbcf6d57",
+        "same": false
+      },
+      "findInterrupt": {
+        "source": "3d717dbab9de6f67",
+        "same": false
+      },
+      "fromReasons": {
+        "source": "9b3f27aa4f33e8b2",
+        "same": false
+      },
+      "hasDies": {
+        "source": "21d130538538f33b",
+        "same": false
+      },
+      "hasFails": {
+        "source": "4ec92a93652a773a",
+        "same": false
+      },
+      "hasInterrupts": {
+        "source": "662f97cce11d306f",
+        "same": false
+      },
+      "hasInterruptsOnly": {
+        "source": "5bf8e0097f99ec74",
+        "same": false
+      },
+      "IllegalArgumentError": {
+        "source": "0431e0b7bee16c03",
+        "same": false
+      },
+      "interrupt": {
+        "source": "528853d01dba1d66",
+        "same": false
+      },
+      "isAsyncFiberError": {
+        "source": "262ff78d884d1980",
+        "same": false
+      },
+      "isCause": {
+        "source": "53f9514a27e265d0",
+        "same": false
+      },
+      "isDieReason": {
+        "source": "0e2ea66551eafa6a",
+        "same": false
+      },
+      "isDone": {
+        "source": "927b9171241a9d66",
+        "same": false
+      },
+      "isExceededCapacityError": {
+        "source": "6380062fc3669af5",
+        "same": false
+      },
+      "isFailReason": {
+        "source": "afe9e64d5cd89815",
+        "same": false
+      },
+      "isIllegalArgumentError": {
+        "source": "1a969c392f4bdcfd",
+        "same": false
+      },
+      "isInterruptReason": {
+        "source": "907001cf04646754",
+        "same": false
+      },
+      "isNoSuchElementError": {
+        "source": "8a686f8f7cfce34e",
+        "same": false
+      },
+      "isReason": {
+        "source": "e01b2b19577c6288",
+        "same": false
+      },
+      "isTimeoutError": {
+        "source": "1c3066af723d2252",
+        "same": false
+      },
+      "isUnknownError": {
+        "source": "ab2fd6532a960bb3",
+        "same": false
+      },
+      "makeDieReason": {
+        "source": "e248be969c98f323",
+        "same": false
+      },
+      "makeFailReason": {
+        "source": "6ef3d62f5107a098",
+        "same": false
+      },
+      "makeInterruptReason": {
+        "source": "3336ba9e6e8f089d",
+        "same": false
+      },
+      "map": {
+        "source": "ce01a96c10f29c5a",
+        "same": false
+      },
+      "NoSuchElementError": {
+        "source": "0c50ec01a0737b34",
+        "same": false
+      },
+      "squash": {
+        "source": "ed06fb2ea2e576e7",
+        "same": false
+      },
+      "TimeoutError": {
+        "source": "756bcc5e61d79ea2",
+        "same": false
+      },
+      "UnknownError": {
+        "source": "9f33378477f71295",
+        "same": false
+      }
+    },
+    "Redacted": {
+      "isRedacted": {
+        "source": "e0809a16e1af82c9",
+        "same": false
+      },
+      "make": {
+        "source": "58a9f57222185419",
+        "same": false
+      },
+      "makeEquivalence": {
+        "source": "85cec6924702d2ba",
+        "same": true
+      },
+      "value": {
+        "source": "c72de3976221b0a5",
+        "same": false
+      }
+    },
+    "Chunk": {
+      "append": {
+        "source": "f0b99d97ea0970d7",
+        "same": true
+      },
+      "appendAll": {
+        "source": "1e361c66558ce049",
+        "same": false
+      },
+      "chunksOf": {
+        "source": "5046840996fec98c",
+        "same": false
+      },
+      "compact": {
+        "source": "555b3475da55e8f8",
+        "same": true
+      },
+      "contains": {
+        "source": "4cec5509ab2a18be",
+        "same": true
+      },
+      "containsWith": {
+        "source": "dc4b6acb347d0f93",
+        "same": true
+      },
+      "dedupe": {
+        "source": "2418bcd956569eb5",
+        "same": true
+      },
+      "dedupeAdjacent": {
+        "source": "cb26ced245830724",
+        "same": true
+      },
+      "difference": {
+        "source": "ac0f01fb8d2c0d0c",
+        "same": true
+      },
+      "differenceWith": {
+        "source": "a82b2d469d57ff55",
+        "same": true
+      },
+      "drop": {
+        "source": "103c7108f0e92e7d",
+        "same": false
+      },
+      "dropRight": {
+        "source": "b9eb8bf79ebf5ed8",
+        "same": false
+      },
+      "dropWhile": {
+        "source": "69cdad39313347f6",
+        "same": true
+      },
+      "empty": {
+        "source": "9d88ae3080c2c8c0",
+        "same": true
+      },
+      "every": {
+        "source": "48efa3393dd8f9d9",
+        "same": true
+      },
+      "filter": {
+        "source": "23b97cb955831885",
+        "same": true
+      },
+      "filterMap": {
+        "source": "bd1832c7d41d3b9c",
+        "same": true
+      },
+      "filterMapWhile": {
+        "source": "e7dfa7396ab343ca",
+        "same": true
+      },
+      "findFirst": {
+        "source": "1895849101e8319a",
+        "same": true
+      },
+      "findFirstIndex": {
+        "source": "5d0e3a3f6b9e73b4",
+        "same": true
+      },
+      "findLast": {
+        "source": "ec972535b3191c46",
+        "same": true
+      },
+      "findLastIndex": {
+        "source": "7ddf54d7e567afa6",
+        "same": true
+      },
+      "flatMap": {
+        "source": "3ab068539574d62a",
+        "same": false
+      },
+      "flatten": {
+        "source": "e2624a1b228c8819",
+        "same": true
+      },
+      "forEach": {
+        "source": "1b48c20604b5dcdb",
+        "same": false
+      },
+      "fromArrayUnsafe": {
+        "source": "5f040338d6542004",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "fabc8bed4e4a88fd",
+        "same": false
+      },
+      "fromNonEmptyArrayUnsafe": {
+        "source": "e0271c48c3e6e349",
+        "same": true
+      },
+      "get": {
+        "source": "945cab053720a2f5",
+        "same": false
+      },
+      "getUnsafe": {
+        "source": "b4a342a9b4379a6c",
+        "same": false
+      },
+      "head": {
+        "source": "65de0128fad83fbb",
+        "same": true
+      },
+      "headNonEmpty": {
+        "source": "b6b732e2132488c4",
+        "same": true
+      },
+      "headUnsafe": {
+        "source": "c9c0f764525adfea",
+        "same": true
+      },
+      "intersection": {
+        "source": "198d3328c4cc558d",
+        "same": true
+      },
+      "isChunk": {
+        "source": "73457063f480b2f9",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "b81943cc718fefd0",
+        "same": true
+      },
+      "isNonEmpty": {
+        "source": "a8eb245b79dda0c8",
+        "same": true
+      },
+      "join": {
+        "source": "32363b8deced2a35",
+        "same": true
+      },
+      "last": {
+        "source": "dd5f9313bdba4e44",
+        "same": true
+      },
+      "lastNonEmpty": {
+        "source": "7ed02fd1578a3122",
+        "same": true
+      },
+      "lastUnsafe": {
+        "source": "1352bdf2917fbcd1",
+        "same": true
+      },
+      "make": {
+        "source": "5e8dfbf008f8602e",
+        "same": true
+      },
+      "makeBy": {
+        "source": "deec9a3b63125ca8",
+        "same": true
+      },
+      "makeEquivalence": {
+        "source": "5a9fb38ede9f27cf",
+        "same": true
+      },
+      "map": {
+        "source": "cd2acedef1e8b077",
+        "same": false
+      },
+      "mapAccum": {
+        "source": "fd2b3abe812de802",
+        "same": true
+      },
+      "modify": {
+        "source": "7795d55e2d790222",
+        "same": true
+      },
+      "of": {
+        "source": "acfaff50db3e51f0",
+        "same": false
+      },
+      "partition": {
+        "source": "b04a0df196eb7225",
+        "same": true
+      },
+      "prepend": {
+        "source": "43d98b26c5fc4ab9",
+        "same": true
+      },
+      "prependAll": {
+        "source": "c6e1ef05d44e0898",
+        "same": true
+      },
+      "range": {
+        "source": "9064d47fa9ed6f5f",
+        "same": true
+      },
+      "reduce": {
+        "source": "1ab2342e6940f692",
+        "same": true
+      },
+      "reduceRight": {
+        "source": "22086a9cc569162d",
+        "same": true
+      },
+      "remove": {
+        "source": "f52aa4c9f447b7d8",
+        "same": true
+      },
+      "replace": {
+        "source": "febdba517d57cc8a",
+        "same": true
+      },
+      "reverse": {
+        "source": "70bbd89a52126e68",
+        "same": false
+      },
+      "separate": {
+        "source": "3ce1c30d076bd39b",
+        "same": true
+      },
+      "size": {
+        "source": "46da767b6d18c337",
+        "same": true
+      },
+      "some": {
+        "source": "77d1b614030ff3b3",
+        "same": true
+      },
+      "sort": {
+        "source": "edd79907a6a28fc5",
+        "same": true
+      },
+      "sortWith": {
+        "source": "bfdb10f69017bee1",
+        "same": true
+      },
+      "split": {
+        "source": "734e99ccf4687ecf",
+        "same": false
+      },
+      "splitAt": {
+        "source": "52637b5a199c5719",
+        "same": true
+      },
+      "splitNonEmptyAt": {
+        "source": "618c0265426e439d",
+        "same": false
+      },
+      "splitWhere": {
+        "source": "8a7d252ad8942612",
+        "same": true
+      },
+      "tail": {
+        "source": "95622df52b033aa9",
+        "same": true
+      },
+      "tailNonEmpty": {
+        "source": "9b0b5c31836633c8",
+        "same": true
+      },
+      "take": {
+        "source": "e7fea7f8977fdd18",
+        "same": false
+      },
+      "takeRight": {
+        "source": "de294d03f93279c6",
+        "same": false
+      },
+      "takeWhile": {
+        "source": "ead9d67f0a3587f1",
+        "same": true
+      },
+      "toArray": {
+        "source": "c88e067cfed075dd",
+        "same": false
+      },
+      "toReadonlyArray": {
+        "source": "7bc573db85d46127",
+        "same": false
+      },
+      "union": {
+        "source": "feac2fd7662b0cf3",
+        "same": true
+      },
+      "unzip": {
+        "source": "d1283c85dfbcea39",
+        "same": true
+      },
+      "zip": {
+        "source": "abeb53db143f4b85",
+        "same": true
+      },
+      "zipWith": {
+        "source": "0e30f076eb65fbe3",
+        "same": true
+      }
+    },
+    "HashMap": {
+      "compact": {
+        "source": "1468bd939fa4403c",
+        "same": false
+      },
+      "empty": {
+        "source": "d3000a370343f7c4",
+        "same": false
+      },
+      "entries": {
+        "source": "b3a66060ef37cb91",
+        "same": false
+      },
+      "every": {
+        "source": "5608635d3cb7bc01",
+        "same": false
+      },
+      "filter": {
+        "source": "ae23c96e631fdf87",
+        "same": false
+      },
+      "filterMap": {
+        "source": "84e0fec33495a230",
+        "same": false
+      },
+      "findFirst": {
+        "source": "00c33114eba27e9f",
+        "same": false
+      },
+      "flatMap": {
+        "source": "268e99baec194457",
+        "same": false
+      },
+      "forEach": {
+        "source": "1e76647d440a2b78",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "10232a2941b1bacb",
+        "same": false
+      },
+      "get": {
+        "source": "b6644ce3206b4d82",
+        "same": false
+      },
+      "getUnsafe": {
+        "source": "1ae1a44dcc07e540",
+        "same": false
+      },
+      "has": {
+        "source": "c3a464c675b82a0c",
+        "same": false
+      },
+      "hasBy": {
+        "source": "c256bba9e24d4438",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "7437d82861cb5e52",
+        "same": false
+      },
+      "isHashMap": {
+        "source": "866697638f351c15",
+        "same": false
+      },
+      "keys": {
+        "source": "12f2ee8c3278bb7f",
+        "same": false
+      },
+      "make": {
+        "source": "c652792f3f3632af",
+        "same": false
+      },
+      "map": {
+        "source": "fdabf79d30a244ab",
+        "same": false
+      },
+      "modify": {
+        "source": "fefbdbd62d941c4b",
+        "same": false
+      },
+      "modifyAt": {
+        "source": "827b6d01a78c15a4",
+        "same": false
+      },
+      "reduce": {
+        "source": "5f002c8932f08897",
+        "same": false
+      },
+      "remove": {
+        "source": "5bfef52919234752",
+        "same": false
+      },
+      "removeMany": {
+        "source": "305e71e1bf6b22a2",
+        "same": false
+      },
+      "set": {
+        "source": "4dbb59eac53c769f",
+        "same": false
+      },
+      "setMany": {
+        "source": "e3328624a5111986",
+        "same": false
+      },
+      "size": {
+        "source": "dbd435d48e6a79f5",
+        "same": false
+      },
+      "some": {
+        "source": "52fced1004ceb5d4",
+        "same": false
+      },
+      "toEntries": {
+        "source": "d699836b93afff3d",
+        "same": false
+      },
+      "toValues": {
+        "source": "873dc14d7f0100da",
+        "same": false
+      },
+      "union": {
+        "source": "2f08ec3560c576e5",
+        "same": false
+      },
+      "values": {
+        "source": "eedcab73bf9c99ac",
+        "same": false
+      }
+    },
+    "HashSet": {
+      "add": {
+        "source": "b99055b4542a3fff",
+        "same": false
+      },
+      "difference": {
+        "source": "9f79acd4136d8b66",
+        "same": false
+      },
+      "empty": {
+        "source": "d3000a370343f7c4",
+        "same": false
+      },
+      "every": {
+        "source": "b922107cc65b2382",
+        "same": false
+      },
+      "filter": {
+        "source": "a86e81d02c210c89",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "10232a2941b1bacb",
+        "same": false
+      },
+      "has": {
+        "source": "5e9d008060d9117f",
+        "same": false
+      },
+      "intersection": {
+        "source": "beef032f850ba3d1",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "7437d82861cb5e52",
+        "same": false
+      },
+      "isHashSet": {
+        "source": "21d9701dd9ef63d9",
+        "same": false
+      },
+      "isSubset": {
+        "source": "8c6385e82d0474b5",
+        "same": false
+      },
+      "make": {
+        "source": "c652792f3f3632af",
+        "same": false
+      },
+      "map": {
+        "source": "d64aa5bf23cc07f4",
+        "same": false
+      },
+      "reduce": {
+        "source": "d74b74d2400a6989",
+        "same": false
+      },
+      "remove": {
+        "source": "b9f2ad88875a30e7",
+        "same": false
+      },
+      "size": {
+        "source": "dbd435d48e6a79f5",
+        "same": false
+      },
+      "some": {
+        "source": "f43a132b706de086",
+        "same": false
+      },
+      "union": {
+        "source": "d4d918ff1163664a",
+        "same": false
+      }
+    },
+    "Trie": {
+      "compact": {
+        "source": "fd352eac8e2ab003",
+        "same": false
+      },
+      "empty": {
+        "source": "c84377fe6dcb0d64",
+        "same": false
+      },
+      "entries": {
+        "source": "f264892e52bb4cce",
+        "same": false
+      },
+      "entriesWithPrefix": {
+        "source": "feb40d7ce90a2ee3",
+        "same": false
+      },
+      "filter": {
+        "source": "d104ddc9f46f35a9",
+        "same": false
+      },
+      "filterMap": {
+        "source": "99a641465a6e9339",
+        "same": false
+      },
+      "forEach": {
+        "source": "3bd78cee59c32f70",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "d7a65fab809fcc53",
+        "same": false
+      },
+      "get": {
+        "source": "3feb8107a23db7a0",
+        "same": false
+      },
+      "getUnsafe": {
+        "source": "5639749ce3f5d1e3",
+        "same": false
+      },
+      "has": {
+        "source": "f2cbd2cc1961baff",
+        "same": false
+      },
+      "insert": {
+        "source": "b33f877e338e9381",
+        "same": false
+      },
+      "insertMany": {
+        "source": "5c98c379ef74d929",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "1c812d5b2a570fb6",
+        "same": false
+      },
+      "keys": {
+        "source": "28409664e4199733",
+        "same": false
+      },
+      "keysWithPrefix": {
+        "source": "26c1abacfc49968b",
+        "same": false
+      },
+      "longestPrefixOf": {
+        "source": "e08f9660246af29e",
+        "same": false
+      },
+      "make": {
+        "source": "9c6b6e62605e4d2e",
+        "same": false
+      },
+      "map": {
+        "source": "52dadcddfbd59a31",
+        "same": false
+      },
+      "modify": {
+        "source": "5a34892c91ee8abc",
+        "same": false
+      },
+      "reduce": {
+        "source": "64e9fddb5c4b705e",
+        "same": false
+      },
+      "remove": {
+        "source": "c95618107cdccc73",
+        "same": false
+      },
+      "removeMany": {
+        "source": "7f225f218f92b447",
+        "same": false
+      },
+      "size": {
+        "source": "43a8b4ece89cb106",
+        "same": false
+      },
+      "toEntries": {
+        "source": "d699836b93afff3d",
+        "same": false
+      },
+      "toEntriesWithPrefix": {
+        "source": "3cc6afa2b2d94f27",
+        "same": false
+      },
+      "values": {
+        "source": "33916414b115ef4a",
+        "same": false
+      },
+      "valuesWithPrefix": {
+        "source": "94cea91b9a2bb673",
+        "same": false
+      }
+    },
+    "Graph": {
+      "allShortestPaths": {
+        "source": "956caf347dd7a792",
+        "same": false
+      },
+      "articulationPoints": {
+        "source": "1a772020364e4d43",
+        "same": false
+      },
+      "astar": {
+        "source": "b9e92b7e99404f57",
+        "same": false
+      },
+      "bellmanFord": {
+        "source": "8a2061d4d1380d18",
+        "same": false
+      },
+      "bfs": {
+        "source": "b18cf1cee622cc6a",
+        "same": false
+      },
+      "biconnectedComponents": {
+        "source": "713f44d12eb349fb",
+        "same": false
+      },
+      "bridges": {
+        "source": "48729451aa88e8c8",
+        "same": false
+      },
+      "complement": {
+        "source": "d881b462169d3d57",
+        "same": false
+      },
+      "compose": {
+        "source": "56283f2039b2b8ed",
+        "same": false
+      },
+      "connectedComponents": {
+        "source": "3142cad5e04fc441",
+        "same": false
+      },
+      "degree": {
+        "source": "ea68f3e41504c6cf",
+        "same": false
+      },
+      "dfs": {
+        "source": "f0333d1c81d28b40",
+        "same": false
+      },
+      "dfsPostOrder": {
+        "source": "192890954a910549",
+        "same": false
+      },
+      "difference": {
+        "source": "e71b2573d2151386",
+        "same": false
+      },
+      "dijkstra": {
+        "source": "82b17e82dc10f1e1",
+        "same": false
+      },
+      "edgeCount": {
+        "source": "775b3bce028219e3",
+        "same": false
+      },
+      "edges": {
+        "source": "3672e2b7a1f2b66a",
+        "same": false
+      },
+      "edgesBetween": {
+        "source": "d5b46b10f816b7d0",
+        "same": false
+      },
+      "entries": {
+        "source": "f96efd38fccfbb95",
+        "same": true
+      },
+      "externals": {
+        "source": "8f056101812152f8",
+        "same": false
+      },
+      "findCycle": {
+        "source": "1c0d9fcbc34a01f6",
+        "same": false
+      },
+      "findEdge": {
+        "source": "79ee51f28273945e",
+        "same": false
+      },
+      "findEdges": {
+        "source": "9bdc7c49795e7f17",
+        "same": false
+      },
+      "findNode": {
+        "source": "1e348b830a8aef77",
+        "same": false
+      },
+      "findNodes": {
+        "source": "66f90d31e063476c",
+        "same": false
+      },
+      "fromSnapshot": {
+        "source": "aa13eb242b5ec62d",
+        "same": false
+      },
+      "getEdge": {
+        "source": "3404bc1f4b6dfd5e",
+        "same": false
+      },
+      "getNode": {
+        "source": "24700bca985d3e86",
+        "same": false
+      },
+      "GraphError": {
+        "source": "942297621a6ab8f7",
+        "same": false
+      },
+      "hasEdge": {
+        "source": "7d6fbaf571be6042",
+        "same": false
+      },
+      "hasNode": {
+        "source": "d30bbde165e47487",
+        "same": false
+      },
+      "hasPath": {
+        "source": "75f7b46a96206089",
+        "same": false
+      },
+      "incidentEdges": {
+        "source": "0371f75feeb8fdcf",
+        "same": false
+      },
+      "incomingEdges": {
+        "source": "e2430b405f02d345",
+        "same": false
+      },
+      "inDegree": {
+        "source": "05fe5032db8842c9",
+        "same": false
+      },
+      "indices": {
+        "source": "db1505e346421e13",
+        "same": true
+      },
+      "inducedSubgraph": {
+        "source": "942c24ec6814852c",
+        "same": false
+      },
+      "intersection": {
+        "source": "068dda1bee4da2a7",
+        "same": false
+      },
+      "isAcyclic": {
+        "source": "d47cc25885658819",
+        "same": false
+      },
+      "isBipartite": {
+        "source": "a92537944611d33b",
+        "same": false
+      },
+      "isConnected": {
+        "source": "ae781e4096ef6597",
+        "same": false
+      },
+      "isGraph": {
+        "source": "0b79d7da3c2db1e6",
+        "same": false
+      },
+      "isStronglyConnected": {
+        "source": "e9fca5fe6a70ca1d",
+        "same": false
+      },
+      "isTree": {
+        "source": "e53849415d67234a",
+        "same": false
+      },
+      "isWeaklyConnected": {
+        "source": "cb0aa5e8da19d620",
+        "same": false
+      },
+      "maximumBipartiteMatching": {
+        "source": "a0524a23b53743a9",
+        "same": false
+      },
+      "minimumCut": {
+        "source": "2ffd18497c7af818",
+        "same": false
+      },
+      "minimumSpanningForest": {
+        "source": "4375d1338ff1b6e2",
+        "same": false
+      },
+      "neighborhood": {
+        "source": "d06a986d32c3c88e",
+        "same": false
+      },
+      "neighbors": {
+        "source": "0b71dcf8ed80a554",
+        "same": false
+      },
+      "neighborsDirected": {
+        "source": "5d492c56da641a57",
+        "same": false
+      },
+      "nodeCount": {
+        "source": "46636215869aa78e",
+        "same": false
+      },
+      "nodes": {
+        "source": "12de6d626021eb5c",
+        "same": false
+      },
+      "outDegree": {
+        "source": "03c918d37f09f13e",
+        "same": false
+      },
+      "outgoingEdges": {
+        "source": "e30f612211ebcb9d",
+        "same": false
+      },
+      "predecessors": {
+        "source": "680493b054498be3",
+        "same": false
+      },
+      "simplePaths": {
+        "source": "fd6b1ec44e0cbf42",
+        "same": false
+      },
+      "stronglyConnectedComponents": {
+        "source": "be80265e5382c002",
+        "same": false
+      },
+      "successors": {
+        "source": "d4d07831a29712be",
+        "same": false
+      },
+      "sum": {
+        "source": "3ec958d2b58686db",
+        "same": false
+      },
+      "symmetricDifference": {
+        "source": "47ab0e94cacf9068",
+        "same": false
+      },
+      "toGraphViz": {
+        "source": "67cd01b7571be07c",
+        "same": false
+      },
+      "toMermaid": {
+        "source": "f44d4c67463c38bc",
+        "same": false
+      },
+      "topo": {
+        "source": "3363fa9bc1f52c88",
+        "same": false
+      },
+      "toSnapshot": {
+        "source": "444e70c3872039e6",
+        "same": false
+      },
+      "transitiveReduction": {
+        "source": "99462a73207ff871",
+        "same": false
+      },
+      "values": {
+        "source": "45ca0771fd1d9557",
+        "same": true
+      },
+      "Walker": {
+        "source": "08628536748d8ca6",
+        "same": false
+      },
+      "weaklyConnectedComponents": {
+        "source": "7373216f2ac6dccf",
+        "same": false
+      }
+    },
+    "Context": {
+      "add": {
+        "source": "f30230f720dbe4d8",
+        "same": true
+      },
+      "addOrOmit": {
+        "source": "fbd7657e968c6ce6",
+        "same": true
+      },
+      "addUnsafe": {
+        "source": "3e7e2c254765220b",
+        "same": false
+      },
+      "empty": {
+        "source": "19ec41ac5200d0bf",
+        "same": true
+      },
+      "get": {
+        "source": "6a7dfbfee580176c",
+        "same": true
+      },
+      "getOption": {
+        "source": "e278e7135e6ff2c7",
+        "same": false
+      },
+      "getOrElse": {
+        "source": "28fb0b2f41e1797b",
+        "same": false
+      },
+      "getOrUndefined": {
+        "source": "157bcf4243003164",
+        "same": false
+      },
+      "getUnsafe": {
+        "source": "bba621d5749d3080",
+        "same": false
+      },
+      "isContext": {
+        "source": "36d033ad0da97ecc",
+        "same": false
+      },
+      "isKey": {
+        "source": "0d682925b93ccd41",
+        "same": false
+      },
+      "isReference": {
+        "source": "731f5302c6f5db0b",
+        "same": false
+      },
+      "make": {
+        "source": "bc942a8cb1c98b50",
+        "same": false
+      },
+      "merge": {
+        "source": "439b18c645ebb292",
+        "same": false
+      },
+      "mergeAll": {
+        "source": "a1b6c6ceac92c910",
+        "same": false
+      },
+      "omit": {
+        "source": "22dfe9feed3e47ba",
+        "same": false
+      },
+      "pick": {
+        "source": "1a078d0e9ab54a87",
+        "same": false
+      },
+      "Reference": {
+        "source": "fbaf2e86186c0456",
+        "same": true
+      },
+      "Service": {
+        "source": "364faf2edc18c9e6",
+        "same": false
+      }
+    },
+    "DateTime": {
+      "add": {
+        "source": "11c30e3b5cbcbd9b",
+        "same": false
+      },
+      "addDuration": {
+        "source": "d847f36bc5e2e1fb",
+        "same": false
+      },
+      "between": {
+        "source": "6962b7e82bf34903",
+        "same": false
+      },
+      "clamp": {
+        "source": "2a6014eb86dbd0f6",
+        "same": false
+      },
+      "distance": {
+        "source": "87c61d75a6cc4e01",
+        "same": false
+      },
+      "endOf": {
+        "source": "44bf50a9e29ab086",
+        "same": false
+      },
+      "Equivalence": {
+        "source": "a2910978009b391c",
+        "same": false
+      },
+      "formatIso": {
+        "source": "03caf9cd93b23303",
+        "same": false
+      },
+      "formatIsoDate": {
+        "source": "4ae88d8859fe6d63",
+        "same": false
+      },
+      "formatIsoDateUtc": {
+        "source": "60e7f8246cad9169",
+        "same": false
+      },
+      "formatIsoOffset": {
+        "source": "a7c8648e5e6c638b",
+        "same": false
+      },
+      "formatIsoZoned": {
+        "source": "b6ba9489817b36a6",
+        "same": false
+      },
+      "fromEpochSeconds": {
+        "source": "b56751c93c10c0c9",
+        "same": false
+      },
+      "getPart": {
+        "source": "de7907c915b6dff5",
+        "same": false
+      },
+      "getPartUtc": {
+        "source": "28e5db7ec1f8321b",
+        "same": false
+      },
+      "isDateTime": {
+        "source": "93f9b6835987bda3",
+        "same": false
+      },
+      "isFuture": {
+        "source": "4fdc8f8183c644fe",
+        "same": false
+      },
+      "isGreaterThan": {
+        "source": "2e7f568a4e5c4a34",
+        "same": false
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "d8eedd5e82e76daa",
+        "same": false
+      },
+      "isLessThan": {
+        "source": "ec485e3bb93cca5c",
+        "same": false
+      },
+      "isLessThanOrEqualTo": {
+        "source": "d11fc7e2413951a4",
+        "same": false
+      },
+      "isPast": {
+        "source": "1a167700ed30db2b",
+        "same": false
+      },
+      "isTimeZone": {
+        "source": "000bd40a2ef91db8",
+        "same": false
+      },
+      "isTimeZoneNamed": {
+        "source": "8753c5665daaba55",
+        "same": false
+      },
+      "isTimeZoneOffset": {
+        "source": "c92427168b9469e1",
+        "same": false
+      },
+      "isUtc": {
+        "source": "befec2a6ef5c6704",
+        "same": false
+      },
+      "isZoned": {
+        "source": "9368c70cd25972ff",
+        "same": false
+      },
+      "make": {
+        "source": "194c4e41015a8c8f",
+        "same": false
+      },
+      "makeUnsafe": {
+        "source": "c281b8f406c0b3c7",
+        "same": false
+      },
+      "makeZoned": {
+        "source": "8b28909a50402787",
+        "same": false
+      },
+      "makeZonedFromString": {
+        "source": "121862ffbc3d6d0d",
+        "same": false
+      },
+      "makeZonedUnsafe": {
+        "source": "eca3fdcef093dcea",
+        "same": false
+      },
+      "mapEpochMillis": {
+        "source": "d24958aa57db1252",
+        "same": false
+      },
+      "match": {
+        "source": "cb3ff8788d1da9be",
+        "same": false
+      },
+      "max": {
+        "source": "d6b258fabb172d57",
+        "same": false
+      },
+      "min": {
+        "source": "94f85e740ce6f9be",
+        "same": false
+      },
+      "nearest": {
+        "source": "2234120a9679998c",
+        "same": false
+      },
+      "now": {
+        "source": "730cf02766fe8438",
+        "same": false
+      },
+      "Order": {
+        "source": "774a55eda8feb391",
+        "same": false
+      },
+      "removeTime": {
+        "source": "d2195c5ed93ffa3e",
+        "same": false
+      },
+      "setParts": {
+        "source": "98607aca4356603b",
+        "same": false
+      },
+      "setPartsUtc": {
+        "source": "45f617bbb5374505",
+        "same": false
+      },
+      "setZone": {
+        "source": "10222eecd30c5c65",
+        "same": false
+      },
+      "setZoneOffset": {
+        "source": "7115c3704b250a41",
+        "same": false
+      },
+      "startOf": {
+        "source": "dd5e361119e6fd14",
+        "same": false
+      },
+      "subtract": {
+        "source": "2616e3ee5f7fa6fd",
+        "same": false
+      },
+      "subtractDuration": {
+        "source": "899969b59c8a9779",
+        "same": false
+      },
+      "toEpochMillis": {
+        "source": "f9e35efb0583cc95",
+        "same": "contract"
+      },
+      "toEpochSeconds": {
+        "source": "4d968dc71251afa2",
+        "same": false
+      },
+      "toParts": {
+        "source": "6c5b069a3ac58829",
+        "same": false
+      },
+      "toPartsUtc": {
+        "source": "361fba54cb5457af",
+        "same": false
+      },
+      "toUtc": {
+        "source": "fa589d12d2590045",
+        "same": false
+      },
+      "zonedOffset": {
+        "source": "c84a6caadc979e73",
+        "same": false
+      },
+      "zonedOffsetIso": {
+        "source": "f76eb4c44f3fceda",
+        "same": false
+      },
+      "zoneFromString": {
+        "source": "ac3be3099ee45bb1",
+        "same": false
+      },
+      "zoneMakeOffset": {
+        "source": "91a64514948d9a41",
+        "same": false
+      },
+      "zoneToString": {
+        "source": "d66e2afbd5e0fce0",
+        "same": false
+      }
+    },
+    "SchemaGetter": {
+      "passthrough": {
+        "source": "6c7066634f13d173",
+        "same": false
+      },
+      "passthroughSubtype": {
+        "source": "e6fea6fe390ab7b5",
+        "same": false
+      },
+      "passthroughSupertype": {
+        "source": "a01173dbfe14a14d",
+        "same": false
+      },
+      "transform": {
+        "source": "0222f017966d3236",
+        "same": false
+      }
+    },
+    "SchemaTransformation": {
+      "isTransformation": {
+        "source": "855dd8a7c23d7093",
+        "same": false
+      },
+      "makeTransformation": {
+        "source": "f1dd538bafb3a757",
+        "same": false
+      },
+      "passthrough": {
+        "source": "6c7066634f13d173",
+        "same": false
+      },
+      "passthroughSubtype": {
+        "source": "e6fea6fe390ab7b5",
+        "same": false
+      },
+      "passthroughSupertype": {
+        "source": "a01173dbfe14a14d",
+        "same": false
+      },
+      "transform": {
+        "source": "f74c457a9d906af4",
+        "same": false
+      }
+    }
+  }
+}

@@ -70,6 +70,39 @@ For each of thirteen fixture models and the example bank:
 
 `BENCH_SECONDS` sets the limit of one search (60), and `BENCH_DEPTHS` the most commands (10). Each search runs in a process of its own. Counts are the same on any machine; times compare only on the machine that recorded the baseline. Two runs one after the other on a busy machine came within 3% of each other.
 
+## How it scales
+
+`node bench/scale.mts` writes a chain of N stores, each opened, filled and drawn from, with a policy that puts what one gives up into the next. Its rules are each store's own invariants, and three rules of the model per store: one of every instance, one that adds up what it was given, and one that joins it to the store before it by id. Each is proved from the start, with nothing cached. On an Apple M-series laptop:
+
+| Stores | Commands | Rules | Proved | Verify | States searched |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 3 | 4 | 4 | 0.0s | 8 |
+| 8 | 24 | 39 | 32 | 1.2s | 169 |
+| 16 | 48 | 79 | 64 | 3.4s | 593 |
+| 24 | 72 | 119 | 96 | 7.2s | 1,273 |
+| 32 | 96 | 159 | 128 | 13.2s | 2,209 |
+
+Every rule not proved is broken, by a sequence the search finds: a caller can fill a store the chain feeds. The time is the proofs': a search alone of the 32 stores takes 0.2s.
+
+It does not grow smoothly. The solver's time on one question varies with how the question falls: 3, 4, 5 and 6 stores take 0.9s, 10.2s, 3.0s and 0.9s.
+
+A proof does not grow with the depth of the search, and the search does. Four stores:
+
+| Search depth | Verify | States | Search alone |
+| --- | --- | --- | --- |
+| 1 | 10.0s | 9 | 0.0s |
+| 4 | 10.0s | 1,843 | 0.0s |
+| 6 | 10.3s | 69,843 | 0.3s |
+
+And the example bank, 16 rules of which 15 are proved:
+
+| Search depth | Verify | States |
+| --- | --- | --- |
+| 1 | 1.4s | 242 |
+| 2 | 1.4s | 2,916 |
+| 3 | 1.5s | 17,442 |
+| 4 | 2.3s | 97,849 |
+
 ## Models nobody tuned it to
 
 The fixtures above were each written beside the proof they exercise, so what they score says the prover has not gone backwards. It does not say what share of someone else's rules it proves. `pnpm bench:corpus` measures that on models written at random:
