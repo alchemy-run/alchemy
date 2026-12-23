@@ -8,6 +8,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -181,7 +182,7 @@ export type InstanceProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the instance. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -281,6 +282,13 @@ export type InstanceProps = {
    */
   deletionProtectionEnabled?: boolean;
   /**
+   * Require every connection to go through a Cloud SQL connector (the
+   * Auth Proxy or a language connector). `REQUIRED` rejects direct
+   * connections to the instance IP; `NOT_REQUIRED` allows both.
+   * @default unset — Cloud SQL's default (`NOT_REQUIRED`) on create; the observed setting is left alone
+   */
+  connectorEnforcement?: sqladmin.SettingsConnectorEnforcementEnum | (string & {});
+  /**
    * Database flags passed at instance startup.
    */
   databaseFlags?: DatabaseFlag[];
@@ -293,7 +301,7 @@ export type InstanceProps = {
    * Initial root password. Create-only. Required to connect to
    * PostgreSQL.
    */
-  rootPassword?: string;
+  rootPassword?: Redacted.Redacted<string>;
 };
 
 export type Instance = Resource<
@@ -308,14 +316,10 @@ export type Instance = Resource<
     region: string;
     /** Database engine and version. */
     databaseVersion: string | undefined;
-    /** Installed version including minor, if reported. */
-    databaseInstalledVersion: string | undefined;
     /** Machine type. */
     tier: string | undefined;
     /** Edition (`ENTERPRISE`, …). */
     edition: string | undefined;
-    /** Serving state (`RUNNABLE`, `PENDING_CREATE`, …). */
-    state: string | undefined;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** Connection name `project:region:instance`. */
@@ -334,6 +338,8 @@ export type Instance = Resource<
     sslMode: string | undefined;
     /** Whether deletion protection is enabled. */
     deletionProtectionEnabled: boolean;
+    /** Connector enforcement (`REQUIRED`, `NOT_REQUIRED`). */
+    connectorEnforcement: string | undefined;
     /** Activation policy (`ALWAYS`, `NEVER`, …). */
     activationPolicy: string | undefined;
     /** Availability type (`ZONAL`, `REGIONAL`). */
@@ -362,6 +368,12 @@ export type Instance = Resource<
     storageAutoResize: boolean;
     /** Service account email used by the instance. */
     serviceAccountEmailAddress: string | undefined;
+    /**
+     * PEM of the instance's current server CA certificate, for clients
+     * that verify the server (`sslmode=verify-ca`). `undefined` when
+     * Cloud SQL does not report one.
+     */
+    serverCaCert: string | undefined;
     /** SQL Admin self-link. */
     selfLink: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -454,6 +466,23 @@ export interface InstanceLookup {
  *   },
  * });
  * // db.privateIpAddress is reachable from inside the VPC
+ * ```
+ *
+ * **Example:** Verify the server certificate from a client
+ * ```typescript
+ * const db = yield* GCP.SQL.Instance("Control", {
+ *   databaseVersion: "POSTGRES_17",
+ *   ipConfiguration: { sslMode: "ENCRYPTED_ONLY" },
+ * });
+ * // db.serverCaCert is the PEM to trust with sslmode=verify-ca
+ * ```
+ *
+ * **Example:** Only accept connections through the Cloud SQL connectors
+ * ```typescript
+ * const db = yield* GCP.SQL.Instance("Control", {
+ *   databaseVersion: "POSTGRES_17",
+ *   connectorEnforcement: "REQUIRED",
+ * });
  * ```
  *
  * ### Backups and Storage
@@ -762,10 +791,8 @@ const toAttrs = (instance: sqladmin.DatabaseInstance, project: string, defaultRe
     project: instance.project ?? project,
     region: normalizeRegion(instance.region, defaultRegion),
     databaseVersion: instance.databaseVersion,
-    databaseInstalledVersion: instance.databaseInstalledVersion,
     tier: settings?.tier,
     edition: settings?.edition,
-    state: instance.state,
     labels: userLabels(settings?.userLabels),
     connectionName: instance.connectionName,
     gceZone: instance.gceZone ?? settings?.locationPreference?.zone,
@@ -775,6 +802,7 @@ const toAttrs = (instance: sqladmin.DatabaseInstance, project: string, defaultRe
     privateNetwork: settings?.ipConfiguration?.privateNetwork,
     sslMode: settings?.ipConfiguration?.sslMode,
     deletionProtectionEnabled: settings?.deletionProtectionEnabled === true,
+    connectorEnforcement: settings?.connectorEnforcement,
     activationPolicy: settings?.activationPolicy,
     availabilityType: settings?.availabilityType,
     dataDiskSizeGb: diskSizeOf(settings?.dataDiskSizeGb),
@@ -789,6 +817,7 @@ const toAttrs = (instance: sqladmin.DatabaseInstance, project: string, defaultRe
     finalBackupConfig: toFinalBackupConfig(settings?.finalBackupConfig),
     storageAutoResize: settings?.storageAutoResize === true,
     serviceAccountEmailAddress: instance.serviceAccountEmailAddress,
+    serverCaCert: instance.serverCaCert?.cert,
     selfLink: instance.selfLink,
     createTime: instance.createTime,
   };
@@ -921,6 +950,7 @@ const insertBody = (
       dataDiskSizeGb: String(news.dataDiskSizeGb ?? DEFAULT_DISK_SIZE_GB),
       dataDiskType: normalizeDiskType(news.dataDiskType),
       deletionProtectionEnabled: news.deletionProtectionEnabled === true,
+      connectorEnforcement: news.connectorEnforcement,
       userLabels: desiredLabels,
       storageAutoResize: news.storageAutoResize === true,
       ipConfiguration: ipConfigurationOf(news.ipConfiguration, privateNetwork, version),
@@ -1127,6 +1157,11 @@ export const InstanceProvider = () =>
       const protectionChanged =
         (settings?.deletionProtectionEnabled === true) !== desiredProtection;
 
+      const desiredConnector = news.connectorEnforcement?.toUpperCase();
+      const connectorChanged =
+        desiredConnector !== undefined &&
+        (settings?.connectorEnforcement ?? "NOT_REQUIRED") !== desiredConnector;
+
       const ip = news.ipConfiguration;
       const observedIp = settings?.ipConfiguration;
       const desiredSslMode = ip?.sslMode?.toUpperCase();
@@ -1210,6 +1245,7 @@ export const InstanceProvider = () =>
         activationChanged ||
         availabilityChanged ||
         protectionChanged ||
+        connectorChanged ||
         ipChanged ||
         backupChanged ||
         queryInsightsChanged ||
@@ -1238,6 +1274,7 @@ export const InstanceProvider = () =>
             activationPolicy: news.activationPolicy !== undefined ? desiredActivation : undefined,
             availabilityType: news.availabilityType !== undefined ? desiredAvailability : undefined,
             deletionProtectionEnabled: desiredProtection,
+            connectorEnforcement: connectorChanged ? desiredConnector : undefined,
             dataDiskSizeGb: diskChanged ? String(desiredDisk) : undefined,
             ipConfiguration: ipChanged ? ipConfiguration : undefined,
             backupConfiguration: backupChanged

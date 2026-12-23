@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   collectPages,
   encodeOwnershipLine,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   listAtLocation,
   normalizeLocation,
@@ -100,7 +100,7 @@ export type SecurityGatewayProps = {
   displayName?: string;
   /**
    * Regional hubs keyed by GCP region. Defaults to an internet-gateway
-   * hub in the stack's GCP region (`GCP.Region`, else the profile region,
+   * hub in the stack's GCP region (`GCP.region`, else the profile region,
    * else `us-central1`); once created, an unset value keeps the current hubs.
    */
   hubs?: Record<string, SecurityGatewayHub>;
@@ -460,7 +460,8 @@ export const SecurityGatewayProvider = () =>
 
       const mask = fieldMask([
         (current.displayName ?? "") !== desiredDisplayName && "display_name",
-        fingerprint(hubKeys(toHubs(current.hubs))) !== fingerprint(hubKeys(hubSpec)) && "hubs",
+        stablePrunedJson(hubKeys(toHubs(current.hubs))) !== stablePrunedJson(hubKeys(hubSpec)) &&
+          "hubs",
       ]);
 
       if (mask.length > 0) {

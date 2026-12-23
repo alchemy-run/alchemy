@@ -18,6 +18,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../../Utils/Telemetry.ts";
 import EffectWebFunctionLive, { EffectWebFunction } from "./fixtures/web/effect-web.ts";
 import {
@@ -129,8 +130,6 @@ test.provider(
       const root = yield* send(HttpClientRequest.get(created.url));
       expect(yield* root.text).toBe("greeting=hello");
       expect(root.headers["x-fixture"]).toBe("async-server");
-      // The server runs unwrapped: nothing set listen variables for it.
-      expect(root.headers["x-port-env"]).toBe("unset");
       expect(root.headers["lambda-web-request-id"]).toBeTruthy();
 
       const echo = yield* send(
@@ -155,6 +154,12 @@ test.provider(
       expect(revision.serviceConfig.maxConcurrencyPerEnvironment).toBe(64);
       expect(revision.serviceConfig.timeoutSeconds).toBe(30);
       expect(revision.serviceConfig.environmentVariables?.GREETING).toBe("hello");
+      // The server runs unwrapped: Alchemy sets no listen variables for it.
+      // (Lambda's runtime sets `PORT` itself, so this reads the revision.)
+      const configured = Object.keys(revision.serviceConfig.environmentVariables ?? {});
+      expect(configured).not.toContain("PORT");
+      expect(configured).not.toContain("HOST");
+      expect(configured).not.toContain("HOSTNAME");
 
       // Re-planning unchanged props is a noop.
       const plan = yield* stack.plan(declare({ env: { GREETING: "hello" } }));
@@ -421,6 +426,24 @@ test.provider(
 );
 
 test.provider(
+  "Effect fetch handler updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/web/source-change", import.meta.url),
+        resource: "SourceChangeWeb",
+      });
+      expect(updated.functionArn).toBe(created.functionArn);
+      expect(updated.code.hash).not.toBe(created.code.hash);
+      expect(yield* getText(updated.url)).toBe("source-v2");
+      yield* stack.destroy();
+      yield* expectFunctionDeleted(created.functionName, created.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags, timeout: 300_000 },
+);
+
+test.provider(
   "prebuilt directory deployed as-is",
   (stack) =>
     Effect.gen(function* () {
@@ -440,6 +463,55 @@ test.provider(
       yield* expectFunctionDeleted(fn.functionName, fn.roleName);
     }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
   { tags, timeout: 240_000 },
+);
+
+/** Retention in days of both of a Web Function's log groups. */
+const logRetention = (functionName: string) =>
+  Logs.describeLogGroups({ logGroupNamePrefix: `/aws/lambda/web/${functionName}` }).pipe(
+    Effect.map((result) =>
+      Object.fromEntries(
+        (result.logGroups ?? []).map((group) => [group.logGroupName, group.retentionInDays]),
+      ),
+    ),
+  );
+
+test.provider(
+  "logging.retention applies to both log groups and updates in place",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (retention: Duration.Input | "forever") =>
+        stack.deploy(
+          AWS.Lambda.WebFunction("Retention", {
+            main: asyncServerMain,
+            authType: "ApplicationManaged",
+            logging: { retention },
+          }),
+        );
+
+      const fn = yield* deploy("2 weeks");
+      const groups = (days: number | undefined) => ({
+        [`/aws/lambda/web/${fn.functionName}`]: days,
+        [`/aws/lambda/web/${fn.functionName}.local`]: days,
+      });
+      expect(fn.logRetentionInDays).toBe(14);
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(14));
+
+      // Rounded up to the next retention CloudWatch allows.
+      const updated = yield* deploy("20 days");
+      expect(updated.functionArn).toBe(fn.functionArn);
+      expect(updated.logRetentionInDays).toBe(30);
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(30));
+
+      const forever = yield* deploy("forever");
+      expect(forever.logRetentionInDays).toBeUndefined();
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(undefined));
+
+      yield* stack.destroy();
+      yield* expectFunctionDeleted(fn.functionName, fn.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: [...tags, "provider:aws:logs"], timeout: 300_000 },
 );
 
 test.provider(

@@ -115,7 +115,7 @@ const platform = Effect.gen(function* () {
     balancerDns: balancer.dnsName,
     handle: {
       domain: DOMAIN,
-      hostedZoneId: zone.id,
+      hostedZoneId: zone.hostedZoneId,
       vpcId: network.vpcId,
       subnetId: network.privateSubnetIds[0]!,
       clusterArn: cluster.clusterArn,
@@ -198,7 +198,7 @@ const databaseExists = Effect.fn(function* (handle: {
         port: handle.database.port,
         database: "postgres",
         username: USERNAME,
-        password: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+        password: Redacted.value(value),
       },
     }),
   });

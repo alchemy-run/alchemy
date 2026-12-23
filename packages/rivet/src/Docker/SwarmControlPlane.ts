@@ -10,7 +10,7 @@ import type { Providers as RivetProviders } from "../Providers.ts";
 import { Network } from "./Network.ts";
 
 /** The engine release `RivetDocker.SwarmControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.1";
+export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
 
 export interface SwarmControlPlaneProps {
   /**
@@ -22,7 +22,7 @@ export interface SwarmControlPlaneProps {
   port?: number;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.1"
+   * @default "rivetdev/engine:3.1.2-rc.12"
    */
   image?: string;
   /**
@@ -81,11 +81,7 @@ export const SwarmControlPlane = (
       const token = yield* adminToken(id);
       const context = props.context === undefined ? {} : { context: props.context };
       const network = yield* Docker.Network(`${id}Network`, { driver: "overlay", ...context });
-      const volumeContext = Docker.dockerEngineContextName(props.context);
-      const data = yield* Docker.Volume(
-        `${id}Data`,
-        volumeContext === undefined ? {} : { context: volumeContext },
-      );
+      const data = yield* Docker.Volume(`${id}Data`, context);
       const engine = yield* Docker.Service(`${id}Engine`, {
         image: props.image ?? DEFAULT_ENGINE_IMAGE,
         ...context,

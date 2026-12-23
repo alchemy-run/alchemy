@@ -27,10 +27,10 @@ const isTcpUpgrade = (headers: string) => /^upgrade:\s*tcp\s*$/im.test(headers);
  */
 export const makeDockerUpgradeRouter = Effect.fnUntraced(function* ({
   dockerSocketPath,
-  httpProxyPort,
+  httpProxyPath,
 }: {
   dockerSocketPath: string;
-  httpProxyPort: number;
+  httpProxyPath: string;
 }) {
   const sockets = new Set<NodeStream.Duplex>();
   yield* Effect.addFinalizer(() =>
@@ -48,8 +48,7 @@ export const makeDockerUpgradeRouter = Effect.fnUntraced(function* ({
       return connectDockerSocket(dockerSocketPath.replace(/^unix:/, ""));
     }
     return NodeNet.createConnection({
-      host: "127.0.0.1",
-      port: httpProxyPort,
+      path: httpProxyPath,
       allowHalfOpen: true,
     });
   };

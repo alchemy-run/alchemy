@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as mcp from "@distilled.cloud/cloudflare/unstable/mcp";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import { expectDeployFails, missingName } from "../../lookup.ts";
@@ -71,7 +71,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the server alone.
       yield* stack.destroy();
-      const server = yield* zeroTrust.readAccessAiControlMcpServer({ accountId, id: serverId });
+      const server = yield* mcp.readServer({ accountId, id: serverId });
       expect(server.id).toBe(serverId);
     }),
   { tags, timeout: 240_000 },

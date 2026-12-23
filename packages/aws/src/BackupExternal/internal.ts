@@ -1,5 +1,7 @@
 import * as external from "@distilled.cloud/aws/backup-external";
 import { createInternalTags, diffTags } from "alchemy/Tags";
+import { revealDeep } from "alchemy/Util/Redaction";
+import { stableStringify } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -30,27 +32,9 @@ export const toWire = <T>(value: unknown): T => {
   return value as T;
 };
 
-/**
- * Canonical form of a wire value for an observed-against-desired comparison:
- * keys sorted, `undefined` members dropped, secrets unwrapped.
- */
-const canonical = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return Redacted.value(value);
-  if (Array.isArray(value)) return value.map(canonical);
-  if (isRecord(value)) {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, nested]) => nested !== undefined && nested !== null)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, nested]) => [key, canonical(nested)]),
-    );
-  }
-  return value;
-};
-
 /** Whether two wire values are equal, ignoring key order and absent members. */
 export const sameWire = (a: unknown, b: unknown): boolean =>
-  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+  stableStringify(revealDeep(a)) === stableStringify(revealDeep(b));
 
 const toTagRecord = (
   tags: { [key: string]: string | undefined } | undefined,

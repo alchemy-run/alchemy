@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_trust";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import * as AdoptPolicy from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
@@ -73,7 +74,7 @@ test.provider(
       expect(app.oauthConfiguration?.dynamicClientRegistration?.allowedUris ?? []).toEqual([]);
       expect(policy.policyId.length).toBeGreaterThan(0);
 
-      const live = yield* zeroTrust.getAccessApplicationForAccount({
+      const live = yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: app.applicationId,
       });
@@ -115,6 +116,94 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:access", "provider:cloudflare:zone", "live"],
+  },
+);
+
+test.provider(
+  "create and delete mcp_portal and mcp applications for an MCP server portal",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      const hostname = `${testName("alchemy-test-mcp-app")}.${zoneName}`;
+      const program = Effect.gen(function* () {
+        yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
+        const policy = yield* Cloudflare.Access.Policy("McpAllowDomain", {
+          name: testName("Allow example.com"),
+          decision: "allow",
+          include: [{ emailDomain: { domain: "example.com" } }],
+        });
+        const portal = yield* Cloudflare.Access.McpPortal("McpAppPortal", {
+          portalId: testName("alc-mcp-app-portal"),
+          hostname,
+        });
+        const portalApp = yield* Cloudflare.Access.Application("McpPortalApp", {
+          type: "mcp_portal",
+          destinations: [{ type: "public", uri: portal.hostname }],
+          policies: [policy.policyId],
+          oauthConfiguration: {
+            enabled: true,
+            dynamicClientRegistration: { enabled: true, allowAnyOnLocalhost: true },
+          },
+        });
+        const server = yield* Cloudflare.Access.McpServer("McpAppServer", {
+          serverId: testName("alc-mcp-app-server"),
+          hostname: "https://docs.mcp.cloudflare.com/mcp",
+          authType: "unauthenticated",
+        });
+        const serverApp = yield* Cloudflare.Access.Application("McpServerApp", {
+          type: "mcp",
+          destinations: [{ type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+          policies: [policy.policyId],
+        });
+        return { policy, server, portalApp, serverApp };
+      });
+      const { policy, server, portalApp, serverApp } = yield* stack.deploy(program);
+
+      expect(portalApp.type).toEqual("mcp_portal");
+      expect(portalApp.oauthConfiguration?.dynamicClientRegistration?.enabled).toBe(true);
+      expect(serverApp.type).toEqual("mcp");
+
+      const expectedDestinations = [
+        [portalApp, { type: "public", uri: hostname }],
+        [serverApp, { type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+      ] as const;
+      for (const [app, destination] of expectedDestinations) {
+        const live = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
+          accountId,
+          appId: app.applicationId,
+        })) as unknown as {
+          type?: string | null;
+          destinations?: ReadonlyArray<Record<string, unknown>> | null;
+          policies?: ReadonlyArray<{ id?: string | null }> | null;
+        };
+        expect(live.type).toEqual(app.type);
+        expect(live.destinations).toContainEqual(expect.objectContaining(destination));
+        expect((live.policies ?? []).map((p) => p.id)).toContain(policy.policyId);
+      }
+
+      // An unchanged redeploy converges: nothing to update on either app.
+      const plan = yield* stack.plan(program);
+      expect(plan.resources.McpPortalApp?.action).toEqual("noop");
+      expect(plan.resources.McpServerApp?.action).toEqual("noop");
+
+      yield* stack.destroy();
+
+      for (const app of [portalApp, serverApp]) {
+        const gone = yield* zeroTrustUnstable
+          .getAccessApplicationForAccount({ accountId, appId: app.applicationId })
+          .pipe(
+            Effect.map(() => false),
+            Effect.catchTag("AccessApplicationNotFound", () => Effect.succeed(true)),
+          );
+        expect(gone).toBe(true);
+      }
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:access", "provider:cloudflare:zone", "live"],
+    timeout: 120_000,
   },
 );
 
@@ -272,7 +361,7 @@ test.provider(
 
       expect(updated.applicationId).toEqual(initial.applicationId);
 
-      const live = yield* zeroTrust.getAccessApplicationForAccount({
+      const live = yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: updated.applicationId,
       });
@@ -363,7 +452,7 @@ test.provider(
       expect(readopted.applicationId).toEqual(first.applicationId);
       expect(readopted.aud).toEqual(first.aud);
 
-      const all = yield* zeroTrust.listAccessApplicationsForAccount
+      const all = yield* zeroTrustUnstable.listAccessApplicationsForAccount
         .items({ accountId })
         .pipe(Stream.runCollect);
       const onDomain = Array.from(all).filter(
@@ -417,7 +506,7 @@ test.provider(
           { decision: "allow", name: "primary", include: [{ emailDomain: "example.com" }] },
         ]),
       );
-      const live1 = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live1 = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: first.applicationId,
       })) as unknown as LiveInlineApp;
@@ -444,7 +533,7 @@ test.provider(
           },
         ]),
       );
-      const live2 = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live2 = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: first.applicationId,
       })) as unknown as LiveInlineApp;
@@ -474,7 +563,7 @@ test.provider(
         return { app, reusable };
       });
       const { reusable } = yield* stack.deploy(reusableProgram);
-      const live3 = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live3 = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: first.applicationId,
       })) as unknown as LiveInlineApp;
@@ -511,7 +600,7 @@ test.provider(
 
       const name = `alchemy-test-adopt-by-id-${stageHash(stack.stage)}`;
       const domain = `${name}.${zoneName}`;
-      const existing = yield* zeroTrust.createAccessApplicationForAccount({
+      const existing = yield* zeroTrustUnstable.createAccessApplicationForAccount({
         accountId,
         type: "self_hosted",
         name,
@@ -545,10 +634,12 @@ test.provider(
       const missingId = "00000000-0000-4000-8000-000000000000";
       const refused = yield* stack.deploy(program(missingId, "12h")).pipe(Effect.flip);
       expect(refused._tag).toEqual("DeclaredApplicationNotFound");
-      const named = yield* zeroTrust.listAccessApplicationsForAccount.items({ accountId }).pipe(
-        Stream.filter((app) => app.name === name),
-        Stream.runCollect,
-      );
+      const named = yield* zeroTrustUnstable.listAccessApplicationsForAccount
+        .items({ accountId })
+        .pipe(
+          Stream.filter((app) => app.name === name),
+          Stream.runCollect,
+        );
       expect(Array.from(named, (app) => app.id)).toEqual([existing.id]);
 
       // No `--adopt` needed: naming the id is the adoption.
@@ -556,7 +647,7 @@ test.provider(
       expect(adopted.applicationId).toEqual(existing.id);
       expect(adopted.aud).toEqual(existing.aud);
 
-      const live = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: existing.id!,
       })) as unknown as Record<string, any>;
@@ -570,7 +661,7 @@ test.provider(
 
       yield* stack.destroy();
 
-      const gone = yield* zeroTrust
+      const gone = yield* zeroTrustUnstable
         .getAccessApplicationForAccount({ accountId, appId: existing.id! })
         .pipe(
           Effect.map(() => false),
@@ -614,7 +705,7 @@ test.provider(
         );
 
       yield* Effect.gen(function* () {
-        const existing = yield* zeroTrust.createAccessApplicationForAccount({
+        const existing = yield* zeroTrustUnstable.createAccessApplicationForAccount({
           accountId,
           type: "self_hosted",
           name,
@@ -645,7 +736,7 @@ test.provider(
         );
         expect(adopted.updatedAt).toBeDefined();
 
-        const live = (yield* zeroTrust.getAccessApplicationForAccount({
+        const live = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
           accountId,
           appId: existing.id!,
         })) as unknown as {
@@ -687,7 +778,7 @@ test.provider(
           return { cors, preflight };
         });
       const getLive = (appId: string) =>
-        zeroTrust
+        zeroTrustUnstable
           .getAccessApplicationForAccount({ accountId, appId })
           .pipe(Effect.map((app) => app as unknown as Record<string, any>));
 
@@ -800,7 +891,7 @@ test.provider(
 
       const second = yield* stack.deploy(program("https://oidc.example.com/callback"));
       expect(second.oidc.applicationId).toEqual(first.oidc.applicationId);
-      const live = (yield* zeroTrust.getAccessApplicationForAccount({
+      const live = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: second.oidc.applicationId,
       })) as unknown as { saasApp?: Record<string, any> };

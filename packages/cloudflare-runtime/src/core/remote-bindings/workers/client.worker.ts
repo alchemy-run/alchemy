@@ -1,5 +1,5 @@
 import { newWebSocketRpcSession } from "capnweb";
-import { WorkerEntrypoint } from "cloudflare:workers";
+import { RpcTarget, WorkerEntrypoint } from "cloudflare:workers";
 
 interface Props {
   binding: string;
@@ -39,6 +39,9 @@ export default class Client extends WorkerEntrypoint<unknown, Props> {
           },
           {
             get: (_target, key) => Reflect.get(getRpcProperty() as object, key),
+            // Look like an `RpcTarget` so workerd traverses nested properties
+            // (e.g. `binding.items.list()`) instead of treating this as a plain function.
+            getPrototypeOf: () => RpcTarget.prototype,
           },
         );
       },

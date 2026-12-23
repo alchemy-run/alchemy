@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -18,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -37,7 +39,7 @@ export interface StreamingJobStorageAccount {
    * props.
    * @default not set
    */
-  accountKey?: string;
+  accountKey?: Redacted.Redacted<string>;
   /**
    * How the job authenticates to the account.
    * @default "ConnectionString"
@@ -249,7 +251,8 @@ export const StreamingJobProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         (news.name !== undefined && lower(news.name) !== lower(output.jobName)) ||
@@ -290,7 +293,13 @@ export const StreamingJobProvider = () =>
         dataLocale: news.dataLocale,
         compatibilityLevel: news.compatibilityLevel,
         contentStoragePolicy: news.contentStoragePolicy,
-        jobStorageAccount: news.jobStorageAccount,
+        jobStorageAccount:
+          news.jobStorageAccount === undefined
+            ? undefined
+            : {
+                ...news.jobStorageAccount,
+                accountKey: news.jobStorageAccount.accountKey,
+              },
         cluster: news.clusterId === undefined ? undefined : { id: news.clusterId },
       };
       const identity = news.identity === undefined ? undefined : { type: news.identity };

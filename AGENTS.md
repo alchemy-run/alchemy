@@ -17,7 +17,7 @@ It includes a core IaC engine built with Effect. Effect provides the foundation 
 
 A Resource Provider implements the following Lifecycle Operations:
 
-- **Diff** - compares new props with old props and determines if the Resource needs to be updated or replaced. For updates, it can also specify a list of Stable Properties that will not be changed by the update.
+- **Diff** - compares new props with old props and determines if the Resource needs to be updated or replaced. For updates, it can also specify a list of Stable Properties that will not be changed by the update, and `deletes`: what the in-place update destroys inside the resource (stored data, a sub-resource), which the plan lists under the resource's row.
 - **Read** - reads the current state of a Resource and returns the current Output Attributes. May return `Unowned(attrs)` to signal an existing-but-foreign resource that the engine should refuse to take over unless `--adopt` is set.
 - **Pre-Create** - an optional operation that creates a stub of a Resource before reconcile runs. Used to resolve circular dependencies — e.g. Function A and B depend on each other, so we create a stub of Function A first and then `reconcile` later wires up the real dependency.
 - **Observe** - an optional, read-only companion to Pre-Create. A cycle pre-creates on unresolved props, before Read can check ownership, so the engine first asks Observe what exists at the identity Pre-Create would claim. It returns the same shape as Read (`undefined`, attributes, or `Unowned(attrs)`), or `Unresolved` when that identity depends on props that haven't resolved yet; the engine refuses an `Unowned` result unless `--adopt` is set, and checks an `Unresolved` identity once it resolves, before Reconcile. Implement it whenever Pre-Create can write to a resource that already exists.
@@ -111,6 +111,10 @@ A provider package's `exports` are generated from `src/`: its root, one entry pe
 A package that uses another declares it in `package.json`: a `dependency` when its own providers always need it (AWS and GCP depend on `@alchemy.run/kubernetes` for their cluster adapters), an optional `peerDependency` (plus a `devDependency`) for an opt-in integration (`@alchemy.run/drizzle` on `@alchemy.run/cloudflare`). A package's own `declare global` block hides alchemy's globals under TypeScript 7, so build-time globals live in core's `Phase.ts`, and each package's `src/globals.d.ts` imports them.
 
 Provider suites, and core suites that deploy to a provider, live in `packages/integration-tests` and run with `pnpm test:integration`; `packages/alchemy/test` stays provider-free.
+
+## Shared utilities
+
+Small helpers that every package needs (unwrapping a `Redacted` value, hashing, encoding, deep-walking plain data) live in core's [`packages/alchemy/src/Util/`](./packages/alchemy/src/Util/), imported as `alchemy/Util/<Module>` (e.g. `import { reveal } from "alchemy/Util/Redaction"`). Look there before writing one. If it isn't there, add it there and import it, rather than inlining the expression or declaring a private copy in your file: inlined one-liners multiply across packages (one `Redacted` unwrap once existed as ~180 copies) and drift apart.
 
 # The Resource Factory Process
 
@@ -386,6 +390,28 @@ Include the following information:
 You should almost never use `no-op` in the Diff. No-op should be explicitly designed as a way to say "i know this property changed, but i don't want it to trigger an update". This is an edge-case and not the norm. Usually you want diff to return `undefined` or `void` to let the engine apply the default update logic. Diff is usually just use as an optimization or to identify replacement instead of update.
 :::
 
+An update that destroys something inside the resource (a Worker dropping a Durable Object class deletes that namespace and every object in it; a table dropped from a database's schema) must say so: return `deletes`, one `{ name, type }` item per destroyed thing, `name` written for a person reading the plan. The plan draws each under the resource's row like a deleted resource, so the user sees the data loss before applying:
+
+```ts
+diff: Effect.fn(function* ({ news, olds, output }) {
+  if (!isResolved(news)) return undefined;
+  const dropped = droppedTables(olds, news); // the same rule reconcile uses
+  if (dropped.length) {
+    return {
+      action: "update",
+      deletes: dropped.map((t) => ({ name: `table ${t}`, type: "Neon.Table" })),
+    } as const;
+  }
+}),
+```
+
+```
+~ Db (Neon.Database)
+  - table reports (Neon.Table)
+```
+
+Compute `deletes` with the same function `reconcile` uses to decide what to delete, so the plan and the deploy never disagree. Work it out from props and `output` only: no API calls at plan time. Return it from every `diff` path that plans an update, including the one taken while other props are unresolved. A `replace` destroys the whole resource and needs no `deletes`. Reference: `durableObjectClassChanges` in [WorkerProvider.ts](./packages/cloudflare/src/Workers/WorkerProvider.ts).
+
 - **Read** - determine which API calls are required to read the Output Attributes of a Resource from the Cloud Provider state (otherwise known as refresh or synchronize resource state). This is usually a single Get{Resource} API call, but can be a complex set of calls depending on the Service. Read can also be called without the current Output Attributes because of past state persistence failures. These cases are handled by computing the deterministic Physical Name and looking it up or by searching for Resources using tags (if the Cloud Provider supports it). Read may return `Unowned(attrs)` when the resource exists but lacks our ownership tags, signalling the engine to gate adoption behind `--adopt` or `adopt(true)`.
 - **Pre-Create** - determine if the Resource needs a pre-create operation. This is usually only the case for the special Function/Runtime Resources like AWS Lambda Functions. If it is required, then document which API call(s) should be called and what the empty (unit) input properties are. E.g. a Lambda Function takes a simple script that exports a no-op handler function.
 - **Reconcile** - determine the API calls needed to converge the cloud's actual state to the desired state described by the new Input Properties. Reconcile must be a single flow that works whether the resource is missing (greenfield create), pre-existing under our ownership (update), or freshly adopted (`output` defined but `olds` absent). See the **Reconciler doctrine** section below.
@@ -487,7 +513,8 @@ migrationsDir: string | undefined;
 migrationsTable: string | undefined;
 migrationsHashes: Record<string, string>;
 
-// diff: pending files or a table move update in place, never replace
+// diff: pending files or a table move update in place, never replace; a directory
+// the deploy couldn't read (its layout, its records) fails the plan here
 if (yield* diffMigrations({ news, output })) return { action: "update" } as const;
 
 // reconcile: last, once the database is ready and every other aspect is synced
@@ -506,7 +533,7 @@ Rules:
 
 - **Where the prop goes.** Put it on the resource that owns one database's schema: the database (`GCP.SQL.Database`, Cloudflare D1, Turso), the branch (Neon, PlanetScale), or the instance or cluster when it serves exactly one database (`AWS.RDS.DBInstance`, `AWS.DSQL.Cluster`, the primary `GCP.AlloyDB.Instance`). Migrations need a running endpoint, so they go on the resource that is reconciled after the endpoint is ready, not on a parent that is created before it.
 - **Transport, in order of preference.** First, an HTTPS data API, which needs no network route from the deploying machine (D1 HTTP, the RDS Data API, Cloud SQL and AlloyDB `executeSql`). Second, a direct driver connection over a public endpoint or the cloud's connector. Third, a runner inside the private network (`AWS.RDS.MigrationRunner`). When there is more than one, expose `migrationsTransport`, and default to the data API whenever the target has it enabled.
-- **Credentials.** Use the platform's own credentials when it has them: RDS managed secrets, Neon and PlanetScale minted roles, D1 API tokens. Otherwise take `migrationsUser` and `migrationsPassword` (`string | Redacted<string>`). Never ask the user to stage a secret just for the transport; when an API only reads passwords from a secret store, the provider stages and removes one itself.
+- **Credentials.** Use the platform's own credentials when it has them: RDS managed secrets, Neon and PlanetScale minted roles, D1 API tokens. Otherwise take `migrationsUser` (`string`) and `migrationsPassword` (`Redacted<string>`). Never ask the user to stage a secret just for the transport; when an API only reads passwords from a secret store, the provider stages and removes one itself.
 - **Executors — reuse, don't rewrite.** `@alchemy.run/sql/Migrations` has the transport pieces; a provider writes only the call that is specific to its cloud:
   - `withPgExecutor(config, use)` / `withMySqlExecutor(config, use)` — open a `pg`/`mysql2` connection (connection string, TLS, or a pre-connected `stream`), run, always close.
   - `makeStatementExecutor({ dialect, execute, batch })` — any API that runs a SQL string and returns rows (Cloud SQL and AlloyDB `executeSql`). The provider supplies `execute`, failing on SQL errors inside a 200; `batch: "transaction"` wraps each migration in `BEGIN`/`COMMIT`, `"atomic"` relies on the API committing a call as a unit. `rowsFromCells` maps GCP-style `columns` + `rows[].values[]`.
@@ -700,10 +727,11 @@ When a binding, a runtime-to-runtime call, or a CI deploy needs credentials, loo
    - Google ID tokens from the metadata server (Cloud Run, Cloud Functions) → AWS `AssumeRoleWithWebIdentity`.
    - An AWS role's signed `GetCallerIdentity` → GCP workload identity federation (Lambda, ECS, EC2, App Runner, Batch, EKS Pod Identity).
    - Fly Machine OIDC tokens from `/.fly/api` → AWS (an IAM OIDC provider) and GCP (a workload identity pool).
+   - Cloudflare Workers OIDC tokens from an `oidc_token` binding (`sub = worker:<id>`) → AWS (an IAM OIDC provider), GCP (a workload identity pool) and Azure (a federated identity credential).
    - CI tokens (GitHub Actions, GitLab, Vercel) → see `alchemy/Auth/OidcToken`.
 
-   A host exposes its platform's tokens to bindings through `BaseRuntimeContext.oidcToken(audience)`, and its bundler sets `__ALCHEMY_HOST_IDENTITY__` so bindings keep only the exchange path. References: the federated branches of [AWSBindings.ts](./packages/aws/src/AWSBindings.ts) and [GCPBindings.ts](./packages/gcp/src/GCPBindings.ts), and [Fly internal/Oidc.ts](./packages/fly/src/internal/Oidc.ts).
-3. **The platform issues nothing** (Cloudflare Workers, Railway, Fly Sprites today): create a key for an identity that may do only what this one host needs, keep it `Redacted` so it deploys as a secret, and say in the binding's JSDoc why no federated path exists.
+   A host exposes its platform's tokens to bindings through `BaseRuntimeContext.oidcToken(audience)`, and its bundler sets `__ALCHEMY_HOST_IDENTITY__` so bindings keep only the exchange path. A host whose platform fixes each audience at deploy also implements `BaseRuntimeContext.oidcAudience`: a binding calls it at deploy to declare the audience and gets back the issuer and subject to trust. References: the federated branches of [AWSBindings.ts](./packages/aws/src/AWSBindings.ts), [GCPBindings.ts](./packages/gcp/src/GCPBindings.ts) and [AzureBindings.ts](./packages/azure/src/AzureBindings.ts), [Fly internal/Oidc.ts](./packages/fly/src/internal/Oidc.ts), and [Cloudflare WorkerRuntimeContext.ts](./packages/cloudflare/src/Workers/WorkerRuntimeContext.ts).
+3. **The platform issues nothing** (Railway, Fly Sprites, a Worker under `alchemy dev` today): create a key for an identity that may do only what this one host needs, keep it `Redacted` so it deploys as a secret, and say in the binding's JSDoc why no federated path exists.
 
 The same order applies when one runtime calls another. Authorize the caller by an identity the platform signs: IAM for Lambda invokes, a Google ID token checked by Cloud Run's invoker role, Fly's signed `Fly-Src` header naming the calling App ([Fly rpc.ts](./packages/fly/src/rpc.ts)). Use a shared random token only where the platform signs nothing (Railway's private network).
 
@@ -735,6 +763,28 @@ return Effect.fn(function* (repo: Repository) {
 ```
 
 A binding that reads its credential when its Layer is built must not fail there in a gateway: a gateway builds the host's whole program, and holds the credentials only of the bindings it serves (`Gateway.only`). Fail when the binding is called. Reference: [GitHub PushRepositoryHttp.ts](./packages/github/src/PushRepositoryHttp.ts), [ModalBindings.ts](./packages/modal/src/ModalBindings.ts).
+
+### AI sandboxes and workspaces
+
+An agent's sandbox is two choices, made apart: where its commands run (`AI.Sandboxes`) and where its files live (`AI.Workspaces`). Every platform exposes both under the same names, so changing platform changes the import, not the shape:
+
+```ts
+export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(
+  Layer.provide(AIAWS.EfsWorkspaces(Root)),
+);
+```
+
+Rules:
+
+- **One public shape.** A platform's module (`@alchemy.run/ai/<Platform>`) exports `<Kind>Sandboxes(base, options?)` and `<Storage>Workspaces(storage, options?)`, and nothing else for this. When a platform has one kind of sandbox it is plain `Sandboxes` (`AIE2B.Sandboxes`); when it has several, each is named for what runs it (`AIAWS.AgentCoreSandboxes`, `AIAWS.EcsSandboxes`). The helpers a Layer is built from (mounting, opening and removing a workspace) are never exported from a package root.
+- **Name storage for what it is.** `EfsWorkspaces`, `VolumeWorkspaces`, `BucketWorkspaces`, `SnapshotWorkspaces`, `DurableObjectWorkspaces`. Use the platform's own noun in full: not `ObjectWorkspaces`, which reads as object storage.
+- **A workspace is always required.** Every `Sandboxes` Layer has `AI.Workspaces` in its requirements, so leaving it out is a type error. `AI.EphemeralWorkspaces` is the explicit choice of the sandbox's own disk, and `AI.DirectoryWorkspaces(path)` is a directory that is already there. Never default one in silently.
+- **A workspaces Layer mounts nothing where it is provided.** It describes the mount, and the `Sandboxes` Layer runs it as the host of its sandboxes: the program's own host under `AI.LocalSandboxes`, the resource the sandboxes start from otherwise (an AgentCore Runtime, an ECS Task, an E2B Template). Build a storage Layer on the platform's mount binding (`AWS.EFS.Mount`, `Daytona.MountVolume`), which already decides which hosts it mounts on. Write the binding first if the platform has none. A platform that mounts storage as it creates a sandbox (Daytona, Modal, E2B) returns the binding's reference as `WorkspaceMount.mounts`, named for its `Sandboxes` Layer, which passes it to `create({ mounts })`; every other `Sandboxes` Layer refuses it.
+- **Three kinds of storage.** A mount (a file system or volume put in the sandbox), the platform keeping the sandbox's own disk (a snapshot or a pause: `AICloudflare.SnapshotWorkspaces`), and nothing kept (`AI.EphemeralWorkspaces`). Build to what the platform has; do not emulate one kind with another. Copying files out after every command is a last resort, and only where the platform's own store makes it the native choice (`AICloudflare.DurableObjectWorkspaces`).
+- **Refuse a pairing the platform cannot serve, at deploy, by name.** An EFS workspace under E2B sandboxes fails with the hosts EFS does mount on. Never fall back to another kind of storage.
+- **Say what survives.** A storage Layer's JSDoc states what its files outlive (an idle stop, a deploy, a new image), whether sessions can read each other's files, and whether it is a POSIX file system (a bucket is not: no renames, so no git).
+- **One conformance suite.** Every pairing a platform supports runs [`test/AI/workspaces/`](./packages/integration-tests/test/AI/workspaces/): a file written in a sandbox is there after `suspend` and `open`, is gone after `remove`, a second sandbox key does not get the first one's directory, and an unsupported pairing fails the deploy with its message. A platform adds a fixture, never a copy of the cases.
+- **Docs.** Each platform's `website/src/content/docs/ai/<platform>.mdx` has a "Keep a sandbox's files" section listing its storage Layers with what each survives, and [`ai/workspaces`](./website/src/content/docs/ai/workspaces.mdx) lists every platform's Layers.
 
 ### Isolate scope vs request scope (runtime bridges)
 
@@ -849,6 +899,40 @@ const cwd = yield* Effect.sync(() => process.cwd());
 ```
 
 Environment variables are configuration: read them through `effect/Config`, never `process.env`, so a provided `ConfigProvider` (`.env` files, profiles, tests) is honored. `Effect.sync` is only for process facts `Config` can't express, like `process.platform` or `process.cwd()`. Module-scope test gates (`test.skipIf(!!process.env.FAST)`) run outside Effect and are exempt.
+
+`node/no-process-env` is a lint error. Use these instead:
+
+```ts
+import { optionalEnv, envFlag } from "alchemy/Util/Env";
+import { readEnvValue, readEnvString } from "alchemy/RuntimeContext";
+
+const home = yield* optionalEnv("ALCHEMY_HOME"); // string | undefined, through Config
+const ci = yield* envFlag("CI");
+// a runtime host's `get`: a bound value, typed and Redacted as it was bound
+get: <T>(key: string) => readEnvValue<T>(key),
+// a fact about the running process in Construction code: a Config read there
+// is recorded at plan time and bound into the function's env
+const functionName = yield* readEnvString("AWS_LAMBDA_FUNCTION_NAME");
+```
+
+A child process inherits the environment with `extendEnv: true`; never spread `{ ...process.env }` into its `env`.
+
+The only `process.env` left is behind an `oxlint-disable-next-line node/no-process-env -- <reason>` on that line, for code that genuinely can't use `Config`: a bootstrap that fills the environment the runtime's `ConfigProvider` reads, handing a child the whole environment or withholding variables by prefix (`Config` can't list them), code that runs inside a framework with no Effect runtime (the Next.js cache handler, Vite plugin hooks), and settings a framework reads itself (`NODE_ENV`). A disable without a reason, or for a read `Config` can do, is a review failure.
+
+**Tests set configuration through a `ConfigProvider`, never by writing `process.env`.** Effect's default `ConfigProvider` snapshots the environment on its first read, so a variable a test sets afterwards is silently ignored, and the code under test falls back to its default. For `ALCHEMY_HOME` that default is the developer's real `~/.alchemy`: a test wired this way once overwrote a real Cloudflare login. `Test.make` builds a fresh provider per test; a hand-wired test provides one beneath the layers that read it (a sibling in `Layer.mergeAll` doesn't count):
+
+```ts
+Layer.provide(
+  ProfileStoreLive,
+  ConfigProvider.layer(ConfigProvider.fromUnknown({ ALCHEMY_HOME: dir })),
+);
+// or over the ambient config
+Effect.provideService(
+  effect,
+  ConfigProvider.ConfigProvider,
+  ConfigProvider.orElse(ConfigProvider.fromUnknown({ ALCHEMY_HOME: dir }), yield* ConfigProvider.ConfigProvider),
+);
+```
 
 This applies to **lifecycle operations, helpers, AND tests**. Tests must use `FileSystem.FileSystem`/`Path.Path` for any file/path access (see [Database.test.ts](./packages/integration-tests/test/Cloudflare/D1/Database.test.ts) for the pattern).
 :::
@@ -1295,7 +1379,7 @@ Output behavior (plain mode, the default):
 Runner semantics to know:
 
 - Everything runs in ONE bun process: files run concurrently (respecting `describe.sequential`), imports of all test files happen up-front (they must be lazy and pure — registration only, no top-level side effects beyond `Test.make`/`describe`/`test`).
-- Tests that mutate process-global state (e.g. `process.env.PATH`, `process.chdir`, `globalThis.__ALCHEMY_RUNTIME__`) must pass `{ exclusive: true }` in the test options to take the whole-process write lock. Tests that only contend for a shared cloud resource (an account singleton, a quota) pass a label instead — `{ exclusive: "aws:ses-account" }` serializes them with other holders of that label while the rest of the run continues. The same option works on `beforeAll`/`afterAll` hooks.
+- Tests that mutate process-global state (e.g. `process.chdir`, `globalThis.__ALCHEMY_RUNTIME__`) must pass `{ exclusive: true }` in the test options to take the whole-process write lock. Tests that only contend for a shared cloud resource (an account singleton, a quota) pass a label instead — `{ exclusive: "aws:ses-account" }` serializes them with other holders of that label while the rest of the run continues. The same option works on `beforeAll`/`afterAll` hooks.
 - The harness (`@alchemy.run/test` package) provides `describe`, `it`/`test` (incl. `it.effect`/`it.live`), hooks, `layer`, `expect`, and `assert`.
 - The runner runs in plain bun, so distilled resolves from `src/*.ts` via the `bun` export condition — a regenerated service is test-visible immediately, no `lib/` rebuild required.
 
@@ -1305,7 +1389,7 @@ Ironing out the AWS suite is an iterative loop, driven by a coordinator, that te
 
 Each iteration:
 
-0. **Clean slate** — first run `aws sso login` (the alchemy `testing` profile and the raw `aws` CLI ride the same SSO session; an expired token mid-round breaks the pipeline with auth errors — only escalate to a human if the login doesn't complete automatically). Then `pnpm nuke --yes` (deletes every alchemy-tagged cloud resource; `scripts/nuke.sh` already spares state buckets, SSO roles, and AWS-managed singletons) then `pnpm -C stacks alchemy state delete Nuke --config ./src/nuke.ts --profile testing --recursive`. Never overlap nuke with a running suite. Plain `pnpm clear:state` lacks the profile and dies on expired Cloudflare OAuth; nuke without `--yes` hangs on an interactive confirm in non-interactive shells.
+0. **Clean slate** — the alchemy `testing` profile stores an AWS access key, so the suite and nuke need no `aws sso login`. Out-of-band `aws` CLI calls default to an SSO profile: export the testing key as `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` instead (from `~/.alchemy/profiles/testing/aws.json`; never print the file). Then `pnpm nuke --yes` (deletes every alchemy-tagged cloud resource; `scripts/nuke.sh` already spares state buckets, SSO roles, and AWS-managed singletons) then `pnpm -C stacks alchemy state delete Nuke --config ./src/nuke.ts --profile testing --recursive`. Never overlap nuke with a running suite. Plain `pnpm clear:state` lacks the profile and dies on expired Cloudflare OAuth; nuke without `--yes` hangs on an interactive confirm in non-interactive shells.
 1. **Full suite, bounded** — `pnpm test:integration test/AWS --profile testing`. The runner defaults to `--concurrency 32`; NEVER override it to `unbounded` on a full-suite run: all ~775 files' `beforeAll` deploys start at once, the event loop saturates, and hundreds of fake 0ms `beforeAll TimeoutError` failures drown the real signal (heap is ~8.5 GB regardless of N — the constraint is CPU, not memory). Target ≤10 min wall-clock, hard cap 128; measured 32 → ~21 min clean. The saturation tell is `beforeAll` failures at 0ms; real failures fail slow. If the cap can't reach 10 min, the residual is individual slow files — skipIf-gate them per the speed doctrine.
 2. **Leak census** — `pnpm nuke --dry-run` after the suite; diff against the pre-suite baseline. Worklist = **failed services ∪ leaking services** (a service can pass green and still leak). Leave the leaked resources LIVE as forensic evidence for the fix agents; carry-over holdouts that survive repeated nuke passes (stuck deletes) go on the worklist too — their delete path is the bug.
 3. **Fix-fleet workflow** — one agent per service on the worklist (account-singleton services — CloudTrail, Config, SecurityHub, GuardDuty, ControlTower, IdentityCenter — run as a sequential chain; everything else fans out). Each agent gets its exact failures, its leak inventory, and this root-cause priority: **provider bug > distilled patch > test fix** — never paper over a provider leak in the test. Each agent runs ONLY its own suite (`pnpm test:integration test/AWS/{Service} --profile testing`), audits its tests for non-deterministic names (rely on PhysicalName auto-naming; random data in message payloads/idempotency tokens is fine), verifies zero orphans from its service via out-of-band distilled list/describe calls, and reports a structured result. Agents never run tsc/build and never run the account-wide nuke.

@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import type { BindingHooks, Module } from "../core/index.ts";
 import { DEFAULT_COMPATIBILITY_DATE } from "../core/internal/constants.ts";
+import { optionalEnv } from "../core/internal/Env.ts";
 import * as Runtime from "../core/Runtime.ts";
 import * as RuntimeServices from "../core/RuntimeServices.ts";
 import { PlatformServices } from "../Platform.ts";
@@ -143,7 +144,11 @@ const makeHandleSweep = (): (() => void) => {
 };
 
 const makePreviewContext = () =>
-  RuntimeServices.layerRuntime({ api: { accountId: process.env.CLOUDFLARE_ACCOUNT_ID! } }).pipe(
+  Layer.unwrap(
+    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
+    ),
+  ).pipe(
     Layer.provideMerge(PlatformServices),
     Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
   );

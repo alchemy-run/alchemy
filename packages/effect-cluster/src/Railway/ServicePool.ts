@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import { GATEWAY_PORT } from "../internal/Gateway.ts";
 import { makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 
+export { RUNNER_DOCKERFILE } from "../internal/PoolHost.ts";
+
 export interface ServicePoolOptions extends PoolSettings {
   /**
    * Number of runners: replicas of the pool's Railway Service.
@@ -33,6 +35,14 @@ export interface ServicePoolOptions extends PoolSettings {
    * @default 30
    */
   drainingSeconds?: number;
+  /**
+   * The runner image's Dockerfile, for runners that need more than Node,
+   * such as a package a class loads from disk at runtime (a WebAssembly
+   * file, a worker script) that the bundle can't carry. It must copy `*.mjs`
+   * into `/app` and run `/app/runner.mjs`: extend {@link RUNNER_DOCKERFILE}.
+   * @default RUNNER_DOCKERFILE
+   */
+  dockerfile?: string;
 }
 
 /**
@@ -71,6 +81,26 @@ export interface ServicePoolOptions extends PoolSettings {
  * }).pipe(Layer.provide(Database));
  * ```
  *
+ * **Example:** Runners with a package installed beside the bundle
+ * ```typescript
+ * export const Default = ClusterRailway.ServicePool("Default", {
+ *   // The package loads its .wasm from disk, which the bundle can't carry.
+ *   dockerfile: ClusterRailway.RUNNER_DOCKERFILE.replace(
+ *     "WORKDIR /app\n",
+ *     "WORKDIR /app\nRUN npm install --omit=dev --no-package-lock quickjs-wasi\n",
+ *   ),
+ * }).pipe(Layer.provide(Database));
+ * ```
+ *
+ * ### Reading configuration in a hosted class
+ * Values read during construction stay Redacted in the class, pool and
+ * Railway Service state. Each runner receives the original value through Config.
+ *
+ * **Example:** Read a token before building the entity's handlers
+ * ```typescript
+ * const token = yield* Config.Redacted("API_TOKEN");
+ * ```
+ *
  * @primitive
  */
 export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
@@ -79,6 +109,7 @@ export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
     id,
     settings: options,
     expected: "a Railway project (ClusterRailway.Database)",
+    ...(options.dockerfile === undefined ? {} : { dockerfile: options.dockerfile }),
     // The gateway's subdomain: Railway clips names to 32 characters.
     nameLength: 32,
     network: (database) => (database.network?.kind === "railway" ? database.network : undefined),
@@ -112,6 +143,6 @@ export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
             // addresses, which each runner advertises.
             CLUSTER_LISTEN_HOST: "::",
           })),
-        ) as unknown as Record<string, string>,
+        ),
       }).pipe(Effect.asVoid),
   });

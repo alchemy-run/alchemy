@@ -1,4 +1,4 @@
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -182,7 +182,7 @@ export const SearchTokenProvider = () =>
       const body = {
         name,
         cfApiId: news.cfApiId as string,
-        cfApiKey: Redacted.value(news.cfApiKey as Redacted.Redacted<string>),
+        cfApiKey: news.cfApiKey as Redacted.Redacted<string>,
         // Cloudflare defaults an omitted `legacy` to `true`, and legacy
         // (account-level instance) tokens cannot be managed via the per-token
         // routes — GET/DELETE `/ai-search/tokens/{id}` return 401, so they can
@@ -196,7 +196,7 @@ export const SearchTokenProvider = () =>
         // underlying API token propagates eventually-consistently, so a
         // transient `InvalidTokenCredentials` (code 7012) is retried
         // briefly before being treated as a real validation failure.
-        const created = yield* aisearch
+        const created = yield* aiSearch
           .createToken({ accountId: acct, ...body })
           .pipe(retryTokenPropagation);
         return toAttributes(created, acct);
@@ -210,7 +210,7 @@ export const SearchTokenProvider = () =>
         olds === undefined ||
         olds.cfApiKey === undefined ||
         !isResolved(olds.cfApiKey) ||
-        Redacted.value(olds.cfApiKey) !== body.cfApiKey;
+        Redacted.value(olds.cfApiKey) !== Redacted.value(body.cfApiKey);
       const dirty =
         keyRotated ||
         observed.name !== name ||
@@ -221,7 +221,7 @@ export const SearchTokenProvider = () =>
       }
 
       // The update is a PUT and always requires the full credential pair.
-      const updated = yield* aisearch
+      const updated = yield* aiSearch
         .updateToken({ accountId: acct, id: observed.id, ...body })
         .pipe(retryTokenPropagation);
       return toAttributes(updated, acct);
@@ -231,7 +231,7 @@ export const SearchTokenProvider = () =>
       // not nested under an instance — one paginated list per account.
       Effect.gen(function* () {
         const { accountId } = yield* yield* CloudflareEnvironment;
-        return yield* aisearch.listTokens.pages({ accountId, perPage: 50 }).pipe(
+        return yield* aiSearch.listTokens.pages({ accountId, perPage: 50 }).pipe(
           Stream.runCollect,
           Effect.map((chunk) =>
             Array.from(chunk).flatMap((page) =>
@@ -252,7 +252,7 @@ export const SearchTokenProvider = () =>
       // asynchronously — Cloudflare rejects the delete with
       // `token_in_use_by_instances` until the instance is gone, so ride
       // that out briefly.
-      yield* aisearch.deleteToken({ accountId: output.accountId, id: output.id }).pipe(
+      yield* aiSearch.deleteToken({ accountId: output.accountId, id: output.id }).pipe(
         Effect.retry({
           while: (e) => e._tag === "TokenInUseByInstances",
           // Allow brief asynchronous teardown, but surface a token still
@@ -265,7 +265,7 @@ export const SearchTokenProvider = () =>
     }),
   });
 
-type ObservedToken = aisearch.CreateTokenResponse;
+type ObservedToken = aiSearch.CreateTokenResponse;
 
 /**
  * Read a token by id, mapping "gone" (`TokenNotFound`, Cloudflare error
@@ -273,7 +273,7 @@ type ObservedToken = aisearch.CreateTokenResponse;
  * optional, so observed identity fields are re-asserted from the request.
  */
 const getToken = (accountId: string, id: string) =>
-  aisearch.readToken({ accountId, id }).pipe(
+  aiSearch.getToken({ accountId, id }).pipe(
     Effect.map((t): ObservedToken => ({
       id: t.id ?? id,
       name: t.name ?? "",
@@ -295,7 +295,7 @@ const getToken = (accountId: string, id: string) =>
  * can hit the limit), so this streams all pages and filters client-side.
  */
 const findTokenByName = (accountId: string, name: string) =>
-  aisearch.listTokens.items({ accountId, perPage: 50 }).pipe(
+  aiSearch.listTokens.items({ accountId, perPage: 50 }).pipe(
     Stream.filter((t) => t.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -322,7 +322,7 @@ const retryTokenPropagation = <A, E extends { _tag: string }, R>(effect: Effect.
   );
 
 const toAttributes = (
-  token: ObservedToken | aisearch.UpdateTokenResponse,
+  token: ObservedToken | aiSearch.UpdateTokenResponse,
   accountId: string,
 ): TokenAttributes => ({
   id: token.id,
