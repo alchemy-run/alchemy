@@ -232,33 +232,51 @@ export class RunTests extends AI.Tool<RunTests>()("run_tests", {
 }) {}
 ```
 
-### Make a call with an outside effect safe to run again
+### Charge or send only once
 
-A tool that sends a message or charges a card fits neither setting as it is. With `replay: "safe"`, a crash after the send and before its result is stored sends it again. Without it, the model is told the call was interrupted and may make a new call that sends it again. Key the effect on the call instead. A rerun answers the same call, so it has the same `callId`: claim the id in your own store before the effect, and return the stored result when the id is claimed already.
+A tool that charges a card or sends a message must not do it twice. A call that runs again keeps its `callId`, so build an idempotency key from it and pass the key to the service:
 
-```typescript
-export class SendText extends AI.Tool<SendText>()("send_text", {
-  description: "Send a text message to the customer.",
-  parameters: Schema.Struct({ to: Schema.String, text: Schema.String }),
-  success: Schema.Struct({ messageId: Schema.String }),
+```typescript title="src/GiveCredit.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Stripe from "@alchemy.run/stripe";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+export class GiveCredit extends AI.Tool<GiveCredit>()("give_credit", {
+  description: "Give a customer credit, in US cents.",
+  parameters: Schema.Struct({ customer: Schema.String, cents: Schema.Number }),
+  success: Schema.Struct({ grantId: Schema.String }),
   replay: "safe",
 }) {}
 
-export const SendTextLive = SendText.make(
+export const GiveCreditLive = GiveCredit.make(
   Effect.gen(function* () {
-    const sent = yield* SentTexts; // your store: one row per key, written before the send
-    const sms = yield* Sms;
-    return Effect.fn(function* ({ to, text }) {
+    const createGrant = yield* Stripe.CreateCreditGrant();
+
+    return Effect.fn(function* ({ customer, cents }) {
       const { conversationId, callId } = yield* AI.ToolCall;
-      return yield* sent.once(`${conversationId}/${callId}`, sms.send({ to, text }));
+      const grant = yield* createGrant({
+        customer,
+        amount: { type: "monetary", monetary: { currency: "usd", value: cents } },
+        applicability_config: { scope: { price_type: "metered" } },
+        idempotencyKey: `${conversationId}/${callId}`,
+      }).pipe(Effect.orDie);
+      return { grantId: grant.id };
     });
   }),
-);
+).pipe(Layer.provide(Stripe.CreateCreditGrantHttp));
 ```
 
-`once` claims the key, runs the send, and stores its result. For a key it has seen, it returns the stored result and does not send. When the send fails before the provider accepts it, release the claim so the rerun can send. When the provider may have accepted it, keep the claim, so no rerun sends a second message.
+If the first run reached Stripe, the second gets the same grant back and the customer is credited once.
 
-A crash between the send and storing its result leaves a key that is claimed and has no result. When the provider takes an idempotency key, pass it the same key and send again: the provider drops the duplicate and returns the first result. Otherwise fail the call with an error that says the message may have been sent, so the model does not send it again.
+If the service takes no key, leave `replay` out. Pi then tells the model the call was interrupted and may have partially run, so it can check before it tries again.
+
+### What each harness does
+
+[Pi](/ai/pi#surviving-a-crash) runs a cut-off call again only when its tool is `replay: "safe"`. [Claude Managed Agents](/aws/bedrock/managed-agents) runs any call that was never answered again, whatever its tool says, so give every tool with an outside effect a key there.
+
+[OpenCode](/ai/opencode#sessions-and-prompts) never runs a call again. It tells the model the call was interrupted, and if the model calls the tool again, that is a new call with a new `callId`. To cover that too, build the key from what the effect is for, such as an order's id.
 
 ## Declare only a name
 
