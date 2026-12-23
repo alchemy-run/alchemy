@@ -17,6 +17,12 @@ use std::sync::Arc;
 pub enum Stop {
     /// A command was refused, or an effect failed: with what.
     Reject(Value),
+    /// An effect died: with the defect. Only what asks how an effect ended sees it:
+    /// anywhere else it is code that is not run, since a handler that dies records nothing.
+    Die(Value),
+    /// An effect ended for more than one reason, all failures or all defects: with the
+    /// cause that holds them, as the library makes one.
+    Cause(Value),
     /// The host stopped it before a command, to go on later.
     Suspend,
     /// A saga waits for something to be given it under this name.
@@ -90,6 +96,14 @@ pub trait Host {
         None
     }
     /// Give a request context from here on, or take it back: what it was before.
+    /// Every service provided where the handler runs, each under its name: innermost last.
+    fn provided(&mut self) -> Vec<(Sym, Value)> {
+        Vec::new()
+    }
+    /// The time a handler is run at, where it is one: what `DateTime.now` gives.
+    fn now(&mut self) -> Option<f64> {
+        None
+    }
     fn provide(&mut self, _context: Sym, _value: Option<Value>) -> Option<Value> {
         None
     }
@@ -101,6 +115,8 @@ pub struct Program {
     pub module: Module,
     globals: FxHashMap<Sym, Value>,
     pub tag: Sym,
+    /// What a moment is made of: its kind, the time it is at, and what it is the same by.
+    pub moment: [Sym; 3],
     pub id: Sym,
     length: Sym,
     pipe: Sym,
@@ -114,6 +130,18 @@ pub struct Program {
     /// The values of the module the engine could not make, each with why: code that reads
     /// one is stopped there, and says this.
     unmade: FxHashMap<Sym, Unread>,
+    /// The library as the prelude writes it: each function by its module and its name, as
+    /// it was lowered, and what it is once something has read it.
+    prelude: FxHashMap<Sym, Written>,
+}
+
+/// A module of the library the prelude writes: its source and where it is among the files,
+/// and each function of it once the module is first asked for.
+struct Written {
+    name: &'static str,
+    source: &'static str,
+    file: u32,
+    functions: std::sync::OnceLock<FxHashMap<Sym, (Expr, std::sync::OnceLock<Value>)>>,
 }
 
 /// The class of what the engine itself hands a handler, for code that has no program at hand.
@@ -134,30 +162,29 @@ pub(crate) fn lib(lib: Lib) -> Value {
     Value::Lib(Arc::new(lib))
 }
 
-/// What a text is asked that the engine answers.
-const TEXT: [&str; 8] = [
-    "startsWith",
-    "endsWith",
-    "includes",
-    "trim",
-    "trimStart",
-    "trimEnd",
-    "toLowerCase",
-    "toUpperCase",
-];
-
-/// What JavaScript trims from the ends of a text: its white space and its line ends.
-fn blank(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
-    )
-}
+use crate::native::TEXT;
 
 impl Program {
-    pub fn new(mut names: Names, module: Module) -> Program {
+    pub fn new(mut names: Names, mut module: Module) -> Program {
         let mut globals = FxHashMap::default();
+        // The library the prelude writes: each file is lowered when something of its
+        // module is first asked for, as a file of the model is.
+        let mut prelude = FxHashMap::default();
+        for (name, source) in crate::prelude::MODULES {
+            let file = module.files.len().max(1) as u32;
+            module.files.push(format!("effect/{name}"));
+            let of = names.of(name);
+            globals.insert(of, lib(Lib::Module(of)));
+            prelude.insert(
+                of,
+                Written {
+                    name,
+                    source,
+                    file,
+                    functions: std::sync::OnceLock::new(),
+                },
+            );
+        }
         for name in [
             "Effect",
             "Schema",
@@ -184,22 +211,38 @@ impl Program {
             globals.insert(sym, lib(Lib::Module(sym)));
         }
         // A module of the library under another name is that module.
+        let library = globals.clone();
         for (alias, module) in &module.aliases {
-            if let Some(known) = globals.get(module).cloned() {
+            if let Some(known) = library.get(module).cloned() {
                 globals.insert(*alias, known);
+            }
+        }
+        // The language has an `Array`, a `String`, a `Number`, a `Boolean` and a `Function`
+        // of its own, and the library a module under each of those names: a name the model
+        // does not import from the library is the language's.
+        for name in crate::native::GLOBALS {
+            let sym = names.of(name);
+            if !module.aliases.iter().any(|(alias, _)| *alias == sym) {
+                let own = names.of(&format!("global:{name}"));
+                globals.insert(sym, lib(Lib::Module(own)));
             }
         }
         for sym in module.classes.keys() {
             globals.insert(*sym, lib(Lib::Class(*sym)));
         }
         let tag = names.of("_tag");
+        let moment = [
+            names.of("#DateTime"),
+            names.of("epochMilliseconds"),
+            names.of("\u{1}equal"),
+        ];
         let id = names.of("id");
         let length = names.of("length");
         let pipe = names.of("pipe");
         let given = names.of("#given");
         let mut library = rustc_hash::FxHashSet::default();
         let mut modules = rustc_hash::FxHashSet::default();
-        for row in crate::support::ROWS {
+        for row in crate::support::rows() {
             if row.kind != "library" || !row.runs {
                 continue;
             }
@@ -214,11 +257,15 @@ impl Program {
             }
         }
         GIVEN.store(given.0, std::sync::atomic::Ordering::Relaxed);
+        crate::ir::TAG.store(tag.0, std::sync::atomic::Ordering::Relaxed);
+        crate::ir::TO_STRING.store(names.of("toString").0, std::sync::atomic::Ordering::Relaxed);
+        crate::ir::VALUE_OF.store(names.of("valueOf").0, std::sync::atomic::Ordering::Relaxed);
         let mut program = Program {
             names,
             module,
             globals,
             tag,
+            moment,
             id,
             length,
             pipe,
@@ -226,7 +273,15 @@ impl Program {
             library,
             modules,
             unmade: FxHashMap::default(),
+            prelude,
         };
+        // One thing of a module under a name of the file's own: `import { pipe } from "effect"`.
+        for (local, of, member) in program.module.members.clone() {
+            let read = Expr::Member(Box::new(Expr::Lit(lib(Lib::Module(of)))), member);
+            if let Ok(value) = program.eval(&read, &Env::default(), &mut None) {
+                program.globals.insert(local, value);
+            }
+        }
         // The module's own functions see each other, whatever order they are written in.
         let consts: Vec<(Sym, Value)> = program
             .module
@@ -289,6 +344,28 @@ impl Program {
         }
     }
 
+    /// What the prelude writes under a name of a module of the library, where it writes one.
+    pub(crate) fn library_of(&self, module: Sym, member: Sym) -> Option<Res<Value>> {
+        let written = self.prelude.get(&module)?;
+        let functions = written.functions.get_or_init(|| {
+            match crate::lower::prelude(written.source, written.name, written.file, &self.names) {
+                Ok(lowered) => lowered
+                    .consts
+                    .into_iter()
+                    .map(|(member, expr)| (member, (expr, std::sync::OnceLock::new())))
+                    .collect(),
+                Err(_) => FxHashMap::default(),
+            }
+        });
+        let (expr, made) = functions.get(&member)?;
+        if let Some(value) = made.get() {
+            return Some(Ok(value.clone()));
+        }
+        Some(self.eval(expr, &Env::default(), &mut None).inspect(|value| {
+            let _ = made.set(value.clone());
+        }))
+    }
+
     /// What a name the library or the model gives stands for.
     pub fn global(&self, name: Sym) -> Option<&Value> {
         self.globals.get(&name)
@@ -317,6 +394,7 @@ impl Program {
         match key {
             Value::Str(text) => Ok(self.names.met(text)),
             Value::Num(number) => Ok(self.names.met(&written(*number))),
+            Value::Big(whole) => Ok(self.names.met(&whole.to_string())),
             _ => unread(line, "a computed key that is no text and no number"),
         }
     }
@@ -365,12 +443,38 @@ impl Program {
                         Value::Obj(obj) if obj.class == Some(self.given) && obj.get(key).is_none() => {
                             return self.ungiven(key);
                         }
+                        // A module taken apart: each name is what the module gives under it.
+                        Value::Lib(inner) if matches!(&**inner, Lib::Module(_) | Lib::Callable(..)) => self
+                            .eval(
+                            &Expr::Member(Box::new(Expr::Lit(value.clone())), key),
+                            &Env::default(),
+                            &mut None,
+                        )?,
                         Value::Obj(obj) => obj.get(key).cloned().unwrap_or(Value::Undef),
                         // JavaScript throws where there is nothing to take apart.
                         Value::Undef | Value::Null => {
                             return unread(0, "null or undefined taken apart, which throws");
                         }
-                        _ => Value::Undef,
+                        // A list or a text taken apart by a place: what is at it.
+                        other @ (Value::Arr(_) | Value::Str(_))
+                            if self.names.text(key).parse::<u32>().is_ok() =>
+                        {
+                            let at = self.names.text(key).parse::<u32>().unwrap_or(0);
+                            self.eval(
+                                &Expr::Index(
+                                    Box::new(Expr::Lit(other.clone())),
+                                    Box::new(Expr::Lit(Value::Num(f64::from(at)))),
+                                ),
+                                &Env::default(),
+                                &mut None,
+                            )?
+                        }
+                        // Anything else is read as a field of it is anywhere.
+                        other => self.eval(
+                            &Expr::Member(Box::new(Expr::Lit(other.clone())), key),
+                            &Env::default(),
+                            &mut None,
+                        )?,
                     };
                     env = self.bind(inner, field, env)?;
                 }
@@ -411,6 +515,11 @@ impl Program {
             Value::Lib(inner) => self.call_lib(inner, args, line, host),
             _ => unread(line, "a call of something that is no function"),
         }
+    }
+
+    /// A function of the model run with nothing given it, whether or not it is a generator.
+    pub(crate) fn run_closure(&self, closure: &Closure, host: &mut Option<&mut dyn Host>) -> Res<Value> {
+        self.run(closure, Vec::new(), host)
     }
 
     fn run(&self, closure: &Closure, args: Vec<Value>, host: &mut Option<&mut dyn Host>) -> Res<Value> {
@@ -510,8 +619,18 @@ impl Program {
                     }
                 }
                 Stmt::Each(pattern, list, body) => {
-                    let Value::Arr(items) = self.eval(list, env, host)? else {
-                        return unread(0, "a loop over something that is no list");
+                    let items = match self.eval(list, env, host)? {
+                        Value::Arr(items) => items,
+                        // A text is looped over a letter at a time.
+                        Value::Str(text) => Arc::new(
+                            text.chars()
+                                .map(|letter| Value::str(&letter.to_string()))
+                                .collect(),
+                        ),
+                        other => match self.iterated(&other) {
+                            Some(items) => items?,
+                            None => return unread(0, "a loop over something that is no list"),
+                        },
                     };
                     let depth = env.depth();
                     for item in items.iter() {
@@ -587,6 +706,7 @@ impl Program {
                 Lib::Member(_, member) => match self.names.text(*member) {
                     "asVoid" => return Ok(Arc::new(Lib::Op(Op::AsVoid))),
                     "result" => return Ok(Arc::new(Lib::Op(Op::Result))),
+                    "exit" => return Ok(Arc::new(Lib::Op(Op::Exit))),
                     "orDie" => return Ok(Arc::new(Lib::Op(Op::Same))),
                     "ignore" => return Ok(Arc::new(Lib::Op(Op::Ignore))),
                     _ => {}
@@ -631,6 +751,7 @@ impl Program {
                     | "orElseSucceed"
                     | "orDie"
                     | "ignore"
+                    | "exit"
             );
             let effect = matches!(&**base, Lib::Effect(_))
                 || matches!(&**base, Lib::Member(of, void)
@@ -638,11 +759,14 @@ impl Program {
             // Called with the effect first there is something more with it, but for the ones
             // that take nothing more: `Effect.andThen(effect)` alone is a step of a pipe that
             // goes on to that effect.
-            let alone = matches!(self.names.text(*member), "asVoid" | "result" | "orDie" | "ignore");
+            let alone = matches!(
+                self.names.text(*member),
+                "asVoid" | "result" | "orDie" | "ignore" | "exit"
+            );
             if dual && effect && (alone || args.len() >= 2) && self.names.text(*module) == "Effect" {
                 let base = args.remove(0);
                 let op = match self.names.text(*member) {
-                    "asVoid" | "result" | "orDie" | "ignore" => {
+                    "asVoid" | "result" | "orDie" | "ignore" | "exit" => {
                         self.op_of(&Value::Lib(callee.clone()), line)?
                     }
                     _ => {
@@ -656,7 +780,9 @@ impl Program {
         match &**callee {
             Lib::Member(module, member) => {
                 // Nothing of the library is run that the table does not name.
-                let named = self.library.contains(&(*module, *member)) || self.modules.contains(module);
+                let named = self.library.contains(&(*module, *member))
+                    || self.modules.contains(module)
+                    || self.names.text(*module) == "taggedEnum";
                 let module = self.names.text(*module);
                 let member = self.names.text(*member);
                 if !named {
@@ -665,10 +791,46 @@ impl Program {
                         format!("{module}.{member}, which the engine has no model for"),
                     );
                 }
+                // What `Data.taggedEnum()` gives under a tag: what makes a value of that tag.
+                if module == "taggedEnum" {
+                    let mut fields = match first(&mut args) {
+                        Value::Obj(given) => given.fields.clone(),
+                        _ => Vec::new(),
+                    };
+                    fields.retain(|(name, _)| *name != self.tag);
+                    fields.push((self.tag, Value::str(member)));
+                    return Ok(Value::Obj(Arc::new(Obj { class: None, fields })));
+                }
+                // `Option.getOrElse(orElse)`: what waits for the option.
+                if (module, member, args.len()) == ("Option", "getOrElse", 1) {
+                    let Lib::Member(module, member) = &**callee else {
+                        return unread(line, "Option.getOrElse of something that is no option");
+                    };
+                    return Ok(lib(Lib::Partial(*module, *member, args)));
+                }
                 match (module, member) {
                     ("Effect", "all") => Ok(lib(Lib::Effect(Effect::All(first(&mut args))))),
                     ("Effect", "forEach") => match first(&mut args) {
-                        Value::Arr(items) => Ok(lib(Lib::Effect(Effect::Each(items, first(&mut args))))),
+                        Value::Arr(items) => {
+                            let each = lib(Lib::Effect(Effect::Each(items, first(&mut args))));
+                            // `{ discard: true }`: what each gave is not kept.
+                            let discard = match args.first() {
+                                Some(Value::Obj(options)) => self
+                                    .names
+                                    .find("discard")
+                                    .and_then(|key| options.get(key))
+                                    .is_some_and(Value::truthy),
+                                _ => false,
+                            };
+                            Ok(if discard {
+                                lib(Lib::Effect(Effect::Piped {
+                                    base: each,
+                                    ops: vec![Arc::new(Lib::Op(Op::AsVoid))],
+                                }))
+                            } else {
+                                each
+                            })
+                        }
                         _ => unread(line, "Effect.forEach of something that is no list"),
                     },
                     ("Effect", "sync") => Ok(lib(Lib::Effect(Effect::Sync(first(&mut args))))),
@@ -683,10 +845,23 @@ impl Program {
                         Ok(lib(Lib::Op(Op::FilterOrFail(keep, first(&mut args)))))
                     }
                     ("Effect", "orElseSucceed") => Ok(lib(Lib::Op(Op::OrElseSucceed(first(&mut args))))),
-                    ("Result", "isSuccess" | "isFailure") => {
-                        Ok(Value::Bool(self.tag_of(&first(&mut args)).is_some_and(|tag| {
-                            (&*tag == "Success") == (member == "isSuccess")
-                        })))
+                    // Each reads the tag of what it is given, and so throws on nothing.
+                    ("Result" | "Exit", "isSuccess" | "isFailure") | ("Option", "isSome" | "isNone") => {
+                        let wanted = match member {
+                            "isSuccess" => "Success",
+                            "isFailure" => "Failure",
+                            "isSome" => "Some",
+                            _ => "None",
+                        };
+                        match first(&mut args) {
+                            Value::Undef | Value::Null => unread(
+                                line,
+                                format!("{module}.{member} of nothing, which throws: it reads its tag"),
+                            ),
+                            value => Ok(Value::Bool(
+                                self.tag_of(&value).is_some_and(|tag| &*tag == wanted),
+                            )),
+                        }
                     }
                     ("Result", "succeed") => Ok(self.tagged("Success", "success", first(&mut args))),
                     ("Result", "fail") => Ok(self.tagged("Failure", "failure", first(&mut args))),
@@ -707,105 +882,28 @@ impl Program {
                             self.some(value)
                         })
                     }
-                    ("Option", "isSome" | "isNone") => Ok(Value::Bool(
-                        self.tag_of(&first(&mut args))
-                            .is_some_and(|tag| (&*tag == "Some") == (member == "isSome")),
-                    )),
+                    // What an option holds, or something else where it is a `None`: whatever is
+                    // not a `None` is read for its `value`, as the library reads it.
                     ("Option", "getOrUndefined" | "getOrNull" | "getOrElse") => {
-                        let held = match first(&mut args) {
-                            Value::Obj(option) => {
-                                self.names.find("value").and_then(|key| option.get(key).cloned())
+                        let option = first(&mut args);
+                        match (&option, self.tag_of(&option).as_deref(), member) {
+                            (Value::Undef | Value::Null, ..) => unread(
+                                line,
+                                format!("Option.{member} of nothing, which throws: it reads its tag"),
+                            ),
+                            (_, Some("None"), "getOrNull") => Ok(Value::Null),
+                            (_, Some("None"), "getOrUndefined") => Ok(Value::Undef),
+                            (_, Some("None"), _) => self.call(&first(&mut args), Vec::new(), line, host),
+                            (Value::Obj(held), ..) => Ok(self
+                                .names
+                                .find("value")
+                                .and_then(|key| held.get(key).cloned())
+                                .unwrap_or(Value::Undef)),
+                            (Value::Lib(_), ..) => {
+                                unread(line, format!("Option.{member} of something of the library"))
                             }
-                            _ => None,
-                        };
-                        match (held, member) {
-                            (Some(value), _) if !matches!(value, Value::Undef) => Ok(value),
-                            (_, "getOrNull") => Ok(Value::Null),
-                            (_, "getOrElse") => self.call(&first(&mut args), Vec::new(), line, host),
                             _ => Ok(Value::Undef),
                         }
-                    }
-                    ("Array", "fromOption") => Ok(Value::Arr(Arc::new(match first(&mut args) {
-                        Value::Obj(option) => self
-                            .names
-                            .find("value")
-                            .and_then(|key| option.get(key).cloned())
-                            .filter(|value| !matches!(value, Value::Undef))
-                            .into_iter()
-                            .collect(),
-                        _ => Vec::new(),
-                    }))),
-                    ("Array", "isArray") => Ok(Value::Bool(matches!(first(&mut args), Value::Arr(_)))),
-                    ("Array", "of" | "make") => Ok(Value::Arr(Arc::new(args))),
-                    ("Array", "empty") => Ok(Value::Arr(Arc::new(Vec::new()))),
-                    ("Array", "head" | "last") => Ok(match first(&mut args) {
-                        Value::Arr(items) => {
-                            match if member == "head" {
-                                items.first()
-                            } else {
-                                items.last()
-                            } {
-                                Some(value) => self.tagged("Some", "value", value.clone()),
-                                None => self.tagged("None", "value", Value::Undef),
-                            }
-                        }
-                        _ => self.tagged("None", "value", Value::Undef),
-                    }),
-                    // `Array.contains(list, value)`: by what the values are, as `Equal.equals` has it.
-                    ("Array", "contains") if args.len() == 2 => match first(&mut args) {
-                        Value::Arr(items) => {
-                            let value = first(&mut args);
-                            Ok(Value::Bool(items.iter().any(|item| equal(item, &value))))
-                        }
-                        _ => unread(line, "Array.contains of something that is no list"),
-                    },
-                    ("Array", "append") if args.len() == 2 => match first(&mut args) {
-                        Value::Arr(items) => {
-                            let mut items = items.as_ref().clone();
-                            items.push(first(&mut args));
-                            Ok(Value::Arr(Arc::new(items)))
-                        }
-                        _ => unread(line, "Array.append to something that is no list"),
-                    },
-                    // The last so many: none for a count below one or that is no number.
-                    ("Array", "takeRight") if args.len() == 2 => match (first(&mut args), first(&mut args)) {
-                        (Value::Arr(items), Value::Num(count)) => {
-                            let count = if count.is_nan() { 0.0 } else { count.floor() };
-                            let kept = count.clamp(0.0, items.len() as f64) as usize;
-                            Ok(Value::Arr(Arc::new(items[items.len() - kept..].to_vec())))
-                        }
-                        _ => unread(
-                            line,
-                            "Array.takeRight of something that is no list, or by no number",
-                        ),
-                    },
-                    // Each value once, the first of each kept where it was.
-                    ("Array", "dedupe") => match first(&mut args) {
-                        Value::Arr(items) => {
-                            let mut kept: Vec<Value> = Vec::with_capacity(items.len());
-                            for item in items.iter() {
-                                if !kept.iter().any(|held| equal(held, item)) {
-                                    kept.push(item.clone());
-                                }
-                            }
-                            Ok(Value::Arr(Arc::new(kept)))
-                        }
-                        _ => unread(line, "Array.dedupe of something that is no list"),
-                    },
-                    // A function of a list, called with the list first, is the list's own.
-                    // What a list is asked, with the list first: the ones the library
-                    // takes the same way a list does.
-                    ("Array", "map" | "filter" | "flatMap" | "some" | "every")
-                        if matches!(args.first(), Some(Value::Arr(_))) =>
-                    {
-                        let list = args.remove(0);
-                        self.method(&list, self.names.met(member), args, line, host)
-                    }
-                    // `Array.reduce(list, from, f)`: what it starts from comes before the function.
-                    ("Array", "reduce") if matches!(args.first(), Some(Value::Arr(_))) && args.len() == 3 => {
-                        let list = args.remove(0);
-                        args.swap(0, 1);
-                        self.method(&list, self.names.met(member), args, line, host)
                     }
                     ("Stream", "make") => Ok(lib(Lib::Stream(Arc::new(args)))),
                     ("Stream", "fromIterable") => match first(&mut args) {
@@ -818,6 +916,7 @@ impl Program {
                     // Both give what the generator function gives when called: the effect of its body.
                     ("Effect", "gen") => self.call(&first(&mut args), Vec::new(), line, host),
                     ("Effect", "fn" | "fnUntraced") => Ok(first(&mut args)),
+                    ("Effect", "die") => Ok(lib(Lib::Effect(Effect::Die(first(&mut args))))),
                     ("Effect", "succeed") => Ok(lib(Lib::Effect(Effect::Succeed(first(&mut args))))),
                     ("DurableDeferred", "make") => match first(&mut args) {
                         Value::Str(name) => Ok(lib(Lib::Deferred(name))),
@@ -888,6 +987,22 @@ impl Program {
                             line,
                             "the fields of what a handler is given, which the engine does not give all of",
                         ),
+                        // What the library makes holds its tag another way than a plain
+                        // object does: its own fields are not the ones held here.
+                        Value::Obj(obj) if self.optional(&obj) => unread(
+                            line,
+                            "the fields of an option or a result, which the library holds another way",
+                        ),
+                        Value::Obj(obj)
+                            if obj
+                                .class
+                                .is_some_and(|class| self.names.text(class).starts_with('#')) =>
+                        {
+                            unread(
+                                line,
+                                "the fields of something the library makes, which it holds another way",
+                            )
+                        }
                         Value::Obj(obj) => Ok(Value::Arr(Arc::new(
                             self.listed(&obj)
                                 .into_iter()
@@ -906,14 +1021,6 @@ impl Program {
                             "Object.keys, values or entries of something that is no object",
                         ),
                     },
-                    ("Exit", "isSuccess") => Ok(Value::Bool(
-                        self.tag_of(&first(&mut args))
-                            .is_some_and(|tag| &*tag == "Success"),
-                    )),
-                    ("Exit", "isFailure") => Ok(Value::Bool(
-                        self.tag_of(&first(&mut args))
-                            .is_some_and(|tag| &*tag == "Failure"),
-                    )),
                     // What only a trace or a log sees changes nothing a rule reads.
                     (
                         "Effect",
@@ -922,7 +1029,16 @@ impl Program {
                     ("Effect", "provideService") => match first(&mut args) {
                         Value::Lib(inner) => match &*inner {
                             Lib::Class(context) => Ok(lib(Lib::Op(Op::Provide(*context, first(&mut args))))),
-                            _ => unread(line, "a service given that is no request context of the model"),
+                            // A key of a context: provided under the text it is named by.
+                            _ => match self.service(&Value::Lib(inner.clone())) {
+                                Some((key, _)) => Ok(lib(Lib::Op(Op::Provide(
+                                    self.names.met(&format!("service:{key}")),
+                                    first(&mut args),
+                                )))),
+                                None => {
+                                    unread(line, "a service given that is no request context of the model")
+                                }
+                            },
                         },
                         _ => unread(line, "a service given that is no request context of the model"),
                     },
@@ -930,44 +1046,6 @@ impl Program {
                         Some(made) => made,
                         None => unread(line, format!("Optic.{member}, which the engine has no model for")),
                     },
-                    // `Result.match(result, { onFailure, onSuccess })`.
-                    ("Result", "match") if args.len() == 2 => {
-                        let result = first(&mut args);
-                        let (key, held) = match self.tag_of(&result).as_deref() {
-                            Some("Success") => ("onSuccess", "success"),
-                            Some("Failure") => ("onFailure", "failure"),
-                            _ => return unread(line, "Result.match of something that is no Result"),
-                        };
-                        let field = |of: &Value, key: &str| match of {
-                            Value::Obj(obj) => self
-                                .names
-                                .find(key)
-                                .and_then(|key| obj.get(key).cloned())
-                                .unwrap_or(Value::Undef),
-                            _ => Value::Undef,
-                        };
-                        let case = field(&first(&mut args), key);
-                        self.call(&case, vec![field(&result, held)], line, host)
-                    }
-                    // `Result.getOrElse(result, orElse)`: the other is given the failure.
-                    ("Result", "getOrElse") if args.len() == 2 => {
-                        let result = first(&mut args);
-                        let field = |key: &str| match &result {
-                            Value::Obj(obj) => self
-                                .names
-                                .find(key)
-                                .and_then(|key| obj.get(key).cloned())
-                                .unwrap_or(Value::Undef),
-                            _ => Value::Undef,
-                        };
-                        match self.tag_of(&result).as_deref() {
-                            Some("Success") => Ok(field("success")),
-                            Some("Failure") => {
-                                self.call(&first(&mut args), vec![field("failure")], line, host)
-                            }
-                            _ => unread(line, "Result.getOrElse of something that is no Result"),
-                        }
-                    }
                     // A `Result` as an effect: what it holds, or a failure with what it failed with.
                     ("Effect", "fromResult") => {
                         let result = first(&mut args);
@@ -986,12 +1064,6 @@ impl Program {
                         }
                     }
                     ("Effect", "mapError") => Ok(lib(Lib::Op(Op::MapError(first(&mut args))))),
-                    // A time is the milliseconds it is at: a day is the day those fall on.
-                    ("DateTime", "formatIsoDate" | "formatIsoDateUtc") => match first(&mut args) {
-                        Value::Num(millis) => Ok(Value::Str(Arc::from(day_of(millis)))),
-                        _ => unread(line, "the day of something that is no time"),
-                    },
-                    ("DateTime", "toEpochMillis") => Ok(first(&mut args)),
                     ("Effect", "fail") => Ok(lib(Lib::Effect(Effect::Fail(first(&mut args))))),
                     ("Effect", "map") => Ok(lib(Lib::Op(Op::Map(first(&mut args))))),
                     ("Effect", "flatMap" | "andThen") => Ok(lib(Lib::Op(Op::FlatMap(first(&mut args))))),
@@ -1049,18 +1121,264 @@ impl Program {
                         },
                         _ => unread(line, "Schema.toIso of something that is no schema"),
                     },
-                    ("Schema", member) => Ok(match self.declared(member, &args) {
-                        Some(described) => lib(Lib::Schema(Arc::new(described))),
-                        None => Value::Lib(callee.clone()),
-                    }),
-                    // `Predicate.isTagged(value, tag)`, or with the tag alone, what asks it.
-                    ("Predicate", "isTagged") => match (args.len(), first(&mut args), first(&mut args)) {
-                        (1, Value::Str(tag), _) => Ok(lib(Lib::Tagged(vec![tag], false))),
-                        (2.., value, Value::Str(tag)) => {
-                            Ok(Value::Bool(self.tag_of(&value).is_some_and(|held| held == tag)))
-                        }
-                        _ => unread(line, "Predicate.isTagged of something that is no tag"),
+                    // Whether a value is what a schema says, where the schema is read whole.
+                    ("Schema", "is") => match args.first() {
+                        Some(schema @ Value::Lib(_)) if args.len() == 1 => match self.shaped(schema) {
+                            Some(Shape::Ty(ty)) => Ok(lib(Lib::Is(Arc::new(Described {
+                                ty,
+                                tag: None,
+                                cases: Vec::new(),
+                                shape: None,
+                            })))),
+                            Some(shape) => Ok(lib(Lib::Decode(
+                                Arc::new(Described {
+                                    ty: Type::Any,
+                                    tag: None,
+                                    cases: Vec::new(),
+                                    shape: Some(Arc::new(shape)),
+                                }),
+                                self.names.met("is"),
+                            ))),
+                            None => unread(line, "Schema.is of a schema the engine does not read whole"),
+                        },
+                        _ => unread(line, "Schema.is of something that is no schema"),
                     },
+                    ("Schema", "isSchema" | "isSchemaError") => match (member, args.first()) {
+                        // A check is a schema to the engine and none to the library: what is
+                        // one is said only where it is read as one or the other.
+                        ("isSchema", Some(Value::Lib(inner)))
+                            if matches!(&**inner, Lib::Schema(described)
+                                if matches!(described.shape.as_deref(), Some(Shape::Check(_)))) =>
+                        {
+                            Ok(Value::Bool(false))
+                        }
+                        ("isSchema", Some(schema @ Value::Lib(inner)))
+                            if match &**inner {
+                                Lib::Schema(described) => {
+                                    described.shape.is_some() || !matches!(described.ty, Type::Any)
+                                }
+                                _ => self.shaped(schema).is_some(),
+                            } =>
+                        {
+                            Ok(Value::Bool(true))
+                        }
+                        (_, Some(Value::Lib(_))) => {
+                            unread(line, "whether something of the library is a schema or its error")
+                        }
+                        _ => Ok(Value::Bool(false)),
+                    },
+                    // A value read by a schema, or written by one: of a schema read whole,
+                    // which changes nothing of what it keeps.
+                    ("Schema", member)
+                        if args.len() == 1
+                            && SCHEMA_CODECS.contains(&member)
+                            && self.shaped(&args[0]).is_some() =>
+                    {
+                        let shape = self.shaped(&args[0]);
+                        Ok(lib(Lib::Decode(
+                            Arc::new(Described {
+                                ty: Type::Any,
+                                tag: None,
+                                cases: Vec::new(),
+                                shape: shape.map(Arc::new),
+                            }),
+                            self.names.met(member),
+                        )))
+                    }
+                    // Checks given alone wait for the schema they are put on, and fields for
+                    // the struct they are added to.
+                    ("Schema", "check" | "fieldsAssign")
+                        if args.first().is_none_or(|first| self.shaped(first).is_none())
+                            || args.len() == 1 =>
+                    {
+                        match &**callee {
+                            Lib::Member(module, member) => Ok(lib(Lib::Partial(*module, *member, args))),
+                            _ => unread(line, format!("Schema.{member} of something that is no schema")),
+                        }
+                    }
+                    ("Schema", "check") => Ok(lib(Lib::Schema(Arc::new(
+                        self.checked(&args[0], &args[1..]).unwrap_or_else(|| Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                            shape: self.shape_checked(&args[0], &args[1..]).map(Arc::new),
+                        }),
+                    )))),
+                    ("Schema", "fieldsAssign") => {
+                        let shape = match (self.shaped(&args[0]), self.shape_of("Struct", &args[1..])) {
+                            (Some(Shape::Struct(mut fields)), Some(Shape::Struct(more)))
+                                if args.len() == 2 =>
+                            {
+                                for (name, of) in more {
+                                    match fields.iter_mut().find(|(held, _)| *held == name) {
+                                        Some(field) => field.1 = of,
+                                        None => fields.push((name, of)),
+                                    }
+                                }
+                                Some(Shape::Struct(fields))
+                            }
+                            _ => None,
+                        };
+                        Ok(lib(Lib::Schema(Arc::new(Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                            shape: shape.map(Arc::new),
+                        }))))
+                    }
+                    // A value a field that is left out reads as, given alone, waits for the
+                    // field it is put on.
+                    (
+                        "Schema",
+                        "withDecodingDefault"
+                        | "withDecodingDefaultKey"
+                        | "withDecodingDefaultType"
+                        | "withDecodingDefaultTypeKey",
+                    ) => {
+                        if args.len() == 1 {
+                            return match &**callee {
+                                Lib::Member(module, member) => Ok(lib(Lib::Partial(*module, *member, args))),
+                                _ => unread(line, format!("Schema.{member} of nothing")),
+                            };
+                        }
+                        let given = match args.get(1) {
+                            Some(Value::Lib(effect)) => match &**effect {
+                                Lib::Effect(Effect::Succeed(value)) => Some(value.clone()),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        let shape = self.shaped(&args[0]).zip(given).and_then(|(inner, given)| {
+                            matches!(inner, Shape::Optional(_)).then(|| {
+                                Shape::Default(
+                                    Box::new(inner),
+                                    given,
+                                    member.contains("Type"),
+                                    member.ends_with("Key"),
+                                )
+                            })
+                        });
+                        Ok(lib(Lib::Schema(Arc::new(Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                            shape: shape.map(Arc::new),
+                        }))))
+                    }
+                    // `Schema.Opaque<Self>()(schema)` is the schema itself.
+                    ("Schema", "Opaque") => match (args.as_slice(), &**callee) {
+                        ([], Lib::Member(module, member)) => Ok(lib(Lib::Partial(*module, *member, args))),
+                        ([schema], _) => Ok(schema.clone()),
+                        _ => unread(line, "Schema.Opaque of more than a schema"),
+                    },
+                    // A schema held to a guard, and one read after another: given alone, each
+                    // waits for the schema it is put on.
+                    ("Schema", "refine" | "decodeTo" | "encodeTo" | "decode" | "encode") => {
+                        // What a transformation reads with, and writes back with: each a
+                        // function of the value.
+                        let turns = |given: &Value| {
+                            let Value::Obj(given) = given else {
+                                return None;
+                            };
+                            let run = |name: &str| {
+                                let getter = given.get(self.names.find(name)?)?;
+                                if self.kind_made(getter) != Some("Getter") {
+                                    return None;
+                                }
+                                match getter {
+                                    Value::Obj(getter) => match getter.get(self.names.find("run")?)? {
+                                        run @ Value::Fn(_) => Some(run.clone()),
+                                        _ => None,
+                                    },
+                                    _ => None,
+                                }
+                            };
+                            Some((run("decode")?, run("encode")?))
+                        };
+                        let waits = match args.as_slice() {
+                            [_] => true,
+                            [_, Value::Obj(_)] => matches!(member, "decodeTo" | "encodeTo"),
+                            _ => false,
+                        };
+                        if waits {
+                            return match &**callee {
+                                Lib::Member(module, member) => Ok(lib(Lib::Partial(*module, *member, args))),
+                                _ => unread(line, format!("Schema.{member} of something that is no schema")),
+                            };
+                        }
+                        let both = |from: &Value, to: &Value| {
+                            self.shaped(from)
+                                .zip(self.shaped(to))
+                                .map(|(from, to)| (Box::new(from), Box::new(to)))
+                        };
+                        let turned = |from: Shape, to: Shape, with: &Value| {
+                            turns(with).map(|(decode, encode)| {
+                                Shape::Transform(Box::new(from), Box::new(to), decode, encode)
+                            })
+                        };
+                        let shape = match (member, args.as_slice()) {
+                            ("refine", [schema, guard @ Value::Fn(_)]) => self.shaped(schema).map(|shape| {
+                                Shape::Checked(Box::new(shape), vec![Check::Call(guard.clone(), true)])
+                            }),
+                            ("decodeTo", [from, to]) => {
+                                both(from, to).map(|(from, to)| Shape::Compose(from, to))
+                            }
+                            ("encodeTo", [to, from]) => {
+                                both(from, to).map(|(from, to)| Shape::Compose(from, to))
+                            }
+                            ("decodeTo", [from, to, with]) => {
+                                both(from, to).and_then(|(from, to)| turned(*from, *to, with))
+                            }
+                            ("encodeTo", [to, from, with]) => {
+                                both(from, to).and_then(|(from, to)| turned(*from, *to, with))
+                            }
+                            ("decode", [schema, with]) => self.shaped(schema).and_then(|shape| {
+                                turned(shape.clone(), Shape::TypeOf(Box::new(shape)), with)
+                            }),
+                            ("encode", [schema, with]) => self.shaped(schema).and_then(|shape| {
+                                turned(Shape::EncodedOf(Box::new(shape.clone())), shape, with)
+                            }),
+                            _ => None,
+                        };
+                        Ok(lib(Lib::Schema(Arc::new(Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                            shape: shape.map(Arc::new),
+                        }))))
+                    }
+                    // A name or a note put on a schema changes nothing of what it takes: given
+                    // alone, it waits for the schema.
+                    ("Schema", "brand" | "annotate" | "annotateKey" | "annotateEncoded") => {
+                        match (args.as_slice(), &**callee) {
+                            ([schema @ Value::Lib(_), _], _) => Ok(schema.clone()),
+                            ([_], Lib::Member(module, member)) => {
+                                Ok(lib(Lib::Partial(*module, *member, args)))
+                            }
+                            _ => unread(line, format!("Schema.{member} of something that is no schema")),
+                        }
+                    }
+                    // What gives something that is no schema is run or refused: it is never
+                    // left standing as a schema.
+                    ("Schema", member) if SCHEMA_ANSWERS.contains(&member) => {
+                        unread(line, format!("Schema.{member}, which the engine does not run"))
+                    }
+                    ("Schema", member) => {
+                        let shape = self.shape_of(member, &args).map(Arc::new);
+                        Ok(match (self.declared(member, &args), shape) {
+                            (Some(mut described), shape) => {
+                                described.shape = shape;
+                                lib(Lib::Schema(Arc::new(described)))
+                            }
+                            (None, Some(shape)) => lib(Lib::Schema(Arc::new(Described {
+                                ty: Type::Any,
+                                tag: None,
+                                cases: Vec::new(),
+                                shape: Some(shape),
+                            }))),
+                            (None, None) => Value::Lib(callee.clone()),
+                        })
+                    }
                     // A relation is what it is declared with: what it is over, and when it holds.
                     ("Domain", "Relation") => Ok(first(&mut args)),
                     ("Domain" | "Layer", _) => Ok(Value::Undef),
@@ -1103,6 +1421,53 @@ impl Program {
                 all.extend(rest.iter().cloned());
                 self.call_lib(&Arc::new(Lib::Member(*module, *member)), all, line, host)
             }
+            Lib::Decode(described, member) => {
+                if args
+                    .get(1)
+                    .is_some_and(|options| !matches!(options, Value::Undef))
+                {
+                    return unread(line, "a schema asked with options");
+                }
+                let member = self.names.text(*member);
+                let value = first(&mut args);
+                let read = match &described.shape {
+                    Some(shape) => keep(
+                        shape,
+                        &value,
+                        &self.names,
+                        match member {
+                            "is" => Way::Is,
+                            member if member.starts_with("decode") => Way::Decode,
+                            _ => Way::Encode,
+                        },
+                        &mut Cx {
+                            program: self,
+                            line,
+                            host,
+                            depth: 0,
+                        },
+                    ),
+                    None => kept(&described.ty, &value, &self.names),
+                };
+                match (read, member) {
+                    (None, _) => unread(line, "a value a schema is not followed over"),
+                    (Some(read), "is") => Ok(Value::Bool(read.is_some())),
+                    (Some(Some(value)), member) if member.ends_with("Option") => Ok(self.some(value)),
+                    (Some(None), member) if member.ends_with("Option") => {
+                        Ok(self.tagged("None", "value", Value::Undef))
+                    }
+                    (Some(Some(value)), member) if member.ends_with("Sync") => Ok(value),
+                    (Some(Some(value)), member) if member.ends_with("Exit") => Ok(self.exit(Ok(value))),
+                    (Some(Some(value)), member) if member.ends_with("Effect") => {
+                        Ok(lib(Lib::Effect(Effect::Succeed(value))))
+                    }
+                    (Some(Some(value)), _) => Ok(self.tagged("Success", "success", value)),
+                    (Some(None), _) => unread(
+                        line,
+                        format!("Schema.{member} of what the schema refuses, which fails with its error"),
+                    ),
+                }
+            }
             Lib::Is(described) => match allows(&described.ty, &first(&mut args), &self.names) {
                 Some(is) => Ok(Value::Bool(is)),
                 None => unread(line, "a guard of a schema the engine does not read whole"),
@@ -1117,6 +1482,54 @@ impl Program {
                 )),
             },
             Lib::Match(cases, other) => self.matched(&first(&mut args), cases, other.as_ref(), line, host),
+            Lib::Native(name) => self.native(name, args, line, host),
+            // `String(value)`, `Number(value)` and `Boolean(value)`, of the language's own.
+            Lib::Module(module) if self.names.text(*module).starts_with("global:") => {
+                match &self.names.text(*module)["global:".len()..] {
+                    "String" if args.is_empty() => Ok(Value::str("")),
+                    "Number" if args.is_empty() => Ok(Value::Num(0.0)),
+                    "String" => self.native("string", args, line, host),
+                    "Number" => self.native("number", args, line, host),
+                    "BigInt" => self.native("bigint", args, line, host),
+                    "Boolean" => Ok(Value::Bool(first(&mut args).truthy())),
+                    other => unread(line, format!("{other}(…), which the engine does not run")),
+                }
+            }
+            // A class of the library is made with `new`: called without, it throws.
+            Lib::Callable(_, fields)
+                if self
+                    .names
+                    .find("\u{1}class")
+                    .is_some_and(|key| fields.get(key).is_some()) =>
+            {
+                unread(line, "a class of the library called without new, which throws")
+            }
+            Lib::Callable(function, _) => self.call(function, args, line, host),
+            // Written both ways: with all it takes it is called, and without the value it
+            // works on it waits for it.
+            Lib::Dual(by, body) => {
+                let all = match by {
+                    Value::Num(arity) => args.len() as f64 >= *arity,
+                    by => self
+                        .call(by, vec![Value::Arr(Arc::new(args.clone()))], line, host)?
+                        .truthy(),
+                };
+                if all {
+                    self.call(body, args, line, host)
+                } else {
+                    Ok(lib(Lib::Curried(body.clone(), args)))
+                }
+            }
+            Lib::Curried(body, rest) => {
+                let mut all = vec![first(&mut args)];
+                all.extend(rest.iter().cloned());
+                self.call(body, all, line, host)
+            }
+            // A step of a pipe, called with the effect it is a step of.
+            Lib::Op(_) => Ok(lib(Lib::Effect(Effect::Piped {
+                base: first(&mut args),
+                ops: vec![callee.clone()],
+            }))),
             _ => unread(
                 line,
                 "a call of something of the library the engine has no model for",
@@ -1135,6 +1548,22 @@ impl Program {
         let name = self.names.text(name);
         if let Value::Lib(inner) = receiver {
             match &**inner {
+                Lib::Regex(regex) => return self.regex_method(regex, name, &args, line),
+                // A schema piped: each step is called with what the one before gave.
+                Lib::Schema(_) if name == "pipe" => {
+                    let mut value = receiver.clone();
+                    for step in args {
+                        value = self.call(&step, vec![value], line, host)?;
+                    }
+                    return Ok(value);
+                }
+                Lib::Member(module, _) if self.names.text(*module) == "Schema" && name == "pipe" => {
+                    let mut value = receiver.clone();
+                    for step in args {
+                        value = self.call(&step, vec![value], line, host)?;
+                    }
+                    return Ok(value);
+                }
                 // A schema made into another is a schema: `make` gives the value it was given,
                 // which a brand or a check leaves as it is.
                 Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
@@ -1149,12 +1578,14 @@ impl Program {
                                 ty: Type::Any,
                                 tag: None,
                                 cases: Vec::new(),
+                                shape: self.shape_checked(receiver, &args).map(Arc::new),
                             },
                         )))),
                         _ => lib(Lib::Schema(Arc::new(Described {
                             ty: Type::Any,
                             tag: None,
                             cases: Vec::new(),
+                            shape: None,
                         }))),
                     });
                 }
@@ -1175,6 +1606,7 @@ impl Program {
                                 ty: Type::Any,
                                 tag: described.tag.clone(),
                                 cases: described.cases.clone(),
+                                shape: self.shape_checked(receiver, &args).map(Arc::new),
                             }),
                         )))),
                         ("isAnyOf", _) => match args.first() {
@@ -1204,6 +1636,7 @@ impl Program {
                             ty: Type::Any,
                             tag: None,
                             cases: Vec::new(),
+                            shape: None,
                         })))),
                     };
                 }
@@ -1349,60 +1782,49 @@ impl Program {
             }
             return Ok(lib(Lib::Stream(Arc::new(items))));
         }
+        // A value the library made, piped: each step is called with what the one before gave.
+        if name == "pipe" && matches!(receiver, Value::Obj(_)) {
+            let mut value = receiver.clone();
+            for step in args {
+                value = self.call(&step, vec![value], line, host)?;
+            }
+            return Ok(value);
+        }
         if name == "pipe" {
+            // Each step is one the engine runs as it runs the effect, or a function of the
+            // library, called with the effect so far.
+            let mut current = receiver.clone();
             let mut ops = Vec::with_capacity(args.len());
             for arg in &args {
-                ops.push(self.op_of(arg, line)?);
+                let written = matches!(arg, Value::Fn(_))
+                    || matches!(arg, Value::Lib(inner) if matches!(
+                        &**inner,
+                        Lib::Dual(..) | Lib::Curried(..) | Lib::Callable(..) | Lib::Partial(..)
+                    ));
+                if !written {
+                    ops.push(self.op_of(arg, line)?);
+                    continue;
+                }
+                if !ops.is_empty() {
+                    current = lib(Lib::Effect(Effect::Piped {
+                        base: current,
+                        ops: std::mem::take(&mut ops),
+                    }));
+                }
+                current = self.call(arg, vec![current], line, host)?;
             }
-            return Ok(lib(Lib::Effect(Effect::Piped {
-                base: receiver.clone(),
-                ops,
-            })));
+            return Ok(if ops.is_empty() {
+                current
+            } else {
+                lib(Lib::Effect(Effect::Piped { base: current, ops }))
+            });
         }
         if let Value::Str(text) = receiver {
-            // What it is asked about is a text: JavaScript makes one of anything else.
-            let asked = |args: &[Value]| match args {
-                [Value::Str(other)] => Ok(other.clone()),
-                _ => unread(
-                    line,
-                    format!(".{name} of a text, given something that is not one text"),
-                ),
-            };
-            let nothing = |args: &[Value]| match args {
-                [] => Ok(()),
-                _ => unread(line, format!(".{name} of a text, given something")),
-            };
-            return Ok(match name {
-                "startsWith" => Value::Bool(text.starts_with(&*asked(&args)?)),
-                "endsWith" => Value::Bool(text.ends_with(&*asked(&args)?)),
-                "includes" => Value::Bool(text.contains(&*asked(&args)?)),
-                "trim" => {
-                    nothing(&args)?;
-                    Value::str(text.trim_matches(blank))
-                }
-                "trimStart" => {
-                    nothing(&args)?;
-                    Value::str(text.trim_start_matches(blank))
-                }
-                "trimEnd" => {
-                    nothing(&args)?;
-                    Value::str(text.trim_end_matches(blank))
-                }
-                "toLowerCase" => {
-                    nothing(&args)?;
-                    Value::str(&text.to_lowercase())
-                }
-                "toUpperCase" => {
-                    nothing(&args)?;
-                    Value::str(&text.to_uppercase())
-                }
-                _ => {
-                    return unread(
-                        line,
-                        format!(".{name} of a text, which the engine has no model for"),
-                    );
-                }
-            });
+            // What a text is asked with a regular expression.
+            if let Some(found) = self.text_regex(text, name, &args, line, host) {
+                return found;
+            }
+            return self.text_method(text, name, &args, line);
         }
         let Value::Arr(items) = receiver else {
             return unread(line, format!(".{name} of something that is no list"));
@@ -1468,6 +1890,81 @@ impl Program {
                 }
                 Ok(Value::Undef)
             }
+            "findIndex" => {
+                for (at, item) in items.iter().enumerate() {
+                    if apply(at, item, host)?.truthy() {
+                        return Ok(Value::Num(at as f64));
+                    }
+                }
+                Ok(Value::Num(-1.0))
+            }
+            "findLast" | "findLastIndex" => {
+                for (at, item) in items.iter().enumerate().rev() {
+                    if apply(at, item, host)?.truthy() {
+                        return Ok(if name == "findLast" {
+                            item.clone()
+                        } else {
+                            Value::Num(at as f64)
+                        });
+                    }
+                }
+                Ok(if name == "findLast" {
+                    Value::Undef
+                } else {
+                    Value::Num(-1.0)
+                })
+            }
+            // `list.at(place)`: a place below nothing counts from the end.
+            "at" => match &function {
+                Value::Num(at) => {
+                    let at = if at.is_nan() { 0.0 } else { at.trunc() };
+                    let at = if at < 0.0 { items.len() as f64 + at } else { at };
+                    Ok(if at >= 0.0 && at < items.len() as f64 {
+                        items[at as usize].clone()
+                    } else {
+                        Value::Undef
+                    })
+                }
+                Value::Undef => Ok(items.first().cloned().unwrap_or(Value::Undef)),
+                _ => unread(line, ".at of a list, at something that is no number"),
+            },
+            // The place of the first item that is the same: what is no number is never found.
+            "indexOf" => {
+                let from = self.from(args.first(), items.len(), line)?;
+                for (at, item) in items.iter().enumerate().skip(from) {
+                    match item.same(&function) {
+                        Some(true) => return Ok(Value::Num(at as f64)),
+                        Some(false) => {}
+                        None => {
+                            return unread(
+                                line,
+                                ".indexOf of something made: whether it is one of the items is not followed",
+                            );
+                        }
+                    }
+                }
+                Ok(Value::Num(-1.0))
+            }
+            // The items as text with something between them: nothing is written for one
+            // that is not there.
+            "join" => {
+                let between = match &function {
+                    Value::Undef => ",".to_string(),
+                    Value::Str(between) => between.to_string(),
+                    _ => return unread(line, ".join of a list, with something that is no text"),
+                };
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    parts.push(match item {
+                        Value::Null | Value::Undef => String::new(),
+                        other => match other.text() {
+                            Some(text) => text,
+                            None => return unread(line, ".join of a list that holds something made"),
+                        },
+                    });
+                }
+                Ok(Value::Str(Arc::from(parts.join(&between))))
+            }
             "reduce" => {
                 // With nothing to start from, the first item is where it starts.
                 let (mut total, from) = if args.is_empty() {
@@ -1491,7 +1988,8 @@ impl Program {
             // A list holds what is the same as one of its items, and there what is no number
             // is itself.
             "includes" => {
-                for item in items.iter() {
+                let from = self.from(args.first(), items.len(), line)?;
+                for item in items.iter().skip(from) {
                     let found = match (item, &function) {
                         (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
                         (a, b) => match a.same(b) {
@@ -1562,6 +2060,255 @@ impl Program {
         )
     }
 
+    /// Whether an object is one the library made, which can be piped: an option or a result.
+    /// Where a search of a list starts: the place given, counted from the end where it is
+    /// below nothing.
+    fn from(&self, given: Option<&Value>, length: usize, line: u32) -> Res<usize> {
+        match given {
+            None | Some(Value::Undef) => Ok(0),
+            Some(Value::Num(at)) => {
+                let at = if at.is_nan() { 0.0 } else { at.trunc() };
+                let at = if at < 0.0 {
+                    (length as f64 + at).max(0.0)
+                } else {
+                    at
+                };
+                Ok(at.min(length as f64) as usize)
+            }
+            Some(_) => unread(line, "a place to search from that is no number"),
+        }
+    }
+
+    /// What the language itself gives under a name of its own: `Number.isInteger`.
+    fn language(&self, of: &str, member: &str) -> Option<Value> {
+        let number = |value: f64| Some(Value::Num(value));
+        match (of, member) {
+            ("Array", "isArray") => self
+                .library_of(self.names.find("Array")?, self.names.find("isArray")?)
+                .and_then(Result::ok),
+            ("Number", "isInteger") => Some(lib(Lib::Native("isInteger"))),
+            ("Number", "isFinite") => Some(lib(Lib::Native("isFinite"))),
+            ("Number", "isNaN") => Some(lib(Lib::Native("isNaN"))),
+            ("Number", "isSafeInteger") => Some(lib(Lib::Native("isSafeInteger"))),
+            ("Number", "MAX_SAFE_INTEGER") => number(9_007_199_254_740_991.0),
+            ("Number", "MIN_SAFE_INTEGER") => number(-9_007_199_254_740_991.0),
+            ("Number", "MAX_VALUE") => number(f64::MAX),
+            ("Number", "MIN_VALUE") => number(5e-324),
+            ("Number", "EPSILON") => number(f64::EPSILON),
+            ("Number", "POSITIVE_INFINITY") => number(f64::INFINITY),
+            ("Number", "NEGATIVE_INFINITY") => number(f64::NEG_INFINITY),
+            ("Number", "NaN") => number(f64::NAN),
+            _ => None,
+        }
+    }
+
+    /// What a loop reads of something the library makes, where it can be looped over: its
+    /// items. One whose items are in an order the engine does not follow is not read past
+    /// the first.
+    pub(crate) fn iterated(&self, value: &Value) -> Option<Res<Arc<Vec<Value>>>> {
+        let Value::Obj(obj) = value else { return None };
+        self.kind_made(value)?;
+        let items = match obj.get(self.names.find("\u{1}iterate")?)? {
+            Value::Arr(items) => items.clone(),
+            _ => return None,
+        };
+        let unordered = self
+            .names
+            .find("\u{1}unordered")
+            .and_then(|key| obj.get(key))
+            .is_some_and(Value::truthy);
+        Some(if unordered && items.len() > 1 {
+            unread(
+                0,
+                "the order a hash map or a hash set gives what it holds in, which the engine does not follow",
+            )
+        } else {
+            Ok(items)
+        })
+    }
+
+    /// Something the library makes that is of a kind of its own: an exit, a cause, a chunk.
+    /// Its fields are the ones given, and code reads them as it reads an object's.
+    pub(crate) fn made_of(&self, kind: &str, fields: Vec<(Sym, Value)>) -> Value {
+        Value::Obj(Arc::new(Obj {
+            class: Some(self.names.met(&format!("#{kind}"))),
+            fields,
+        }))
+    }
+
+    /// Whether something is of a kind the library makes: `#Exit`.
+    pub(crate) fn kind_made(&self, value: &Value) -> Option<&str> {
+        match value {
+            Value::Obj(obj) => obj
+                .class
+                .map(|class| self.names.text(class))
+                .and_then(|name| name.strip_prefix('#')),
+            _ => None,
+        }
+    }
+
+    /// Whether a field is one the library keeps on what it makes and the engine does not.
+    pub(crate) fn kept(&self, obj: &Obj, key: &str) -> bool {
+        let Some(kind) = obj
+            .class
+            .map(|class| self.names.text(class))
+            .and_then(|name| name.strip_prefix('#'))
+        else {
+            return false;
+        };
+        crate::native::KEPT
+            .iter()
+            .any(|(of, keys)| *of == kind && keys.contains(&key))
+    }
+
+    /// How an effect ended, as an exit: with a value, or with the one reason it failed for.
+    pub(crate) fn exit(&self, ended: Result<Value, (&str, &str, Value)>) -> Value {
+        let names = &self.names;
+        match ended {
+            Ok(value) => self.made_of(
+                "Exit",
+                vec![(self.tag, Value::str("Success")), (names.met("value"), value)],
+            ),
+            Err((tag, key, held)) => {
+                let reason = self.made_of(
+                    "Reason",
+                    vec![(self.tag, Value::str(tag)), (names.met(key), held)],
+                );
+                let cause = self.made_of(
+                    "Cause",
+                    vec![(names.met("reasons"), Value::Arr(Arc::new(vec![reason])))],
+                );
+                self.made_of(
+                    "Exit",
+                    vec![(self.tag, Value::str("Failure")), (names.met("cause"), cause)],
+                )
+            }
+        }
+    }
+
+    /// The text a key of a context is named by, with what gives its value where nothing
+    /// provides it: nothing for what is no key.
+    pub(crate) fn service(&self, value: &Value) -> Option<(Arc<str>, Option<Value>)> {
+        let Value::Lib(inner) = value else { return None };
+        let Lib::Callable(_, fields) = &**inner else {
+            return None;
+        };
+        let Some(Value::Str(key)) = fields.get(self.names.find("\u{1}service")?) else {
+            return None;
+        };
+        let default = self
+            .names
+            .find("\u{1}reference")
+            .and_then(|marked| fields.get(marked))
+            .and_then(|_| fields.get(self.names.find("defaultValue")?).cloned());
+        Some((key.clone(), default))
+    }
+
+    /// A time in UTC, as `DateTime` makes a moment of it.
+    pub(crate) fn moment(&self, time: f64) -> Value {
+        let [kind, at, same] = self.moment;
+        Value::Obj(Arc::new(Obj {
+            class: Some(kind),
+            fields: vec![
+                (self.tag, Value::str("Utc")),
+                (at, Value::Num(time)),
+                (
+                    same,
+                    Value::Arr(Arc::new(vec![Value::str("Utc"), Value::Num(time)])),
+                ),
+            ],
+        }))
+    }
+
+    /// How an effect ended that failed, with the cause it failed for.
+    pub(crate) fn ended(&self, cause: Value) -> Value {
+        self.made_of(
+            "Exit",
+            vec![
+                (self.tag, Value::str("Failure")),
+                (self.names.met("cause"), cause),
+            ],
+        )
+    }
+
+    /// The reasons a cause holds.
+    fn reasons(&self, cause: &Value) -> Option<Arc<Vec<Value>>> {
+        match cause {
+            Value::Obj(cause) => match cause.get(self.names.find("reasons")?) {
+                Some(Value::Arr(reasons)) => Some(reasons.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The first failure of a cause that holds only failures: nothing for one of defects.
+    pub(crate) fn first_failure(&self, cause: &Value) -> Option<Value> {
+        match self.reasons(cause)?.first()? {
+            Value::Obj(reason) if matches!(reason.get(self.tag), Some(Value::Str(tag)) if &**tag == "Fail") => {
+                reason.get(self.names.find("error")?).cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// A cause with each failure it holds changed.
+    fn failures_mapped(
+        &self,
+        cause: &Value,
+        function: &Value,
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Value> {
+        let Some(reasons) = self.reasons(cause) else {
+            return unread(line, "a cause that holds no reasons");
+        };
+        if self.first_failure(cause).is_none() {
+            return Ok(cause.clone());
+        }
+        let mut out = Vec::with_capacity(reasons.len());
+        for reason in reasons.iter() {
+            let error = match reason {
+                Value::Obj(reason) => self.names.find("error").and_then(|key| reason.get(key).cloned()),
+                _ => None,
+            };
+            let Some(error) = error else {
+                return unread(line, "a cause of failures and of something else");
+            };
+            let error = self.call(function, vec![error], line, host)?;
+            out.push(self.made_of(
+                "Reason",
+                vec![(self.tag, Value::str("Fail")), (self.names.met("error"), error)],
+            ));
+        }
+        Ok(self.made_of(
+            "Cause",
+            vec![(self.names.met("reasons"), Value::Arr(Arc::new(out)))],
+        ))
+    }
+
+    /// Whether an object is an option or a result, as far as can be told: the library
+    /// holds the tag of one where a plain object does not, so its own fields are not these.
+    pub(crate) fn optional(&self, obj: &Obj) -> bool {
+        obj.class.is_none()
+            && matches!(
+                obj.get(self.tag),
+                Some(Value::Str(tag)) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")
+            )
+    }
+
+    pub(crate) fn piped(&self, obj: &Obj) -> bool {
+        obj.class
+            .is_some_and(|class| self.names.text(class).starts_with('#'))
+            || matches!(
+                obj.get(self.tag),
+                Some(Value::Str(tag)) if matches!(
+                    &**tag,
+                    "Some" | "None" | "Success" | "Failure" | "TypeMatcher" | "ValueMatcher"
+                )
+            )
+    }
+
     /// `Option.some(value)`: it holds its value even where that is not there.
     pub(crate) fn some(&self, value: Value) -> Value {
         let mut fields = vec![(self.tag, Value::str("Some")), (self.names.met("value"), value)];
@@ -1602,11 +2349,666 @@ impl Program {
                     "Number" => number(false, false),
                     "Finite" => number(false, true),
                     "Int" => number(true, true),
+                    "Natural" | "Port" => Type::Num {
+                        int: true,
+                        finite: true,
+                        min: Some(0.0),
+                        max: (self.names.text(*member) == "Port").then_some(65535.0),
+                        xmin: None,
+                        xmax: None,
+                    },
                     _ => Type::Any,
                 }
             }
             _ => Type::Any,
         }
+    }
+
+    /// What one of the schemas of numbers says a value is.
+    fn described_member(&self, member: &str) -> Type {
+        let number = |int, finite| Type::Num {
+            int,
+            finite,
+            min: None,
+            max: None,
+            xmin: None,
+            xmax: None,
+        };
+        match member {
+            "Int" => number(true, true),
+            _ => number(false, false),
+        }
+    }
+
+    /// What a schema is to `Schema.is` and to decoding, where it is read.
+    pub(crate) fn shaped(&self, schema: &Value) -> Option<Shape> {
+        let Value::Lib(inner) = schema else {
+            return None;
+        };
+        let typed = |ty: Type| whole(&ty).then_some(Shape::Ty(ty));
+        match &**inner {
+            Lib::Schema(described) => match &described.shape {
+                Some(shape) if !matches!(**shape, Shape::Check(_)) => Some((**shape).clone()),
+                Some(_) => None,
+                None => typed(described.ty.clone()),
+            },
+            Lib::Member(module, member) if self.names.text(*module) == "Schema" => {
+                match self.names.text(*member) {
+                    "NonEmptyString" => Some(Shape::Str(vec![Check::Len(1, None)])),
+                    "Char" => Some(Shape::Str(vec![Check::Len(1, Some(1))])),
+                    "Trimmed" => Some(Shape::Str(vec![Check::Trimmed])),
+                    "Unknown" | "Any" => Some(Shape::Unknown),
+                    "Void" => Some(Shape::Void),
+                    "Duration" => Some(Shape::Made(Made::Is("Duration", "isDuration"))),
+                    "BigDecimal" => Some(Shape::Made(Made::Is("BigDecimal", "isBigDecimal"))),
+                    "DateTimeUtc" => Some(Shape::Made(Made::Is("DateTime", "isUtc"))),
+                    "Rational" => Some(Shape::Made(Made::Is("Rational", "isRational"))),
+                    "DateTimeZoned" => Some(Shape::Made(Made::Is("DateTime", "isZoned"))),
+                    "TimeZone" => Some(Shape::Made(Made::Is("DateTime", "isTimeZone"))),
+                    "TimeZoneOffset" => Some(Shape::Made(Made::Is("DateTime", "isTimeZoneOffset"))),
+                    // No value a model holds is a symbol.
+                    "Symbol" => Some(Shape::Union(Vec::new())),
+                    "DurationFromMillis" => Some(Shape::Made(Made::From(
+                        "Duration",
+                        "isDuration",
+                        Box::new(Shape::Ty(self.described_member("Number"))),
+                        ("millis", false),
+                        ("toMillis", false),
+                    ))),
+                    "DurationFromNanos" => Some(Shape::Made(Made::From(
+                        "Duration",
+                        "isDuration",
+                        Box::new(Shape::Big(Vec::new())),
+                        ("nanos", false),
+                        ("toNanos", true),
+                    ))),
+                    "DateTimeUtcFromMillis" => Some(Shape::Made(Made::From(
+                        "DateTime",
+                        "isUtc",
+                        Box::new(Shape::Ty(self.described_member("Int"))),
+                        ("make", true),
+                        ("toEpochMillis", false),
+                    ))),
+                    "RationalFromString" => Some(Shape::Made(Made::From(
+                        "Rational",
+                        "isRational",
+                        Box::new(Shape::Ty(Type::String)),
+                        ("fromString", true),
+                        ("format", false),
+                    ))),
+                    // What a duration is written back as is its own text, which is not followed.
+                    "DurationFromString" => Some(Shape::Made(Made::From(
+                        "Duration",
+                        "isDuration",
+                        Box::new(Shape::Ty(Type::String)),
+                        ("fromInput", true),
+                        ("", false),
+                    ))),
+                    "BigDecimalFromString" => Some(Shape::Made(Made::From(
+                        "BigDecimal",
+                        "isBigDecimal",
+                        Box::new(Shape::Ty(Type::String)),
+                        ("fromString", true),
+                        ("format", false),
+                    ))),
+                    "StringForLiteralAutocomplete" => Some(Shape::Ty(Type::String)),
+                    "TrueLiterals" | "FalseLiterals" => Some(Shape::Union(
+                        if self.names.text(*member) == "TrueLiterals" {
+                            ["true", "yes", "on", "1", "y"]
+                        } else {
+                            ["false", "no", "off", "0", "n"]
+                        }
+                        .iter()
+                        .map(|text| {
+                            Shape::Ty(Type::Lit {
+                                value: serde_json::Value::String(text.to_string()),
+                            })
+                        })
+                        .collect(),
+                    )),
+                    "NumberFromString" => Some(Shape::Codec(Codec::NumberFromString(false))),
+                    "FiniteFromString" => Some(Shape::Codec(Codec::NumberFromString(true))),
+                    "Trim" => Some(Shape::Codec(Codec::Trim)),
+                    "BooleanFromBit" => Some(Shape::Codec(Codec::BooleanFromBit)),
+                    "BooleanLiterals" => Some(Shape::Codec(Codec::BooleanLiterals)),
+                    "StringFromBase64" => Some(Shape::Codec(Codec::Base64(false))),
+                    "StringFromBase64Url" => Some(Shape::Codec(Codec::Base64(true))),
+                    "StringFromHex" => Some(Shape::Codec(Codec::Hex)),
+                    "StringFromUriComponent" => Some(Shape::Codec(Codec::Uri)),
+                    "UnknownFromJsonString" => Some(Shape::Codec(Codec::Json)),
+                    "BigIntFromString" => Some(Shape::Codec(Codec::BigIntFromString)),
+                    "Never" => Some(Shape::Union(Vec::new())),
+                    "ObjectKeyword" => Some(Shape::Object),
+                    "BigInt" => Some(Shape::Big(Vec::new())),
+                    "PropertyKey" => Some(Shape::Union(vec![
+                        Shape::Ty(Type::String),
+                        Shape::Ty(Type::Num {
+                            int: false,
+                            finite: true,
+                            min: None,
+                            max: None,
+                            xmin: None,
+                            xmax: None,
+                        }),
+                    ])),
+                    "Json" | "MutableJson" => Some(Shape::Json),
+                    "JsonObject" => Some(Shape::Record(Box::new(Shape::Json), 0, None)),
+                    _ => typed(self.described(schema)),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `Schema.member(...args)` as `Schema.is` and decoding read it: nothing where a part of
+    /// it is not read.
+    fn shape_of(&self, member: &str, args: &[Value]) -> Option<Shape> {
+        let fields = |given: &Value, tag: Option<&str>| {
+            let Value::Obj(given) = given else {
+                return None;
+            };
+            let mut fields = Vec::with_capacity(given.fields.len() + 1);
+            if let Some(tag) = tag {
+                fields.push((
+                    Arc::from("_tag"),
+                    Shape::Ty(Type::Lit {
+                        value: serde_json::Value::String(tag.to_string()),
+                    }),
+                ));
+            }
+            for (name, schema) in &given.fields {
+                fields.push((Arc::from(self.names.text(*name)), self.shaped(schema)?));
+            }
+            Some(Shape::Struct(fields))
+        };
+        let length = |at: usize| match args.get(at) {
+            Some(Value::Num(length))
+                if length.fract() == 0.0 && *length >= 0.0 && *length <= 4294967295.0 =>
+            {
+                Some(*length as usize)
+            }
+            _ => None,
+        };
+        let text = |check: fn(Arc<str>) -> Check| match args {
+            [Value::Str(text)] => Some(Shape::Check(check(text.clone()))),
+            _ => None,
+        };
+        let bare = |check: Check| args.is_empty().then_some(Shape::Check(check));
+        let with = |others: Vec<Shape>| {
+            let mut of = vec![self.shaped(args.first()?)?];
+            of.extend(others);
+            (args.len() == 1).then_some(Shape::Union(of))
+        };
+        match member {
+            "Struct" if args.len() == 1 => fields(&args[0], None),
+            "TaggedStruct" if args.len() == 2 => match &args[0] {
+                Value::Str(tag) => fields(&args[1], Some(tag)),
+                _ => None,
+            },
+            "TaggedUnion" if args.len() == 1 => {
+                let Value::Obj(given) = &args[0] else {
+                    return None;
+                };
+                given
+                    .fields
+                    .iter()
+                    .map(|(name, of)| fields(of, Some(self.names.text(*name))))
+                    .collect::<Option<_>>()
+                    .map(Shape::Union)
+            }
+            "Union" if args.len() == 1 => match &args[0] {
+                Value::Arr(members) => members
+                    .iter()
+                    .map(|member| self.shaped(member))
+                    .collect::<Option<_>>()
+                    .map(Shape::Union),
+                _ => None,
+            },
+            "Tuple" if args.len() == 1 => match &args[0] {
+                Value::Arr(members) => members
+                    .iter()
+                    .map(|member| self.shaped(member))
+                    .collect::<Option<_>>()
+                    .map(Shape::Tuple),
+                _ => None,
+            },
+            "Array" | "NonEmptyArray" if args.len() == 1 => Some(Shape::List(
+                Box::new(self.shaped(&args[0])?),
+                usize::from(member == "NonEmptyArray"),
+                None,
+            )),
+            // An object of any keys, where a key is any text: and of the keys that are
+            // named, where a key is one of some texts.
+            "Record" if args.len() == 2 => {
+                let of = self.shaped(&args[1])?;
+                let named = |ty: &Type| match ty {
+                    Type::Lit {
+                        value: serde_json::Value::String(key),
+                    } => Some((Arc::from(key.as_str()), of.clone())),
+                    _ => None,
+                };
+                match self.shaped(&args[0])? {
+                    Shape::Ty(Type::String) => Some(Shape::Record(Box::new(of), 0, None)),
+                    Shape::Ty(key @ Type::Lit { .. }) => Some(Shape::Struct(vec![named(&key)?])),
+                    Shape::Ty(Type::Union { of: keys }) if !keys.is_empty() => {
+                        keys.iter().map(named).collect::<Option<_>>().map(Shape::Struct)
+                    }
+                    _ => None,
+                }
+            }
+            "TupleWithRest" if args.len() == 2 => match (self.shaped(&args[0])?, &args[1]) {
+                (Shape::Tuple(first), Value::Arr(rest)) if rest.len() == 1 => {
+                    Some(Shape::TupleRest(first, Box::new(self.shaped(&rest[0])?)))
+                }
+                _ => None,
+            },
+            "StructWithRest" if args.len() == 2 => match (self.shaped(&args[0])?, &args[1]) {
+                (Shape::Struct(fields), Value::Arr(rest)) if rest.len() == 1 => {
+                    match self.shaped(&rest[0])? {
+                        Shape::Record(of, 0, None) => Some(Shape::StructRest(fields, of)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            // The values of an object, each a text or a number: a number's own name, which
+            // an enum of the language writes back, is no value of it.
+            "Enum" if args.len() == 1 => {
+                let Value::Obj(given) = &args[0] else {
+                    return None;
+                };
+                let mut of = Vec::new();
+                for (_, value) in &given.fields {
+                    let back = match value {
+                        Value::Str(text) => self.names.find(text),
+                        Value::Num(number) if number.fract() == 0.0 && number.abs() < 1e15 => {
+                            self.names.find(&format!("{}", *number as i64))
+                        }
+                        Value::Num(number) if number.is_finite() => None,
+                        _ => return None,
+                    };
+                    if matches!(back.and_then(|key| given.get(key)), Some(Value::Num(_))) {
+                        continue;
+                    }
+                    of.push(Shape::Ty(Type::Lit {
+                        value: match value {
+                            Value::Str(text) => serde_json::Value::String(text.to_string()),
+                            Value::Num(number) => serde_json::Number::from_f64(*number)?.into(),
+                            _ => return None,
+                        },
+                    }));
+                }
+                Some(Shape::Union(of))
+            }
+            // What changes nothing of what a schema takes.
+            "mutable" | "mutableKey" if args.len() == 1 => self.shaped(&args[0]),
+            "toType" if args.len() == 1 => Some(Shape::TypeOf(Box::new(self.shaped(&args[0])?))),
+            "toEncoded" if args.len() == 1 => Some(Shape::EncodedOf(Box::new(self.shaped(&args[0])?))),
+            "Option" if args.len() == 1 => Some(Shape::OptionOf(Box::new(self.shaped(&args[0])?))),
+            "OptionFromNullOr" | "OptionFromUndefinedOr" if args.len() == 1 => Some(Shape::OptionFrom(
+                member == "OptionFromNullOr",
+                Box::new(self.shaped(&args[0])?),
+            )),
+            "revealCodec" | "revealBottom" if args.len() == 1 => self.shaped(&args[0]),
+            "Chunk" if args.len() == 1 => Some(Shape::Made(Made::Each(
+                "Chunk",
+                "isChunk",
+                "toArray",
+                "fromIterable",
+                Box::new(self.shaped(&args[0])?),
+            ))),
+            "HashSet" if args.len() == 1 => Some(Shape::Made(Made::Each(
+                "HashSet",
+                "isHashSet",
+                "",
+                "fromIterable",
+                Box::new(self.shaped(&args[0])?),
+            ))),
+            "HashMap" if args.len() == 2 => Some(Shape::Made(Made::Each(
+                "HashMap",
+                "isHashMap",
+                "toEntries",
+                "fromIterable",
+                Box::new(Shape::Tuple(vec![self.shaped(&args[0])?, self.shaped(&args[1])?])),
+            ))),
+            "Redacted" | "RedactedFromValue" if args.len() == 1 => Some(Shape::Made(Made::Redacted(
+                Box::new(self.shaped(&args[0])?),
+                member == "RedactedFromValue",
+            ))),
+            "fromJsonString" if args.len() == 1 => Some(Shape::Compose(
+                Box::new(Shape::Codec(Codec::Json)),
+                Box::new(self.shaped(&args[0])?),
+            )),
+            "makeFilter" => match args {
+                [filter @ Value::Fn(_)] => Some(Shape::Check(Check::Call(filter.clone(), false))),
+                _ => None,
+            },
+            "isMultipleOf" => match args {
+                [Value::Num(divisor)] if divisor.is_finite() && *divisor != 0.0 => {
+                    Some(Shape::Check(Check::Multiple(divisor.abs())))
+                }
+                _ => None,
+            },
+            "isUnique" => bare(Check::Unique),
+            "isUniqueKey" => bare(Check::UniqueKey),
+            "isPropertyNames" if args.len() == 1 => {
+                Some(Shape::Check(Check::Keys(Box::new(self.shaped(&args[0])?))))
+            }
+            // A decimal held to a bound, by the library's own order of decimals.
+            "isGreaterThanBigDecimal"
+            | "isGreaterThanOrEqualToBigDecimal"
+            | "isLessThanBigDecimal"
+            | "isLessThanOrEqualToBigDecimal"
+                if args.len() == 1 =>
+            {
+                let compare: &'static str = match member {
+                    "isGreaterThanBigDecimal" => "isGreaterThan",
+                    "isGreaterThanOrEqualToBigDecimal" => "isGreaterThanOrEqualTo",
+                    "isLessThanBigDecimal" => "isLessThan",
+                    _ => "isLessThanOrEqualTo",
+                };
+                Some(Shape::Check(Check::Library(
+                    "BigDecimal",
+                    compare,
+                    vec![args[0].clone()],
+                )))
+            }
+            "isBetweenBigDecimal" if args.len() == 1 => {
+                let Value::Obj(options) = &args[0] else {
+                    return None;
+                };
+                let held = |name: &str| self.names.find(name).and_then(|key| options.get(key));
+                let open = |name: &str| match held(name) {
+                    None | Some(Value::Undef) => Some(false),
+                    Some(Value::Bool(open)) => Some(*open),
+                    _ => None,
+                };
+                let least = held("minimum")?.clone();
+                let most = held("maximum")?.clone();
+                Some(Shape::Check(Check::All(vec![
+                    Check::Library(
+                        "BigDecimal",
+                        if open("exclusiveMinimum")? {
+                            "isGreaterThan"
+                        } else {
+                            "isGreaterThanOrEqualTo"
+                        },
+                        vec![least],
+                    ),
+                    Check::Library(
+                        "BigDecimal",
+                        if open("exclusiveMaximum")? {
+                            "isLessThan"
+                        } else {
+                            "isLessThanOrEqualTo"
+                        },
+                        vec![most],
+                    ),
+                ])))
+            }
+            "makeFilterGroup" => match args {
+                [Value::Arr(checks)] => checks
+                    .iter()
+                    .map(|check| match check {
+                        Value::Lib(inner) => match &**inner {
+                            Lib::Schema(described) => match described.shape.as_deref() {
+                                Some(Shape::Check(check)) if !matches!(check, Check::Number) => {
+                                    Some(check.clone())
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .collect::<Option<_>>()
+                    .map(|all| Shape::Check(Check::All(all))),
+                _ => None,
+            },
+            "ArrayEnsure" if args.len() == 1 => Some(Shape::Ensure(Box::new(self.shaped(&args[0])?))),
+            "UniqueArray" if args.len() == 1 => Some(Shape::Checked(
+                Box::new(Shape::List(Box::new(self.shaped(&args[0])?), 0, None)),
+                vec![Check::Unique],
+            )),
+            "suspend" => match args {
+                [thunk @ Value::Fn(_)] => Some(Shape::Suspend(thunk.clone())),
+                _ => None,
+            },
+            // What a field that may be left out, or hold nothing, was before.
+            "required" if args.len() == 1 => match self.shaped(&args[0])? {
+                Shape::Optional(inner) => match *inner {
+                    Shape::Union(mut of) if of.len() == 2 => Some(of.remove(0)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            "Result" if args.len() == 2 => Some(Shape::ResultOf(
+                Box::new(self.shaped(&args[0])?),
+                Box::new(self.shaped(&args[1])?),
+            )),
+            "OptionFromNullishOr" if args.len() == 1 => {
+                Some(Shape::OptionNullish(Box::new(self.shaped(&args[0])?)))
+            }
+            "OptionFromOptionalKey" | "OptionFromOptional" | "OptionFromOptionalNullOr"
+                if args.len() == 1 =>
+            {
+                Some(Shape::OptionField(
+                    member != "OptionFromOptionalKey",
+                    member == "OptionFromOptionalNullOr",
+                    Box::new(self.shaped(&args[0])?),
+                ))
+            }
+            "tagDefaultOmit" => match args {
+                [Value::Str(tag)] => Some(Shape::TagOmit(tag.clone())),
+                _ => None,
+            },
+            "isGreaterThanBigInt"
+            | "isGreaterThanOrEqualToBigInt"
+            | "isLessThanBigInt"
+            | "isLessThanOrEqualToBigInt" => match args {
+                [Value::Big(bound)] => {
+                    let end = Some((bound.clone(), member.contains("OrEqualTo")));
+                    Some(Shape::Check(if member.starts_with("isGreater") {
+                        Check::BigBound(end, None)
+                    } else {
+                        Check::BigBound(None, end)
+                    }))
+                }
+                _ => None,
+            },
+            "isBetweenBigInt" if args.len() == 1 => {
+                let Value::Obj(options) = &args[0] else {
+                    return None;
+                };
+                let held = |name: &str| self.names.find(name).and_then(|key| options.get(key));
+                let end = |name: &str| match held(name) {
+                    Some(Value::Big(bound)) => Some(bound.clone()),
+                    _ => None,
+                };
+                let open = |name: &str| match held(name) {
+                    None | Some(Value::Undef) => Some(false),
+                    Some(Value::Bool(open)) => Some(*open),
+                    _ => None,
+                };
+                Some(Shape::Check(Check::BigBound(
+                    Some((end("minimum")?, !open("exclusiveMinimum")?)),
+                    Some((end("maximum")?, !open("exclusiveMaximum")?)),
+                )))
+            }
+            // What a field was before it was let be changed, or left out.
+            "readonlyKey" if args.len() == 1 => self.shaped(&args[0]),
+            "requiredKey" if args.len() == 1 => match self.shaped(&args[0])? {
+                Shape::Optional(inner) => Some(*inner),
+                _ => None,
+            },
+            "isMinCodePoints" if args.len() == 1 => Some(Shape::Check(Check::Points(length(0)?, None))),
+            "isMaxCodePoints" if args.len() == 1 => Some(Shape::Check(Check::Points(0, Some(length(0)?)))),
+            "isBetweenCodePoints" if args.len() == 2 => {
+                Some(Shape::Check(Check::Points(length(0)?, Some(length(1)?))))
+            }
+            "isBase64" => bare(Check::Base64(false)),
+            "isBase64Url" => bare(Check::Base64(true)),
+            // The patterns the library writes for these.
+            "isUUID" | "isGUID" | "isULID" | "isAscii" | "isStringFinite" | "isStringBigInt" => {
+                const HEX: &str = "[0-9a-fA-F]";
+                let finite = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[Ee][+-]?\d+)?";
+                let (source, flags) = match (member, args) {
+                    ("isUUID", [] | [Value::Undef]) => (
+                        format!(
+                            "^({HEX}{{8}}-{HEX}{{4}}-[1-8]{HEX}{{3}}-[89abAB]{HEX}{{3}}-{HEX}{{12}}|00000000-0000-0000-0000-000000000000|[fF]{{8}}-[fF]{{4}}-[fF]{{4}}-[fF]{{4}}-[fF]{{12}})$"
+                        ),
+                        "",
+                    ),
+                    ("isUUID", [Value::Num(version)])
+                        if version.fract() == 0.0 && (1.0..=8.0).contains(version) =>
+                    {
+                        (
+                            format!(
+                                "^({HEX}{{8}}-{HEX}{{4}}-{version}{HEX}{{3}}-[89abAB]{HEX}{{3}}-{HEX}{{12}})$"
+                            ),
+                            "",
+                        )
+                    }
+                    ("isGUID", []) => (
+                        format!("^({HEX}{{8}}-{HEX}{{4}}-{HEX}{{4}}-{HEX}{{4}}-{HEX}{{12}})$"),
+                        "u",
+                    ),
+                    ("isULID", []) => ("^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$".to_string(), "u"),
+                    ("isAscii", []) => (r"^[\x00-\x7F]*$".to_string(), "u"),
+                    ("isStringFinite", []) => (format!("^{finite}$"), ""),
+                    ("isStringBigInt", []) => (r"^-?\d+$".to_string(), ""),
+                    _ => return None,
+                };
+                crate::regex::Regex::new(&source, flags)
+                    .ok()
+                    .map(|pattern| Shape::Check(Check::Pattern(Arc::new(pattern))))
+            }
+            "isPattern" => match args {
+                [Value::Lib(inner)] => match &**inner {
+                    Lib::Regex(regex) => Some(Shape::Check(Check::Pattern(regex.clone()))),
+                    _ => None,
+                },
+                _ => None,
+            },
+            "isMinProperties" if args.len() == 1 => Some(Shape::Check(Check::Props(length(0)?, None))),
+            "isMaxProperties" if args.len() == 1 => Some(Shape::Check(Check::Props(0, Some(length(0)?)))),
+            "isBetweenProperties" if args.len() == 2 => {
+                Some(Shape::Check(Check::Props(length(0)?, Some(length(1)?))))
+            }
+            "NullOr" => with(vec![Shape::Ty(Type::Null)]),
+            "UndefinedOr" => with(vec![Shape::Ty(Type::Undef)]),
+            "NullishOr" => with(vec![Shape::Ty(Type::Null), Shape::Ty(Type::Undef)]),
+            "optional" => with(vec![Shape::Ty(Type::Undef)]).map(|of| Shape::Optional(Box::new(of))),
+            "optionalKey" if args.len() == 1 => Some(Shape::Optional(Box::new(self.shaped(&args[0])?))),
+            "isGreaterThan"
+            | "isGreaterThanOrEqualTo"
+            | "isLessThan"
+            | "isLessThanOrEqualTo"
+            | "isBetween"
+            | "isInt"
+            | "isFinite"
+            | "isInt32"
+            | "isUint32" => Some(Shape::Check(Check::Number)),
+            "isMinLength" if args.len() == 1 => Some(Shape::Check(Check::Len(length(0)?, None))),
+            "isMaxLength" if args.len() == 1 => Some(Shape::Check(Check::Len(0, Some(length(0)?)))),
+            "isBetweenLength" if args.len() == 2 => {
+                Some(Shape::Check(Check::Len(length(0)?, Some(length(1)?))))
+            }
+            "isNonEmpty" => bare(Check::Len(1, None)),
+            "isStartingWith" => text(Check::StartsWith),
+            "isEndingWith" => text(Check::EndsWith),
+            "isIncluding" => text(Check::Includes),
+            "isTrimmed" => bare(Check::Trimmed),
+            "isLowercased" => bare(Check::Lower),
+            "isUppercased" => bare(Check::Upper),
+            "isCapitalized" => bare(Check::Capitalized),
+            "isUncapitalized" => bare(Check::Uncapitalized),
+            _ => None,
+        }
+    }
+
+    /// A schema held to checks of a text or of a list, as `Schema.is` and decoding read it.
+    fn shape_checked(&self, schema: &Value, checks: &[Value]) -> Option<Shape> {
+        let mut shape = self.shaped(schema)?;
+        let mut flat = Vec::with_capacity(checks.len());
+        for check in checks {
+            let Value::Lib(inner) = check else {
+                return None;
+            };
+            let Lib::Schema(described) = &**inner else {
+                return None;
+            };
+            match described.shape.as_deref() {
+                Some(Shape::Check(Check::All(all))) => flat.extend(all.iter().cloned()),
+                Some(Shape::Check(check)) => flat.push(check.clone()),
+                _ => return None,
+            }
+        }
+        for check in &flat {
+            if matches!(check, Check::Number) {
+                return None;
+            }
+            let between = |min: usize, max: Option<usize>, least: usize, most: Option<usize>| {
+                (
+                    min.max(least),
+                    match (max, most) {
+                        (Some(held), Some(most)) => Some(held.min(most)),
+                        (held, most) => held.or(most),
+                    },
+                )
+            };
+            shape = match (shape, check) {
+                (
+                    Shape::Checked(base, mut checks),
+                    check @ (Check::Call(..)
+                    | Check::Multiple(_)
+                    | Check::Unique
+                    | Check::Library(..)
+                    | Check::Keys(_)
+                    | Check::UniqueKey),
+                ) => {
+                    checks.push(check.clone());
+                    Shape::Checked(base, checks)
+                }
+                (
+                    shape,
+                    check @ (Check::Call(..)
+                    | Check::Multiple(_)
+                    | Check::Unique
+                    | Check::Library(..)
+                    | Check::Keys(_)
+                    | Check::UniqueKey),
+                ) => Shape::Checked(Box::new(shape), vec![check.clone()]),
+                (Shape::Record(of, min, max), Check::Props(least, most)) => {
+                    let (min, max) = between(min, max, *least, *most);
+                    Shape::Record(of, min, max)
+                }
+                (_, Check::Props(..)) => return None,
+                (Shape::Big(mut checks), check @ Check::BigBound(..)) => {
+                    checks.push(check.clone());
+                    Shape::Big(checks)
+                }
+                (_, Check::BigBound(..)) => return None,
+                (Shape::Ty(Type::String), check) => Shape::Str(vec![check.clone()]),
+                (Shape::Str(mut checks), check) => {
+                    checks.push(check.clone());
+                    Shape::Str(checks)
+                }
+                (Shape::Ty(Type::List { of }), Check::Len(least, most)) => {
+                    Shape::List(Box::new(Shape::Ty(*of)), *least, *most)
+                }
+                (Shape::List(of, min, max), Check::Len(least, most)) => Shape::List(
+                    of,
+                    min.max(*least),
+                    match (max, *most) {
+                        (Some(held), Some(most)) => Some(held.min(most)),
+                        (held, most) => held.or(most),
+                    },
+                ),
+                _ => return None,
+            };
+        }
+        Some(shape)
     }
 
     /// `Schema.member(...args)`, where what it makes is read: the rest stay what they were,
@@ -1616,6 +3018,7 @@ impl Program {
             ty,
             tag: None,
             cases: Vec::new(),
+            shape: None,
         };
         let literal = |value: &Value| {
             Some(Type::Lit {
@@ -1669,6 +3072,7 @@ impl Program {
                     ty: fields(args.get(1)?, args.first())?,
                     tag: Some(tag.clone()),
                     cases: Vec::new(),
+                    shape: None,
                 })
             }
             "TaggedUnion" => {
@@ -1684,6 +3088,7 @@ impl Program {
                             ty: fields(of, Some(&Value::Str(tag.clone())))?,
                             tag: Some(tag),
                             cases: Vec::new(),
+                            shape: None,
                         }),
                     ));
                 }
@@ -1693,6 +3098,7 @@ impl Program {
                     },
                     tag: None,
                     cases,
+                    shape: None,
                 })
             }
             "Union" => match args.first() {
@@ -1718,6 +3124,55 @@ impl Program {
             "optional" => Some(plain(Type::Union {
                 of: vec![self.described(args.first()?), Type::Undef],
             })),
+            "UndefinedOr" => Some(plain(Type::Union {
+                of: vec![self.described(args.first()?), Type::Undef],
+            })),
+            "NullishOr" => Some(plain(Type::Union {
+                of: vec![self.described(args.first()?), Type::Null, Type::Undef],
+            })),
+            // A number between two others: each end is one of them, unless it is said not.
+            "isBetween" if args.len() == 1 => {
+                let Value::Obj(options) = &args[0] else {
+                    return None;
+                };
+                let held = |name: &str| self.names.find(name).and_then(|key| options.get(key));
+                let end = |name: &str| match held(name) {
+                    Some(Value::Num(limit)) if limit.is_finite() => Some(*limit),
+                    _ => None,
+                };
+                let open = |name: &str| match held(name) {
+                    None | Some(Value::Undef) => Some(false),
+                    Some(Value::Bool(open)) => Some(*open),
+                    _ => None,
+                };
+                let (least, most) = (end("minimum")?, end("maximum")?);
+                let (above, below) = (open("exclusiveMinimum")?, open("exclusiveMaximum")?);
+                Some(plain(Type::Num {
+                    int: false,
+                    finite: false,
+                    min: (!above).then_some(least),
+                    max: (!below).then_some(most),
+                    xmin: above.then_some(least),
+                    xmax: below.then_some(most),
+                }))
+            }
+            // A whole number, a finite one, and a whole number of thirty-two bits.
+            "isInt" | "isFinite" | "isInt32" | "isUint32" if args.is_empty() => {
+                let bits = |least: f64, most: f64| (Some(least), Some(most));
+                let (min, max) = match member {
+                    "isInt32" => bits(-2147483648.0, 2147483647.0),
+                    "isUint32" => bits(0.0, 4294967295.0),
+                    _ => (None, None),
+                };
+                Some(plain(Type::Num {
+                    int: member != "isFinite",
+                    finite: true,
+                    min,
+                    max,
+                    xmin: None,
+                    xmax: None,
+                }))
+            }
             // A check on a number: what `schema.check(...)` holds its values to.
             "isGreaterThan" => bound(|limit| (None, None, Some(limit), None)),
             "isGreaterThanOrEqualTo" => bound(|limit| (Some(limit), None, None, None)),
@@ -1731,8 +3186,8 @@ impl Program {
     /// no number or a check is not one of those: what its values are is then not said.
     fn checked(&self, schema: &Value, checks: &[Value]) -> Option<Described> {
         let Type::Num {
-            int,
-            finite,
+            mut int,
+            mut finite,
             mut min,
             mut max,
             mut xmin,
@@ -1754,15 +3209,18 @@ impl Program {
                 return None;
             };
             let Type::Num {
+                int: whole,
+                finite: ended,
                 min: least,
                 max: most,
                 xmin: above,
                 xmax: below,
-                ..
             } = check.ty
             else {
                 return None;
             };
+            int |= whole;
+            finite |= ended;
             tighter(&mut min, least, f64::max);
             tighter(&mut xmin, above, f64::max);
             tighter(&mut max, most, f64::min);
@@ -1779,6 +3237,7 @@ impl Program {
             },
             tag: None,
             cases: Vec::new(),
+            shape: None,
         })
     }
 
@@ -1866,8 +3325,17 @@ impl Program {
         let tag = declared.map(|declared| declared.tag).unwrap_or(class);
         given.retain(|(name, _)| *name != self.tag);
         let mut fields = Vec::with_capacity(given.len() + 1);
+        let kind = declared.map_or(Kind::Other, |declared| declared.kind);
+        // A class of `Data` holds what it was made with, and its tag after that.
+        if matches!(kind, Kind::DataTagged | Kind::DataTaggedError) {
+            given.push((self.tag, Value::str(self.names.text(tag))));
+            return given;
+        }
+        if matches!(kind, Kind::DataClass | Kind::DataError) {
+            return given;
+        }
         // An instance of `Schema.Class` holds its fields and no tag.
-        if declared.is_none_or(|declared| declared.kind != Kind::Class) {
+        if kind != Kind::Class {
             fields.push((self.tag, Value::str(self.names.text(tag))));
         }
         if let Some(order) = declared.and_then(|declared| declared.order.as_ref()) {
@@ -1912,13 +3380,56 @@ impl Program {
     pub fn perform(&self, value: &Value, line: u32, host: &mut Option<&mut dyn Host>) -> Res<Value> {
         // `yield* rejection`: a rejection is the failure it names.
         if let Value::Obj(obj) = value
-            && obj.class.is_some_and(|class| self.kind(class) == Kind::Rejection)
+            && obj.class.is_some_and(|class| {
+                matches!(
+                    self.kind(class),
+                    Kind::Rejection | Kind::DataError | Kind::DataTaggedError
+                )
+            })
         {
             return Err(Stop::Reject(value.clone()));
+        }
+        // And so is an error the library makes: `yield* new Cause.NoSuchElementError()`.
+        if self
+            .kind_made(value)
+            .is_some_and(|kind| crate::native::ERRORS.contains(&kind))
+        {
+            return Err(Stop::Reject(value.clone()));
+        }
+        // In `Option.gen` and `Result.gen`, what is yielded is an option or a result: it
+        // gives what it holds, or ends the whole with itself.
+        if let Some(wanted) = crate::native::yielding() {
+            let held = |key: &str| match value {
+                Value::Obj(obj) => self
+                    .names
+                    .find(key)
+                    .and_then(|key| obj.get(key).cloned())
+                    .unwrap_or(Value::Undef),
+                _ => Value::Undef,
+            };
+            return match (wanted, self.tag_of(value).as_deref()) {
+                ("Option", Some("Some")) => Ok(held("value")),
+                ("Result", Some("Success")) => Ok(held("success")),
+                ("Option", Some("None")) | ("Result", Some("Failure")) => Err(Stop::Reject(value.clone())),
+                _ => unread(
+                    line,
+                    format!("yield* of something that is no {wanted}, in {wanted}.gen"),
+                ),
+            };
         }
         let Value::Lib(inner) = value else {
             return unread(line, "yield* of something that is no effect");
         };
+        // `yield* Key`: what is provided under a key of a context, or the value a reference
+        // has of its own. One nothing provides is not something the engine can give.
+        if let Some((key, default)) = self.service(value) {
+            let held = self.names.met(&format!("service:{key}"));
+            return match (host.as_mut().and_then(|host| host.context(held)), default) {
+                (Some(value), _) => Ok(value),
+                (None, Some(default)) => self.call(&default, Vec::new(), line, host),
+                (None, None) => unread(line, format!("yield* {key}, a service nothing here provides")),
+            };
+        }
         match &**inner {
             // `yield* Aggregate` and `yield* Saga` give the way to reach it.
             Lib::Class(class) => match self.kind(*class) {
@@ -1949,6 +3460,8 @@ impl Program {
             Lib::Effect(effect) => match effect {
                 Effect::Succeed(value) => Ok(value.clone()),
                 Effect::Fail(value) => Err(Stop::Reject(value.clone())),
+                Effect::Die(value) => Err(Stop::Die(value.clone())),
+                Effect::Cause(cause) => Err(Stop::Cause(cause.clone())),
                 Effect::Send { aggregate, command } => match host {
                     Some(host) => host.send(*aggregate, command),
                     None => unread(line, "a command sent where nothing can be"),
@@ -2046,13 +3559,14 @@ impl Program {
                 Effect::Gen { closure, args } => self.run(closure, args.clone(), host),
                 Effect::Piped { base, ops } => {
                     // What the steps give the effect is given before it runs, and taken back after.
+                    // The step nearest the effect is the one it sees: it is given last.
                     let mut given: Vec<(Sym, Option<Value>)> = Vec::new();
-                    for op in ops {
+                    for op in ops.iter().rev() {
                         if let (Lib::Op(Op::Provide(context, value)), Some(host)) = (&**op, host.as_mut()) {
                             given.push((*context, host.provide(*context, Some(value.clone()))));
                         }
                     }
-                    let mut result = self.perform(base, line, host);
+                    let mut ended = self.perform(base, line, host);
                     if let Some(host) = host.as_mut() {
                         for (context, before) in given.into_iter().rev() {
                             host.provide(context, before);
@@ -2060,7 +3574,20 @@ impl Program {
                     }
                     for op in ops {
                         let Lib::Op(op) = &**op else { continue };
-                        result = match (op, result) {
+                        let result = ended;
+                        // More than one reason, to what handles a failure: where they are
+                        // failures it is given the first, as the library gives it.
+                        let result = match (op, result) {
+                            (
+                                Op::Result | Op::OrElseSucceed(_) | Op::CatchAll(_) | Op::Ignore,
+                                Err(Stop::Cause(cause)),
+                            ) => Err(match self.first_failure(&cause) {
+                                Some(error) => Stop::Reject(error),
+                                None => Stop::Cause(cause),
+                            }),
+                            (_, result) => result,
+                        };
+                        let result = match (op, result) {
                             // Being stopped, or code not run, is no outcome a step can handle.
                             (
                                 _,
@@ -2071,13 +3598,14 @@ impl Program {
                             ) => return Err(stop),
                             (Op::Provide(..), result) => result,
                             (Op::Map(function), Ok(value)) => self.call(function, vec![value], line, host),
-                            (Op::FlatMap(function), Ok(value)) => match function {
-                                Value::Fn(_) => {
+                            (Op::FlatMap(function), Ok(value)) => {
+                                if self.kind_of_value(function) == "function" {
                                     let made = self.call(function, vec![value], line, host)?;
                                     self.perform(&made, line, host)
+                                } else {
+                                    self.perform(function, line, host)
                                 }
-                                effect => self.perform(effect, line, host),
-                            },
+                            }
                             (Op::AsVoid, Ok(_)) => Ok(Value::Undef),
                             (Op::Same, result) => result,
                             // The step succeeded: if the saga fails later, this undoes it.
@@ -2090,14 +3618,49 @@ impl Program {
                                 }
                                 Ok(value)
                             }
+                            (Op::Exit, Ok(value)) => Ok(self.exit(Ok(value))),
+                            (Op::Exit, Err(Stop::Reject(error))) => {
+                                Ok(self.exit(Err(("Fail", "error", error))))
+                            }
+                            (Op::Exit, Err(Stop::Die(defect))) => {
+                                Ok(self.exit(Err(("Die", "defect", defect))))
+                            }
+                            (Op::Exit, Err(Stop::Cause(cause))) => Ok(self.ended(cause)),
+                            // More than one reason, none of them a failure: defects, which
+                            // nothing here handles.
+                            (Op::Ignore, Err(Stop::Cause(cause))) => Err(Stop::Cause(cause)),
+                            // A failure of more than one reason, handled by its tag: by the
+                            // tag of the first, and the whole cause where that is not handled.
+                            (Op::CatchTag(tags, handler), Err(Stop::Cause(cause))) => {
+                                match self.first_failure(&cause) {
+                                    Some(rejection) => {
+                                        let tag =
+                                            self.tag_of(&rejection).and_then(|tag| self.names.find(&tag));
+                                        if tag.is_some_and(|tag| tags.contains(&tag)) {
+                                            let made = self.call(handler, vec![rejection], line, host)?;
+                                            self.perform(&made, line, host)
+                                        } else {
+                                            Err(Stop::Cause(cause))
+                                        }
+                                    }
+                                    None => Err(Stop::Cause(cause)),
+                                }
+                            }
+                            // And changed: each failure of it is.
+                            (Op::MapError(function), Err(Stop::Cause(cause))) => {
+                                Err(Stop::Cause(self.failures_mapped(&cause, function, line, host)?))
+                            }
+                            // A defect is no failure: `ignore` lets it by.
+                            (Op::Ignore, Err(Stop::Die(defect))) => Err(Stop::Die(defect)),
                             (Op::Result, Ok(value)) => Ok(self.tagged("Success", "success", value)),
                             (Op::Result, Err(Stop::Reject(error))) => {
                                 Ok(self.tagged("Failure", "failure", error))
                             }
                             (Op::Tap(function), Ok(value)) => {
-                                let made = match function {
-                                    Value::Fn(_) => self.call(function, vec![value.clone()], line, host)?,
-                                    effect => effect.clone(),
+                                let made = if self.kind_of_value(function) == "function" {
+                                    self.call(function, vec![value.clone()], line, host)?
+                                } else {
+                                    function.clone()
                                 };
                                 match &made {
                                     Value::Lib(_) => self.perform(&made, line, host).map(|_| value),
@@ -2134,8 +3697,9 @@ impl Program {
                             }
                             (_, other) => other,
                         };
+                        ended = result;
                     }
-                    result
+                    ended
                 }
             },
             Lib::Member(module, member)
@@ -2190,11 +3754,17 @@ impl Program {
                 for item in items {
                     match item {
                         Item::One(expr) => out.push(self.eval(expr, env, host)?),
-                        Item::Spread(expr) => {
-                            if let Value::Arr(inner) = self.eval(expr, env, host)? {
-                                out.extend(inner.iter().cloned());
+                        Item::Spread(expr) => match self.eval(expr, env, host)? {
+                            Value::Arr(inner) => out.extend(inner.iter().cloned()),
+                            // A text spread is its letters.
+                            Value::Str(text) => {
+                                out.extend(text.chars().map(|letter| Value::str(&letter.to_string())));
                             }
-                        }
+                            other => match self.iterated(&other) {
+                                Some(items) => out.extend(items?.iter().cloned()),
+                                None => return unread(0, "... of something that is no list, which throws"),
+                            },
+                        },
                     }
                 }
                 Ok(Value::Arr(Arc::new(out)))
@@ -2220,13 +3790,51 @@ impl Program {
                             let value = self.eval(expr, env, host)?;
                             set(&mut out, key, value);
                         }
-                        Field::Spread(expr) => {
-                            if let Value::Obj(obj) = self.eval(expr, env, host)? {
+                        Field::Spread(expr) => match self.eval(expr, env, host)? {
+                            Value::Obj(obj) => {
+                                if self.optional(&obj)
+                                    || obj
+                                        .class
+                                        .is_some_and(|class| self.names.text(class).starts_with('#'))
+                                {
+                                    return unread(
+                                        0,
+                                        "the fields of something the library makes, which it holds another way",
+                                    );
+                                }
                                 for (key, value) in &obj.fields {
                                     set(&mut out, *key, value.clone());
                                 }
                             }
-                        }
+                            // A list spread into an object is each item under its place,
+                            // and a text each letter.
+                            Value::Arr(items) => {
+                                for (at, item) in items.iter().enumerate() {
+                                    set(&mut out, self.names.met(&at.to_string()), item.clone());
+                                }
+                            }
+                            Value::Str(text) => {
+                                for (at, half) in text.encode_utf16().enumerate() {
+                                    match String::from_utf16(&[half]) {
+                                        Ok(letter) => {
+                                            set(
+                                                &mut out,
+                                                self.names.met(&at.to_string()),
+                                                Value::str(&letter),
+                                            );
+                                        }
+                                        Err(_) => return unread(0, "half a letter read out of a text"),
+                                    }
+                                }
+                            }
+                            Value::Fn(_) | Value::Lib(_) => {
+                                return unread(
+                                    0,
+                                    "... of a function or something of the library, in an object",
+                                );
+                            }
+                            _ => {}
+                        },
                     }
                 }
                 // An object holds its fields in the order they were written, as JavaScript does.
@@ -2237,21 +3845,176 @@ impl Program {
             }
             Expr::Member(object, key) => {
                 let object = self.eval(object, env, host)?;
+                // What every value of its kind is given by the language and the engine does
+                // not answer: it is there, and so is not `undefined`.
+                let inherited = |names: &[&str]| names.contains(&self.names.text(*key));
+                let unanswered = match &object {
+                    Value::Obj(obj) => obj.get(*key).is_none() && inherited(crate::native::OBJECT),
+                    Value::Arr(_) => {
+                        !crate::native::LIST.contains(&self.names.text(*key))
+                            && *key != self.length
+                            && (inherited(crate::native::OBJECT) || inherited(crate::native::LISTS))
+                    }
+                    Value::Str(_) => {
+                        !TEXT.contains(&self.names.text(*key))
+                            && *key != self.length
+                            && (inherited(crate::native::OBJECT) || inherited(crate::native::TEXTS))
+                    }
+                    Value::Num(_) | Value::Bool(_) => {
+                        inherited(crate::native::OBJECT) || inherited(crate::native::NUMBERS)
+                    }
+                    _ => false,
+                };
+                if unanswered {
+                    return unread(
+                        0,
+                        format!(
+                            ".{}, which the language gives every such value and the engine does not answer",
+                            self.names.text(*key)
+                        ),
+                    );
+                }
                 Ok(match &object {
                     Value::Obj(obj) => match obj.get(*key) {
                         Some(held) => held.clone(),
                         None if obj.class == Some(self.given) => return self.ungiven(*key),
+                        // What the library makes can be piped: an option, a result.
+                        None if *key == self.pipe && self.piped(obj) => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
+                        None if self.kept(obj, self.names.text(*key)) => {
+                            return unread(
+                                0,
+                                format!(
+                                    ".{}, which the library keeps another way than the engine",
+                                    self.names.text(*key)
+                                ),
+                            );
+                        }
                         None => Value::Undef,
                     },
                     Value::Arr(items) if *key == self.length => Value::Num(items.len() as f64),
                     Value::Str(text) if *key == self.length => Value::Num(text.encode_utf16().count() as f64),
-                    Value::Arr(_) => lib(Lib::Method(object.clone(), *key)),
+                    // What a list is asked: any other name is a field it does not hold.
+                    Value::Arr(_) if crate::native::LIST.contains(&self.names.text(*key)) => {
+                        lib(Lib::Method(object.clone(), *key))
+                    }
+                    // What a match holds beside the groups it matched is not kept: a list
+                    // that is one cannot be told from one that is not.
+                    Value::Arr(_)
+                        if matches!(self.names.text(*key), "index" | "input" | "groups" | "indices") =>
+                    {
+                        return unread(
+                            0,
+                            format!(
+                                ".{} of a list, which a match of a regular expression holds and the engine does not keep",
+                                self.names.text(*key)
+                            ),
+                        );
+                    }
+                    Value::Arr(_) => Value::Undef,
                     // What a text is asked: the rest of what JavaScript has is not there.
                     Value::Str(_) if TEXT.contains(&self.names.text(*key)) => {
                         lib(Lib::Method(object.clone(), *key))
                     }
+                    // How many things a function takes: up to the first with a value of its
+                    // own. Nothing else of a function is followed.
+                    Value::Fn(closure) if *key == self.length => Value::Num(
+                        closure
+                            .function
+                            .params
+                            .iter()
+                            .take_while(|param| !matches!(param, Pattern::Default(..)))
+                            .count() as f64,
+                    ),
+                    Value::Fn(_) => {
+                        return unread(
+                            0,
+                            format!(
+                                ".{} of a function, which the engine does not follow",
+                                self.names.text(*key)
+                            ),
+                        );
+                    }
                     Value::Lib(inner) => match &**inner {
-                        Lib::Module(module) => lib(Lib::Member(*module, *key)),
+                        // What the language itself gives under `Array`, `Number` and the like.
+                        Lib::Module(module) if self.names.text(*module).starts_with("global:") => {
+                            let of = &self.names.text(*module)["global:".len()..];
+                            match self.language(of, self.names.text(*key)) {
+                                Some(given) => given,
+                                None => {
+                                    return unread(
+                                        0,
+                                        format!(
+                                            "{of}.{}, which the engine has no model for",
+                                            self.names.text(*key)
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        Lib::Module(module) => match self.library_of(*module, *key) {
+                            Some(written) => written?,
+                            None if self.names.text(*module) == "Internal" => {
+                                match crate::native::NAMES
+                                    .iter()
+                                    .find(|name| **name == self.names.text(*key))
+                                {
+                                    Some(name) => lib(Lib::Native(name)),
+                                    None => {
+                                        return unread(
+                                            0,
+                                            format!(
+                                                "Internal.{}, which the engine has no model for",
+                                                self.names.text(*key)
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                            // Something of a module the table does not name is not there to
+                            // read: it is no function to call, and no value either.
+                            None if !self.library.contains(&(*module, *key))
+                                && !self.modules.contains(module)
+                                && self.names.text(*module) != "taggedEnum" =>
+                            {
+                                return unread(
+                                    0,
+                                    format!(
+                                        "{}.{}, which the engine has no model for",
+                                        self.names.text(*module),
+                                        self.names.text(*key)
+                                    ),
+                                );
+                            }
+                            None => lib(Lib::Member(*module, *key)),
+                        },
+                        // A key of a context is an effect, and is piped as one.
+                        Lib::Callable(..) if *key == self.pipe && self.service(&object).is_some() => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
+                        Lib::Callable(_, fields) => fields.get(*key).cloned().unwrap_or(Value::Undef),
+                        // What a regular expression says of itself, and what it is asked.
+                        Lib::Regex(regex) => match self.names.text(*key) {
+                            "source" => Value::Str(regex.source.clone()),
+                            "flags" => Value::Str(regex.written.clone()),
+                            "global" => Value::Bool(regex.flags.global),
+                            "ignoreCase" => Value::Bool(regex.flags.ignore_case),
+                            "multiline" => Value::Bool(regex.flags.multiline),
+                            "dotAll" => Value::Bool(regex.flags.dot_all),
+                            "unicode" => Value::Bool(regex.flags.unicode),
+                            "sticky" => Value::Bool(regex.flags.sticky),
+                            "lastIndex" if !regex.flags.global && !regex.flags.sticky => Value::Num(0.0),
+                            "test" | "exec" => lib(Lib::Method(object.clone(), *key)),
+                            other => {
+                                return unread(
+                                    0,
+                                    format!(
+                                        ".{other} of a regular expression, which the engine does not answer"
+                                    ),
+                                );
+                            }
+                        },
                         Lib::Client(aggregate) if self.names.text(*key) == "send" => {
                             lib(Lib::Send(*aggregate))
                         }
@@ -2290,7 +4053,17 @@ impl Program {
                         Lib::Client(_) | Lib::Runs(_) | Lib::Reads(_) | Lib::Vault => {
                             lib(Lib::Method(object.clone(), *key))
                         }
-                        _ => Value::Undef,
+                        // What a function or anything else of the library holds is not
+                        // followed: it is not `undefined`.
+                        _ => {
+                            return unread(
+                                0,
+                                format!(
+                                    ".{} of something of the library, which the engine does not follow",
+                                    self.names.text(*key)
+                                ),
+                            );
+                        }
                     },
                     // JavaScript throws here, and the command that did it records nothing.
                     Value::Undef | Value::Null => {
@@ -2312,7 +4085,7 @@ impl Program {
             }
             Expr::Index(object, index) => {
                 let object = self.eval(object, env, host)?;
-                let index = self.eval(index, env, host)?;
+                let index = self.eval(index, env, host)?.keyed();
                 // A place is a whole number from zero up: anything else names nothing there.
                 let place = |at: f64, most: usize| {
                     (at >= 0.0 && at.fract() == 0.0 && at < most as f64).then_some(at as usize)
@@ -2333,6 +4106,14 @@ impl Program {
                             },
                         }
                     }
+                    // A field the library keeps to itself has no name a model can make.
+                    (Value::Obj(_), Value::Str(key)) if key.starts_with('\u{1}') => {
+                        unread(0, "a field read by a name no code writes")
+                    }
+                    (Value::Obj(obj), Value::Str(key)) if self.kept(obj, key) => unread(
+                        0,
+                        format!(".{key}, which the library keeps another way than the engine"),
+                    ),
                     (Value::Obj(obj), Value::Str(key)) => Ok(self
                         .names
                         .find(key)
@@ -2352,7 +4133,14 @@ impl Program {
             }
             Expr::Call(callee, args, line) => {
                 let named = callee;
-                let callee = self.eval(callee, env, host)?;
+                // What is called is said to be where the call is, where it says nowhere itself.
+                let callee = self.eval(callee, env, host).map_err(|stop| match stop {
+                    Stop::Unread(unread) if unread.line == 0 => Stop::Unread(Unread {
+                        line: *line,
+                        what: unread.what,
+                    }),
+                    stop => stop,
+                })?;
                 // What is called is not there to call: it is said by its name, so whoever
                 // reads the report knows which method or function the engine has no way to run.
                 if !matches!(callee, Value::Fn(_) | Value::Lib(_)) {
@@ -2433,9 +4221,17 @@ impl Program {
                 value => Ok(value),
             },
             Expr::Not(inner) => Ok(Value::Bool(!self.eval(inner, env, host)?.truthy())),
-            Expr::Neg(inner) => match self.eval(inner, env, host)?.number() {
-                Some(value) => Ok(Value::Num(-value)),
-                None => unread(0, "a text or something made, turned into a number"),
+            Expr::Neg(inner) => match self.eval(inner, env, host)? {
+                // `+big` throws, and is read as a number negated twice: that is not followed.
+                Value::Big(_) if matches!(**inner, Expr::Neg(_)) => unread(
+                    0,
+                    "a whole number of any size negated twice, or made a number of with +",
+                ),
+                Value::Big(value) => Ok(Value::big(-(*value).clone())),
+                value => match value.number() {
+                    Some(value) => Ok(Value::Num(-value)),
+                    None => unread(0, "a text or something made, turned into a number"),
+                },
             },
             Expr::Binary(operator, left, right) => {
                 let left = self.eval(left, env, host)?;
@@ -2476,6 +4272,29 @@ impl Program {
     }
 }
 
+/// A whole number of any size against a number, as the numbers they are: neither is rounded
+/// to the other. What is no number is neither before nor after anything.
+fn against(whole: &Whole, number: f64) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
+    if number.is_nan() {
+        return None;
+    }
+    // A number without end is before or after every whole number.
+    if number.is_infinite() {
+        return Some(if number > 0.0 {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        });
+    }
+    let floor = number.floor();
+    Some(match whole.cmp(&whole_of(floor)) {
+        // The same as far as the whole of it: what is left of the number puts it after.
+        Ordering::Equal if number > floor => Ordering::Less,
+        order => order,
+    })
+}
+
 /// What an operator makes of two values, as JavaScript does. `None` where it is not followed:
 /// whether two things made are one and the same, and a text turned into a number.
 pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Value> {
@@ -2490,8 +4309,41 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
         Binary::Add if matches!(left, Value::Str(_)) || matches!(right, Value::Str(_)) => Some(Value::Str(
             Arc::from(format!("{}{}", left.text()?, right.text()?)),
         )),
+        // Whole numbers of any size, between themselves: one too big to hold here is not
+        // followed, and neither is a division by nought, which throws.
+        Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem
+            if matches!((left, right), (Value::Big(_), Value::Big(_))) =>
+        {
+            let (Value::Big(a), Value::Big(b)) = (left, right) else {
+                return None;
+            };
+            let nought = b.sign() == num_bigint::Sign::NoSign;
+            let made = match operator {
+                Binary::Add => &**a + &**b,
+                Binary::Sub => &**a - &**b,
+                // One that would be past any size worth holding is not made.
+                Binary::Mul if a.bits() + b.bits() > MOST_BITS => return None,
+                Binary::Mul => &**a * &**b,
+                // By nought it throws. What is left over is dropped, and what is left has
+                // the sign of what was divided, as JavaScript has it.
+                Binary::Div | Binary::Rem if nought => return None,
+                Binary::Div => &**a / &**b,
+                _ => &**a % &**b,
+            };
+            Some(Value::big(made))
+        }
+        // And one of any size with one that is not: JavaScript throws.
+        Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem
+            if matches!(left, Value::Big(_)) || matches!(right, Value::Big(_)) =>
+        {
+            None
+        }
         Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
             let order = match (left, right) {
+                (Value::Big(a), Value::Big(b)) => Some(a.cmp(b)),
+                // A whole number of any size is held against a number as the number it is.
+                (Value::Big(a), b) => against(a, b.number()?),
+                (a, Value::Big(b)) => against(b, a.number()?).map(Ordering::reverse),
                 (Value::Str(a), Value::Str(b)) => Some(before(a, b)),
                 (Value::Str(_), _) | (_, Value::Str(_)) => return None,
                 (a, b) => {
@@ -2525,21 +4377,1259 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
     }
 }
 
-/// The day a time falls on, as `2026-01-31`: the time is in milliseconds since 1970.
-fn day_of(millis: f64) -> String {
-    let days = (millis / 86_400_000.0).floor() as i64;
-    // Days to a date, by the calendar every year since 1970 follows.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
+/// The functions of `Schema` that read or write a value by a schema, and are run of one read
+/// whole: as an option, as a result, or as the value itself.
+const SCHEMA_CODECS: &[&str] = &[
+    "decodeEffect",
+    "decodeExit",
+    "decodeUnknownEffect",
+    "decodeUnknownExit",
+    "encodeEffect",
+    "encodeExit",
+    "encodeUnknownEffect",
+    "encodeUnknownExit",
+    "decodeOption",
+    "decodeResult",
+    "decodeSync",
+    "decodeUnknownOption",
+    "decodeUnknownResult",
+    "decodeUnknownSync",
+    "encodeOption",
+    "encodeResult",
+    "encodeSync",
+    "encodeUnknownOption",
+    "encodeUnknownResult",
+    "encodeUnknownSync",
+];
+
+/// Whether a text passes a check: nothing where that turns on how letters outside ASCII are
+/// cased or trimmed, which is not followed.
+fn passes(check: &Check, text: &str) -> Option<bool> {
+    let blank = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
+    Some(match check {
+        Check::Number
+        | Check::Props(..)
+        | Check::BigBound(..)
+        | Check::Call(..)
+        | Check::Multiple(_)
+        | Check::Unique
+        | Check::Library(..)
+        | Check::Keys(_)
+        | Check::UniqueKey
+        | Check::All(_) => return None,
+        Check::Points(least, most) => {
+            let count = text.chars().count();
+            count >= *least && most.is_none_or(|most| count <= most)
+        }
+        Check::Base64(url) => {
+            let length = text.encode_utf16().count();
+            let body = text.trim_end_matches('=');
+            let padding = text.len() - body.len();
+            let letters = body.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || if *url {
+                        matches!(byte, b'-' | b'_')
+                    } else {
+                        matches!(byte, b'+' | b'/')
+                    }
+            });
+            letters
+                && padding <= 2
+                && match (url, padding) {
+                    (true, 0) => length % 4 != 1,
+                    _ => length.is_multiple_of(4),
+                }
+        }
+        Check::Pattern(pattern) => {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            pattern.exec(&units, 0, pattern.flags.sticky).ok()?.is_some()
+        }
+        Check::Len(least, most) => {
+            let length = text.encode_utf16().count();
+            length >= *least && most.is_none_or(|most| length <= most)
+        }
+        Check::StartsWith(start) => text.starts_with(&**start),
+        Check::EndsWith(end) => text.ends_with(&**end),
+        Check::Includes(part) => text.contains(&**part),
+        Check::Trimmed => {
+            let ends = [text.chars().next(), text.chars().next_back()];
+            if ends.iter().flatten().any(|c| !c.is_ascii()) {
+                return None;
+            }
+            !ends.iter().flatten().any(|c| blank(*c))
+        }
+        Check::Lower | Check::Upper => {
+            if !text.is_ascii() {
+                return None;
+            }
+            match check {
+                Check::Lower => text.to_ascii_lowercase() == text,
+                _ => text.to_ascii_uppercase() == text,
+            }
+        }
+        Check::Capitalized | Check::Uncapitalized => match text.chars().next() {
+            None => true,
+            Some(first) if !first.is_ascii() => return None,
+            Some(first) => match check {
+                Check::Capitalized => first.to_ascii_uppercase() == first,
+                _ => first.to_ascii_lowercase() == first,
+            },
+        },
+    })
 }
+
+/// An option, as the library makes one.
+fn option(of: Option<Value>, names: &Names) -> Value {
+    let mut fields = vec![(
+        names.met("_tag"),
+        Value::str(if of.is_some() { "Some" } else { "None" }),
+    )];
+    if let Some(value) = of {
+        fields.push((names.met("value"), value));
+    }
+    fields.sort_by_key(|(name, _)| *name);
+    Value::Obj(Arc::new(Obj { class: None, fields }))
+}
+
+/// What an option holds: nothing where the value is no option.
+fn inside_of<'a>(value: &'a Value, names: &Names) -> Option<Option<&'a Value>> {
+    let Value::Obj(obj) = value else {
+        return None;
+    };
+    if obj.class.is_some() {
+        return None;
+    }
+    match names.find("_tag").and_then(|tag| obj.get(tag)) {
+        Some(Value::Str(tag)) if &**tag == "None" && obj.fields.len() == 1 => Some(None),
+        Some(Value::Str(tag)) if &**tag == "Some" && obj.fields.len() == 2 => {
+            names.find("value").and_then(|key| obj.get(key)).map(Some)
+        }
+        _ => None,
+    }
+}
+
+/// A value read or written by a schema that changes it: nothing where the schema refuses
+/// it, and nothing at all where what it comes to is not followed.
+fn coded(codec: Codec, value: &Value, way: Way, names: &Names) -> Option<Option<Value>> {
+    let blank = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
+    let reads = matches!(way, Way::Decode | Way::Encoded);
+    Some(match (codec, value) {
+        (Codec::NumberFromString(finite), Value::Str(text)) if reads => {
+            if way == Way::Encoded {
+                return Some(Some(value.clone()));
+            }
+            let number = crate::native::number_of(text);
+            (!finite || number.is_finite()).then_some(Value::Num(number))
+        }
+        (Codec::NumberFromString(finite), Value::Num(number)) if !reads => {
+            (!finite || number.is_finite()).then(|| match way {
+                // Nought with a sign is written with it, which the language does not do.
+                Way::Encode if *number == 0.0 && number.is_sign_negative() => Value::str("-0"),
+                Way::Encode => Value::str(&written(*number)),
+                _ => value.clone(),
+            })
+        }
+        (Codec::Trim, Value::Str(text)) => {
+            let trimmed = text.trim_matches(blank);
+            // A blank outside ASCII is one too, and which those are is not followed.
+            if [trimmed.chars().next(), trimmed.chars().next_back()]
+                .iter()
+                .flatten()
+                .any(|c| !c.is_ascii())
+            {
+                return None;
+            }
+            match way {
+                Way::Decode => Some(Value::str(trimmed)),
+                Way::Encoded => Some(value.clone()),
+                Way::Is | Way::Encode => (trimmed.len() == text.len()).then(|| value.clone()),
+            }
+        }
+        (Codec::BooleanFromBit, Value::Num(bit)) if reads => {
+            (*bit == 0.0 || *bit == 1.0).then(|| match way {
+                Way::Decode => Value::Bool(*bit == 1.0),
+                _ => value.clone(),
+            })
+        }
+        (Codec::BooleanFromBit, Value::Bool(truth)) if !reads => Some(match way {
+            Way::Encode => Value::Num(if *truth { 1.0 } else { 0.0 }),
+            _ => value.clone(),
+        }),
+        // A text written another way: the text written is the side it is read from.
+        (Codec::Base64(_) | Codec::Hex | Codec::Uri, Value::Str(text)) => match way {
+            Way::Is | Way::Encoded => Some(value.clone()),
+            Way::Decode => match codec {
+                Codec::Base64(url) => base64_decoded(text, url)?.map(|bytes| text_of(&bytes)),
+                Codec::Hex => hex_decoded(text).map(|bytes| text_of(&bytes)),
+                _ => uri_decoded(text).map(|text| Value::str(&text)),
+            },
+            Way::Encode => Some(Value::str(&match codec {
+                Codec::Base64(url) => base64_written(text.as_bytes(), url),
+                Codec::Hex => text.bytes().map(|byte| format!("{byte:02x}")).collect(),
+                _ => uri_written(text),
+            })),
+        },
+        (Codec::Json, value) => match way {
+            Way::Is => Some(value.clone()),
+            Way::Encoded => match value {
+                Value::Str(_) => Some(value.clone()),
+                _ => None,
+            },
+            Way::Decode => match value {
+                Value::Str(text) => json_parsed(text, names)?,
+                _ => None,
+            },
+            Way::Encode => json_written(value, names, true)?.map(|text| Value::str(&text)),
+        },
+        (Codec::BooleanLiterals, Value::Str(text)) if reads => {
+            let truth = match &**text {
+                "true" | "yes" | "on" | "1" | "y" => true,
+                "false" | "no" | "off" | "0" | "n" => false,
+                _ => return Some(None),
+            };
+            Some(match way {
+                Way::Decode => Value::Bool(truth),
+                _ => value.clone(),
+            })
+        }
+        (Codec::BooleanLiterals, Value::Bool(truth)) if !reads => Some(match way {
+            Way::Encode => Value::str(if *truth { "true" } else { "false" }),
+            _ => value.clone(),
+        }),
+        (Codec::BigIntFromString, Value::Str(text)) if reads => {
+            if way == Way::Encoded {
+                return Some(Some(value.clone()));
+            }
+            let digits = text.strip_prefix('-').unwrap_or(text);
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                // A sign written out, and digits of other kinds, are not followed.
+                return if text.is_ascii() && !text.starts_with('+') {
+                    Some(None)
+                } else {
+                    None
+                };
+            }
+            text.parse::<Whole>().ok().map(Value::big)
+        }
+        (Codec::BigIntFromString, Value::Big(whole)) if !reads => Some(match way {
+            Way::Encode => Value::str(&whole.to_string()),
+            _ => value.clone(),
+        }),
+        _ => None,
+    })
+}
+
+/// Bytes read as UTF-8, as a decoder that is not fatal reads them: what is no character is
+/// the character that stands for one, and a mark of the order of bytes is kept.
+fn text_of(bytes: &[u8]) -> Value {
+    Value::str(&String::from_utf8_lossy(bytes))
+}
+
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The bytes base64 writes, as the library reads them: nothing where it refuses them, and
+/// nothing at all where it reads them by the platform's own decoder (a long text, or one
+/// with a line break), which is not followed.
+fn base64_decoded(text: &str, url: bool) -> Option<Option<Vec<u8>>> {
+    if text.len() >= 128 || text.contains(['\n', '\r']) {
+        return None;
+    }
+    let alphabet = if url { BASE64_URL } else { BASE64 };
+    let code = |byte: u8| {
+        alphabet
+            .iter()
+            .position(|letter| *letter == byte)
+            .map(|at| at as u32)
+    };
+    let padded = text.ends_with('=');
+    let body = text.trim_end_matches('=');
+    let padding = text.len() - body.len();
+    let refused = if url {
+        (padded && !text.len().is_multiple_of(4)) || (!padded && text.len() % 4 == 1) || padding > 2
+    } else {
+        !text.len().is_multiple_of(4) || padding > 2
+    };
+    if refused || body.bytes().any(|byte| code(byte).is_none()) {
+        return Some(None);
+    }
+    let codes: Vec<u32> = body.bytes().filter_map(code).collect();
+    let mut out = Vec::with_capacity(codes.len() * 3 / 4);
+    for chunk in codes.chunks(4) {
+        let joined = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |all, (at, code)| all | code << (18 - 6 * at as u32));
+        let count = match chunk.len() {
+            4 => 3,
+            3 => 2,
+            2 => 1,
+            _ => return Some(None),
+        };
+        for at in 0..count {
+            out.push((joined >> (16 - 8 * at)) as u8);
+        }
+    }
+    Some(Some(out))
+}
+
+/// What base64 writes of bytes: with its padding, and without it in the letters of a web
+/// address.
+fn base64_written(bytes: &[u8], url: bool) -> String {
+    let alphabet = if url { BASE64_URL } else { BASE64 };
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let joined = chunk.iter().enumerate().fold(0u32, |all, (at, byte)| {
+            all | (*byte as u32) << (16 - 8 * at as u32)
+        });
+        for at in 0..=chunk.len() {
+            out.push(alphabet[((joined >> (18 - 6 * at)) & 63) as usize] as char);
+        }
+        if !url {
+            out.push_str(&"=".repeat(3 - chunk.len()));
+        }
+    }
+    out
+}
+
+/// The bytes hex writes: nothing where it is not an even count of hex digits.
+fn hex_decoded(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
+        .collect()
+}
+
+/// A text as `decodeURIComponent` reads it: nothing where a `%` is not followed by two hex
+/// digits, or what they write is no UTF-8.
+fn uri_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let digits = text.get(at + 1..at + 3)?;
+            if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            out.push(u8::from_str_radix(digits, 16).ok()?);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A text as `encodeURIComponent` writes it.
+fn uri_written(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Whether a key is one an object of the language puts first, in the order of the number
+/// it writes.
+fn index_key(key: &str) -> bool {
+    key.parse::<u32>()
+        .is_ok_and(|number| number < u32::MAX && number.to_string() == key)
+}
+
+/// A JSON text as `JSON.parse` reads it: nothing where it refuses it, and nothing at all
+/// where what it makes is not followed (a nought with a sign, a key the language puts
+/// first, a half of a character escaped alone).
+fn json_parsed(text: &str, names: &Names) -> Option<Option<Value>> {
+    if text.contains("-0") || text.contains("__proto__") {
+        return None;
+    }
+    let parsed: serde_json::Value = match serde_json::from_str(text) {
+        Ok(parsed) => parsed,
+        Err(_) if text.contains("\\u") => return None,
+        Err(_) => return Some(None),
+    };
+    fn value(json: &serde_json::Value, names: &Names) -> Option<Value> {
+        Some(match json {
+            serde_json::Value::Null => Value::Null,
+            serde_json::Value::Bool(truth) => Value::Bool(*truth),
+            serde_json::Value::Number(number) => Value::Num(number.as_f64()?),
+            serde_json::Value::String(text) => Value::str(text),
+            serde_json::Value::Array(items) => Value::Arr(Arc::new(
+                items
+                    .iter()
+                    .map(|item| value(item, names))
+                    .collect::<Option<_>>()?,
+            )),
+            serde_json::Value::Object(fields) => {
+                if fields.keys().any(|key| index_key(key)) {
+                    return None;
+                }
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: fields
+                        .iter()
+                        .map(|(key, held)| Some((names.met(key), value(held, names)?)))
+                        .collect::<Option<_>>()?,
+                }))
+            }
+        })
+    }
+    Some(Some(value(&parsed, names)?))
+}
+
+/// A value as `JSON.stringify` writes it: nothing where it writes nothing (`undefined`),
+/// and nothing at all where what it writes is not followed (something the library makes,
+/// which writes itself its own way, a bigint, which it refuses by throwing).
+fn json_written(value: &Value, names: &Names, top: bool) -> Option<Option<String>> {
+    Some(Some(match value {
+        Value::Undef | Value::Fn(_) if top => return Some(None),
+        Value::Undef | Value::Fn(_) => return Some(None),
+        Value::Null => "null".into(),
+        Value::Bool(truth) => truth.to_string(),
+        Value::Num(number) if number.is_finite() => written(*number),
+        Value::Num(_) => "null".into(),
+        Value::Str(text) => {
+            let mut out = String::from("\"");
+            for c in text.chars() {
+                match c {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\u{8}' => out.push_str("\\b"),
+                    '\u{c}' => out.push_str("\\f"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+            out
+        }
+        Value::Arr(items) => {
+            let mut written = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                written.push(json_written(item, names, false)?.unwrap_or_else(|| "null".into()));
+            }
+            format!("[{}]", written.join(","))
+        }
+        Value::Obj(obj) => {
+            if obj.class.is_some()
+                || library_made(obj, names)
+                || obj.fields.iter().any(|(key, _)| {
+                    let key = names.text(*key);
+                    key.starts_with('\u{1}') || index_key(key)
+                })
+            {
+                return None;
+            }
+            let mut written = Vec::with_capacity(obj.fields.len());
+            for (key, held) in &obj.fields {
+                if let Some(held) = json_written(held, names, false)? {
+                    written.push(format!(
+                        "{}:{held}",
+                        json_written(&Value::str(names.text(*key)), names, false)??
+                    ));
+                }
+            }
+            format!("{{{}}}", written.join(","))
+        }
+        Value::Big(_) | Value::Lib(_) => return None,
+    }))
+}
+
+/// Whether an object is one the library made, or a class did: it holds keys that are not
+/// followed here.
+fn library_made(obj: &Obj, names: &Names) -> bool {
+    names.find("_tag").and_then(|tag| obj.get(tag)).is_some_and(
+        |tag| matches!(tag, Value::Str(tag) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")),
+    )
+}
+
+/// Whether a value is one JSON writes.
+fn json(value: &Value, names: &Names) -> Option<bool> {
+    Some(match value {
+        Value::Null | Value::Str(_) | Value::Bool(_) => true,
+        Value::Num(number) => number.is_finite(),
+        Value::Arr(items) => {
+            for item in items.iter() {
+                if !json(item, names)? {
+                    return Some(false);
+                }
+            }
+            true
+        }
+        Value::Obj(obj) => {
+            if obj.class.is_some() || library_made(obj, names) {
+                return None;
+            }
+            for (_, held) in &obj.fields {
+                if !json(held, names)? {
+                    return Some(false);
+                }
+            }
+            true
+        }
+        Value::Lib(_) => return None,
+        _ => false,
+    })
+}
+
+/// What a schema is read with: the model it is of, for the functions it calls.
+struct Cx<'a, 'h> {
+    program: &'a Program,
+    line: u32,
+    host: &'a mut Option<&'h mut dyn Host>,
+    depth: usize,
+}
+
+/// Whether a schema gives back something other than what it takes.
+fn changes(shape: &Shape) -> bool {
+    match shape {
+        Shape::Ty(_)
+        | Shape::Unknown
+        | Shape::Str(_)
+        | Shape::Void
+        | Shape::Object
+        | Shape::Big(_)
+        | Shape::Json
+        | Shape::Check(_) => false,
+        Shape::List(of, ..)
+        | Shape::Record(of, ..)
+        | Shape::Optional(of)
+        | Shape::OptionOf(of)
+        | Shape::Checked(of, _)
+        | Shape::TypeOf(of)
+        | Shape::EncodedOf(of) => changes(of),
+        Shape::Tuple(of) | Shape::Union(of) => of.iter().any(changes),
+        Shape::TupleRest(of, rest) => of.iter().any(changes) || changes(rest),
+        Shape::Struct(fields) => fields.iter().any(|(_, of)| changes(of)),
+        Shape::StructRest(fields, rest) => fields.iter().any(|(_, of)| changes(of)) || changes(rest),
+        Shape::ResultOf(success, failure) => changes(success) || changes(failure),
+        Shape::Ensure(_) => true,
+        Shape::Made(Made::Is(..)) => false,
+        Shape::Made(Made::Each(.., of)) | Shape::Made(Made::Redacted(of, false)) => changes(of),
+        Shape::Made(_)
+        | Shape::Codec(_)
+        | Shape::Default(..)
+        | Shape::OptionFrom(..)
+        | Shape::OptionNullish(_)
+        | Shape::OptionField(..)
+        | Shape::TagOmit(_)
+        | Shape::Suspend(_)
+        | Shape::Transform(..)
+        | Shape::Compose(..) => true,
+    }
+}
+
+/// A function of the library, called.
+fn library(module: &str, member: &str, args: Vec<Value>, names: &Names, cx: &mut Cx) -> Option<Value> {
+    let function = cx
+        .program
+        .library_of(names.find(module)?, names.find(member)?)?
+        .ok()?;
+    cx.program.call(&function, args, cx.line, cx.host).ok()
+}
+
+/// What a function of the library gave, where it may give an option: none is a refusal.
+fn handed(value: Value, optional: bool, names: &Names) -> Option<Option<Value>> {
+    if !optional {
+        return Some(Some(value));
+    }
+    Some(inside_of(&value, names)?.cloned())
+}
+
+/// A value as a schema of something the library makes keeps it.
+fn made_kept(made: &Made, value: &Value, names: &Names, way: Way, cx: &mut Cx) -> Option<Option<Value>> {
+    let asked = |module: &str, guard: &str, cx: &mut Cx| match library(
+        module,
+        guard,
+        vec![value.clone()],
+        names,
+        cx,
+    )? {
+        Value::Bool(is) => Some(is),
+        _ => None,
+    };
+    // Whether a moment is of one kind is asked only of a moment.
+    let is = |module: &str, guard: &str, cx: &mut Cx| {
+        if module == "DateTime" && matches!(guard, "isUtc" | "isZoned") && !asked(module, "isDateTime", cx)? {
+            return Some(false);
+        }
+        asked(module, guard, cx)
+    };
+    match made {
+        Made::Is(module, guard) => Some(is(module, guard, cx)?.then(|| value.clone())),
+        Made::From(module, guard, from, (decode, decodes), (encode, encodes)) => match way {
+            Way::Is => Some(is(module, guard, cx)?.then(|| value.clone())),
+            Way::Encoded => keep(from, value, names, way, cx),
+            Way::Decode => match keep(from, value, names, way, cx)? {
+                Some(read) => handed(library(module, decode, vec![read], names, cx)?, *decodes, names),
+                None => Some(None),
+            },
+            Way::Encode => {
+                if !is(module, guard, cx)? {
+                    return Some(None);
+                }
+                if encode.is_empty() {
+                    return None;
+                }
+                let written = library(module, encode, vec![value.clone()], names, cx)?;
+                match handed(written, *encodes, names)? {
+                    Some(written) => keep(from, &written, names, way, cx),
+                    None => Some(None),
+                }
+            }
+        },
+        Made::Each(module, guard, apart, together, of) => {
+            if !is(module, guard, cx)? {
+                return Some(None);
+            }
+            let held = if apart.is_empty() {
+                match value {
+                    Value::Obj(obj) => obj.get(names.find("\u{1}iterate")?)?.clone(),
+                    _ => return None,
+                }
+            } else {
+                library(module, apart, vec![value.clone()], names, cx)?
+            };
+            let Value::Arr(items) = held else {
+                return None;
+            };
+            let mut kept = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for item in items.iter() {
+                match keep(of, item, names, way, cx)? {
+                    Some(value) => kept.push(value),
+                    None => refused = true,
+                }
+            }
+            if refused {
+                return Some(None);
+            }
+            Some(Some(library(
+                module,
+                together,
+                vec![Value::Arr(Arc::new(kept))],
+                names,
+                cx,
+            )?))
+        }
+        Made::Redacted(of, from) => {
+            let wrapped = |value: Value, cx: &mut Cx| library("Redacted", "make", vec![value], names, cx);
+            let reads = *from && matches!(way, Way::Decode | Way::Encoded);
+            if reads {
+                return match (keep(of, value, names, way, cx)?, way) {
+                    (Some(read), Way::Decode) => Some(Some(wrapped(read, cx)?)),
+                    (read, _) => Some(read),
+                };
+            }
+            if !is("Redacted", "isRedacted", cx)? {
+                return Some(None);
+            }
+            let inside = library("Redacted", "value", vec![value.clone()], names, cx)?;
+            match (keep(of, &inside, names, way, cx)?, *from && way == Way::Encode) {
+                (Some(kept), true) => Some(Some(kept)),
+                (Some(kept), false) => Some(Some(wrapped(kept, cx)?)),
+                (None, _) => Some(None),
+            }
+        }
+    }
+}
+
+/// Whether a value holds to a check that is asked of what a schema reads to.
+fn holds(check: &Check, value: &Value, names: &Names, cx: &mut Cx) -> Option<bool> {
+    match check {
+        Check::Call(function, guard) => {
+            match cx
+                .program
+                .call(function, vec![value.clone()], cx.line, cx.host)
+                .ok()?
+            {
+                Value::Bool(said) => Some(said),
+                Value::Undef if !guard => Some(true),
+                Value::Str(_) if !guard => Some(false),
+                _ => None,
+            }
+        }
+        Check::Multiple(divisor) => {
+            let Value::Num(_) = value else {
+                return None;
+            };
+            let remainder = cx
+                .program
+                .library_of(names.find("Number")?, names.find("remainder")?)?
+                .ok()?;
+            match cx
+                .program
+                .call(
+                    &remainder,
+                    vec![value.clone(), Value::Num(*divisor)],
+                    cx.line,
+                    cx.host,
+                )
+                .ok()?
+            {
+                Value::Num(left) => Some(left == 0.0),
+                _ => None,
+            }
+        }
+        Check::Library(module, member, args) => {
+            let mut all = vec![value.clone()];
+            all.extend(args.iter().cloned());
+            match library(module, member, all, names, cx)? {
+                Value::Bool(said) => Some(said),
+                _ => None,
+            }
+        }
+        Check::Keys(shape) => {
+            let Value::Obj(obj) = value else {
+                return None;
+            };
+            if obj.class.is_some() || library_made(obj, names) {
+                return None;
+            }
+            for (key, _) in &obj.fields {
+                if keep(shape, &Value::str(names.text(*key)), names, Way::Is, cx)?.is_none() {
+                    return Some(false);
+                }
+            }
+            Some(true)
+        }
+        Check::UniqueKey => {
+            let Value::Arr(items) = value else {
+                return None;
+            };
+            let mut keys = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                let Value::Arr(pair) = item else {
+                    return None;
+                };
+                keys.push(pair.first().cloned().unwrap_or(Value::Undef));
+            }
+            let same = Same::of(names);
+            Some(
+                !keys
+                    .iter()
+                    .enumerate()
+                    .any(|(at, key)| keys[..at].iter().any(|before| equal(before, key, same))),
+            )
+        }
+        Check::Unique => {
+            let Value::Arr(items) = value else {
+                return None;
+            };
+            let same = Same::of(names);
+            Some(
+                !items
+                    .iter()
+                    .enumerate()
+                    .any(|(at, item)| items[..at].iter().any(|before| equal(before, item, same))),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// What a struct makes of one of its fields.
+enum Slot {
+    Refused,
+    Omitted,
+    Kept(Value),
+}
+
+/// A field of a struct as its schema keeps it: what is held there, or nothing where the
+/// field is left out.
+fn field(shape: &Shape, held: Option<&Value>, names: &Names, way: Way, cx: &mut Cx) -> Option<Slot> {
+    let kept = |kept: Option<Value>| kept.map_or(Slot::Refused, Slot::Kept);
+    Some(match (shape, held) {
+        (Shape::OptionField(undefined, null, of), held) => {
+            let nothing = match held {
+                None => true,
+                Some(Value::Undef) => *undefined,
+                Some(Value::Null) => *null,
+                Some(_) => false,
+            };
+            match (way, held) {
+                (Way::Decode, _) if nothing => Slot::Kept(option(None, names)),
+                (Way::Decode, Some(held)) => {
+                    kept(keep(of, held, names, way, cx)?.map(|inside| option(Some(inside), names)))
+                }
+                (Way::Encoded, None) => Slot::Omitted,
+                (Way::Encoded, Some(held)) if nothing => Slot::Kept(held.clone()),
+                (Way::Encoded, Some(held)) => kept(keep(of, held, names, way, cx)?),
+                (Way::Is, Some(held)) => kept(keep(&Shape::OptionOf(of.clone()), held, names, way, cx)?),
+                (Way::Encode, None) => Slot::Omitted,
+                (Way::Encode, Some(held)) => match inside_of(held, names) {
+                    Some(None) => Slot::Omitted,
+                    Some(Some(inside)) => kept(keep(of, inside, names, way, cx)?),
+                    None => Slot::Refused,
+                },
+                (Way::Decode | Way::Is, None) => Slot::Refused,
+            }
+        }
+        (Shape::Default(inner, given, typed, key), held) => {
+            let missing = held.is_none() || (!*key && matches!(held, Some(Value::Undef)));
+            match way {
+                Way::Decode if missing && *typed => Slot::Kept(given.clone()),
+                Way::Decode if missing => kept(keep(inner, given, names, way, cx)?),
+                _ => field(inner, held, names, way, cx)?,
+            }
+        }
+        (Shape::TagOmit(tag), held) => {
+            let is = matches!(held, Some(Value::Str(held)) if **held == **tag);
+            match (way, held) {
+                (Way::Decode, None) => Slot::Kept(Value::Str(tag.clone())),
+                (Way::Encode | Way::Encoded, None) => Slot::Omitted,
+                (Way::Is, None) => Slot::Refused,
+                (_, Some(_)) if !is => Slot::Refused,
+                (Way::Encode, Some(_)) => Slot::Omitted,
+                (_, Some(held)) => Slot::Kept(held.clone()),
+            }
+        }
+        (Shape::Optional(_), None) => Slot::Omitted,
+        (_, None) => Slot::Refused,
+        (shape, Some(held)) => kept(keep(shape, held, names, way, cx)?),
+    })
+}
+
+/// A value as a schema keeps it, where the schema is read as `Schema.is` and decoding read
+/// one: nothing where the schema refuses it, and nothing at all where that is not followed.
+fn keep(shape: &Shape, value: &Value, names: &Names, way: Way, cx: &mut Cx) -> Option<Option<Value>> {
+    let nothing = matches!(value, Value::Null | Value::Undef);
+    match (shape, value) {
+        (Shape::Ty(ty), value) => kept(ty, value, names),
+        (Shape::Unknown, value) => Some(Some(value.clone())),
+        (Shape::Optional(inner), value) => keep(inner, value, names, way, cx),
+        (Shape::Check(_), _) => None,
+        (Shape::Str(checks), Value::Str(text)) => {
+            for check in checks {
+                if !passes(check, text)? {
+                    return Some(None);
+                }
+            }
+            Some(Some(value.clone()))
+        }
+        (Shape::Str(_), _) => Some(None),
+        (Shape::List(of, least, most), Value::Arr(items)) => {
+            // Whether a length is still asked of what a changing schema reads from is not
+            // followed.
+            if way == Way::Encoded && (*least > 0 || most.is_some()) && changes(of) {
+                return None;
+            }
+            if items.len() < *least || most.is_some_and(|most| items.len() > most) {
+                return Some(None);
+            }
+            let mut made = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for item in items.iter() {
+                match keep(of, item, names, way, cx)? {
+                    Some(value) => made.push(value),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| Value::Arr(Arc::new(made))))
+        }
+        (Shape::Tuple(of), Value::Arr(items)) => {
+            if items.len() != of.len() {
+                return Some(None);
+            }
+            let mut made = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for (of, item) in of.iter().zip(items.iter()) {
+                match keep(of, item, names, way, cx)? {
+                    Some(value) => made.push(value),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| Value::Arr(Arc::new(made))))
+        }
+        (Shape::TupleRest(of, rest), Value::Arr(items)) => {
+            if items.len() < of.len() {
+                return Some(None);
+            }
+            let mut made = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for (at, item) in items.iter().enumerate() {
+                match keep(of.get(at).unwrap_or(rest), item, names, way, cx)? {
+                    Some(value) => made.push(value),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| Value::Arr(Arc::new(made))))
+        }
+        (Shape::List(..) | Shape::Tuple(_) | Shape::TupleRest(..), _) => Some(None),
+        (Shape::Void, _) => Some(Some(Value::Undef)),
+        (Shape::Ensure(of), value) => {
+            let list = Shape::List(of.clone(), 0, None);
+            match (way, value) {
+                (Way::Is, _) | (Way::Decode | Way::Encoded, Value::Arr(_)) => {
+                    keep(&list, value, names, way, cx)
+                }
+                (Way::Encoded, _) => keep(of, value, names, way, cx),
+                (Way::Decode, _) => {
+                    Some(keep(of, value, names, way, cx)?.map(|one| Value::Arr(Arc::new(vec![one]))))
+                }
+                (Way::Encode, _) => Some(match keep(&list, value, names, way, cx)? {
+                    Some(Value::Arr(items)) if items.len() == 1 => Some(items[0].clone()),
+                    written => written,
+                }),
+            }
+        }
+        (Shape::Made(made), value) => made_kept(made, value, names, way, cx),
+        (Shape::Checked(base, checks), value) => {
+            let held = |value: &Value, cx: &mut Cx| {
+                for check in checks {
+                    if !holds(check, value, names, cx)? {
+                        return Some(false);
+                    }
+                }
+                Some(true)
+            };
+            match way {
+                Way::Encoded if changes(base) => None,
+                Way::Is | Way::Encoded | Way::Decode => match keep(base, value, names, way, cx)? {
+                    Some(kept) => Some(held(&kept, cx)?.then_some(kept)),
+                    None => Some(None),
+                },
+                Way::Encode => {
+                    if keep(base, value, names, Way::Is, cx)?.is_none() || !held(value, cx)? {
+                        return Some(None);
+                    }
+                    keep(base, value, names, way, cx)
+                }
+            }
+        }
+        (Shape::Suspend(thunk), value) => {
+            if cx.depth > 256 {
+                return None;
+            }
+            let schema = cx.program.call(thunk, Vec::new(), cx.line, cx.host).ok()?;
+            let shape = cx.program.shaped(&schema)?;
+            cx.depth += 1;
+            let kept = keep(&shape, value, names, way, cx);
+            cx.depth -= 1;
+            kept
+        }
+        (Shape::Transform(from, to, decode, encode), value) => match way {
+            Way::Is => keep(to, value, names, way, cx),
+            Way::Encoded => keep(from, value, names, way, cx),
+            Way::Decode => match keep(from, value, names, way, cx)? {
+                Some(read) => {
+                    let turned = cx.program.call(decode, vec![read], cx.line, cx.host).ok()?;
+                    keep(to, &turned, names, way, cx)
+                }
+                None => Some(None),
+            },
+            Way::Encode => match keep(to, value, names, way, cx)? {
+                Some(written) => {
+                    let turned = cx.program.call(encode, vec![written], cx.line, cx.host).ok()?;
+                    keep(from, &turned, names, way, cx)
+                }
+                None => Some(None),
+            },
+        },
+        (Shape::Compose(from, to), value) => match way {
+            Way::Is => keep(to, value, names, way, cx),
+            Way::Encoded => keep(from, value, names, way, cx),
+            Way::Decode => match keep(from, value, names, way, cx)? {
+                Some(read) => keep(to, &read, names, way, cx),
+                None => Some(None),
+            },
+            Way::Encode => match keep(to, value, names, way, cx)? {
+                Some(written) => keep(from, &written, names, way, cx),
+                None => Some(None),
+            },
+        },
+        (Shape::TypeOf(inner), value) => keep(inner, value, names, Way::Is, cx),
+        (Shape::EncodedOf(inner), value) => keep(inner, value, names, Way::Encoded, cx),
+        (Shape::Codec(codec), value) => coded(*codec, value, way, names),
+        (Shape::OptionOf(inner), value) => match inside_of(value, names) {
+            Some(None) => Some(Some(value.clone())),
+            Some(Some(inside)) => {
+                Some(keep(inner, inside, names, way, cx)?.map(|kept| option(Some(kept), names)))
+            }
+            None => Some(None),
+        },
+        (Shape::OptionFrom(null, inner), value) => {
+            let nothing = if *null { Value::Null } else { Value::Undef };
+            let is_nothing = matches!((null, value), (true, Value::Null) | (false, Value::Undef));
+            match way {
+                Way::Is => keep(&Shape::OptionOf(inner.clone()), value, names, way, cx),
+                Way::Encoded if is_nothing => Some(Some(value.clone())),
+                Way::Encoded => keep(inner, value, names, way, cx),
+                Way::Decode if is_nothing => Some(Some(option(None, names))),
+                Way::Decode => {
+                    Some(keep(inner, value, names, way, cx)?.map(|kept| option(Some(kept), names)))
+                }
+                Way::Encode => match inside_of(value, names) {
+                    Some(None) => Some(Some(nothing)),
+                    Some(Some(inside)) => keep(inner, inside, names, way, cx),
+                    None => Some(None),
+                },
+            }
+        }
+        (Shape::Object, Value::Obj(_) | Value::Arr(_) | Value::Fn(_)) => Some(Some(value.clone())),
+        (Shape::Object, Value::Lib(_)) => None,
+        (Shape::Object, _) => Some(None),
+        (Shape::Big(checks), Value::Big(whole)) => Some(
+            checks
+                .iter()
+                .all(|check| match check {
+                    Check::BigBound(least, most) => {
+                        least
+                            .as_ref()
+                            .is_none_or(|(bound, with)| **whole > **bound || (*with && **whole == **bound))
+                            && most.as_ref().is_none_or(|(bound, with)| {
+                                **whole < **bound || (*with && **whole == **bound)
+                            })
+                    }
+                    _ => false,
+                })
+                .then(|| value.clone()),
+        ),
+        (Shape::Big(_), _) => Some(None),
+        (Shape::ResultOf(success, failure), Value::Obj(obj)) => {
+            if obj.class.is_some() {
+                return Some(None);
+            }
+            let (tag, key, of) = match names.find("_tag").and_then(|tag| obj.get(tag)) {
+                Some(Value::Str(tag)) if &**tag == "Success" => ("Success", "success", success),
+                Some(Value::Str(tag)) if &**tag == "Failure" => ("Failure", "failure", failure),
+                _ => return Some(None),
+            };
+            let inside = names
+                .find(key)
+                .and_then(|key| obj.get(key))
+                .unwrap_or(&Value::Undef);
+            if obj.fields.len() > 2 {
+                return Some(None);
+            }
+            Some(keep(of, inside, names, way, cx)?.map(|kept| {
+                let mut fields = vec![(names.met("_tag"), Value::str(tag))];
+                if !matches!(kept, Value::Undef) {
+                    fields.push((names.met(key), kept));
+                }
+                fields.sort_by_key(|(name, _)| *name);
+                Value::Obj(Arc::new(Obj { class: None, fields }))
+            }))
+        }
+        (Shape::ResultOf(..), _) => Some(None),
+        (Shape::OptionNullish(inner), value) => {
+            let nothing = matches!(value, Value::Null | Value::Undef);
+            match way {
+                Way::Is => keep(&Shape::OptionOf(inner.clone()), value, names, way, cx),
+                Way::Encoded if nothing => Some(Some(value.clone())),
+                Way::Encoded => keep(inner, value, names, way, cx),
+                Way::Decode if nothing => Some(Some(option(None, names))),
+                Way::Decode => {
+                    Some(keep(inner, value, names, way, cx)?.map(|kept| option(Some(kept), names)))
+                }
+                Way::Encode => match inside_of(value, names) {
+                    Some(None) => Some(Some(Value::Undef)),
+                    Some(Some(inside)) => keep(inner, inside, names, way, cx),
+                    None => Some(None),
+                },
+            }
+        }
+        // These are fields of a struct: alone, what they take is not followed.
+        (Shape::OptionField(..) | Shape::TagOmit(_) | Shape::Default(..), _) => None,
+        (Shape::Json, value) => Some(json(value, names)?.then(|| value.clone())),
+        (Shape::StructRest(fields, rest), Value::Obj(obj)) => {
+            if obj.class.is_some() || library_made(obj, names) {
+                return None;
+            }
+            let mut made = Vec::with_capacity(obj.fields.len());
+            let mut refused = false;
+            for (name, inner) in fields {
+                let held = names.find(name).and_then(|key| obj.get(key));
+                match field(inner, held, names, way, cx)? {
+                    Slot::Kept(value) => made.push((names.met(name), value)),
+                    Slot::Omitted => {}
+                    Slot::Refused => refused = true,
+                }
+            }
+            for (key, held) in &obj.fields {
+                if fields.iter().any(|(name, _)| names.find(name) == Some(*key)) {
+                    continue;
+                }
+                match keep(rest, held, names, way, cx)? {
+                    Some(value) => made.push((*key, value)),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| {
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: made,
+                }))
+            }))
+        }
+        (Shape::StructRest(..), _) => Some(None),
+        (Shape::Record(of, least, most), Value::Obj(obj)) => {
+            if obj.class.is_some() || library_made(obj, names) {
+                return None;
+            }
+            if way == Way::Encoded && (*least > 0 || most.is_some()) && changes(of) {
+                return None;
+            }
+            if obj.fields.len() < *least || most.is_some_and(|most| obj.fields.len() > most) {
+                return Some(None);
+            }
+            let mut made = Vec::with_capacity(obj.fields.len());
+            let mut refused = false;
+            for (key, held) in &obj.fields {
+                match keep(of, held, names, way, cx)? {
+                    Some(value) => made.push((*key, value)),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| {
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: made,
+                }))
+            }))
+        }
+        (Shape::Record(..), _) => Some(None),
+        // Anything that is not nothing is a struct that asks for no field, and is kept as
+        // it is.
+        (Shape::Struct(fields), value) if fields.is_empty() => Some((!nothing).then(|| value.clone())),
+        (Shape::Struct(fields), Value::Obj(obj)) => {
+            // What a class made is not what a struct gives back.
+            if obj.class.is_some() {
+                return None;
+            }
+            let mut made = Vec::with_capacity(fields.len());
+            let mut refused = false;
+            for (name, inner) in fields {
+                let held = names.find(name).and_then(|key| obj.get(key));
+                match field(inner, held, names, way, cx)? {
+                    Slot::Kept(value) => made.push((names.met(name), value)),
+                    Slot::Omitted => {}
+                    Slot::Refused => refused = true,
+                }
+            }
+            Some((!refused).then(|| {
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: made,
+                }))
+            }))
+        }
+        (Shape::Struct(_), _) => Some(None),
+        (Shape::Union(of), value) => {
+            for inner in of {
+                if let Some(value) = keep(inner, value, names, way, cx)? {
+                    return Some(Some(value));
+                }
+            }
+            Some(None)
+        }
+    }
+}
+
+/// A value as a schema read whole keeps it: itself, a struct with the fields the schema
+/// declares in the order it declares them, and a union as the first of its cases that takes
+/// it. Nothing where the schema refuses it, and nothing at all where that is not followed.
+fn kept(ty: &Type, value: &Value, names: &Names) -> Option<Option<Value>> {
+    match (ty, value) {
+        // Anything that is not nothing is a struct that asks for no field, and is kept as
+        // it is.
+        (Type::Struct { fields, .. }, value) if fields.is_empty() => {
+            Some((!matches!(value, Value::Null | Value::Undef)).then(|| value.clone()))
+        }
+        (Type::Struct { fields, .. }, Value::Obj(obj)) => {
+            // What a class made is not what a struct gives back.
+            if obj.class.is_some() {
+                return None;
+            }
+            let mut made = Vec::with_capacity(fields.len());
+            let mut refused = false;
+            for (name, inner) in fields {
+                let key = names.find(name)?;
+                // A field that is not there: whether it may be left out is not read.
+                let held = obj.get(key)?;
+                match kept(inner, held, names)? {
+                    Some(value) => made.push((key, value)),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| {
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: made,
+                }))
+            }))
+        }
+        (Type::Struct { .. }, _) => match allows(ty, value, names)? {
+            false => Some(None),
+            true => None,
+        },
+        (Type::List { of }, Value::Arr(items)) => {
+            let mut made = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for item in items.iter() {
+                match kept(of, item, names)? {
+                    Some(value) => made.push(value),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| Value::Arr(Arc::new(made))))
+        }
+        (Type::Union { of }, value) => {
+            for inner in of {
+                if let Some(value) = kept(inner, value, names)? {
+                    return Some(Some(value));
+                }
+            }
+            Some(None)
+        }
+        _ => Some(allows(ty, value, names)?.then(|| value.clone())),
+    }
+}
+
+/// The functions of `Schema` that give something other than a schema, and are not run.
+const SCHEMA_ANSWERS: &[&str] = &[
+    "asserts",
+    "decodeOption",
+    "decodePromise",
+    "decodeResult",
+    "decodeSync",
+    "decodeUnknownOption",
+    "decodeUnknownPromise",
+    "decodeUnknownResult",
+    "decodeUnknownSync",
+    "encodeOption",
+    "encodePromise",
+    "encodeResult",
+    "encodeSync",
+    "encodeUnknownOption",
+    "encodeUnknownPromise",
+    "encodeUnknownResult",
+    "encodeUnknownSync",
+    "resolveAnnotations",
+    "resolveAnnotationsKey",
+    "toDifferJsonPatch",
+    "toEncoderXml",
+    "toEquivalence",
+    "toFormatter",
+    "toIsoFocus",
+    "toIsoSource",
+    "toJsonSchemaDocument",
+    "toRepresentation",
+    "toStandardJSONSchemaV1",
+    "toStandardSchemaV1",
+];
 
 /// Whether a value is what a schema says, where the schema is read whole: nothing where a
 /// part the answer turns on is not.
@@ -2577,6 +5667,19 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
                 && xmax.is_none_or(|bound| *held < bound)
         }
         (Type::Num { .. }, _) => false,
+        (Type::Big { min, max, xmin, xmax }, Value::Big(held)) => {
+            let at = |bound: &Option<String>, keep: fn(&Whole, &Whole) -> bool| match bound {
+                None => Some(true),
+                Some(bound) => bound.parse::<Whole>().ok().map(|bound| keep(held, &bound)),
+            };
+            at(min, |a, b| a >= b)?
+                && at(max, |a, b| a <= b)?
+                && at(xmin, |a, b| a > b)?
+                && at(xmax, |a, b| a < b)?
+        }
+        (Type::Big { .. }, _) => false,
+        (Type::Decimal, Value::Obj(obj)) => obj.class.is_some_and(|class| names.text(class) == "#BigDecimal"),
+        (Type::Decimal, _) => false,
         (Type::Struct { fields, .. }, Value::Obj(obj)) => {
             let mut is = Some(true);
             for (name, inner) in fields {
@@ -2596,8 +5699,11 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
             }
             return is;
         }
-        // A list is an object too: it is a struct that asks for no field.
-        (Type::Struct { fields, .. }, Value::Arr(_)) if fields.is_empty() => true,
+        // A struct that asks for no field is anything but nothing: a list, and a string or
+        // a number too.
+        (Type::Struct { fields, .. }, value) if fields.is_empty() => {
+            !matches!(value, Value::Null | Value::Undef)
+        }
         (Type::Struct { .. }, _) => false,
         (Type::Union { of }, value) => {
             let mut is = Some(false);
@@ -2625,20 +5731,58 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
     })
 }
 
+/// The names something the library makes says how it is the same as another under.
+#[derive(Clone, Copy)]
+pub struct Same {
+    /// What two of a kind are the same by, whatever else they hold.
+    pub by: Sym,
+    /// What it holds, where it holds things to loop over.
+    pub items: Sym,
+    /// Whether what it holds is in no order: a hash map, a hash set.
+    pub unordered: Sym,
+}
+
+impl Same {
+    pub fn of(names: &Names) -> Same {
+        Same {
+            by: names.met("\u{1}equal"),
+            items: names.met("\u{1}iterate"),
+            unordered: names.met("\u{1}unordered"),
+        }
+    }
+}
+
 /// Whether two values are the same as `Equal.equals` has it: by what they hold, whatever
 /// order an object's fields were written in. `NaN` is itself, and `-0` is `0`.
-pub fn equal(left: &Value, right: &Value) -> bool {
+///
+/// Something the library makes may say what it is the same by: two of a kind are the same
+/// where that is, whatever else they hold. And one that holds things in no order is the
+/// same as another that holds the same things.
+pub fn equal(left: &Value, right: &Value, same: Same) -> bool {
     match (left, right) {
         (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
         (Value::Arr(a), Value::Arr(b)) => {
-            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b))
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b, same))
         }
         (Value::Obj(a), Value::Obj(b)) => {
-            a.class == b.class
-                && a.fields.len() == b.fields.len()
+            if a.class != b.class {
+                return false;
+            }
+            if let (Some(a), Some(b)) = (a.get(same.by), b.get(same.by)) {
+                return equal(a, b, same);
+            }
+            if a.get(same.unordered).is_some_and(Value::truthy)
+                && let (Some(Value::Arr(a)), Some(Value::Arr(b))) = (a.get(same.items), b.get(same.items))
+            {
+                // Each holds a thing once: the same number of them, and each of one in the other.
+                return a.len() == b.len()
+                    && a.iter()
+                        .all(|item| b.iter().any(|other| equal(item, other, same)));
+            }
+            a.fields.len() == b.fields.len()
                 && a.fields
                     .iter()
-                    .all(|(name, held)| b.get(*name).is_some_and(|other| equal(held, other)))
+                    .all(|(name, held)| b.get(*name).is_some_and(|other| equal(held, other, same)))
         }
         _ => left == right,
     }

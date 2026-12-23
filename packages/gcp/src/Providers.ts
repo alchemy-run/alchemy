@@ -520,7 +520,6 @@ import { GetAttestorHttp } from "./BinaryAuthorization/GetAttestorHttp.ts";
 import { GetPlatformsPolicyHttp } from "./BinaryAuthorization/GetPlatformsPolicyHttp.ts";
 import { PlatformsPolicy, PlatformsPolicyProvider } from "./BinaryAuthorization/PlatformsPolicy.ts";
 import { ValidateAttestationHttp } from "./BinaryAuthorization/ValidateAttestationHttp.ts";
-import { BlockchainNode, BlockchainNodeProvider } from "./BlockchainNodeEngine/BlockchainNode.ts";
 import { Certificate, CertificateProvider } from "./CertificateManager/Certificate.ts";
 import {
   CertificateIssuanceConfig,
@@ -3482,7 +3481,6 @@ const makeProviders = () =>
           LocationsOccurrence,
           BinaryauthorizationAttestor,
           PlatformsPolicy,
-          BlockchainNode,
           BuyersClientsUser,
           AccountTypesUserList,
           BiddersPretargetingConfig,
@@ -4555,7 +4553,6 @@ const makeProviders = () =>
                 LocationsOccurrenceProvider(),
                 BinaryauthorizationAttestorProvider(),
                 PlatformsPolicyProvider(),
-                BlockchainNodeProvider(),
                 BillingBudgetProvider(),
               ),
               Layer.mergeAll(

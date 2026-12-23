@@ -311,9 +311,9 @@ it.effect(
       expect(report.unread ?? []).toEqual([]);
       expect(standings(report)).toEqual({
         TakingsAreTheSales: "checked",
-        AShopWithASaleHasTakings: "checked",
+        AShopWithASaleHasTakings: "proved",
         BestIsAtLeastNow: "checked",
-        EverySaleHasAReceipt: "checked",
+        EverySaleHasAReceipt: "proved",
         // A refund takes a shop's takings below its best.
         TakingsNeverFall: "broken",
       });
@@ -337,7 +337,7 @@ it.effect(
       expect(report.unread ?? []).toEqual([]);
       expect(standings(report)).toEqual({
         OnlyBigOrdersAreHeld: "checked",
-        SpendIsTheTotal: "checked",
+        SpendIsTheTotal: "proved",
         NoOrderIsBig: "broken",
         // The view says the order is big, the policy scores it, and the scorer says it is risky.
         NoOrderIsHeld: "broken",

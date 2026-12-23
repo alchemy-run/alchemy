@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Script from "../../Explore/internal/Script.ts";
 import * as ExternalSystem from "../../ExternalSystem.ts";
+import { revived } from "../../internal/Wire.ts";
 import { timesOf } from "../../Native.ts";
 import { loose, probe, Story } from "../../Story.ts";
 import * as Histories from "./Histories.ts";
@@ -37,15 +38,6 @@ interface AModel {
 }
 
 /** A value a report wrote, as it was: the numbers JSON has no way to write are named. */
-const revived = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(revived);
-  if (value !== null && typeof value === "object") {
-    const fields = Object.entries(value);
-    if (fields.length === 1 && fields[0]![0] === "$number") return Number(fields[0]![1]);
-    return Object.fromEntries(fields.map(([name, held]) => [name, revived(held)]));
-  }
-  return value;
-};
 
 /**
  * Every key of a model's views that holds a state, by view, as the platform holds it now
