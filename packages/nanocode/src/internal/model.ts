@@ -245,6 +245,7 @@ const writeMessages = (
     });
     let index = 0,
       writing: "text" | "thinking" | undefined,
+      finished = false,
       reason = "end_turn",
       usage = {
         input_tokens: 0,
@@ -304,6 +305,7 @@ const writeMessages = (
                 reason = "tool_use";
                 break;
               case "finish": {
+                finished = true;
                 const {
                   total,
                   uncached = 0,
@@ -337,6 +339,11 @@ const writeMessages = (
           }),
         ),
       );
+    // The provider was cut off: what was written before is not an answer.
+    if (!finished)
+      return yield* AiError.InternalProviderError.make({
+        description: "The model stream ended without a finish part",
+      });
     yield* stop;
     return {
       delta: { stop_reason: reason },

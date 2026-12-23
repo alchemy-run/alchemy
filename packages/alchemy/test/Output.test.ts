@@ -1356,6 +1356,19 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       const alike = yield* Effect.flip(Effect.sandbox(kind("true")));
       expect(String(alike)).toContain("bound to this host as true");
       expect(yield* Output.evaluate(env.true as Output.Output<boolean>, {})).toBe(true);
+      const prod = Output.named(Output.literal("blue"), "prod");
+      yield* Output.interpolate`chat-${prod}`.asEffect();
+      yield* Output.interpolate`chat-${prod}`.asEffect();
+      const other = Output.interpolate`chat-${"prod"}`.asEffect();
+      expect(String(yield* Effect.flip(Effect.sandbox(other)))).toContain("Output.named");
+      // Nested, the difference is still there. A number and its text are one string.
+      yield* Output.interpolate`${Output.interpolate`v-${prod}`}`.asEffect();
+      const nested = Output.interpolate`${Output.interpolate`v-${"prod"}`}`;
+      expect(String(yield* Effect.flip(Effect.sandbox(nested.asEffect())))).toContain(
+        "Output.named",
+      );
+      yield* Output.interpolate`port-${80}`.asEffect();
+      yield* Output.interpolate`port-${"80"}`.asEffect();
     }).pipe(
       Effect.provideService(RuntimeContext, {
         Type: "Test.Host",

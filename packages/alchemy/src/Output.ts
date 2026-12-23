@@ -162,7 +162,7 @@ export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
   }
 
   asEffect(): any {
-    return this.bind(this.toString());
+    return this.bind(this.toString(), ownerOf(this));
   }
 
   /** `owner` tells what the name stands for from others that have the same `id`. */
@@ -251,12 +251,6 @@ export class LiteralExpr<A> extends BaseExpr<A, never> {
   }
   [inspect](): string {
     return String(this.value);
-  }
-
-  // `true` and "true" have one text, and so has "Db.url" and a resource's output.
-  override asEffect(): any {
-    const id = this.toString();
-    return this.bind(id, `${typeof this.value} ${id}`);
   }
 }
 
@@ -466,9 +460,12 @@ export class NamedExpr<A, Req = never> extends BaseExpr<A, Req> {
   readonly kind = "NamedExpr";
   readonly expr: Expr<A, Req>;
   readonly bindingName: string;
-  /** Whether the name was made from the text of what it names, by {@link interpolate}. */
-  readonly derived: boolean;
-  constructor(expr: Expr<A, Req>, bindingName: string, derived = false) {
+  /**
+   * Set when {@link interpolate} made the name from the text of what it names:
+   * tells it from another with that text, see `ownerOf`.
+   */
+  readonly derived: string | undefined;
+  constructor(expr: Expr<A, Req>, bindingName: string, derived?: string) {
     super();
     this.expr = expr;
     this.bindingName = bindingName;
@@ -501,9 +498,28 @@ const ofComposite = (output: unknown): boolean => {
   const expr = isExpr(output) ? ((output as any)[ExprSymbol] ?? output) : undefined;
   if (isLiteralExpr(expr)) return !isPrimitive(expr.value);
   if (isPropExpr(expr) || isApplyExpr(expr)) return ofComposite(expr.expr);
-  if (isNamedExpr(expr)) return expr.derived && ofComposite(expr.expr);
+  if (isNamedExpr(expr)) return expr.derived !== undefined && ofComposite(expr.expr);
   if (isAllExpr(expr)) return expr.outs.some(ofComposite);
   return false;
+};
+
+/**
+ * What an Output's environment variable is claimed for. The variable is named
+ * after the Output's text, and a literal can have that of another: `true` that
+ * of "true", and "Db.url" that of a resource's output.
+ */
+const ownerOf = (output: Expr): string => {
+  const expr = (output as any)[ExprSymbol] ?? output;
+  const text: string = expr[inspect]();
+  if (isLiteralExpr(expr)) return JSON.stringify([typeof expr.value, text]);
+  if (isNamedExpr(expr)) return expr.derived ?? text;
+  if (isAllExpr(expr)) return JSON.stringify(expr.outs.map(ownerOf));
+  if (isPropExpr(expr) || isApplyExpr(expr)) {
+    const of: Expr = expr.expr;
+    const owner = ownerOf(of);
+    return owner === of[inspect]() ? text : JSON.stringify([owner, text]);
+  }
+  return text;
 };
 
 /**
@@ -749,7 +765,15 @@ export const interpolate = <Args extends any[]>(
   const name = template
     .map((str, i) => (i < outs.length ? `${str}\${${textOf(outs[i])}}` : str))
     .join("");
-  return new NamedExpr(expr as Expr<string>, `interpolate(${name})`, true) as any;
+  // Here `1` and "1" are the same: both are read as text.
+  const owners = outs.map((out) =>
+    isLiteralExpr(out) ? [textOf(out)] : ownerOf(out as unknown as Expr),
+  );
+  return new NamedExpr(
+    expr as Expr<string>,
+    `interpolate(${name})`,
+    JSON.stringify([template, owners]),
+  ) as any;
 };
 
 function proxy(self: any): any {

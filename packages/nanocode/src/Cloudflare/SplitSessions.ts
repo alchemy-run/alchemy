@@ -202,6 +202,7 @@ const unsupported = (what: string) =>
  *
  * @layer
  * @provides AI.Process
+ * @peer @alchemy.run/cloudflare
  */
 export const SplitSessions = <Service, Name extends string, R, As = never>(
   process: ProcessTag<Service, Name, NoInfer<As>>,
@@ -561,6 +562,13 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         delivery: "send" | "steer" | "prompt" = "send",
       ) =>
         Effect.gen(function* () {
+          const id = given?.requestId;
+          // The runner trims an ID and reads a turn back by its path, so it would run
+          // the turn of one of these and never find it.
+          if (id !== undefined && (id !== id.trim() || /^\.{0,2}$/.test(id)))
+            return yield* new HarnessError({
+              message: `Nanocode can't use ${JSON.stringify(id)} as a request ID`,
+            });
           const as = given?.["~as"];
           const actor = as && (yield* acting(key, as));
           if (!as) yield* started(key);

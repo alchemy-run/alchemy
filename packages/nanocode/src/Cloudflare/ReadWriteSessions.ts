@@ -142,6 +142,7 @@ export const ReadWriteSessions = Binding.Service<ReadWriteSessions>("Nanocode.Re
  *
  * @layer
  * @provides Nanocode.ReadWriteSessions
+ * @peer @alchemy.run/cloudflare
  */
 export const ReadWriteSessionsBinding = Layer.effect(
   ReadWriteSessions,
@@ -161,6 +162,7 @@ export const ReadWriteSessionsBinding = Layer.effect(
  *
  * @layer
  * @provides Nanocode.ReadWriteSessions
+ * @peer @alchemy.run/cloudflare
  */
 export const ReadWriteSessionsHttp = Layer.succeed(
   ReadWriteSessions,

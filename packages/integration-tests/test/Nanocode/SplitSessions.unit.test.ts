@@ -765,6 +765,25 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(TestClock.layer()),
     );
   });
+  test.effect("a request ID the runner would change or not find again is sent nowhere", () => {
+    let requests = 0;
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      for (const requestId of ["job ", "\njob", " ", "", ".", ".."])
+        for (const deliver of [session.send, session.steer, session.prompt])
+          expect((yield* Effect.flip(deliver("hi", { requestId }))).message).toContain(
+            "as a request ID",
+          );
+      expect(requests).toBe(0);
+    }).pipe(
+      Effect.provide(
+        client(async () => {
+          requests++;
+          return Response.json({ request_id: "job", status: "completed", ok: { message: "ok" } });
+        }),
+      ),
+    );
+  });
   test.effect("a socket is refused when its session is replaced while it finds its place", () => {
     let live = "first";
     const pages: Array<string | null> = [];

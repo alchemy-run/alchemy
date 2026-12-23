@@ -284,6 +284,34 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
       ),
     );
 
+  const partial: Record<string, AiResponse.StreamPartEncoded[]> = {
+    "partial text": [
+      { type: "text-start", id: "answer" },
+      { type: "text-delta", id: "answer", delta: "Half an ans" },
+    ],
+    "a tool call": [{ type: "tool-call", id: "call", name: "Bash", params: {} }],
+    nothing: [],
+  };
+  for (const [name, parts] of Object.entries(partial))
+    test.effect(`a stream that ends after ${name}, without a finish, fails the turn`, () =>
+      Effect.gen(function* () {
+        const { send, model } = yield* forwarding(Layer.succeed(Gpt, yield* Vision));
+        const response = yield* send(
+          "model",
+          JSON.stringify({
+            model,
+            tools: [{ name: "Bash", input_schema: { type: "object" } }],
+            messages: [{ role: "user", content: "hello" }],
+          }),
+        );
+        const body = yield* Effect.promise(() => response.text());
+        const last = body.split("\n\n").filter(Boolean).at(-1);
+        expect(last).toContain('event: error\ndata: {"type":"error","error":{"type":"api_error"');
+        expect(last).toContain("without a finish part");
+        expect(body).not.toContain("event: message_stop");
+      }).pipe(Effect.provide([vision(() => Stream.fromIterable(parts)), RuntimeContext.phantom])),
+    );
+
   test.effect("offers Nanocode's tools to the model without strict schemas", () =>
     Effect.gen(function* () {
       const tools: LanguageModel.ProviderOptions["tools"][] = [];

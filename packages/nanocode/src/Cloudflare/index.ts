@@ -20,6 +20,7 @@ import * as Storage from "./Storage.ts";
  *
  * @layer
  * @provides Nanocode.Storage
+ * @peer @alchemy.run/cloudflare
  */
 export const DurableObjectStorage = (
   module: Storage.Module = full,

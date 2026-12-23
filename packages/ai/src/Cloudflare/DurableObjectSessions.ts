@@ -119,6 +119,8 @@ import { HostedTypeId, type ProcessTag, type ProcessService } from "../Process.t
  * ```
  *
  * @layer
+ * @provides AI.Process
+ * @peer @alchemy.run/cloudflare
  */
 export const DurableObjectSessions: {
   <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E, Exclude<R, A> | Worker>;
@@ -144,6 +146,8 @@ export const DurableObjectSessions: {
  * const Sessions = RemoteDurableObjectSessions(Engineer, Worker.ref("Agents"));
  * ```
  * @layer
+ * @provides AI.Process
+ * @peer @alchemy.run/cloudflare
  */
 export const RemoteDurableObjectSessions = <Service, Name extends string, As, R>(
   process: ProcessTag<Service, Name, As>,

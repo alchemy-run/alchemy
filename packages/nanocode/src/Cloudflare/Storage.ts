@@ -31,6 +31,7 @@ export const codex = async () => (await import("nanocode-ts/nanocode_wasm_codex.
  *
  * @layer
  * @provides Nanocode.Storage
+ * @peer @alchemy.run/cloudflare
  */
 export const DurableObjectStorage = (module: Module, observe?: (sample: Sql.Observation) => void) =>
   Layer.effect(

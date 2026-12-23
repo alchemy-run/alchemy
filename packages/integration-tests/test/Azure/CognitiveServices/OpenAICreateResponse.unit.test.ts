@@ -163,6 +163,14 @@ describe(
         yield* chat({ body: "{}" });
         yield* mini({ body: "{}" });
         expect(sent.map(json)).toEqual([{ model: "chat" }, { model: "mini" }]);
+        const selected = Output.named(Output.literal("blue"), "prod");
+        const under = (color: typeof selected | string) =>
+          CognitiveServices.OpenAICreateResponse(account("acme"), {
+            deploymentName: Output.interpolate`chat-${color}`,
+          });
+        yield* (yield* under(selected))({ body: "{}" });
+        expect(json(sent.at(-1)!)).toEqual({ model: "chat-blue" });
+        expect(String(yield* Effect.flip(Effect.sandbox(under("prod"))))).toContain("Output.named");
       }).pipe(
         Effect.provide(bound(sent, [], () => new Response("{}"))),
         Effect.provideService(RuntimeContext, {
