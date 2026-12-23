@@ -128,9 +128,16 @@ fn object(mut fields: Vec<(Sym, Value)>) -> Value {
 /// What a command is decided with: who sent it.
 struct Sent<'a> {
     contexts: &'a [(Sym, Value)],
+    /// What the handler itself provides, as it runs: innermost last.
+    provided: Vec<(Sym, Value)>,
+    /// The time it is decided at.
+    now: f64,
 }
 
 impl Host for Sent<'_> {
+    fn now(&mut self) -> Option<f64> {
+        Some(self.now)
+    }
     fn send(&mut self, _aggregate: Sym, _command: &Value) -> Res<Value> {
         Err(no("a command sent from decide"))
     }
@@ -138,11 +145,34 @@ impl Host for Sent<'_> {
         Err(no("a saga started from decide"))
     }
     fn context(&mut self, context: Sym) -> Option<Value> {
+        self.provided
+            .iter()
+            .rev()
+            .chain(self.contexts.iter().rev())
+            .find(|(name, _)| *name == context)
+            .map(|(_, value)| value.clone())
+    }
+
+    fn provided(&mut self) -> Vec<(Sym, Value)> {
         self.contexts
+            .iter()
+            .chain(self.provided.iter())
+            .cloned()
+            .collect()
+    }
+
+    fn provide(&mut self, context: Sym, value: Option<Value>) -> Option<Value> {
+        let before = self
+            .provided
             .iter()
             .rev()
             .find(|(name, _)| *name == context)
-            .map(|(_, value)| value.clone())
+            .map(|(_, value)| value.clone());
+        self.provided.retain(|(name, _)| *name != context);
+        if let Some(value) = value {
+            self.provided.push((context, value));
+        }
+        before
     }
 }
 
@@ -198,12 +228,19 @@ impl Step<'_> {
 }
 
 impl Host for Step<'_> {
+    fn now(&mut self) -> Option<f64> {
+        Some(time(self.model, self.state))
+    }
     fn context(&mut self, context: Sym) -> Option<Value> {
         self.given
             .iter()
             .rev()
             .find(|(name, _)| *name == context)
             .map(|(_, value)| value.clone())
+    }
+
+    fn provided(&mut self) -> Vec<(Sym, Value)> {
+        self.given.clone()
     }
 
     fn provide(&mut self, context: Sym, value: Option<Value>) -> Option<Value> {
@@ -557,11 +594,16 @@ fn addressed(model: &Model, aggregate: Sym, command: &Value) -> Option<(Sym, Arc
     }
 }
 
+/// A time, as the moment the library makes of it: what a handler is given as `now`.
+fn moment(model: &Model, time: f64) -> Value {
+    model.program.moment(time)
+}
+
 /// `{ now }` and `{ at }`: the time a command is handled at. One, so that a model that reads it runs.
 fn clock(model: &Model, state: &State, key: &str) -> Value {
     given(
         model,
-        vec![(model.program.names.met(key), Value::Num(time(model, state)))],
+        vec![(model.program.names.met(key), moment(model, time(model, state)))],
     )
 }
 
@@ -580,7 +622,7 @@ fn given(model: &Model, fields: Vec<(Sym, Value)>) -> Value {
 fn deciding(model: &Model, state: &State, aggregate: Sym, id: &Arc<str>) -> Value {
     let names = &model.program.names;
     let mut fields = vec![
-        (names.met("now"), Value::Num(time(model, state))),
+        (names.met("now"), moment(model, time(model, state))),
         (model.program.id, Value::Str(id.clone())),
         (
             names.met("stream"),
@@ -609,9 +651,14 @@ fn decided(
     handler: &Value,
     args: Vec<Value>,
     contexts: &[(Sym, Value)],
+    now: f64,
 ) -> Res<Result<Value, Value>> {
     let program = &model.program;
-    let mut sent = Sent { contexts };
+    let mut sent = Sent {
+        contexts,
+        provided: Vec::new(),
+        now,
+    };
     let mut host: Option<&mut dyn Host> = Some(&mut sent);
     match program
         .call(handler, args, 0, &mut host)
@@ -620,6 +667,11 @@ fn decided(
             _ => Ok(made),
         }) {
         Ok(value) => Ok(Ok(value)),
+        // A handler that dies records nothing and answers with no rejection: it is not run.
+        Err(Stop::Die(_)) => Err(no("a handler that dies: its defect is not followed")),
+        Err(Stop::Cause(_)) => Err(no(
+            "a handler that ends for more than one reason: they are not followed",
+        )),
         Err(Stop::Reject(rejection)) => Ok(Err(rejection)),
         Err(stop) => Err(stop),
     }
@@ -828,7 +880,7 @@ fn deliver(
     {
         return Ok(());
     }
-    let at = Value::Num(time(model, state));
+    let at = moment(model, time(model, state));
     let envelope = object(vec![
         (
             program.id,
@@ -1142,6 +1194,31 @@ fn apply(
             program.names.text(tag)
         )));
     };
+    let names = &program.names;
+    // What a call of `decide` is written down as, with what it came to.
+    let version = state
+        .instances
+        .iter()
+        .find(|one| one.aggregate == aggregate && one.id == id)
+        .map_or(0, |one| one.version);
+    let now = time(model, state);
+    let decided_as = |came: &str, what: serde_json::Value, after: Option<&Value>| {
+        serde_json::json!({
+            "kind": "decide",
+            "aggregate": names.text(aggregate),
+            "command": command.json(names),
+            "before": current.json(names),
+            "now": now,
+            "version": version,
+            "contexts": contexts
+                .iter()
+                .map(|(name, value)| (names.text(*name).to_string(), value.json(names)))
+                .collect::<serde_json::Map<_, _>>(),
+            came: what,
+            "after": after.map(|after| after.json(names)),
+        })
+    };
+    let kind = |came: &str| format!("decide {} {} {came}", names.text(aggregate), names.text(tag));
     let events = match decided(
         model,
         decide,
@@ -1151,15 +1228,22 @@ fn apply(
             deciding(model, state, aggregate, &id),
         ],
         contexts,
+        time(model, state),
     )? {
         Err(rejection) => {
             came(model, Some(aggregate), tag, Kind::Rejects, &rejection);
+            sample(model, kind("rejects"), || {
+                decided_as("rejected", rejection.json(names), None)
+            });
             return Ok(Outcome::Rejected(rejection));
         }
         Ok(Value::Arr(events)) => events,
         // A rejection is returned, not thrown: nothing is recorded.
         Ok(rejection @ Value::Obj(_)) => {
             came(model, Some(aggregate), tag, Kind::Rejects, &rejection);
+            sample(model, kind("rejects"), || {
+                decided_as("rejected", rejection.json(names), None)
+            });
             return Ok(Outcome::Rejected(rejection));
         }
         Ok(_) => {
@@ -1168,8 +1252,23 @@ fn apply(
             ));
         }
     };
+    let recorded = serde_json::Value::Array(events.iter().map(|event| event.json(names)).collect());
+    if events.is_empty() {
+        sample(model, kind("records"), || {
+            decided_as("recorded", recorded.clone(), Some(&current))
+        });
+    }
     if !events.is_empty() {
         commit(model, state, aggregate, &id, &events)?;
+        if let Ok(at) = state
+            .instances
+            .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
+        {
+            let after = state.instances[at].state.clone();
+            sample(model, kind("records"), || {
+                decided_as("recorded", recorded, Some(&after))
+            });
+        }
         for event in events.iter() {
             came(model, Some(aggregate), tag, Kind::Records, event);
         }
@@ -1179,7 +1278,15 @@ fn apply(
                 .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
         {
             let after = state.instances[at].state.clone();
-            look(model, aggregate, &current, &after, command, &events, contexts);
+            look(
+                model,
+                aggregate,
+                &current,
+                &after,
+                command,
+                &events,
+                (contexts, time(model, state)),
+            );
         }
     }
     Ok(Outcome::Accepted)
@@ -1234,7 +1341,7 @@ fn apply_decision(
         ids.push(id.clone());
     }
     let args = vec![object(read), command.clone(), clock(model, state, "now")];
-    let recorded = match decided(model, &decision.decide, args, contexts)? {
+    let recorded = match decided(model, &decision.decide, args, contexts, time(model, state))? {
         Err(rejection) => {
             came(model, None, decision.command.tag, Kind::Rejects, &rejection);
             return Ok(Outcome::Rejected(rejection));
@@ -1323,7 +1430,7 @@ fn apply_decision(
                 } else {
                     held.clone()
                 };
-                match decided(model, &check.rule, vec![given], contexts) {
+                match decided(model, &check.rule, vec![given], contexts, time(model, state)) {
                     Ok(Ok(kept)) if !kept.truthy() => BROKE.with(|broke| broke.borrow_mut().push(at)),
                     Err(stop) => unran(model, &check.name, &stop),
                     _ => {}
@@ -1338,7 +1445,7 @@ fn apply_decision(
             &object(after),
             command,
             &all,
-            contexts,
+            (contexts, time(model, state)),
         );
     }
     Ok(Outcome::Accepted)
@@ -1514,7 +1621,47 @@ fn ready(model: &Model, state: &State, task: &Task) -> bool {
         .any(|(of, at, named, _)| *of == saga.name && Some(at) == key.as_ref() && named == waiting)
 }
 
+/// Calls of the model's handlers and rules, written down as a search makes them: each
+/// thread writes down the first few of each kind it makes, and they are put together.
+static SAMPLES: std::sync::Mutex<Vec<(String, serde_json::Value)>> = std::sync::Mutex::new(Vec::new());
+
+/// Write a call down, where fewer of its kind than are asked for have been by this thread.
+fn sample(model: &Model, kind: String, made: impl FnOnce() -> serde_json::Value) {
+    // What is run to find the values to try is not a call the search makes.
+    if model.samples == 0 || crate::scope::weighing() {
+        return;
+    }
+    let wanted = SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let count = seen.entry(kind.clone()).or_insert(0usize);
+        *count += 1;
+        *count <= model.samples
+    });
+    if wanted {
+        let made = made();
+        SAMPLES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((kind, made));
+    }
+}
+
+/// The calls written down: so many of each kind, the same ones every time the same calls
+/// were made.
+pub fn sampled() -> Vec<serde_json::Value> {
+    let mut all = std::mem::take(&mut *SAMPLES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    let mut keyed: Vec<(String, String, serde_json::Value)> = all
+        .drain(..)
+        .map(|(kind, made)| (kind, made.to_string(), made))
+        .collect();
+    keyed.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+    keyed.dedup_by(|left, right| left.0 == right.0 && left.1 == right.1);
+    keyed.into_iter().map(|(_, _, made)| made).collect()
+}
+
 thread_local! {
+    /// How many calls of each kind this thread has written down.
+    static SEEN: std::cell::RefCell<FxHashMap<String, usize>> = std::cell::RefCell::new(FxHashMap::default());
     /// The aggregate rules the command being applied broke, each by its place among the model's.
     static BROKE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
     /// What the commands applied since the last was taken came to, where that is asked for.
@@ -1585,7 +1732,7 @@ fn look(
     after: &Value,
     command: &Value,
     events: &[Value],
-    contexts: &[(Sym, Value)],
+    (contexts, now): (&[(Sym, Value)], f64),
 ) {
     let names = &model.program.names;
     for (at, check) in model
@@ -1605,7 +1752,23 @@ fn look(
             after.clone()
         };
         // A rule the engine does not run is not passed off as broken, nor as checked.
-        match decided(model, &check.rule, vec![given], contexts) {
+        let ran = decided(model, &check.rule, vec![given], contexts, now);
+        if let Ok(Ok(held)) = &ran {
+            sample(model, format!("rule {} {}", check.name, held.truthy()), || {
+                serde_json::json!({
+                    "kind": "rule",
+                    "rule": check.name,
+                    "aggregate": names.text(of),
+                    "transition": check.transition,
+                    "before": before.json(names),
+                    "after": after.json(names),
+                    "command": command.json(names),
+                    "events": events.iter().map(|event| event.json(names)).collect::<Vec<_>>(),
+                    "held": held.truthy(),
+                })
+            });
+        }
+        match ran {
             Ok(Ok(held)) if !held.truthy() => BROKE.with(|broke| broke.borrow_mut().push(at)),
             Err(stop) => unran(model, &check.name, &stop),
             _ => {}
@@ -1729,23 +1892,8 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
     // given how it ended. What undoes a step runs only where the saga failed.
     if matches!(ran, Ok(_) | Err(Stop::Reject(_))) {
         let exit = match &ran {
-            Ok(value) => object(vec![
-                (program.tag, Value::str("Success")),
-                (names.met("value"), value.clone()),
-            ]),
-            Err(Stop::Reject(error)) => object(vec![
-                (program.tag, Value::str("Failure")),
-                (
-                    names.met("cause"),
-                    object(vec![(
-                        names.met("reasons"),
-                        Value::Arr(Arc::new(vec![object(vec![
-                            (program.tag, Value::str("Fail")),
-                            (names.met("error"), error.clone()),
-                        ])])),
-                    )]),
-                ),
-            ]),
+            Ok(value) => program.exit(Ok(value.clone())),
+            Err(Stop::Reject(error)) => program.exit(Err(("Fail", "error", error.clone()))),
             Err(_) => Value::Undef,
         };
         let failed = ran.is_err();
@@ -2077,6 +2225,8 @@ impl<'m> Search<'m> {
                 },
                 trace: at.map(trace).unwrap_or_default(),
                 unproved: None,
+                why: None,
+                inferred: Vec::new(),
             })
             .chain(
                 self.model
@@ -2100,6 +2250,8 @@ impl<'m> Search<'m> {
                         },
                         trace: at.map(trace).unwrap_or_default(),
                         unproved: None,
+                        why: None,
+                        inferred: Vec::new(),
                     }),
             )
             .collect()
@@ -2449,7 +2601,8 @@ impl Search<'_> {
                                 {
                                     continue;
                                 }
-                                match decided(model, &check.rule, vec![held.clone()], &[]) {
+                                match decided(model, &check.rule, vec![held.clone()], &[], time(model, state))
+                                {
                                     Ok(Ok(kept)) if !kept.truthy() => {
                                         BROKE.with(|broke| broke.borrow_mut().push(rule))
                                     }
@@ -2476,6 +2629,19 @@ impl Search<'_> {
     }
 }
 
+/// Whether a state is one a proof failed from: every field the solver named holds what it said.
+fn holds(state: &Value, watch: &crate::model::Watch) -> bool {
+    let Value::Obj(state) = state else {
+        return false;
+    };
+    watch.exact
+        && !watch.state.is_empty()
+        && watch
+            .state
+            .iter()
+            .all(|(field, value)| state.get(*field) == Some(value))
+}
+
 impl Engine for Explicit {
     fn name(&self) -> &'static str {
         "explicit"
@@ -2495,6 +2661,28 @@ impl Engine for Explicit {
         // What each command came to, with the model it was first sent from and the step.
         let mut reached: Vec<(Came, u32, Arc<str>)> = Vec::new();
 
+        // What is seen of each state a proof failed from: where it is first met.
+        let mut watched: Vec<crate::model::Watched> =
+            model.watch.iter().map(|_| Default::default()).collect();
+        let mut met: Vec<Option<u32>> = model.watch.iter().map(|_| None).collect();
+        // An instance is where it starts before anything is sent it: a model with none.
+        for ((watch, at), saw) in model.watch.iter().zip(&mut met).zip(&mut watched) {
+            let Some(defined) = model.aggregates.iter().find(|one| one.name == watch.aggregate) else {
+                continue;
+            };
+            if holds(&defined.initial, watch) {
+                *at = Some(0);
+            }
+            if let Value::Obj(state) = &defined.initial {
+                for (field, value) in &state.fields {
+                    if matches!(value, Value::Num(_) | Value::Str(_) | Value::Bool(_)) {
+                        let mut seen = crate::model::Seen::default();
+                        seen.note(value);
+                        saw.seen.push((*field, seen));
+                    }
+                }
+            }
+        }
         let start = State::default();
         seen.insert(print_of(&start), 0);
         nodes.push(Node {
@@ -2583,6 +2771,36 @@ impl Engine for Explicit {
                                 continue;
                             }
                             seen.insert(print, index);
+                            for (at, watch) in model.watch.iter().enumerate() {
+                                for instance in next
+                                    .instances
+                                    .iter()
+                                    .filter(|one| one.aggregate == watch.aggregate)
+                                {
+                                    if let Value::Obj(state) = &instance.state {
+                                        for (field, value) in &state.fields {
+                                            if !matches!(
+                                                value,
+                                                Value::Num(_) | Value::Str(_) | Value::Bool(_)
+                                            ) {
+                                                continue;
+                                            }
+                                            let all = &mut watched[at].seen;
+                                            match all.iter_mut().find(|(known, _)| known == field) {
+                                                Some((_, seen)) => seen.note(value),
+                                                None => {
+                                                    let mut seen = crate::model::Seen::default();
+                                                    seen.note(value);
+                                                    all.push((*field, seen));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if met[at].is_none() && holds(&instance.state, watch) {
+                                        met[at] = Some(index);
+                                    }
+                                }
+                            }
                             if costs {
                                 deeper.push((next, index))
                             } else {
@@ -2639,10 +2857,20 @@ impl Engine for Explicit {
                 unread
             },
             left: model.left.clone(),
+            not_run: Vec::new(),
             assumed: Vec::new(),
             refuted: Vec::new(),
+            watched: watched
+                .into_iter()
+                .zip(met)
+                .map(|(mut one, at)| {
+                    one.met = at.map(trace);
+                    one
+                })
+                .collect(),
             questions: None,
             tried: serde_json::Value::Null,
+            samples: Vec::new(),
             reach: None,
             reached: model
                 .aggregates

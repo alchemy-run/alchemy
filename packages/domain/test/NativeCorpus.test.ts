@@ -44,6 +44,16 @@ const notConfirmed: ReadonlyArray<string> = [
   'Usher.Theatre AHallThatHadGuestsSeatedOne: the engine says broken and the real model Held by Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-1"} ; Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-2"} ; ⟳ Doors catches up ; ↳ Usher ; ↳ Usher',
 ];
 
+/** The kinds of reason a rule left checked gives: `Native.Why["reason"]`, less what a search says. */
+const REASONS: ReadonlyArray<string> = [
+  "not-inductive",
+  "schema-not-kept",
+  "starts-false",
+  "not-followed",
+  "unbounded-whole-number",
+  "solver-gave-up",
+];
+
 interface Judged {
   readonly model: string;
   readonly notRun?: string;
@@ -70,6 +80,7 @@ it.effect(
         .filter((name) => name.endsWith(".model.ts"))
         .sort();
       const out: Array<Judged> = [];
+      const unnamed: Array<string> = [];
       // Every external system a fixture declares, by the name a model asks for it by.
       const systems = new Map<string, AnExternal>();
       for (const file of files) {
@@ -201,9 +212,29 @@ it.effect(
               `${id} ${rule.name}: ${ended._tag === wanted ? "confirmed" : ended._tag === "NotSent" ? `not replayed, ${ended.why}` : `the engine says ${rule.standing} and the real model ${ended._tag} by ${(rule.trace ?? []).map((step) => step.trim()).join(" ; ")}`}`,
             );
           }
+          // A rule left checked says why, in words and as data: a kind of reason out of the
+          // few a reader is told of, and something to do about it.
           const silent = report.rules
-            .filter((rule) => rule.standing === "checked" && rule.unproved === undefined)
+            .filter(
+              (rule) =>
+                rule.standing === "checked" &&
+                (rule.unproved === undefined ||
+                  rule.why === undefined ||
+                  !REASONS.includes(rule.why.reason) ||
+                  rule.why.fixes.length === 0),
+            )
             .map((rule) => `${id} ${rule.name}`);
+          // And one proved with rules nobody declared names each: a rule to paste, unless
+          // it is one the solver found and could not be written out.
+          unnamed.push(
+            ...report.rules.flatMap((rule) =>
+              (rule.inferred ?? []).flatMap((one) =>
+                rule.standing === "proved" && (one.rule !== undefined || one.from === "solver")
+                  ? []
+                  : [`${id} ${rule.name}: ${one.name ?? one.from}`],
+              ),
+            ),
+          );
           // Why a rule is not proved is its first line: what follows is an example the
           // solver picked, and another solver picks another.
           const first = (text: string) => text.split("\n")[0]!;
@@ -211,9 +242,15 @@ it.effect(
             Object.fromEntries(
               report.rules.map((rule) => [
                 rule.name,
-                rule.unproved === undefined
-                  ? rule.standing
-                  : `${rule.standing}: ${first(rule.unproved)}`,
+                rule.unproved !== undefined
+                  ? `${rule.standing} (${rule.why?.reason}): ${first(rule.unproved)}`
+                  : // What a proof leans on that nobody declared: a proof that comes to lean
+                    // on something, or stops, is a change to see.
+                    (rule.inferred ?? []).length > 0
+                    ? `${rule.standing}, assuming ${rule
+                        .inferred!.map((one) => one.name ?? "what the solver found")
+                        .join(", ")}`
+                    : rule.standing,
               ]),
             );
           // A search cut short stops wherever its workers had got to: only one that ended is counted.
@@ -243,8 +280,9 @@ it.effect(
       ).toEqual([]);
       expect(
         out.flatMap((one) => one.silent ?? []),
-        "a rule is left checked and does not say why it is not proved",
+        "a rule is left checked and does not say why it is not proved, or what to do about it",
       ).toEqual([]);
+      expect(unnamed, "a proof leans on a rule nobody declared, and does not give it").toEqual([]);
       expect(
         Object.fromEntries(out.flatMap((one) => (one.notRun ? [[one.model, one.notRun]] : []))),
       ).toEqual(notRun);
@@ -270,5 +308,7 @@ it.effect(
       expect(out.filter((one) => !one.notRun).length).toBeGreaterThan(50);
       expect(out.reduce((sum, one) => sum + one.judged, 0)).toBeGreaterThan(200);
     }).pipe(Effect.provide(NodeServices.layer)),
-  900_000,
+  // An engine built to count what it runs, as the coverage job builds it, is several times
+  // slower than a release build.
+  1_800_000,
 );

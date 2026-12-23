@@ -125,3 +125,7 @@ packages/domain/bench/latest.json
 # What the support tests write while they run.
 /packages/domain/test/.generated/
 *.profraw
+
+# The library as the engine runs it: written by `crates/symbolic/build.rs` from
+# `crates/symbolic/ports/` and the installed `effect`, whose own code is not kept here.
+crates/symbolic/prelude/

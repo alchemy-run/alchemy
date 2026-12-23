@@ -154,7 +154,7 @@ export class Bank extends Domain.Model("Bank", {
 
 ## Say how two instances relate
 
-A model's invariant is given every instance, so it can only be searched. A rule about a fixed few can be proved. That is a relation: it names the aggregates it is about, and says what holds of one instance of each.
+A rule about a fixed few instances is a relation: it names the aggregates it is about, and says what holds of one instance of each.
 
 ```diff lang="typescript" title="packages/domain/src/Bank.model.ts"
 export class Bank extends Domain.Model("Bank", {
@@ -312,7 +312,7 @@ Assumed
 
 **Reached** is the answer to a `sometimes` rule: the commands that get there, with what reacted to each. An account's id is one only the bank's policy makes, of the customer's. The search found it by running the policy.
 
-**Checked** is what a rule gets when it is neither proved nor broken: it held in every model the search reached. The search stops when nothing new is left to reach, or at `limit`, and the report says which.
+**Checked** is what a rule gets when it is neither proved nor broken: it held in every model the search reached. The search stops when nothing new is left to reach, or at `limit`, and the report says which. A checked rule says why it isn't proved and what would change that: see [Refine the model from its report](#refine-the-model-from-its-report).
 
 **It did not run** names code the engine could not run: a handler written with something it has no model for, or a field read of `null`, which throws. The report says nothing of that code, so the verification fails on it. A rule it could not run is named there too, and is never reported as checked. What the options leave out on purpose, such as what an operator runs, is listed under **Assumed** instead. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
 
@@ -352,7 +352,7 @@ A rule a command breaks until a policy has reacted is proved where the policy al
 
 A rule that reads a view is proved through the view's own `evolve`, and a projection is a row for each event it was given.
 
-A rule often holds only because something nobody wrote down holds too. The engine tries the same rule of each other kind of state, and keeps what every command keeps. Where that carries nothing, it asks the solver to find what the rule rests on: a counter that steps in twos is never on five because it is always even, and the engine proves that without being told.
+A rule often holds only because something nobody wrote down holds too. The engine tries the same rule of each other kind of state, and keeps what every command keeps. Where that carries nothing, it asks the solver to find what the rule rests on: a counter that steps in twos is never on five because it is always even, and the engine proves that without being told. The report names every rule a proof leaned on this way, as a line to paste: see [Pin a proof that rests on an inferred rule](#pin-a-proof-that-rests-on-an-inferred-rule).
 
 A proof is of numbers that are finite. `Schema.Number` lets `NaN` and both infinities through, and every comparison with `NaN` is false, so a guard written for numbers lets it by:
 
@@ -375,6 +375,168 @@ A rule a command with such a field can change is searched for and not proved. `S
 ```
 
 `proofs: false` turns the proofs off, and every rule is then searched for.
+
+## Refine the model from its report
+
+A rule that isn't plainly proved says what would change that. Verify, read the report, change the model, and verify again, until every rule is proved or you've decided one stays checked.
+
+### Pin a proof that rests on an inferred rule
+
+A wallet spends only what is held of it, and holds no more than it has. Its one rule is proved, and the report says what the proof leaned on:
+
+```text
+  ✓ Wallet.NeverOverdrawn: proved, assuming 1 inferred rule
+      ▸ inferred  HeldIsNotAboveBalance: (wallet) => wallet.held <= wallet.balance
+        without it, Spend, where it records Spent, breaks the rule from balance = 0, held = 1, by id = "", amount = 1
+        declare it under Wallet's invariants to pin the proof
+```
+
+Nobody declared `held <= balance`. The engine tried it, found every command keeps it, and used it. Paste the line, under a name that says what it means to the business:
+
+```diff lang="typescript" title="packages/domain/src/Wallet.aggregate.ts"
+ invariants: {
+   NeverOverdrawn: (wallet) => wallet.balance >= 0,
++  HoldsAreCovered: (wallet) => wallet.held <= wallet.balance,
+ },
+```
+
+```text
+  ✓ Wallet.NeverOverdrawn: proved, of every state and every input
+  ✓ Wallet.HoldsAreCovered: proved, of every state and every input
+```
+
+The proof no longer depends on what the engine happens to try, and a change that breaks `HoldsAreCovered` now fails by name.
+
+### Refine a rule the solver found
+
+Where no simple rule carries a proof, the solver looks for one, and the report prints what it found in the solver's own words:
+
+```text
+  ✓ Stride.NeverOnFive: proved, resting on a rule the solver found
+      ▸ solver found  (stride) => stride.at !== 5 && stride.at !== 3 && stride.at !== 1
+        this is the solver's wording, and another solver may word it otherwise: refine it
+        without it, Step, where it records Stepped, breaks the rule from at = 3, by id = ""
+        declare it under Stride's invariants, or a simpler rule that implies it, to pin the proof
+```
+
+It rules out exactly the states this proof needs gone, and another version of z3 may write it differently. Declare the rule it is a clumsy way of saying:
+
+```diff lang="typescript" title="packages/domain/src/Stride.aggregate.ts"
+ invariants: {
+   NeverOnFive: (stride) => stride.at !== 5,
++  AlwaysEven: (stride) => stride.at % 2 === 0,
+ },
+```
+
+A rule that is true and says too little leaves the `▸ solver found` line in the report, so you can tell the proof isn't pinned yet.
+
+### Rule out a state that is never reached
+
+A proof starts from any state the proved rules allow, and most of those never happen. A clock that counts in twos and stops at twenty is never on seven, and the proof fails from five:
+
+```text
+  ✓ Clock.NeverSeven: checked, not proved: one step does not keep it
+      ▸ fails from  count = 5, by Tick with id = "", where it records Ticked
+        that state is not reached: the search reached every model its values make (249), and it is none of them
+        in the search, count was 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20
+        no inferred rule rules it out: these hold, and allow it: (clock) => clock.count >= 0
+        to prove it: declare a rule of Clock that rules that state out
+```
+
+The state isn't reached, so the rule holds and a second rule is missing. The values the search saw say which one:
+
+```diff lang="typescript" title="packages/domain/src/Clock.aggregate.ts"
+ invariants: {
+   NeverSeven: (clock) => clock.count !== 7,
++  AlwaysEven: (clock) => clock.count % 2 === 0,
+ },
+```
+
+### Find out whether a state is reached
+
+Where the search stopped before it ran out of models, the report doesn't say the state is never reached:
+
+```text
+  ✓ Pacer.NeverOnAThousand: checked, not proved: one step does not keep it
+      ▸ fails from  at = 999, by Pace with id = "", where it records Paced
+        not known to be reached: the search stopped 3 commands deep, at 10 models
+        in the search, at was 0, 1, 2, 3
+        to prove it: declare a rule of Pacer that rules that state out
+        or: search further to see whether it breaks: raise `depth` or `limit`, or leave `depth` out
+```
+
+Nothing in `0, 1, 2, 3` suggests why 999 would be impossible, so search further before writing a rule. Here the rule is false, a thousand commands in, and a search with no `depth` breaks it. Fix the model or drop the rule.
+
+### Give a whole number a most
+
+```text
+  ✓ Board.PointsNeedPlays: checked, not proved: a whole number has no most
+        to prove it: give Score a most for points: Schema.Int.check(Schema.isLessThanOrEqualTo(4294967296))
+        or: refuse in `decide` what would take a whole number past a limit
+```
+
+The report names the command, the field and the check. See [Keep whole numbers exact](#keep-whole-numbers-exact).
+
+### Write code a proof follows
+
+```text
+  ✓ Tag.NeverLong: checked, not proved: the proof does not follow some of the code
+      the proof is not followed through the rule: line 43, `.length` is something only a search runs
+        to prove it: how long a text is is not followed: compare the text itself, or keep the count in the state as a whole number
+```
+
+A search still runs that code, so the rule is checked. Rewrite the line it names, or accept checked for a rule that needs it. Code the engine doesn't run at all is listed under **It did not run**, with what to write where the engine knows:
+
+```text
+It did not run
+  - Letter.aggregate.ts:12: the operator **
+      instead: multiply it out, a * a
+```
+
+### Reach what the model says can happen
+
+```text
+  – Bells.ABellIsRungFiveHundredTimes: not reached
+      the search reached every model its values make (18), and none makes it
+      tried Ring with id = "bell-1" | "bell-2", times = 1 | 1000
+        to reach it: name the values that make it with `values`, or a schema's `examples`: or the model can never get there, and the rule is wrong
+```
+
+The search sent `times` as 1 and 1000, and the rule needs 500. Name it with `values: { times: [500] }`. Where no value could make it, the `sometimes` rule has found a command the model always refuses.
+
+### Read the report as data
+
+`Verify.report` returns the same as data, so an agent doesn't parse text. A proved rule that leaned on something has `inferred`, and a rule that is checked or unreached has `why`:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+const report = yield* Verify.report(Bank, { apis: [CustomerApi, SupportApi] });
+for (const rule of report.rules) {
+  for (const one of rule.inferred ?? []) {
+    // { aggregate: "Wallet", name: "HeldIsNotAboveBalance",
+    //   rule: "(wallet) => wallet.held <= wallet.balance", from: "guess", without: { ... } }
+    console.log(`declare under ${one.aggregate}: ${one.rule}`);
+  }
+  if (rule.why !== undefined) {
+    // { reason: "not-inductive", by: "Tick", way: "records Ticked", state: { count: 5 },
+    //   reached: false, seen: { count: { values: [0, 2, 4] } }, fixes: [...] }
+    console.log(rule.name, rule.why.reason, rule.why.fixes);
+  }
+}
+```
+
+`why.reason` is one of a fixed set of codes:
+
+| `reason` | What it means | What to do |
+| --- | --- | --- |
+| `not-inductive` | One step breaks the rule from `state`, which the proved rules allow | `reached: false`: declare a rule that excludes `state`. `reached` left out: search further first |
+| `unbounded-whole-number` | A command can take a whole number past what JavaScript holds exactly | Add the `bound` fix's `check` to the field |
+| `not-followed` | The proof doesn't follow the code at `at` | Write what the `rewrite` fix says, or accept checked |
+| `starts-false` | The rule is false of `initial` | Change `initial`, or say the rule only of the states it's for |
+| `schema-not-kept` | A step isn't shown to leave a state the schema allows | Refuse the input in `decide`, or bound it |
+| `solver-gave-up` | The solver gave no answer | Say the rule more simply, or accept checked |
+| `unreached` | Nothing the search sent makes a `sometimes` rule true | Name values, or fix the rule |
+
+`inferred[].from` is `guess` or `kind` for a rule the engine tried, whose text pastes as it is, and `solver` for one to refine. `report.notRun` lists code the engine didn't run with its file, line and what to write instead.
 
 ## Keep a rule proved
 
@@ -1030,72 +1192,280 @@ A proof also covers two things you didn't write down. Every command leaves the s
 
 ## Write handlers the prover can read
 
-The prover reads `decide`, `evolve` and the rules as written, so what they return has to depend only on their inputs. They can return a value or an Effect, written with `Effect.gen` or `Effect.fn`. Most ordinary TypeScript is supported: conditions, `switch`, spreads, rest patterns, local variables that change, `+=` and `++`, array and string methods, and Effect's own library: effects and their failures, `Option`, `Result`, `Match`, arrays, records, decimals, hash sets and maps, times, and a stream run to a value. The whole list is in [What can be verified](/domain/verifiable-code).
+`Verify.model` proves a rule from the code of your `decide`, `evolve`, policies, sagas and rules. Write them the way the examples below do and the rule is proved for every state and every input. Code a proof doesn't follow is still run by the search, so the rule is checked, and the report names the line.
 
-A package of shared rules is supported like your own files. An exported helper the prover cannot read, such as a hash, is [opaque](/domain/verifiable-code#opaque-functions): rules that do not depend on its result are still proved.
+### decide
 
-Whole numbers are exact, and so is a `bigint`. A division is supported where its result is exact: through `Math.floor`, `Math.ceil` or `Math.trunc`, or compared with a whole number.
+Return the events as a list, or return a rejection:
 
-```typescript title="packages/domain/src/Window.aggregate.ts"
+```typescript title="packages/domain/src/Account/Account.aggregate.ts"
 decide: {
-  Tick: (state, _command, context) => {
-    const bucket = Math.floor(DateTime.toEpochMillis(context.now) / 60_000);
-    return bucket > state.bucket ? [new WindowReset({ bucket })] : [];
-  },
+  OpenAccount: (account, cmd) =>
+    account._tag !== "Unopened"
+      ? new AlreadyOpen()
+      : [new AccountOpened({ customerId: cmd.customerId, owner: cmd.owner })],
+  RefundTransfer: (account, cmd) =>
+    account._tag === "Open"
+      ? [new TransferRefunded({ transferId: cmd.transferId, amount: cmd.amount, balanceAfter: account.balance + cmd.amount })]
+      : [new RefundStranded({ transferId: cmd.transferId, amount: cmd.amount })],
 },
 ```
 
-An `Option` field is read as either case, and so is an optional one: a proof starts from a state with the field and from one without it. The two are told apart where the code first reads the field, so a field nothing reads does not double the work.
+Write a handler as an `Effect.fn` to `yield*` a rejection, read a request context its middleware provides, or call another `Effect.fn`. The third argument holds `now`, the time the command is handled at:
 
-```typescript title="packages/domain/src/Wallet.aggregate.ts"
+```typescript title="packages/domain/src/Account/Account.aggregate.ts"
+const authorized = Effect.fn(function* (s: AccountState) {
+  const o = openFor(s, yield* CurrentActor);
+  if (o._tag !== "Open") return yield* o;
+  return o;
+});
+
+decide: {
+  WithdrawMoney: Effect.fn(function* (account, cmd, { now }) {
+    yield* Effect.annotateCurrentSpan("bank.amount", cmd.amount);
+    const o = yield* authorized(account);
+    if (o.frozen) return yield* new Frozen({ reason: o.frozen });
+    if (cmd.amount > o.balance)
+      return yield* new InsufficientFunds({ balance: o.balance, requested: cmd.amount });
+    const used = o.today.day === DateTime.formatIsoDate(now) ? o.today.withdrawn : 0;
+    if (used + cmd.amount > DAILY_LIMIT)
+      return yield* new DailyLimitExceeded({ remaining: DAILY_LIMIT - used });
+    return [new MoneyWithdrawn({ amount: cmd.amount, balanceAfter: o.balance - cmd.amount })];
+  }),
+},
+```
+
+`NeverOverdrawn` and `WithinDailyLimit` are proved through this handler for every caller the context can name and every `now`.
+
+### evolve
+
+Spread the state, switch its kind, or keep it:
+
+```typescript title="packages/domain/src/Account/Account.aggregate.ts"
+evolve: {
+  AccountOpened: (_, e) => ({
+    _tag: "Open" as const,
+    customerId: e.customerId,
+    owner: e.owner,
+    balance: 0,
+    frozen: null,
+    today: { day: "", withdrawn: 0 },
+  }),
+  AccountClosed: () => ({ _tag: "Closed" as const }),
+  RefundStranded: (s) => s,
+},
+```
+
+Focus on one kind of state with an optic, and read the time the event was recorded at from the third argument:
+
+```typescript title="packages/domain/src/Account/Account.aggregate.ts"
+const open = Optic.id<AccountState>().tag("Open");
+const balance = open.key("balance");
+
+evolve: {
+  MoneyDeposited: (s, e) => Optic.replace(s, balance, e.balanceAfter),
+  MoneyWithdrawn: (s, e, { at }) =>
+    open.modify((o) => {
+      const day = DateTime.formatIsoDate(at);
+      const withdrawn = (o.today.day === day ? o.today.withdrawn : 0) + e.amount;
+      return { ...o, balance: e.balanceAfter, today: { day, withdrawn } };
+    })(s),
+},
+```
+
+### Effect's library
+
+`Option`, `Result`, `Number.clamp` and `Predicate.isTagged` are read in a proof:
+
+```typescript title="packages/domain/src/Volume.model.ts"
+evolve: {
+  Turned: (volume, event) => ({
+    at: Number.clamp(volume.at + event.by, { minimum: 0, maximum: 10 }),
+    last: Option.some(event.by),
+  }),
+},
 invariants: {
-  NeverNegative: (wallet) => !Option.exists(wallet.balance, (balance) => balance < 0),
+  InRange: (volume) => volume.at >= 0 && volume.at <= 10,
+  TurnedOrAtStart: (volume) => Option.isSome(volume.last) || volume.at === 0,
+  TaggedTurn: (volume) =>
+    Predicate.isTagged(volume.last, "Some") || Predicate.isTagged("None")(volume.last),
 },
 ```
 
-A state that is a union can be matched with `effect/Match` in place of `_tag` tests. Each case is read as a branch, in a handler or in a rule.
+Match a state that is a union with `effect/Match`, in a handler or a rule. A matcher built once and called as a function works too:
 
-```typescript title="packages/domain/src/Locker.aggregate.ts"
+```typescript title="packages/domain/src/Cubby.model.ts"
+const held = Match.type<CubbyState>().pipe(
+  Match.tag("New", () => 0),
+  Match.tag("Open", "Sealed", (cubby) => cubby.held),
+  Match.exhaustive,
+);
+
 decide: {
-  Take: (locker, cmd) =>
-    Match.value(locker).pipe(
+  Take: (cubby, cmd) =>
+    Match.value(cubby).pipe(
       Match.when({ _tag: "Open", held: (held) => held >= cmd.amount }, () => [
         new Taken({ amount: cmd.amount }),
       ]),
       Match.tag("Open", () => new NotEnough()),
       Match.orElse(() => new NotOpen()),
     ),
+  Store: (cubby, cmd) =>
+    Match.valueTags(cubby, {
+      New: () => new NotOpen(),
+      Open: () => [new Stored({ amount: cmd.amount })],
+      Sealed: () => new NotOpen(),
+    }),
+},
+invariants: { NeverNegative: (cubby) => held(cubby) >= 0 },
+```
+
+### Money and whole numbers of any size
+
+A `BigDecimal` is proved as the exact number it is. `sum`, `subtract`, `multiply`, the comparisons, `equals`, `min`, `max`, `clamp`, `between`, `sign`, `abs`, `negate` and `isZero`, `isNegative`, `isPositive` are read:
+
+```typescript title="packages/domain/src/Tab.model.ts"
+state: Schema.Struct({ owed: Schema.BigDecimal }),
+invariants: { NeverNegative: (tab) => !BigDecimal.isNegative(tab.owed) },
+decide: {
+  Charge: (tab, cmd) =>
+    BigDecimal.isPositive(cmd.amount)
+      ? [new Owed({ owed: BigDecimal.sum(tab.owed, cmd.amount) })]
+      : new NotPositive({}),
+  Pay: (tab, cmd) =>
+    BigDecimal.isPositive(cmd.amount) && BigDecimal.isLessThanOrEqualTo(cmd.amount, tab.owed)
+      ? [new Owed({ owed: BigDecimal.subtract(tab.owed, cmd.amount) })]
+      : new NotPositive({}),
 },
 ```
 
-A loop runs once per item, so the prover has to know how many items there are. A list the code writes has a known length. A list that comes from the state or a command doesn't, so it's tried with every length up to two items more than its schema asks for.
+A `bigint` has no most, so a rule of one is proved for every value. Its schema's bounds are read:
 
-```typescript title="packages/domain/src/Basket.aggregate.ts"
+```typescript title="packages/domain/src/Jar.model.ts"
+state: Schema.Struct({ cents: Schema.BigInt }),
+invariants: { NeverNegative: (jar) => jar.cents >= 0n },
+decide: {
+  PayIn: (jar, cmd) => [new Counted({ cents: jar.cents + cmd.amount })], // amount: isGreaterThanBigInt(0n)
+  Halve: (jar) => (jar.cents > 1n ? [new Counted({ cents: jar.cents / 2n })] : []),
+},
+```
+
+A rule that reads a decimal's `scale` is held by the search alone: a state is kept through its schema, which writes `2.0` as `2`.
+
+### Rules across the model
+
+Say one thing of every instance, add up what they recorded, or join two lists by id. A join is proved of the one item under each id, whether the lists are aggregates, views, or what a projection was given:
+
+```typescript title="packages/domain/src/Post.model.ts"
 invariants: {
-  TheTotalIsTheSumOfTheLines: (basket) => {
-    let total = 0;
-    for (const line of basket.lines) total += line.price * line.count;
-    return basket.total === total;
-  },
+  APrintedLabelHasAShippedParcel: (post) =>
+    post.Label.every(
+      (label) =>
+        !label.state.printed ||
+        post.Parcel.some((parcel) => parcel.id === label.id && parcel.state.shipped),
+    ),
 },
 ```
 
-That isn't every list, so the rule is checked, not proved, and the report says which list was cut short:
-
-```text
-Checked: in every sequence of up to 3 commands on a new instance
-  ✓ TheTotalIsTheSumOfTheLines
-      not proved for AddLines: state.lines was tried with up to 2 items, command.lines was tried with up to 2 items
+```typescript title="packages/domain/src/Mall.model.ts"
+invariants: {
+  EverySaleHasAReceipt: (mall) =>
+    mall.Sale.every(
+      (sale) =>
+        sale.state._tag === "New" ||
+        mall.Receipts.some((receipt) => receipt.id === sale.id && receipt.event._tag === "Sold"),
+    ),
+},
 ```
 
-A schema's checks are supported where the solver has the words for them: whole numbers, bounds, multiples, the bounds of a decimal, and the length of a string or a list. Any other check is named in the report. A command that writes to a field with such a check is listed too, since nothing proves the new value passes it.
+Write the join with `item.id === key` first in `some`, or `item.id !== key` first in `every`.
 
-```text
-Schema checks not proved kept
-  - Rename writes state.code, which has to be a string matching the RegExp ^[A-Z]+$: the prover does not read that check, so it is not proved kept
+### Policies, sagas and external systems
+
+A policy's and a saga's `toLayer` are run in a proof, with every answer an external system's schema allows:
+
+```typescript title="packages/domain/src/Fraud/FraudReview.policy.ts"
+export const FraudReviewLive = FraudReview.toLayer(
+  Effect.gen(function* () {
+    const fraud = yield* FraudCheck;
+    const accounts = yield* Account;
+    return Effect.fn(function* ({ source, event }) {
+      const { risk } = yield* fraud.score({ accountId: source.id, amount: event.total });
+      if (risk > 0.8) {
+        yield* accounts
+          .send(new FreezeAccount({ accountId: source.id, reason: `fraud risk ${risk}` }))
+          .pipe(
+            Effect.provideService(CurrentActor, system("FraudReview")),
+            Effect.catchTag("NotOpen", () => Effect.void),
+            Effect.catchTag("NotOwner", () => Effect.void),
+          );
+      }
+    });
+  }),
+);
 ```
 
-Code the prover can't read fails with the file, the line and the reason. The common ones are a loop whose number of turns depends on an input, a property read by a key that comes from an input, a record whose keys the schema leaves open, code that changes a value it was given, and anything `async`.
+A saga's compensations, finalizers and durable waits are followed too: the bank's `TransfersLoseNoMoney` is proved through everything `ExecuteTransfer` sends.
+
+### Projections
+
+A projection's `toLayer` writes to a system outside the model, so it isn't run in a proof. A rule speaks of what the projection is given instead, and that is proved through every command, decision, saga and rewrite:
+
+```typescript title="packages/domain/src/Ledger/Ledger.projection.ts"
+export const LedgerLive = Ledger.toLayer(
+  Effect.gen(function* () {
+    const store = yield* LedgerStore;
+    return Effect.fn(function* (batch) {
+      yield* store.record(
+        batch.map(({ key, event, envelope }) => ({
+          id: `${envelope.stream}:${envelope.seq}`,
+          accountId: key.id,
+          kind: event._tag,
+          amount: event.amount,
+          balanceAfter: event.balanceAfter,
+          at: DateTime.toEpochMillis(envelope.at),
+        })),
+      );
+    });
+  }),
+  { batch: { size: 100, wait: "1 second" } },
+);
+```
+
+```typescript title="packages/domain/src/Bank.model.ts"
+invariants: {
+  LedgerIsGivenEveryDeposit: (bank) =>
+    bank.Ledger.filter((row) => row.event._tag === "MoneyDeposited").length ===
+    bank.Account.flatMap((account) => account.events).filter(
+      (event) => event._tag === "MoneyDeposited",
+    ).length,
+},
+```
+
+Test the store's own code with a [story](/domain/story) or an integration test.
+
+### What only the search runs
+
+Each of these is checked, not proved, and the report names its line:
+
+```typescript
+balance: Schema.Int; // a whole number with no most: give it a bound, or use Schema.BigInt
+state.vans[van.id] === true; // a record read by a key
+journal.Log.some((entry) => entry.id === note.id); // a join, on a rewrite's step
+Number.between(a, { minimum: 0, maximum: 9 }); // a library function a proof does not read
+`${t.ratio}`; // a number with a fraction written into text
+for (const line of state.lines) total += line.price; // a loop over a list from the state
+```
+
+And these aren't run at all, so the rule isn't verified:
+
+```typescript
+Effect.race(a, b); // and fibers, Ref, Queue
+try { … } catch { … }
+a ** 0.5; a & b; "key" in o; o instanceof C;
+```
+
+[What can be verified](/domain/verifiable-code) lists everything, function by function.
 
 ## Use the parts on their own
 

@@ -70,6 +70,8 @@ it.effect(
         'from a state with at = 3, by a command with id = ""',
         "the rules proved allow that state: it need not be one that is reached",
       ]);
+      // The same as data: see `NativeFeedback.test.ts`.
+      expect(open.why).toMatchObject({ reason: "not-inductive", by: "Step", state: { at: 3 } });
       // The state it names is one the real code breaks the rule from, and that holds it.
       const at = Number(/a state with at = (-?\d+)/.exec(open.unproved!)![1]);
       const real = (Stride as unknown as { readonly definition: Definition }).definition;
@@ -78,12 +80,13 @@ it.effect(
 
       // One a proof does not follow says where it stops: here in the rule, which asks how
       // long a text is.
-      expect(rules["Tag.NeverLong"]).toEqual({
+      expect(rules["Tag.NeverLong"]).toMatchObject({
         name: "Tag.NeverLong",
         kind: "aggregate",
         standing: "checked",
         unproved:
           "the proof is not followed through the rule: line 43, `.length` is something only a search runs",
+        why: { reason: "not-followed" },
       });
 
       // With no proofs asked for, nothing is said of why there is none.
@@ -100,7 +103,7 @@ it.effect(
         yield* Verify.report(Strides, { source, apis: [StridesApi], depth: 1, passes: STEPS }),
       );
       expect(rendered).toContain(
-        "      Step is not shown to keep it\n      from a state with at = 3",
+        '      ▸ fails from  at = 3, by Step with id = "", where it records Stepped',
       );
       expect(rendered).toContain("      the proof is not followed through the rule");
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -266,14 +269,26 @@ it.effect(
       const why = Object.fromEntries(
         report.rules.map((rule) => [rule.name, rule.unproved?.split("\n")]),
       );
-      // A rule of the model whose code a proof does not follow names the line and the code.
-      expect(why.SpendIsTheTotal).toEqual([
-        "the proof is not followed through Place: line 131, `.some(…)` is something only a search runs",
+      // A rule that joins two lists by id is proved of the one item under each id.
+      expect(why.SpendIsTheTotal).toBeUndefined();
+      // A rule of the model whose code a proof does not follow names the step, the line and
+      // the code: what a rewrite leaves of the rows a projection was given is not followed.
+      const journal = yield* Effect.promise(() => import("./fixtures/Journal.model.ts"));
+      const logged = yield* Native.check(journal.Journal, {
+        source: new URL("./fixtures/Journal.model.ts", import.meta.url),
+        apis: [journal.JournalApi],
+        proofs: true,
+        depth: 1,
+      });
+      expect(
+        logged.rules.find((rule) => rule.name === "EveryNoteIsLogged")?.unproved?.split("\n"),
+      ).toEqual([
+        "the proof is not followed through Redact: line 78, `.some(…)` is something only a search runs",
       ]);
       // One a step is not shown to keep names the command, and what it was sent.
       expect(why.NoOrderIsBig).toEqual([
         "Place is not shown to keep it",
-        `from a command with id = "", total = ${shop.BIG}`,
+        `from a state with total = 1, held = false, by a command with id = "!1!", total = ${shop.BIG}`,
         "the rules proved allow that state: it need not be one that is reached",
       ]);
 
@@ -356,10 +371,12 @@ it.effect(
       // it is only ever on an even number, which nobody wrote. The solver finds it.
       const strides = yield* Native.check(Strides, { source, apis: [StridesApi], depth: 1 });
       const walked = Object.fromEntries(strides.rules.map((rule) => [rule.name, rule]));
-      expect(walked["Stride.NeverOnFive"]).toEqual({
+      // It is proved, and says what the solver found: see `NativeFeedback.test.ts`.
+      expect(walked["Stride.NeverOnFive"]).toMatchObject({
         name: "Stride.NeverOnFive",
         kind: "aggregate",
         standing: "proved",
+        inferred: [{ aggregate: "Stride", from: "solver" }],
       });
       expect(strides.refuted ?? []).toEqual([]);
       // By that way alone, and by no other.

@@ -143,10 +143,13 @@ impl Engine for Walk {
                 unread
             },
             left: model.left.clone(),
+            not_run: Vec::new(),
             assumed: Vec::new(),
             refuted: Vec::new(),
+            watched: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
+            samples: Vec::new(),
             reach: None,
             reached: Vec::new(),
         }

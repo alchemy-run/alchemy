@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import type * as Api from "./Api.ts";
+import { replacer } from "./internal/Wire.ts";
 import type * as Model from "./Model.ts";
 
 /** The values a search tries for the fields of the commands it sends. */
@@ -192,6 +193,14 @@ export interface Options {
    */
   readonly proofs?: boolean;
   /**
+   * How many calls of each `decide` and of each rule the search makes to
+   * write down in `Report.samples`, with what each was given and what it
+   * gave: `Verify` makes them again of the code itself, and says where the
+   * engine read it otherwise.
+   * @default 0
+   */
+  readonly samples?: number;
+  /**
    * Also report what the commands come to: each event a command records, each
    * rejection it is refused with and each state an instance comes to be in,
    * with the shortest sequence found that gets there. This is a search of
@@ -209,6 +218,14 @@ export interface Options {
    * otherwise never be seen to fail.
    */
   readonly passes?: ReadonlyArray<string>;
+  /**
+   * How the engine finds which rules nobody declared a proof leans on. Left
+   * out, the solver says with each answer which it used, and nothing is
+   * proved a second time unless it named one. `"proved"` proves everything
+   * again with them left out, whatever the solver named: the engine's own
+   * tests hold the first to the second.
+   */
+  readonly leans?: "named" | "proved";
   /**
    * Take whole numbers to stay ones JavaScript holds exactly, none past
    * `Number.MAX_SAFE_INTEGER`, where no step is shown to keep them so. Left
@@ -271,6 +288,162 @@ export interface Rule {
    * what of the model the proof does not follow.
    */
   readonly unproved?: string;
+  /**
+   * The same as data, for whoever acts on a report: the kind of reason, what
+   * was being run, the state and the input the solver gave, whether a search
+   * reached that state, and what would change how the rule stands.
+   */
+  readonly why?: Why;
+  /**
+   * For a rule that stands `proved` only with rules nobody declared: each one
+   * the proof needs, as source to declare under the aggregate's `invariants`.
+   * A rule proved from what the model declares alone has none.
+   */
+  readonly inferred?: ReadonlyArray<Suggested>;
+}
+
+/** A state and an input a rule is not kept from. */
+export interface Example {
+  /** The command, decision or rewrite that was being run. */
+  readonly by?: string;
+  /** The way through it: `records Paid`. */
+  readonly way?: string;
+  /** Each field of the state the solver named. */
+  readonly state?: Readonly<Record<string, unknown>>;
+  /** Each field of the command it named. */
+  readonly input?: Readonly<Record<string, unknown>>;
+}
+
+/** Where in the model's files a piece of code is. */
+export interface At {
+  readonly file: string;
+  readonly line: number;
+  /** The code, in a few words: `.length`. */
+  readonly code?: string;
+}
+
+/** Why a rule is not proved, or not reached. */
+export interface Why extends Example {
+  /**
+   * - `not-inductive`: one step does not keep the rule, from a state the
+   *   rules proved allow. The state need not be one that is reached.
+   * - `schema-not-kept`: a step is not shown to leave a state the schema allows.
+   * - `starts-false`: it is false of where an instance starts.
+   * - `not-followed`: the proof does not follow some code, named in `at`.
+   * - `unbounded-whole-number`: a command can take a whole number past
+   *   `Number.MAX_SAFE_INTEGER`.
+   * - `solver-gave-up`: the solver gave no answer.
+   * - `unreached`: a `sometimes` rule no sequence the search sent makes true.
+   */
+  readonly reason:
+    | "not-inductive"
+    | "schema-not-kept"
+    | "starts-false"
+    | "not-followed"
+    | "unbounded-whole-number"
+    | "solver-gave-up"
+    | "unreached";
+  /**
+   * Whether a search reached `state`: `true`, with `reachedBy`; `false` where
+   * the search reached every model its values make and it was none of them.
+   * Left out where the search stopped before that.
+   */
+  readonly reached?: boolean;
+  readonly reachedBy?: ReadonlyArray<string>;
+  /** What each field of the aggregate's state held in the models reached. */
+  readonly seen?: Readonly<
+    Record<
+      string,
+      {
+        /** The first few values, numbers least first. */
+        readonly values: ReadonlyArray<unknown>;
+        /** There were more, between `least` and `most`. */
+        readonly more?: true;
+        readonly least?: number;
+        readonly most?: number;
+      }
+    >
+  >;
+  /** The search that says so: how many models, and whether those are all there are. */
+  readonly searched?: {
+    readonly states: number;
+    readonly complete: boolean;
+    readonly depth?: number;
+  };
+  /** The code the proof does not follow. */
+  readonly at?: At;
+  /** The rules nobody declared that were tried of the aggregate, and whether each is kept. */
+  readonly tried?: ReadonlyArray<{
+    readonly name: string;
+    readonly rule?: string;
+    readonly kept: boolean;
+  }>;
+  /** For `unreached`: each command the search sent, with the values tried for its fields. */
+  readonly sent?: ReadonlyArray<{
+    readonly name: string;
+    readonly fields: Readonly<Record<string, ReadonlyArray<unknown>>>;
+  }>;
+  /** What would change it, the likeliest first. */
+  readonly fixes: ReadonlyArray<Fix>;
+}
+
+/** A rule to declare, as source. */
+export interface Suggested {
+  /** The aggregate to declare it under, in its `invariants`. */
+  readonly aggregate: string;
+  /** A name made from what it says: `HeldIsNotAboveBalance`. None for one the solver found. */
+  readonly name?: string;
+  /**
+   * The rule as TypeScript: `(wallet) => wallet.held <= wallet.balance`. The
+   * engine declared this text in place of what it proved with, and the proofs
+   * stood. Left out where the rule could not be written so.
+   */
+  readonly rule?: string;
+  /**
+   * `guess`: a simple thing tried of whole numbers. `kind`: a declared rule
+   * said of another kind of state. `solver`: what the solver found the rule
+   * rests on, in the solver's own wording, which another solver may word
+   * otherwise: a simpler rule that implies it pins the proof as well.
+   */
+  readonly from: "guess" | "kind" | "solver";
+  /** What breaks the rule where this is not taken. */
+  readonly without?: Example;
+}
+
+/** One thing that would change how a rule stands. */
+export type Fix =
+  /** Declare a rule of the aggregate: the one given, or one that rules out `excludes`. */
+  | {
+      readonly fix: "declare";
+      readonly aggregate: string;
+      readonly name?: string;
+      readonly rule?: string;
+      readonly excludes?: Readonly<Record<string, unknown>>;
+    }
+  /** Give a field of a command a most: `check` is the check to add to its schema. */
+  | {
+      readonly fix: "bound";
+      readonly command: string;
+      readonly field: string;
+      readonly check: string;
+    }
+  /** Write the code another way. */
+  | { readonly fix: "rewrite"; readonly at?: At; readonly instead?: string }
+  /** Search further: the option of `Verify.model` to change. */
+  | { readonly fix: "search"; readonly option: "depth" | "limit" | "values" }
+  /** Start an instance where the rule holds. */
+  | { readonly fix: "initial"; readonly aggregate: string }
+  /** Install a solver, or ask it less. */
+  | { readonly fix: "solver" };
+
+/** Code the engine did not run. */
+export interface NotRun {
+  readonly file?: string;
+  readonly line?: number;
+  /** What it is: `the operator **`. */
+  readonly code: string;
+  /** What to write in its place, where the engine's table of what it runs says. */
+  readonly instead?: string;
 }
 
 export interface Report {
@@ -290,6 +463,8 @@ export interface Report {
   readonly rules: ReadonlyArray<Rule>;
   /** Code the engine did not run: the report says nothing of it. */
   readonly unread?: ReadonlyArray<string>;
+  /** The same as data: each with its file and line, and what to write instead where known. */
+  readonly notRun?: ReadonlyArray<NotRun>;
   /** What the options chose to leave out, such as what an operator runs. */
   readonly left?: ReadonlyArray<string>;
   /**
@@ -321,6 +496,8 @@ export interface Report {
     readonly complete: boolean;
     readonly reached: ReadonlyArray<Reached>;
   };
+  /** Calls of the model's handlers and rules the search made: see `Options.samples`. */
+  readonly samples?: ReadonlyArray<unknown>;
   /**
    * What a search sends: each command a caller can send, with the values tried
    * for each field of its input, and who sends them.
@@ -446,7 +623,8 @@ interface Writer {
 
 /** What a schema says a value is, as far as the engine's proofs read it. */
 type Type =
-  | { readonly t: "string" | "bool" | "null" | "undef" | "any" }
+  /** `decimal` is a `BigDecimal`: a proof reads it as the exact number it is, and its scale. */
+  | { readonly t: "string" | "bool" | "null" | "undef" | "decimal" | "any" }
   /** A list: `of` is what each thing in it is, or anything where its places differ. */
   | { readonly t: "list"; readonly of: Type }
   | { readonly t: "lit"; readonly value: string | number | boolean | null }
@@ -459,6 +637,14 @@ type Type =
       readonly max?: number;
       readonly xmin?: number;
       readonly xmax?: number;
+    }
+  /** A `bigint`, with each bound its schema holds it to written out in full. */
+  | {
+      readonly t: "big";
+      readonly min?: string;
+      readonly max?: string;
+      readonly xmin?: string;
+      readonly xmax?: string;
     }
   | { readonly t: "struct"; readonly fields: Readonly<Record<string, Type>> }
   | { readonly t: "union"; readonly of: ReadonlyArray<Type> };
@@ -546,6 +732,31 @@ const typeOf = (ast: unknown): Type => {
       }
       return type;
     }
+    case "BigInt": {
+      const bounds: { min?: bigint; max?: bigint; xmin?: bigint; xmax?: bigint } = {};
+      const tighter = (key: keyof typeof bounds, given: unknown, below: boolean) => {
+        if (typeof given !== "string" && typeof given !== "bigint") return;
+        const bound = BigInt(given);
+        const held = bounds[key];
+        bounds[key] = held === undefined || (below ? bound > held : bound < held) ? bound : held;
+      };
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        if (!id?.endsWith("BigInt")) continue;
+        tighter("min", payload?.minimum, true);
+        tighter("xmin", payload?.exclusiveMinimum, true);
+        tighter("max", payload?.maximum, false);
+        tighter("xmax", payload?.exclusiveMaximum, false);
+      }
+      const written = (bound: bigint | undefined) => (bound === undefined ? undefined : `${bound}`);
+      return {
+        t: "big",
+        ...(bounds.min === undefined ? {} : { min: written(bounds.min) }),
+        ...(bounds.max === undefined ? {} : { max: written(bounds.max) }),
+        ...(bounds.xmin === undefined ? {} : { xmin: written(bounds.xmin) }),
+        ...(bounds.xmax === undefined ? {} : { xmax: written(bounds.xmax) }),
+      };
+    }
     case "Union":
       return { t: "union", of: (node.types ?? []).map(typeOf) };
     case "Objects":
@@ -595,6 +806,8 @@ const typeOf = (ast: unknown): Type => {
             },
           ],
         };
+      if (node.annotations?.representation?.id === "effect/schema/BigDecimal")
+        return { t: "decimal" };
       return { t: "any" };
     default:
       return { t: "any" };
@@ -672,6 +885,13 @@ const shapeOf = (ast: unknown): Shape => {
       const { t: _, ...bounds } = type as { readonly t: string };
       return { k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
     }
+    case "BigInt": {
+      const { t: _, ...bounds } = typeOf(ast) as { readonly t: string };
+      const opaque = (node.checks ?? []).some(
+        (check) => !(check.annotations?.representation?.id ?? "").endsWith("BigInt"),
+      );
+      return { k: "bigint", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+    }
     case "Boolean":
       return { k: "boolean" };
     case "Null":
@@ -715,6 +935,11 @@ const shapeOf = (ast: unknown): Shape => {
       };
     case "TemplateLiteral":
       return { k: "template", parts: (node.parts ?? []).map(shapeOf) };
+    case "Declaration":
+      return (node.annotations as { readonly representation?: { readonly id?: string } })
+        ?.representation?.id === "effect/schema/BigDecimal"
+        ? { k: "decimal", ...given, ...((node.checks ?? []).length > 0 ? { opaque: true } : {}) }
+        : { k: "unknown", ...given };
     default:
       return { k: "unknown", ...given };
   }
@@ -1127,7 +1352,9 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     })),
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
+    ...(options.samples === undefined ? {} : { samples: options.samples }),
     ...(options.passes === undefined ? {} : { passes: options.passes }),
+    ...(options.leans === "proved" ? { leans: "proved" } : {}),
     ...(options.exact === true ? { exact: true } : {}),
     ...(options.solver === undefined ? fallback() : { solver: options.solver }),
     ...(cacheOf(options.cache, kept) === undefined ? {} : { cache: cacheOf(options.cache, kept) }),
@@ -1273,11 +1500,7 @@ const run = (
           : Effect.succeed(parsed.depth === ANY ? { ...parsed, depth: "any" as const } : parsed),
       );
     });
-    // JSON has no way to write `NaN` or an infinity: a value given to try is named instead.
-    child.stdin.end(
-      JSON.stringify(request(model, options, kept), (_, value: unknown) =>
-        typeof value === "number" && !Number.isFinite(value) ? { $number: String(value) } : value,
-      ),
-    );
+    // JSON has no way to write `NaN`, a bigint or what the library makes: each is named.
+    child.stdin.end(JSON.stringify(request(model, options, kept), replacer));
     return Effect.sync(() => void child.kill());
   });
