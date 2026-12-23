@@ -24,7 +24,7 @@ import { Platform } from "./Platform.ts";
  * @layer
  * @provides Domain.KeyStore
  */
-export const HostKeyStore: Layer.Layer<KeyStore, never, Platform> = Layer.effect(
-  KeyStore,
-  Effect.flatMap(Platform, (platform) => platform.keys),
+export const HostKeyStore: Layer.Layer<KeyStore, never, Platform> = Platform.pipe(
+  Effect.flatMap((platform) => platform.keys),
+  Layer.effect(KeyStore),
 );

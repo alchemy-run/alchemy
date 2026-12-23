@@ -284,7 +284,7 @@ export const makeDevWatchProvider = <
         ) as Layer.Layer<any, any, never>,
         scope,
       ).pipe(Effect.orDie);
-      const services = Layer.succeedContext(Context.merge(ambient, overrides)) as Layer.Layer<
+      const services = ambient.pipe(Context.merge(overrides), Layer.succeedContext) as Layer.Layer<
         any,
         never,
         never

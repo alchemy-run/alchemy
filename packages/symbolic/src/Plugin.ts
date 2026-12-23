@@ -57,9 +57,10 @@ export const Plugins = Context.Reference<ReadonlyArray<Plugin>>("@alchemy.run/sy
 
 /** A Layer that adds plugins to the ones the prover runs with. */
 export const layer = (...plugins: ReadonlyArray<Plugin>): Layer.Layer<never> =>
-  Layer.effect(
-    Plugins,
-    Effect.map(Effect.service(Plugins), (given) => [...given, ...plugins]),
+  Plugins.pipe(
+    Effect.service,
+    Effect.map((given) => [...given, ...plugins]),
+    Layer.effect(Plugins),
   );
 
 /** The first answer a plugin gives. */
@@ -107,4 +108,4 @@ export const combine = (plugins: ReadonlyArray<Plugin>): Combined => {
 };
 
 /** The plugins the prover runs with, as one. */
-export const current: Effect.Effect<Combined> = Effect.map(Effect.service(Plugins), combine);
+export const current: Effect.Effect<Combined> = Plugins.pipe(Effect.service, Effect.map(combine));

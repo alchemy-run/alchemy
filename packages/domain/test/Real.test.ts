@@ -1,6 +1,7 @@
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as BigDecimal from "effect/BigDecimal";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Calendar, CalendarApi } from "./fixtures/Calendar.days.ts";
@@ -16,6 +17,7 @@ import {
 import { LaterVisits, LaterVisitsApi, Visits, VisitsApi } from "./fixtures/Guestbook.model.ts";
 import { Kiosk, KioskApi } from "./fixtures/Kiosk.model.ts";
 import { AwardLive, BonusLive, Tally, TallyApi } from "./fixtures/Tally.model.ts";
+import { Purse, PurseApi } from "./fixtures/Wallet.decimal.ts";
 
 // What the engine finds is held against the code: with `real`, each sequence it reports is
 // sent to the real model in memory, and the rule is called on what its instances then hold.
@@ -235,6 +237,34 @@ it.effect(
         'Sign {"_tag":"Sign","id":"guestbook-1"}',
       ]);
       expect(next.real).toEqual({ outcome: "confirmed" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a value the library makes, named in values, reaches the engine and the real model as itself",
+  () =>
+    Effect.gen(function* () {
+      // A decimal is held as text by its schema, and as a decimal by the code: the engine
+      // and the real model are both given the decimal, and both find the spend that breaks
+      // the limit.
+      const report = yield* Verify.report(Purse, {
+        source: fixture("Wallet.decimal.ts"),
+        apis: [PurseApi],
+        values: { id: ["one"], debit: [BigDecimal.fromStringUnsafe("100.01")] },
+        depth: 1,
+        real: { walks: { count: 1, length: 1, seed: 319 } },
+      });
+      const rule = report.rules.find((one) => one.name === "Wallet.WithinBudget")!;
+      expect(rule.standing).toBe("broken");
+      expect(rule.real).toEqual({ outcome: "confirmed" });
+      expect(report.unread).toEqual([]);
+      expect(report.handlers.left).toEqual([]);
+      expect(report.walked?.failures).toEqual([]);
+      expect(report.walked?.broke.map((one) => one.rule)).toEqual(["Wallet.WithinBudget"]);
+      expect(Verify.render(report)).toContain(
+        'Spend {"_tag":"Spend","debit":BigDecimal.make(10001n, 2),"id":"one"}',
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );

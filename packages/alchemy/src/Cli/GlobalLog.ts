@@ -238,7 +238,7 @@ export const lazyRunLog = Effect.fn(function* (
     yield* fs.chmod(dir, 0o700).pipe(Effect.ignore);
     yield* pruneRunLogs(dir);
     yield* append([safeStringify(yield* runRecord(scope)), first]);
-    return yield* Effect.forever(Effect.flatMap(Queue.takeAll(lines), append));
+    return yield* Queue.takeAll(lines).pipe(Effect.flatMap(append), Effect.forever);
   }).pipe(
     // The queue ending stops the writer. Any other failure (an unwritable
     // directory) drops the log, never the command: a shut-down queue

@@ -214,7 +214,7 @@ export class Page extends Domain.Aggregate("Page", {
     TheRestOfTheArguments: (p) => !p.written || given(1, 2, 3, 4) === 5,
     AFunctionKeepsWhatItWasMadeWith: (p) => !p.written || adder(2)(p.one) === 3,
     // What the engine does not run: it says so, and the rule is not passed.
-    ATextIsText: (p) => !p.written || typeof p.text === "string",
+    ANumberHasBits: (p) => !p.written || (p.one | 2) === 3,
     AFunctionReturnsEarly: (p) =>
       !p.written || early(2) + early(p.one) + early(p.zero) === "bigonesmall",
   },

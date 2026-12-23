@@ -22,4 +22,4 @@ import * as Effect from "effect/Effect";
 export const refreshAndSave = <A, E, R, E2, R2>(
   request: Effect.Effect<A, E, R>,
   save: (fresh: A) => Effect.Effect<unknown, E2, R2>,
-): Effect.Effect<A, E | E2, R | R2> => Effect.uninterruptible(Effect.tap(request, save));
+): Effect.Effect<A, E | E2, R | R2> => request.pipe(Effect.tap(save), Effect.uninterruptible);

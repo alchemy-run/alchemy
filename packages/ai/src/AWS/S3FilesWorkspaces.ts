@@ -46,8 +46,10 @@ export const S3FilesWorkspaces = <E, R>(
   accessPoint: Effect.Effect<S3Files.AccessPoint, E, R>,
   options: WorkspacesOptions = {},
 ): Layer.Layer<Workspaces, never, R> =>
-  workspacesFromMount(
-    Effect.flatMap(accessPoint, (target) =>
+  accessPoint.pipe(
+    Effect.flatMap((target) =>
       S3Files.Mount(target, { path: options.path ?? DEFAULT_WORKSPACES_PATH }),
     ),
-  ).pipe(Layer.provide(S3Files.MountLive));
+    workspacesFromMount,
+    Layer.provide(S3Files.MountLive),
+  );

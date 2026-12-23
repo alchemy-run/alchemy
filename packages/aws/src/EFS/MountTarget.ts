@@ -120,8 +120,8 @@ export class MountTargetStillDeleting extends Data.TaggedError("MountTargetStill
 const retryUntilMountTargetAvailable = <E extends { _tag: string }, R>(
   self: Effect.Effect<efs.MountTargetDescription, E, R>,
 ): Effect.Effect<efs.MountTargetDescription, E | MountTargetNotAvailable, R> =>
-  Effect.retry(
-    Effect.flatMap(self, (mt) =>
+  self.pipe(
+    Effect.flatMap((mt) =>
       mt.LifeCycleState === "available"
         ? Effect.succeed(mt)
         : Effect.fail(
@@ -131,10 +131,10 @@ const retryUntilMountTargetAvailable = <E extends { _tag: string }, R>(
             }),
           ),
     ),
-    {
+    Effect.retry({
       while: (e) => e._tag === "MountTargetNotAvailable",
       schedule: Schedule.max([Schedule.fixed("5 seconds"), Schedule.recurs(36)]),
-    },
+    }),
   );
 
 /**
