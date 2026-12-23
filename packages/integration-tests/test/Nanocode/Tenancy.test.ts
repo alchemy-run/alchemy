@@ -166,8 +166,8 @@ describe.sequential("A session older than what its process acts as", () => {
       // The object's alarm takes the turn up about a minute after its runner was cut off.
       const later = yield* seen.pipe(
         Effect.repeat({
-          schedule: Schedule.spaced("5 seconds"),
-          times: 11,
+          schedule: Schedule.spaced("5500 millis"),
+          times: 10,
           until: (all) => all.includes("two"),
         }),
       );

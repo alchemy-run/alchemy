@@ -13,13 +13,16 @@ import * as Output from "alchemy/Output";
 import * as RequestContext from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
+import { LanguageModel } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Request from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
+import { recording } from "../AI/fixtures/recording.ts";
 import { Art, Vision, vision, draw } from "./fixtures/Vision.ts";
 
 const toolRequest =
@@ -231,8 +234,34 @@ test.effect(
   { tags: ["unit", "provider:nanocode"] },
 );
 
+for (const provider of ["claude", "effect"] as const)
+  test.effect(
+    `a guarded model needs no mention where its type is checked, on the ${provider} provider`,
+    () => {
+      class Owner extends RequestContext.make<Owner>()("Notes/Owner", Schema.String) {}
+      class Identity extends RpcMiddleware.Service<Identity, { provides: Owner }>()("Id") {}
+      class Guarded extends AI.Model<Guarded>()("claude-haiku-5-5", { middleware: [Identity] }) {}
+      class Notes extends AI.Process<Notes>()("Notes", { as: [Owner] }) {}
+      const process = Notes.toLayer({ description: "Notes" })`Take notes.`;
+      const options = { main: import.meta.url, model: Guarded, token: Redacted.make("test") };
+      const model = Guarded.layer(Layer.effect(LanguageModel.LanguageModel, Effect.die("unused")));
+      const agent =
+        provider === "effect"
+          ? AgentSessions("Notes", process, { ...options, provider }, model)
+          : AgentSessions("Notes", process, { ...options, provider }, Layer.empty);
+      return Effect.gen(function* () {
+        const { instructions } = yield* agent.declaration!.prepare(yield* Effect.context<never>());
+        expect(yield* instructions).toBe("Take notes.");
+      }).pipe(
+        Effect.provide(provider === "effect" ? model : Layer.empty),
+        Effect.provide(RuntimeContext.phantom),
+      );
+    },
+    { tags: ["unit", "provider:nanocode"] },
+  );
+
 test.effect(
-  "Self starts a child as the caller and refuses to send to another owner's child",
+  "a child is started as the caller, who can send only to a child that acts as them",
   () => {
     class Owner extends RequestContext.make<Owner>()("Notes/Owner", Schema.String) {}
     class Notes extends AI.Process<Notes>()("Notes", { as: [Owner] }) {}
@@ -249,6 +278,8 @@ test.effect(
     );
     const declaration = agent.declaration!;
     const actor = { [Owner.key]: "ada" };
+    /** Who the child acts as. */
+    let child = "eve";
     const starts: unknown[] = [];
     const turns: unknown[] = [];
     const env = {
@@ -259,9 +290,14 @@ test.effect(
         fetch: async (request: globalThis.Request) => {
           expect(new URL(request.url).pathname).toBe("/sessions/Notes%2Fchild/alchemy");
           expect(request.redirect).toBe("manual");
-          const body = (await request.json()) as { check?: boolean };
+          const body = (await request.json()) as {
+            check?: boolean;
+            actor: Record<string, string>;
+          };
           starts.push(body);
-          return new globalThis.Response(null, { status: body.check ? 403 : 204 });
+          return new globalThis.Response(null, {
+            status: body.check && body.actor[Owner.key] !== child ? 403 : 204,
+          });
         },
       },
       NanocodeProcess_Notes: {
@@ -308,6 +344,42 @@ test.effect(
       ]);
       expect(turns).toMatchObject([
         { request_id: "start", prompt: "Take notes", claude_orchestration: "direct" },
+      ]);
+
+      // The same from a parent another harness runs, where nothing else says who it acts as.
+      class Parent extends AI.Process<Parent>()("Parent", { as: [Owner] }) {}
+      const harness = recording();
+      yield* Effect.gen(function* () {
+        const parent = yield* Parent;
+        yield* parent.start("ada", { as: Owner.context("ada") });
+        yield* parent.start("eve", { as: Owner.context("eve") });
+        yield* parent.get("ada").send("Begin.");
+        const from = (caller: string, tool: string) =>
+          Effect.map(
+            harness.call(
+              tool,
+              { text: "More", session: "child" },
+              "from-" + caller,
+              "Parent/" + caller,
+            ),
+            (answer) => answer.structured,
+          );
+        expect(yield* from("ada", "start_notes")).toEqual({ session: "child" });
+        child = "ada";
+        expect(yield* from("ada", "send_notes")).toEqual({ sent: true });
+        expect(yield* from("eve", "send_notes")).toEqual({ sent: false });
+      }).pipe(
+        Effect.provide(
+          Parent.toLayer({ description: "Parent" })`Delegate to ${Notes}.`.pipe(
+            Layer.provide(sessions),
+            Layer.provide(Layer.merge(harness.layer, AI.DefaultModel(Vision))),
+            Layer.provide(vision(draw)),
+          ),
+        ),
+      );
+      expect(turns.slice(1)).toMatchObject([
+        { request_id: "start", prompt: "More" },
+        { request_id: "from-ada", prompt: "More" },
       ]);
     }).pipe(
       Effect.provideService(WorkerEnvironment, env),

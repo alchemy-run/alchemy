@@ -1470,17 +1470,25 @@ function makeEngine(
       };
     };
     /**
-     * A session's state, kept under its id: a write that began before the session
-     * was deleted never reaches the next one of the same name.
+     * A session's state, kept under its id. The store stays with the session it
+     * was first used on, so a change that began before that one was deleted
+     * never reaches the next one of the same name.
      */
     const stateOf = (name: string): ThreadStateStore["Service"] => {
-      const store = values.get("session:" + name).pipe(
-        Effect.flatMap((row) =>
-          row === undefined
-            ? refuse("Session was deleted")
-            : Effect.succeed(threadStateStoreOf(values, (JSON.parse(row) as Identity).id)),
-        ),
-        Effect.orDie,
+      let found: ThreadStateStore["Service"] | undefined;
+      const store = Effect.suspend(() =>
+        found !== undefined
+          ? Effect.succeed(found)
+          : values.get("session:" + name).pipe(
+              Effect.flatMap((row) =>
+                row === undefined
+                  ? refuse("Session was deleted")
+                  : Effect.sync(
+                      () => (found = threadStateStoreOf(values, (JSON.parse(row) as Identity).id)),
+                    ),
+              ),
+              Effect.orDie,
+            ),
       );
       return {
         get: (key) => Effect.flatMap(store, (state) => state.get(key)),

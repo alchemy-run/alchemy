@@ -932,7 +932,10 @@ export const Harness = <
           models.some(({ model }) => model.middleware.length > 0)
         ) {
           await ctx.session.hook("model.request", async (request) => {
-            request.headers[SESSION_HEADER] = await sessionOf(request.sessionID);
+            // A header holds only ASCII, and loses the spaces around it.
+            request.headers[SESSION_HEADER] = encodeURIComponent(
+              await sessionOf(request.sessionID),
+            );
           });
         }
         const tools = await ctx.tool.transform((editor) => {
@@ -1005,7 +1008,7 @@ export const Harness = <
             Effect.flatMap(
               session === null || acting === undefined
                 ? Effect.succeed(undefined)
-                : Effect.orDie(acting(session, body.model)),
+                : Effect.orDie(acting(decodeURIComponent(session), body.model)),
               (as) => {
                 const reply = complete(model, body, onDelta);
                 return guarded === undefined ? reply : guarded.service.round(as)(reply);

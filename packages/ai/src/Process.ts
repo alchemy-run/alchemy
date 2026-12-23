@@ -342,8 +342,16 @@ interface Definition {
 export type ProcessService<As = never> = ProcessClient<As> & {
   /** @internal */
   readonly "~definition"?: Definition;
-  /** @internal Whether the harness has the session with this key. */
-  readonly "~exists"?: (key: string) => Effect.Effect<boolean, HarnessError, RuntimeContext>;
+  /**
+   * Whether the harness has the session with this key. One that runs elsewhere
+   * is only found by whoever it acts as.
+   *
+   * @internal
+   */
+  readonly "~exists"?: (
+    key: string,
+    as?: Stored,
+  ) => Effect.Effect<boolean, HarnessError, RuntimeContext>;
   /** @internal A model the process may run on, by name. */
   readonly "~model"?: (name: string) => AnyModel | undefined;
   /** @internal Where the session with this key keeps its state. */
@@ -912,7 +920,8 @@ const childTools = (
       const client = getClient();
       // A name nobody started is a mistake, not a new session.
       const exists = client["~exists"];
-      if (exists !== undefined && !(yield* Effect.orDie(exists(session)))) return { sent: false };
+      if (exists !== undefined && !(yield* Effect.orDie(exists(session, yield* identity))))
+        return { sent: false };
       return yield* client
         .get(session)
         .send(text, { requestId: call.callId })
@@ -1102,8 +1111,9 @@ const prepare = (
       );
       if (Option.isSome(service) && service.value.needsAs) state.acting.add(model);
     }
-    // Only a mention checks what a model's middleware provides against `as`.
-    if (state.acting.has(defaultModel) && !models.slice(1).includes(defaultModel))
+    // Only a mention checks what a model's middleware provides against `as`. A
+    // remote host's own types check the model it is given.
+    if (local && state.acting.has(defaultModel) && !models.slice(1).includes(defaultModel))
       return yield* Effect.die(
         new HarnessError({
           message: `The default model ${defaultModel.modelName} is answered by what a session acts as. Mention it in the prose of ${definition.name}, so that its \`as\` is checked against the model.`,

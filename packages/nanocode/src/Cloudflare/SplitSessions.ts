@@ -33,7 +33,7 @@ import type { Contracts } from "nanocode-ts";
 import { LiveEvent as NativeEvent } from "nanocode-ts/client";
 import { ConfigurationError } from "../ConfigurationError.ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
-import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
+import { type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import * as Retry from "../internal/retry.ts";
 import { refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
 import { stateStore, type Operation, type Result } from "../internal/sessionState.ts";
@@ -669,7 +669,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
 
       const service: ProcessService<As> = {
         "~exists": options.models
-          ? (key) =>
+          ? (key, as) =>
               Effect.gen(function* () {
                 if (!keys.length) {
                   const response = yield* runner.read(nameOf(key), "exists");
@@ -677,8 +677,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                     return yield* refused(response.status, response.text);
                   return response.json.exists === true;
                 }
-                const actor = yield* Actor;
-                if (!actor) return false;
+                if (!as || !keys.every((k) => Object.hasOwn(as, k))) return false;
+                const actor = Object.fromEntries(keys.map((k) => [k, as[k]]));
                 const result = yield* runner.start(nameOf(key), {
                   check: true,
                   actor,

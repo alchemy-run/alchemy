@@ -29,9 +29,9 @@ export default class ProcessApi extends Cloudflare.Worker<ProcessApi>()(
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
-        const [, harness, name, key, action] = new URL(request.url, "http://api").pathname.split(
-          "/",
-        );
+        const [, harness, name, key, action] = new URL(request.url, "http://api").pathname
+          .split("/")
+          .map(decodeURIComponent);
         if (!harness || !Object.hasOwn(hosts, harness))
           return HttpServerResponse.text("not found", { status: 404 });
         const host = hosts[harness as keyof typeof hosts];

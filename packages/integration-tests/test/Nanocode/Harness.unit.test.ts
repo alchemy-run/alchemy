@@ -53,8 +53,10 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       const storage = yield* Storage;
       const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
       let refused: string | undefined;
-      /** Holds the next state write back until `resume`. */
-      let held: { reached: Deferred.Deferred<void>; resume: Promise<unknown> } | undefined;
+      /** Holds the next read or write of a state or a session's row back until `resume`. */
+      let held:
+        | { on: string; reached: Deferred.Deferred<void>; resume: Promise<unknown> }
+        | undefined;
       let removable = true;
       const live = Desk.toLayer({ description: "Greet." })`Greet.`.pipe(
         Layer.provideMerge(
@@ -86,7 +88,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
                     held === undefined ||
                     !statements.some(
                       ([query, key]) =>
-                        query.startsWith("INSERT") && String(key).startsWith("state:"),
+                        query.startsWith(held!.on) && /^(state|session):/.test(String(key)),
                     )
                   )
                     return write();
@@ -130,17 +132,25 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         expect(yield* ownerOf("one")).toEqual({ "Test/Owner": "grace" });
         expect(yield* visits).toBe(0);
 
-        // A write that is still under way when its session is deleted doesn't reach the next one.
-        const reached = yield* Deferred.make<void>();
-        let resume!: (value?: unknown) => void;
-        held = { reached, resume: new Promise((resolve) => (resume = resolve)) };
-        const late = yield* Effect.forkChild(visits.set(7));
-        yield* Deferred.await(reached);
-        yield* desk.delete("one");
-        yield* desk.start("one", owner("eve"));
-        resume();
-        yield* Fiber.join(late);
-        expect(yield* visits).toBe(0);
+        // A change that is still under way when its session is deleted doesn't reach the next one.
+        for (const change of ["write", "update"] as const) {
+          const reached = yield* Deferred.make<void>();
+          let resume!: (value?: unknown) => void;
+          const resumed = new Promise((resolve) => (resume = resolve));
+          const hold = (on: string) => (held = { on, reached, resume: resumed });
+          const late = yield* Effect.forkChild(
+            change === "write"
+              ? Effect.suspend(() => (hold("INSERT"), visits.set(7)))
+              : // Held after it read the value, before it stores the next.
+                visits.update((seen) => (hold("SELECT"), seen + 7)),
+          );
+          yield* Deferred.await(reached);
+          yield* desk.delete("one");
+          yield* desk.start("one", owner(change));
+          resume();
+          yield* Fiber.join(late);
+          expect(yield* visits).toBe(0);
+        }
       }).pipe(Effect.provide(live));
     }).pipe(Effect.provide(SqliteStorage(":memory:"))),
   );
