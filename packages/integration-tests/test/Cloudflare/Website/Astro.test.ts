@@ -474,7 +474,7 @@ describe.concurrent(
           expect(siteKv.namespaceId).toBeDefined();
           yield* kvRoundTrip(site1.url!, "astro-live-key", marker);
           const observed = yield* kv
-            .getNamespaceValue({
+            .getKey({
               accountId,
               namespaceId: siteKv.namespaceId,
               keyName: "astro-live-key",

@@ -472,10 +472,10 @@ const clientOf = <A>(name: string, props: DurableStreamProps<A>) =>
           Output.isOutput(value) ? value : Output.literal(value),
         )
         .pipe(Effect.flatMap((bound) => ctx.get<T>(bound)));
-    const token = yield* bind<Redacted.Redacted<string> | string>("TOKEN", services.token);
+    const token = yield* bind<Redacted.Redacted<string>>("TOKEN", services.token);
     return makeClient(name, props, format, {
       endpoint: (yield* bind<string>("ENDPOINT", services.endpoint)) ?? "",
       namespace: (yield* bind<string>("NAMESPACE", services.namespace)) ?? "",
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : Redacted.value(token),
     });
   });

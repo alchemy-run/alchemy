@@ -19,7 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -573,7 +573,7 @@ const toAttrs = (
     sku: registry.sku?.name ?? "",
     adminUserEnabled: props?.adminUserEnabled ?? false,
     adminUsername: credentials?.username,
-    adminPassword: secret(password),
+    adminPassword: password,
     zoneRedundancy: props?.zoneRedundancy ?? "Disabled",
     dataEndpointHostNames: [...(props?.dataEndpointHostNames ?? [])],
     principalId: registry.identity?.principalId,
@@ -642,7 +642,8 @@ export const RegistryProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         (news.name !== undefined && !sameName(news.name, output.registryName)) ||

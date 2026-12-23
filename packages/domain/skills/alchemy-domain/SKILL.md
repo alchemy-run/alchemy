@@ -17,9 +17,10 @@ Work in this order. Each step has a reference file with templates.
 2. **Lay out the monorepo**: a domain package, a server package, a web package, with one kind-suffixed file per block. See [references/layout.md](references/layout.md).
 3. **Write each block** from its template. See [references/building-blocks.md](references/building-blocks.md).
 4. **Specify behavior with stories** before and while you implement it, and **state each rule that must always hold** as an invariant that `Verify` checks. See [references/testing.md](references/testing.md).
-5. **Host the model** on Cloudflare from the server package, export its traces, and deploy with one alchemy stack. See [references/hosting.md](references/hosting.md).
-6. **Drive it from a frontend** in the web package. See [references/frontend/index.md](references/frontend/index.md), then [Effect UI](references/frontend/effect-ui.md).
-7. **Add agents**, if a language model does part of the work: follow the `alchemy-ai` skill, which builds on this model and returns here for the front end.
+5. **Verify, and refine until every rule is proved.** Run `Verify.report`, read what each rule says, change the model, and run it again: a rule proved with an inferred rule, left checked, or not reached says what would change that. See [references/verifying.md](references/verifying.md).
+6. **Host the model** on Cloudflare from the server package, export its traces, and deploy with one alchemy stack. See [references/hosting.md](references/hosting.md).
+7. **Drive it from a frontend** in the web package. See [references/frontend/index.md](references/frontend/index.md), then [Effect UI](references/frontend/effect-ui.md).
+8. **Add agents**, if a language model does part of the work: follow the `alchemy-ai` skill, which builds on this model and returns here for the front end.
 
 More: [Tutorial, part 1](https://alchemy.run/domain/tutorial/part-1).
 
@@ -77,6 +78,7 @@ More: [Project layout](https://alchemy.run/domain/project-layout).
 - Build one Layer and provide it once (`Layer.mergeAll`, `Layer.provide`). Never chain `Effect.provide`.
 - Never `throw`. Fail with tagged errors (`Domain.Rejection`, `Schema.TaggedError`).
 - Tracing is automatic. Record payload values only with `Effect.annotateCurrentSpan` in a handler: it lands on the engine's span for that handler. Make secrets `Schema.Redacted`, so they never reach a trace or a log.
+- A passing `Verify.model` is not the goal: every rule `proved` is. A rule left `checked` says why in `rule.why`, and one proved with an inferred rule names it in `rule.inferred`. Act on each: see [references/verifying.md](references/verifying.md).
 - Test what the model does, through stories: events, replies, rejections, views and saga outcomes. Don't test a saga's internal steps.
 
 More: [Domain Model: The aggregate decides, and everything commits at once](https://alchemy.run/domain/model#the-aggregate-decides-and-everything-commits-at-once), [Cloudflare: Count on these guarantees](https://alchemy.run/domain/cloudflare#count-on-these-guarantees).

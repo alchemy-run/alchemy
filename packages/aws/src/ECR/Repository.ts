@@ -5,13 +5,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import type { PolicyDocument } from "../IAM/Policy.ts";
 import { normalizePolicyDocument, stringifyPolicyDocument } from "../IAM/Policy.ts";
-import { canonicalJson, tagListRecord } from "../internal/Observe.ts";
+import { tagListRecord } from "../internal/Observe.ts";
 import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
@@ -174,7 +175,7 @@ export const RepositoryProvider = () =>
         declared === undefined
           ? Effect.undefined
           : ecr.getLifecyclePolicy({ repositoryName }).pipe(
-              Effect.map((res) => canonicalJson(res.lifecyclePolicyText)),
+              Effect.map((res) => stableJsonDocument(res.lifecyclePolicyText)),
               Effect.catchTag(
                 ["LifecyclePolicyNotFoundException", "RepositoryNotFoundException"],
                 () => Effect.undefined,

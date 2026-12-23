@@ -17,6 +17,7 @@ import * as net from "node:net";
 import * as LocalProvider from "alchemy/Local/LocalProvider";
 import { LOCAL_ID_PREFIX } from "alchemy/ProviderMode";
 import type { ResourceBinding } from "alchemy/Resource";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { moduleExtension } from "alchemy/Util/Node";
 import { makeResourceLogger } from "alchemy/Util/ResourceOutput";
@@ -36,7 +37,7 @@ import {
   type FunctionBinding,
   type FunctionProps,
 } from "./Function.ts";
-import { collectBindings, envString, makeBundler } from "./host/internal.ts";
+import { collectBindings, makeBundler } from "./host/internal.ts";
 
 export class LocalFunctionFailed extends Data.TaggedError("Azure.Functions.LocalFunctionFailed")<{
   readonly fqn: string;
@@ -91,9 +92,7 @@ export const LocalFunctionProvider = () =>
             ALCHEMY_STAGE: stack.stage,
             ALCHEMY_PHASE: "runtime",
           };
-          for (const [key, value] of Object.entries({ ...collected.env, ...props.env })) {
-            if (value !== undefined) env[key] = envString(value);
-          }
+          Object.assign(env, envStrings({ ...collected.env, ...props.env }));
           return {
             codeHash: built.codeHash,
             env,

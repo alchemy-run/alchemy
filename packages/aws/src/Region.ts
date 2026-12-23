@@ -1,5 +1,6 @@
 import { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as Region from "@distilled.cloud/aws/Region";
+import { optionalEnv } from "alchemy/Util/Env";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -7,6 +8,7 @@ import { AWSEnvironment } from "./Environment.ts";
 import { globalRegionOf } from "./Partition.ts";
 
 export { AWS_REGION, type RegionID } from "./Environment.ts";
+import type { RegionName } from "@distilled.cloud/aws/Region";
 export { Region } from "@distilled.cloud/aws/Region";
 
 declare module "@distilled.cloud/aws/Region" {
@@ -17,8 +19,22 @@ declare module "@distilled.cloud/aws/Region" {
 
 export const of = (region: string) => Layer.succeed(Region.Region, Effect.succeed(region));
 
+/**
+ * Override the default AWS region for a stack — the region every provider
+ * deploys to — over `AWS_REGION` and the profile's region. Like
+ * `GCP.region(...)` and `Azure.location(...)`.
+ *
+ * ```typescript
+ * providers: AWS.providers().pipe(Layer.provideMerge(AWS.region("eu-west-1"))),
+ * ```
+ */
+export const region = (name: RegionName) => of(name);
+
 export const fromEnvOrElse = (region: string) =>
-  Layer.succeed(Region.Region, Effect.succeed(process.env.AWS_REGION ?? region));
+  Layer.succeed(
+    Region.Region,
+    Effect.map(optionalEnv("AWS_REGION"), (configured) => configured ?? region),
+  );
 
 // Deferred with `Effect.suspend` so it does not dereference `AWSEnvironment`
 // during module evaluation. `Region.ts` and `Environment.ts` are part of an

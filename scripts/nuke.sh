@@ -55,6 +55,10 @@ fi
 # state table INACCESSIBLE and its secrets unreadable. Their aliases
 # (alias/alchemy-state*) go with them: deleting one makes the next state-store
 # bootstrap mint a new key instead of reusing the existing one.
+# AWS.DynamoDB.Table alchemy-state*: the DynamoDB state stores' tables. They have
+# deletion protection, so AWS refused the delete, but every nuke still listed
+# and tried them.
+# AWS.Budgets.Budget DO-NOT-DELETE*: the account's own spend alert.
 pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --exclude 'AWS.BackupSearch.SearchJob' \
   --exclude 'Cloudflare.Zone*' \
@@ -92,6 +96,8 @@ pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --filter 'String(resource.logGroupName).startsWith("/aws/vendedlogs/b2bi/")' \
   --filter 'resource.Type === "AWS.Logs.LogGroup" && String(resource.logGroupName).startsWith("/aws-glue/")' \
   --filter 'resource.Type === "GCP.Storage.Bucket" && String(resource.bucketName).startsWith("alchemy-state-")' \
+  --filter 'resource.Type === "AWS.DynamoDB.Table" && String(resource.tableName).startsWith("alchemy-state")' \
+  --filter 'resource.Type === "AWS.Budgets.Budget" && String(resource.budgetName).startsWith("DO-NOT-DELETE")' \
   --filter 'resource.Type === "AWS.KMS.Key" && String(resource.description).startsWith("Alchemy state store key")' \
   --filter 'resource.Type === "AWS.KMS.Alias" && String(resource.aliasName).startsWith("alias/alchemy-state")' \
   --filter 'resource.Type === "Daytona.ApiKey" && ["alchemy"].includes(resource.name)' \

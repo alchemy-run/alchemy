@@ -5,13 +5,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
-  asPlain,
   deadlineArnOf,
   fetchDeadlineTags,
   reapDeadlineLogGroups,
@@ -47,7 +48,7 @@ export interface QueueProps {
   /**
    * A description of the queue.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Action taken on jobs in the queue when its associated budget is
    * exhausted (`NONE`, `STOP_SCHEDULING_AND_COMPLETE_TASKS`,
@@ -355,7 +356,7 @@ export const QueueProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (asPlain(described.description) ?? "")) ||
+              !sameValue(news.description, described.description)) ||
             (news.defaultBudgetAction !== undefined &&
               news.defaultBudgetAction !== described.defaultBudgetAction) ||
             (news.roleArn !== undefined && news.roleArn !== described.roleArn) ||

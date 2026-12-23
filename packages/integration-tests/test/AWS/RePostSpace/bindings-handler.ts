@@ -12,12 +12,6 @@ const main = path.resolve(import.meta.dirname, "bindings-handler.ts");
 // A syntactically-valid but nonexistent IAM Identity Center accessor id.
 const BOGUS_ACCESSOR_ID = "00000000-0000-0000-0000-000000000000";
 
-/** Unwrap a distilled sensitive value into its plain string. */
-const unwrapSensitive = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 export class RePostSpaceBindingsFunction extends Lambda.Function<Lambda.Function>()(
   "RePostSpaceBindingsFunction",
 ) {}
@@ -33,7 +27,7 @@ export default RePostSpaceBindingsFunction.make(
       // deterministic, alchemy-branded constant.
       subdomain: "alchemy-e2e-repost-bindings",
       tier: "BASIC",
-      description: "alchemy repostspace bindings fixture",
+      description: Redacted.make("alchemy repostspace bindings fixture"),
       tags: { fixture: "repostspace-bindings" },
     });
 
@@ -86,19 +80,19 @@ export default RePostSpaceBindingsFunction.make(
           // Create → read → rename round-trip; channels cannot be deleted,
           // but the whole space is destroyed at teardown so nothing leaks.
           const { channelId } = yield* createChannel({
-            channelName: "alchemy-bindings-channel",
-            channelDescription: "created by the alchemy bindings fixture",
+            channelName: Redacted.make("alchemy-bindings-channel"),
+            channelDescription: Redacted.make("created by the alchemy bindings fixture"),
           });
           const read = yield* getChannel({ channelId });
           yield* updateChannel({
             channelId,
-            channelName: "alchemy-bindings-channel-renamed",
+            channelName: Redacted.make("alchemy-bindings-channel-renamed"),
           });
           const reread = yield* getChannel({ channelId });
           return yield* HttpServerResponse.json({
             channelId,
-            name: unwrapSensitive(read.channelName),
-            renamed: unwrapSensitive(reread.channelName),
+            name: Redacted.value(read.channelName),
+            renamed: Redacted.value(reread.channelName),
           });
         }
 
@@ -186,8 +180,8 @@ export default RePostSpaceBindingsFunction.make(
         if (request.method === "POST" && pathname === "/invites/bogus") {
           const result = yield* sendInvites({
             accessorIds: [BOGUS_ACCESSOR_ID],
-            title: "alchemy bindings probe",
-            body: "This invite targets a nonexistent accessor on purpose.",
+            title: Redacted.make("alchemy bindings probe"),
+            body: Redacted.make("This invite targets a nonexistent accessor on purpose."),
           }).pipe(
             Effect.map(() => ({ ok: true as const })),
             Effect.catchTag(["ValidationException", "ResourceNotFoundException"], (e) =>

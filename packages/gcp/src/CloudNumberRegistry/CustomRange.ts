@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   ResourceNotResolved,
   expandName,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -383,7 +383,7 @@ export const CustomRangeProvider = () =>
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.description, news.description) && "description",
         attributes !== undefined &&
-          fingerprint(toAttributes(current.attributes)) !== fingerprint(attributes) &&
+          stablePrunedJson(toAttributes(current.attributes)) !== stablePrunedJson(attributes) &&
           "attributes",
       ]);
 

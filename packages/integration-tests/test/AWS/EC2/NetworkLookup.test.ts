@@ -4,7 +4,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { testName } from "../../names.ts";
 import { expectLookupConsumers } from "../lookup.ts";
@@ -284,7 +286,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("ambiguous-group", {
-            value: AWS.EC2.SecurityGroup.lookup({ name: twinName }).groupId,
+            value: Redacted.make(AWS.EC2.SecurityGroup.lookup({ name: twinName }).groupId),
           }),
         ),
         ["AmbiguousLookupError", twinName],
@@ -309,9 +311,14 @@ test.provider(
         "missing-key": AWS.EC2.KeyPair.lookup({ keyName: missing }).keyPairId,
       };
       for (const [id, value] of Object.entries(lookups)) {
-        yield* expectDeployFails(stack.deploy(AWS.SSM.Parameter(id, { value })), [
-          "LookupNotFoundError",
-        ]);
+        yield* expectDeployFails(
+          stack.deploy(
+            AWS.SSM.Parameter(id, {
+              value: Output.interpolate`${value}`.pipe(Output.map(Redacted.make)),
+            }),
+          ),
+          ["LookupNotFoundError"],
+        );
       }
       yield* stack.destroy();
     }),
@@ -330,7 +337,7 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-vpc-consumer", {
-              value: AWS.EC2.Vpc.lookup({ vpcId }).vpcId,
+              value: Redacted.make(AWS.EC2.Vpc.lookup({ vpcId }).vpcId),
             });
           }),
         ),

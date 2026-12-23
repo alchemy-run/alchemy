@@ -280,7 +280,7 @@ test.provider(
 const readWorkflowName = (scriptName: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const settings = yield* workers.getScriptScriptAndVersionSetting({
+    const settings = yield* workers.getLegacyScriptAndVersionSettings({
       accountId,
       scriptName,
     });

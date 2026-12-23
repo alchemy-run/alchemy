@@ -1225,7 +1225,7 @@ export const ProviderLive = () =>
       // Cloudflare's `putWorkflow` is a true PUT-as-upsert: identical
       // payloads converge to the same state and a missing workflow is
       // created on the spot.
-      const result = yield* workflows.putWorkflow({
+      const result = yield* workflows.updateWorkflow({
         accountId: acct,
         workflowName,
         className: news.className,
@@ -1349,7 +1349,7 @@ const resolveWorkflowScriptName = (
       );
 };
 
-const toPutSchedules = (schedules: string[]): workflows.UpdateRequestSchedulesList =>
+const toPutSchedules = (schedules: string[]): workflows.UpdateWorkflowRequestSchedules =>
   schedules.map((cron) => ({ cron }));
 
 const fromObservedSchedules = (schedules?: ReadonlyArray<{ cron: string }> | null): string[] =>

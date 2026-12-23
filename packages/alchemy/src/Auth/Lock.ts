@@ -209,7 +209,7 @@ export const withLock = <A, E, R>(
   return semaphore.withPermit(
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const lockPath = path.join(rootDir(), "lock", `${safeKey}.lock`);
+      const lockPath = path.join(yield* rootDir, "lock", `${safeKey}.lock`);
       const phase: Phase = { current: "waiting" };
       if (options?.watchdog !== false) {
         yield* Effect.forkScoped(

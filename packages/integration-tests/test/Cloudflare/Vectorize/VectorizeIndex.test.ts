@@ -31,7 +31,7 @@ test.provider(
       expect(index.dimensions).toEqual(768);
       expect(index.metric).toEqual("cosine");
 
-      const actual = yield* vectorize.getIndex({
+      const actual = yield* vectorize.getVectorize({
         accountId,
         indexName: index.indexName,
       });
@@ -60,7 +60,7 @@ test.provider(
         }),
       );
 
-      const actual = yield* vectorize.getIndex({
+      const actual = yield* vectorize.getVectorize({
         accountId,
         indexName: index.indexName,
       });
@@ -99,7 +99,7 @@ test.provider(
         }),
       );
 
-      const actual = yield* vectorize.getIndex({
+      const actual = yield* vectorize.getVectorize({
         accountId,
         indexName: replaced.indexName,
       });
@@ -141,7 +141,7 @@ test.provider(
 );
 
 const waitForDelete = (accountId: string, indexName: string) =>
-  vectorize.getIndex({ accountId, indexName }).pipe(
+  vectorize.getVectorize({ accountId, indexName }).pipe(
     Effect.flatMap((index) =>
       index.name === indexName ? Effect.fail({ _tag: "IndexNotDeleted" } as const) : Effect.void,
     ),

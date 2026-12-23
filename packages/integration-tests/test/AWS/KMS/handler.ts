@@ -30,11 +30,6 @@ const fromBase64 = (value: string) =>
 
 const toBase64 = (value: Uint8Array) => Effect.sync(() => Buffer.from(value).toString("base64"));
 
-const unwrapSensitive = (
-  value: Uint8Array | Redacted.Redacted<Uint8Array> | undefined,
-): Uint8Array | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 export default KMSTestFunction.make(
   {
     main: import.meta.url,
@@ -84,7 +79,7 @@ export default KMSTestFunction.make(
             context?: Record<string, string>;
           };
           const result = yield* encrypt({
-            Plaintext: yield* fromBase64(body.plaintextBase64),
+            Plaintext: Redacted.make(yield* fromBase64(body.plaintextBase64)),
             EncryptionContext: body.context,
           });
           return yield* HttpServerResponse.json({
@@ -113,7 +108,7 @@ export default KMSTestFunction.make(
               onSuccess: (response) => ({
                 ok: true as const,
                 keyId: response.KeyId,
-                plaintext: unwrapSensitive(response.Plaintext),
+                plaintext: response.Plaintext?.pipe(Redacted.value),
               }),
             }),
           );
@@ -129,7 +124,7 @@ export default KMSTestFunction.make(
 
         if (request.method === "POST" && pathname === "/generate-data-key") {
           const result = yield* generateDataKey({ KeySpec: "AES_256" });
-          const plaintext = unwrapSensitive(result.Plaintext);
+          const plaintext = result.Plaintext?.pipe(Redacted.value);
           return yield* HttpServerResponse.json({
             keyId: result.KeyId,
             plaintextBase64: plaintext ? yield* toBase64(plaintext) : undefined,
@@ -155,7 +150,7 @@ export default KMSTestFunction.make(
           const result = yield* generateDataKeyPair({
             KeyPairSpec: "ECC_NIST_P256",
           });
-          const privateKeyPlaintext = unwrapSensitive(result.PrivateKeyPlaintext);
+          const privateKeyPlaintext = result.PrivateKeyPlaintext?.pipe(Redacted.value);
           return yield* HttpServerResponse.json({
             keyId: result.KeyId,
             keyPairSpec: result.KeyPairSpec,
@@ -214,7 +209,7 @@ export default KMSTestFunction.make(
         if (request.method === "POST" && pathname === "/mac") {
           const body = (yield* request.json) as { messageBase64: string };
           const result = yield* generateMac({
-            Message: yield* fromBase64(body.messageBase64),
+            Message: Redacted.make(yield* fromBase64(body.messageBase64)),
             MacAlgorithm: "HMAC_SHA_256",
           });
           return yield* HttpServerResponse.json({
@@ -229,7 +224,7 @@ export default KMSTestFunction.make(
             macBase64: string;
           };
           const result = yield* verifyMac({
-            Message: yield* fromBase64(body.messageBase64),
+            Message: Redacted.make(yield* fromBase64(body.messageBase64)),
             Mac: yield* fromBase64(body.macBase64),
             MacAlgorithm: "HMAC_SHA_256",
           }).pipe(
@@ -250,7 +245,7 @@ export default KMSTestFunction.make(
         if (request.method === "POST" && pathname === "/sign") {
           const body = (yield* request.json) as { messageBase64: string };
           const result = yield* sign({
-            Message: yield* fromBase64(body.messageBase64),
+            Message: Redacted.make(yield* fromBase64(body.messageBase64)),
             SigningAlgorithm: "ECDSA_SHA_256",
           });
           return yield* HttpServerResponse.json({
@@ -265,7 +260,7 @@ export default KMSTestFunction.make(
             signatureBase64: string;
           };
           const result = yield* verify({
-            Message: yield* fromBase64(body.messageBase64),
+            Message: Redacted.make(yield* fromBase64(body.messageBase64)),
             Signature: yield* fromBase64(body.signatureBase64),
             SigningAlgorithm: "ECDSA_SHA_256",
           }).pipe(
@@ -307,7 +302,7 @@ export default KMSTestFunction.make(
             KeyAgreementAlgorithm: "ECDH",
             PublicKey: localPublicDer,
           });
-          const kmsShared = unwrapSensitive(kmsResult.SharedSecret);
+          const kmsShared = kmsResult.SharedSecret?.pipe(Redacted.value);
           const kmsPublic = yield* getAgreementPublicKey();
           const localShared = kmsPublic.PublicKey
             ? yield* Effect.sync(() =>
@@ -333,7 +328,7 @@ export default KMSTestFunction.make(
 
         if (request.method === "POST" && pathname === "/random") {
           const result = yield* generateRandom({ NumberOfBytes: 32 });
-          const bytes = unwrapSensitive(result.Plaintext);
+          const bytes = result.Plaintext?.pipe(Redacted.value);
           return yield* HttpServerResponse.json({
             randomBase64: bytes ? yield* toBase64(bytes) : undefined,
           });

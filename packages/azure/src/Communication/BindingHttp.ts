@@ -4,7 +4,6 @@ import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import { RoleDefinition } from "../Authorization/RoleDefinition.ts";
 import * as AzureBindings from "../AzureBindings.ts";
 import type { ChatRequest } from "./ChatTypes.ts";
@@ -137,9 +136,7 @@ export const makeChatHttpBinding = <I extends { endpoint: string }, A, E>(option
         const url = yield* endpoint;
         const { userAccessToken, ...rest } = request;
         const credentials = fromStaticToken({
-          bearerToken: Redacted.isRedacted(userAccessToken)
-            ? userAccessToken
-            : Redacted.make(userAccessToken),
+          bearerToken: userAccessToken,
           // Data-plane operations take no subscription.
           subscriptionId: "",
         });

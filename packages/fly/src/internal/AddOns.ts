@@ -6,27 +6,16 @@
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import {
   Fly,
-  GraphQLLive,
   type AddOn,
   type AddOnPlan,
   type AddOnType,
   type CreateAddOnInput,
   type CreateExtensionTosAgreementInput,
   type DeleteAddOnInput,
-  type GqlTransport,
-  type GraphQLRequirements,
   type UpdateAddOnInput,
 } from "@distilled.cloud/fly-io/GraphQL";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-
-/**
- * Run a Query SDK effect with the Fly transport. The transport reads the
- * provider's `Credentials` and `HttpClient`, so the result requires them.
- */
-const withGraphQL = <A, E>(
-  effect: Effect.Effect<A, E, GqlTransport>,
-): Effect.Effect<A, E, GraphQLRequirements> => Effect.provide(effect, GraphQLLive);
 
 const addOnFields = (addOn: Query<AddOn>) => ({
   id: addOn.id,
@@ -67,23 +56,18 @@ export type AddOnPlanRow = UnwrapPlan<ReturnType<typeof planFields>>;
 
 /** Every add-on of `type` in the token's organizations, across all pages. */
 export const listAddOns = (type: AddOnType) =>
-  Query.items(Fly.addOns({ type, first: 50 }).pipe(Query.map(addOnFields))).pipe(
-    Stream.runCollect,
-    withGraphQL,
-  );
+  Query.items(Fly.addOns({ type, first: 50 }).pipe(Query.map(addOnFields))).pipe(Stream.runCollect);
 
 /** Every plan for add-ons of `type`, across all pages. */
 export const listAddOnPlans = (type: AddOnType) =>
   Query.items(Fly.addOnPlans({ type, first: 50 }).pipe(Query.map(planFields))).pipe(
     Stream.runCollect,
-    withGraphQL,
   );
 
 /** One add-on by id or name, or `undefined` when Fly returns none. */
 export const getAddOn = (input: { id?: string; name?: string; provider?: string }) =>
   Query.fn(() => Fly.addOn(input).pipe(Query.map(addOnFields)))().pipe(
     Effect.map((row) => row ?? undefined),
-    withGraphQL,
   );
 
 /** The organization's id and slug, or `undefined` when Fly returns none. */
@@ -94,32 +78,58 @@ export const getOrganization = (slug: string) =>
     ),
   )().pipe(
     Effect.map((org) => org ?? undefined),
-    withGraphQL,
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
   );
+
+/** Platform regions and the add-on provider's excluded region codes. */
+export const getProviderRegions = (providerName: string) =>
+  Query.fn(() => ({
+    regions: Fly.platform().regions.pipe(
+      Query.map((region) => ({ code: region.code, deprecated: region.deprecated })),
+    ),
+    excludedRegions: Fly.addOnProvider({ name: providerName }).excludedRegions.pipe(
+      Query.map((region) => region.code),
+    ),
+  }))();
 
 /** Whether the organization agreed to the add-on provider's terms of service. */
 export const agreedToProviderTos = (slug: string, providerName: string) =>
-  Query.fn(() => Fly.organization({ slug }).agreedToProviderTos({ providerName }))().pipe(
-    withGraphQL,
-  );
+  Query.fn(() => Fly.organization({ slug }).agreedToProviderTos({ providerName }))();
 
 export const createExtensionTosAgreement = (input: CreateExtensionTosAgreementInput) =>
   Query.fn(() => ({
     clientMutationId: Fly.createExtensionTosAgreement({ input }).clientMutationId,
-  }))().pipe(withGraphQL);
+  }))();
 
 /** Create an add-on; the row carries `environment`, which list and get omit after create. */
 export const createAddOn = (input: CreateAddOnInput) =>
   Query.fn(() => Fly.createAddOn({ input }).addOn.pipe(Query.map(addOnFields)))().pipe(
     Effect.map((row) => row ?? undefined),
-    withGraphQL,
   );
 
 export const updateAddOn = (input: UpdateAddOnInput) =>
   Query.fn(() => Fly.updateAddOn({ input }).addOn.pipe(Query.map(addOnFields)))().pipe(
     Effect.map((row) => row ?? undefined),
-    withGraphQL,
   );
 
 export const deleteAddOn = (input: DeleteAddOnInput) =>
-  Query.fn(() => Fly.deleteAddOn({ input }).deletedAddOnName)().pipe(withGraphQL);
+  Query.fn(() => Fly.deleteAddOn({ input }).deletedAddOnName)();
+
+/**
+ * Whether `next` names a different organization than the one an add-on is in.
+ * Fly reports a personal organization both as `personal` and by its raw slug,
+ * so two different strings can name the same organization.
+ */
+export const diffOrganization = Effect.fn(function* (
+  next: string | undefined,
+  current: string | undefined,
+) {
+  if (next === undefined || current === undefined || next === current) {
+    return { changed: false, missing: false };
+  }
+  const org = yield* getOrganization(next);
+  return {
+    changed: org === undefined || (current !== org.rawSlug && current !== org.slug),
+    missing: org === undefined,
+  };
+});

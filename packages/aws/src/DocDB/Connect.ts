@@ -160,7 +160,7 @@ export interface MongoConnectionUrlOptions {
   port?: number;
   database?: string;
   username?: string;
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /** Appends the DocumentDB TLS options when `true`. */
   tls?: boolean;
   /** Extra query parameters to append verbatim. */
@@ -178,12 +178,7 @@ export interface MongoConnectionUrlOptions {
 export const formatMongoConnectionUrl = (
   options: MongoConnectionUrlOptions,
 ): Redacted.Redacted<string> => {
-  const password =
-    options.password === undefined
-      ? undefined
-      : typeof options.password === "string"
-        ? options.password
-        : Redacted.value(options.password);
+  const password = options.password === undefined ? undefined : Redacted.value(options.password);
   const auth =
     options.username !== undefined
       ? password !== undefined

@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -13,6 +14,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -22,7 +24,6 @@ import {
   isPrivateCloudOwnedByStack,
   parentChanged,
   sameName,
-  unredact,
 } from "./common.ts";
 
 export interface GlobalReachConnectionProps {
@@ -167,14 +168,15 @@ export const GlobalReachConnectionProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         parentChanged(news, output) ||
         (news.name !== undefined && news.name !== output.globalReachConnectionName) ||
         (olds !== undefined &&
           (!sameName(news.peerExpressRouteCircuit, olds.peerExpressRouteCircuit) ||
             !sameName(news.expressRouteId, olds.expressRouteId) ||
-            unredact(news.authorizationKey) !== unredact(olds.authorizationKey)))
+            reveal(news.authorizationKey) !== reveal(olds.authorizationKey)))
       ) {
         return { action: "replace" } as const;
       }
@@ -230,7 +232,7 @@ export const GlobalReachConnectionProvider = () =>
         yield* vmware.GlobalReachConnectionsCreateOrUpdate({
           ...where,
           properties: {
-            authorizationKey: unredact(news.authorizationKey),
+            authorizationKey: reveal(news.authorizationKey),
             peerExpressRouteCircuit: news.peerExpressRouteCircuit,
             expressRouteId: news.expressRouteId,
           },

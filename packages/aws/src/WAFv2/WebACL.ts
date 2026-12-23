@@ -8,7 +8,7 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { plainJson } from "../internal/Observe.ts";
+import { plainJson, plainJsonOf, type PlainJson } from "../internal/Observe.ts";
 import type { Providers } from "../Providers.ts";
 import {
   fetchWafTags,
@@ -118,15 +118,15 @@ export interface WebACL extends Resource<
      * out-of-band changes.
      */
     configuration?: {
-      defaultAction?: unknown;
+      defaultAction?: WAFV2.DefaultAction;
       description?: string;
-      rules: unknown[];
-      visibilityConfig?: unknown;
+      rules: PlainJson<WAFV2.Rule>[];
+      visibilityConfig?: WAFV2.VisibilityConfig;
       tokenDomains?: string[];
-      customResponseBodies?: unknown;
-      captchaConfig?: unknown;
-      challengeConfig?: unknown;
-      associationConfig?: unknown;
+      customResponseBodies?: WAFV2.WebACL["CustomResponseBodies"];
+      captchaConfig?: WAFV2.CaptchaConfig;
+      challengeConfig?: WAFV2.ChallengeConfig;
+      associationConfig?: WAFV2.AssociationConfig;
       tags: Record<string, string>;
     };
   },
@@ -273,7 +273,7 @@ const observeWebACLConfiguration = (
   plainJson({
     defaultAction: acl.DefaultAction,
     description: acl.Description || undefined,
-    rules: acl.Rules ?? [],
+    rules: plainJsonOf(acl.Rules ?? []),
     visibilityConfig: acl.VisibilityConfig,
     tokenDomains: acl.TokenDomains?.length ? acl.TokenDomains : undefined,
     customResponseBodies:

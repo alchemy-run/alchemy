@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -21,7 +22,7 @@ export interface ConfigurationValidator {
    * For `JSON_SCHEMA`, the JSON Schema document. For `LAMBDA`, the ARN of the
    * validating Lambda function.
    */
-  content: string;
+  content: Redacted.Redacted<string>;
 }
 
 export interface ConfigurationProfileProps {
@@ -120,7 +121,7 @@ export interface ConfigurationProfileLookup {
  *   applicationId: app.applicationId,
  *   locationUri: "s3://my-bucket/config.json",
  *   retrievalRoleArn: role.roleArn,
- *   validators: [{ type: "JSON_SCHEMA", content: schemaJson }],
+ *   validators: [{ type: "JSON_SCHEMA", content: Redacted.make(schemaJson) }],
  * });
  * ```
  *

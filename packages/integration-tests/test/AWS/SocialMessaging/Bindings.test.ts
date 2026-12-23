@@ -7,6 +7,7 @@ import * as socialmessaging from "@distilled.cloud/aws/socialmessaging";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import SocialMessagingBindingsFunctionLive, {
   SocialMessagingBindingsFunction,
@@ -79,13 +80,15 @@ test.provider(
         socialmessaging.sendWhatsAppMessage({
           originationPhoneNumberId: BOGUS_PHONE_ID,
           metaApiVersion: "v20.0",
-          message: new TextEncoder().encode(
-            JSON.stringify({
-              messaging_product: "whatsapp",
-              to: "+10000000000",
-              type: "text",
-              text: { body: "alchemy-socialmessaging-probe" },
-            }),
+          message: Redacted.make(
+            new TextEncoder().encode(
+              JSON.stringify({
+                messaging_product: "whatsapp",
+                to: "+10000000000",
+                type: "text",
+                text: { body: "alchemy-socialmessaging-probe" },
+              }),
+            ),
           ),
         }),
       );
