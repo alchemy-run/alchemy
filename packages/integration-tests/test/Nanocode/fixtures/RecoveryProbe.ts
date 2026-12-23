@@ -25,7 +25,6 @@ export default {
     return Response.json({
       receipt: await found.json(),
       missing: (await recover("missing")).status,
-      pending: (await recover("pending")).status,
       rejected: (await recover(id, "reader")).status,
       // A call left over from a session that was deleted before this one took its name.
       stale: (await recover(id, "writer", crypto.randomUUID())).status,

@@ -878,6 +878,32 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.effect(
+    "a request ID that Nanocode keeps for itself is refused before it is stored",
+    () =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const wait = Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(resume));
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("reserved");
+          const reserved = { requestId: "subagent-completion:1" };
+          const refused = <E extends Error>(sent: Effect.Effect<unknown, E, RuntimeContext>) =>
+            Effect.map(Effect.flip(sent), ({ message }) =>
+              expect(message).toContain("as a request ID"),
+            );
+          yield* refused(session.prompt("second-marker", reserved));
+          yield* session.send("first-marker");
+          yield* Deferred.await(reading);
+          yield* refused(session.send("second-marker", reserved));
+          yield* refused(session.steer("second-marker", reserved));
+          yield* Deferred.succeed(resume, undefined);
+          yield* session.prompt("Last.");
+          expect(JSON.stringify((yield* session.history()).items)).not.toContain("second-marker");
+        }).pipe(Effect.provide(layer(":memory:", wait)));
+      }),
+    { timeout: 10000 },
+  );
+  test.effect(
     "a steer is stored once when the active turn consumes it",
     () =>
       Effect.gen(function* () {

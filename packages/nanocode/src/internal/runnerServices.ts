@@ -1,4 +1,4 @@
-import { Contracts, Remote } from "nanocode-ts";
+import { type Contracts, Remote } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import type { AgentSession } from "../Cloudflare/SessionObjects.ts";
 import { RecoveryError } from "../Errors.ts";
@@ -66,7 +66,6 @@ export async function hostTool(
     env.TOOL_STATE ? { ...call, stateBinding: env.TOOL_STATE } : call,
     signal,
   );
-  if (action === "recover" && response.status === 202) return Contracts.running;
   if (action === "recover" && response.status === 204) return undefined;
   if (action === "recover" && !response.ok)
     throw new RecoveryError({ message: "Receipt lookup failed", cause: response.status });

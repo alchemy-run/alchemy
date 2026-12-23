@@ -194,7 +194,7 @@ const Harness = Nanocode.harness({
 });
 ```
 
-Return the confirmed tool output or `undefined` when the outcome is still unknown. The harness passes the lookup to Nanocode’s `tools.recover` hook. For direct external calls, the pinned GateLog can mark an interruption as unknown without calling that hook. In that case the harness looks up the matching ID and supplies a confirmed receipt to the model on replay. For Gemini requests without call IDs, the harness requires the full sequence of names and arguments to match GateLog before using the logged IDs. For interrupted nested calls, the harness adds a confirmed receipt to the cell result sent to the model. The log and the cell script still see Nanocode’s original outcome. Avoid putting secrets in tool results.
+Return the confirmed tool output or `undefined` when the outcome is still unknown, including when the call may still be running. The harness passes the lookup to Nanocode’s `tools.recover` hook. For direct external calls, the pinned GateLog can mark an interruption as unknown without calling that hook. In that case the harness looks up the matching ID and supplies a confirmed receipt to the model on replay. For Gemini requests without call IDs, the harness requires the full sequence of names and arguments to match GateLog before using the logged IDs. For interrupted nested calls, the harness adds a confirmed receipt to the cell result sent to the model. The log and the cell script still see Nanocode’s original outcome. Avoid putting secrets in tool results.
 
 ## Observe sessions
 

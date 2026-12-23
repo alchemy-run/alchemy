@@ -90,7 +90,7 @@ export async function recoverCalls(
         if (call.receipt !== undefined) return call.receipt;
         signal.throwIfAborted();
         const result = await recover(call.name, signal, call.context);
-        if (result === undefined || typeof result === "symbol") {
+        if (result === undefined) {
           prior.delete(id);
           return;
         }

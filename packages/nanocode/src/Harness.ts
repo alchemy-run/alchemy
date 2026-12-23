@@ -119,7 +119,10 @@ export interface HarnessOptions {
   readonly telemetry?: boolean;
   /** Per-session counters and timings. No prompts, tool inputs or outputs are sent. */
   readonly onMetric?: (event: SessionMetric) => void;
-  /** Reconcile an external call by session_id and call_id after a crash. */
+  /**
+   * Look up what an external call did by session_id and call_id after a crash. Return `undefined`
+   * when its outcome is unknown, also while it may still be running.
+   */
   readonly recover?: (
     name: string,
     signal: AbortSignal,
@@ -637,12 +640,10 @@ function makeEngine(
               const event = { type: "recovery" as const, name, callId: context.call_id };
               try {
                 const lookup = recover(name, signal, context);
-                const result = await (Effect.isEffect(lookup) ? run(lookup, { signal }) : lookup);
-                metric({
-                  ...event,
-                  outcome:
-                    result === undefined || result === Contracts.running ? "unknown" : "confirmed",
-                });
+                const found = await (Effect.isEffect(lookup) ? run(lookup, { signal }) : lookup);
+                // The SDK would wait for a delivery of a running call, and a session has none.
+                const result = found === Contracts.running ? undefined : found;
+                metric({ ...event, outcome: result === undefined ? "unknown" : "confirmed" });
                 return result;
               } catch (error) {
                 metric({ ...event, outcome: "failed" });
@@ -1045,6 +1046,12 @@ function makeEngine(
             if (steering && delivery !== "prompt") return accepted;
             const known = existing || steering;
             if (!known) {
+              // Nanocode keeps some IDs for turns of its own. The provider can't have changed here.
+              const provider = entry.native?.provider ?? "claude";
+              if (yield* attempt(() => runtime.admit(id, provider, provider)))
+                return yield* new HarnessError({
+                  message: `Nanocode can't use ${JSON.stringify(id)} as a request ID`,
+                });
               if (sent.model) yield* resolveModel(sent.model.modelName, entry);
               if (delivery === "steer") {
                 if (yield* attempt(() => runtime.steered(id, text))) return accepted;

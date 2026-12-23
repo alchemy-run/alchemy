@@ -28,6 +28,12 @@ describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () =
       (output: string) => expect(output).toMatch(unknown),
     ],
     [
+      "running",
+      "a crashed charge that may still be running ends as unknown",
+      "toolu_once",
+      (output: string) => expect(output).toMatch(unknown),
+    ],
+    [
       "cell",
       "a cell's interrupted nested write is reconciled without rerunning it",
       "toolu_once/code-1",

@@ -80,10 +80,14 @@ type Receipt<T> = T extends { readonly spec: infer Spec extends ToolSpec }
   ? Spec["success"]["Type"]
   : never;
 type Call = Pick<App.HostToolCall, "authority" | "grant" | "context">;
+/**
+ * Looks up what an interrupted external call did. A call that may still be
+ * running is `unknown` too: a receipt that lands later can't reach the turn.
+ */
 export type Recover<A> = (
   call: Omit<App.HostToolCall, "input">,
 ) => Effect.Effect<
-  { status: "running" | "unknown" } | { status: "confirmed"; receipt: A },
+  { status: "unknown" } | { status: "confirmed"; receipt: A },
   RecoveryError,
   RuntimeContext | ThreadStateStore | ToolCall
 >;
@@ -357,7 +361,7 @@ export function makeToolService<R>(
                     );
               return yield* Response.json(receipt ?? null);
             }
-            return Response.empty({ status: found.status === "running" ? 202 : 204 });
+            return Response.empty({ status: 204 });
           }
 
           const open = workspaceForTool(env, call.stateBinding, call.authority);

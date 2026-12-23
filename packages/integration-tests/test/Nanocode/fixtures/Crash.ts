@@ -1,5 +1,5 @@
 import * as AI from "@alchemy.run/ai";
-import { currentSession, harness, nativeModel } from "@alchemy.run/nanocode";
+import { Contracts, currentSession, harness, nativeModel } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -185,6 +185,7 @@ const live = Layer.mergeAll(
         ? undefined
         : (name, _signal, context) => {
             console.log("recover", name, context.call_id);
+            if (mode === "running") return Effect.succeed(Contracts.running);
             return fs.readFileString(receipt(context.session_id, context.call_id));
           },
   }),

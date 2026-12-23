@@ -21,11 +21,9 @@ export default ToolWorker(
     tools: [AI.ToolGroup(AI.ToolGroup(Confirm))],
     recover: ({ context }) =>
       Effect.map(Receipt, (id) =>
-        context.call_id === "pending"
-          ? { status: "running" as const }
-          : id === context.call_id
-            ? { status: "confirmed" as const, receipt: "confirmed-record" }
-            : { status: "unknown" as const },
+        id === context.call_id
+          ? { status: "confirmed" as const, receipt: "confirmed-record" }
+          : { status: "unknown" as const },
       ),
   },
   Layer.merge(

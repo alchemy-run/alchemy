@@ -289,7 +289,6 @@ test(
     expect(yield* recovered.json).toEqual({
       receipt: "confirmed-record",
       missing: 204,
-      pending: 202,
       rejected: 500,
       stale: 500,
     });
