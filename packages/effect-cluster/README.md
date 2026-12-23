@@ -103,4 +103,17 @@ export default Alchemy.Stack(
 
 Swap `ClusterDocker` for `ClusterAWS`, `ClusterFly` or another cloud, and the room doesn't change.
 
+## Standalone runners
+
+Use `@alchemy.run/effect-cluster/Runner` when your application manages the runner process and its PostgreSQL database. Provide `pool` to each entity implementation or pass it as the pool in `layerObjectHost`. Then start the runner with the classes or Layers it hosts.
+
+```typescript
+import { bootstrap } from "@alchemy.run/effect-cluster/Runner";
+import App from "./App.ts";
+
+await bootstrap([{ name: "App", value: App }]);
+```
+
+Set `ALCHEMY_STACK_NAME`, `ALCHEMY_STAGE`, and `CLUSTER_DATABASE_URL` before starting the process. Set `CLUSTER_GATEWAY_TOKEN` to authenticate callers. Set `CLUSTER_RUNNER_HOST` to the address other runners use and `CLUSTER_LISTEN_HOST` to the local bind address when the host's defaults do not fit your network. `RUNNER_PORT` and `GATEWAY_PORT` are exported from the same module.
+
 Docs: [alchemy.run/cluster](https://alchemy.run/cluster) · [Setup](https://alchemy.run/cluster/setup) · [Tutorial](https://alchemy.run/cluster/tutorial/part-1). Reference: [alchemy.run/providers](https://alchemy.run/providers).
