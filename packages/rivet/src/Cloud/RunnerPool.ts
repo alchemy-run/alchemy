@@ -108,10 +108,6 @@ export interface RunnerPool extends Resource<
  * or environment changed builds the image with the local `docker` CLI,
  * uploads it as a build, and rolls the pool out to it.
  *
- * Authenticated Cloud API requests read the cached credentials before each
- * attempt, allowing browser sign-in sessions to refresh during long builds,
- * rollouts and deletion. Non-expiring cluster tokens remain cached.
- *
  * `RivetCloud.Pool` declares one for its Durable Objects; declare this
  * directly only to run a node program of your own.
  *
