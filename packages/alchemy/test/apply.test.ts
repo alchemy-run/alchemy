@@ -852,6 +852,20 @@ describe("basic operations", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  test.provider("a stage-dependent field resolves through Output.fromEffect (#1220)", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const string = yield* Effect.gen(function* () {
+        const B = yield* TestResource("B", {
+          string: Output.fromEffect(Stack.useSync((s) => `site-${s.stage}`)),
+        });
+        return B.string;
+      }).pipe(stack.deploy);
+      expect(string).toEqual(`site-${stack.stage}`);
+      yield* stack.destroy();
+    }),
+  );
+
   test.provider("a mapEffect read by many props runs once per deploy", (stack) =>
     Effect.gen(function* () {
       let runs = 0;
@@ -6336,6 +6350,42 @@ describe("Redacted props/outputs survive deploy", { tags: ["unit", "local"] }, (
       expect(Redacted.value(created.redactedArray![0]!)).toBe("a");
       expect(Redacted.isRedacted(created.redactedArray![1]!)).toBe(true);
       expect(Redacted.value(created.redactedArray![1]!)).toBe("b");
+    }),
+  );
+
+  // `Redacted.make(output)` used to reach the provider as the Output itself:
+  // a Redacted is a leaf to the engine, so nothing inside it was resolved and
+  // it added no dependency (an S3 bucket was created before its KMS key).
+  test.provider("resolves an Output wrapped in Redacted, and orders its source first", (stack) =>
+    Effect.gen(function* () {
+      const output = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "key-arn" });
+        const B = yield* TestResource("B", {
+          string: "y",
+          redacted: Redacted.make(A.string),
+          redactedArray: [Redacted.make(Output.interpolate`${A.string}-2`)],
+        });
+        return { A, B };
+      }).pipe(stack.deploy);
+
+      expect(Redacted.isRedacted(output.B.redacted)).toBe(true);
+      expect(Redacted.value(output.B.redacted!)).toBe("key-arn");
+      expect(Redacted.value(output.B.redactedArray![0]!)).toBe("key-arn-2");
+
+      const bState = yield* getState("B");
+      expect(Redacted.isRedacted((bState!.props as any).redacted)).toBe(true);
+      expect(Redacted.value((bState!.props as any).redacted)).toBe("key-arn");
+
+      // Redeploying the same program is a no-op.
+      const plan = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "key-arn" });
+        yield* TestResource("B", {
+          string: "y",
+          redacted: Redacted.make(A.string),
+          redactedArray: [Redacted.make(Output.interpolate`${A.string}-2`)],
+        });
+      }).pipe(stack.plan);
+      expect(plan.resources.B?.action).toBe("noop");
     }),
   );
 

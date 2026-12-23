@@ -69,7 +69,7 @@ export type Model = Resource<"Cloudflare.AI.Model", ModelProps, ModelAttributes,
 export const Model = Resource<Model>("Cloudflare.AI.Model");
 
 const observeModel = (accountId: string, modelName: string) =>
-  ai.getModelSchema({ accountId, model: modelName }).pipe(Effect.as({ accountId, modelName }));
+  ai.getAiModelSchema({ accountId, model: modelName }).pipe(Effect.as({ accountId, modelName }));
 
 export const ModelProvider = () =>
   Provider.succeed(Model, {

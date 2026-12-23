@@ -288,7 +288,7 @@ describe("Docker.image.pull", (it) => {
         const ref = `${registry.host}/private:1`;
         const removeLocal = docker.image.remove(ref, true).pipe(Effect.ignore);
         yield* Effect.addFinalizer(() => removeLocal);
-        const { config } = yield* scopedBuildx("v0.26.1");
+        const { config, endpoint } = yield* scopedBuildx("v0.26.1");
         const cliConfig = path.join(config, "config.json");
         yield* buildScratchImage("private", ref, registry.credentials);
 
@@ -301,6 +301,14 @@ describe("Docker.image.pull", (it) => {
         if (yield* fs.exists(cliConfig)) {
           expect(yield* fs.readFileString(cliConfig)).not.toContain(registry.host);
         }
+
+        // A portable endpoint must work with the same isolated registry
+        // configuration, without looking up a machine-local named context.
+        yield* removeLocal;
+        const target = { host: endpoint };
+        yield* docker.image.pull(ref, undefined, target, undefined, registry.credentials);
+        expect((yield* docker.image.inspect(ref, target)).RepoTags).toContain(ref);
+        yield* docker.image.push(ref, registry.credentials, undefined, target);
 
         yield* removeLocal;
         yield* fs.writeFileString(

@@ -2,6 +2,7 @@ import * as amp from "@distilled.cloud/aws/amp";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -63,25 +64,6 @@ export interface ResourcePolicy extends Resource<
  */
 export const ResourcePolicy = Resource<ResourcePolicy>("AWS.AMP.ResourcePolicy");
 
-/** Order-insensitive canonical form of a JSON policy document. */
-const canonicalJson = (document: string): string => {
-  const sort = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(sort)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.entries(value as Record<string, unknown>)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, v]) => [k, sort(v)]),
-          )
-        : value;
-  try {
-    return JSON.stringify(sort(JSON.parse(document)));
-  } catch {
-    return document;
-  }
-};
-
 export const ResourcePolicyProvider = () =>
   Provider.effect(
     ResourcePolicy,
@@ -132,7 +114,7 @@ export const ResourcePolicyProvider = () =>
           // call it only when the canonical document drifts.
           const policy =
             existing !== undefined &&
-            canonicalJson(existing.policyDocument) === canonicalJson(news!.policyDocument)
+            stableJsonDocument(existing.policyDocument) === stableJsonDocument(news!.policyDocument)
               ? existing
               : yield* amp.putResourcePolicy({
                   workspaceId,

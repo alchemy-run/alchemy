@@ -47,9 +47,9 @@ const credentialProvider = Effect.gen(function* () {
     identityProvider: "aad",
     grantTypes: {
       clientCredentials: {
-        resourceUri: "https://graph.microsoft.com",
-        scopes: "https://graph.microsoft.com/.default",
-        loginUri: "https://login.windows.net",
+        resourceUri: Redacted.make("https://graph.microsoft.com"),
+        scopes: Redacted.make("https://graph.microsoft.com/.default"),
+        loginUri: Redacted.make("https://login.windows.net"),
         tenantId: Redacted.make("00000000-0000-4000-8000-000000000031"),
       },
     },

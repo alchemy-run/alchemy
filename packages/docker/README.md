@@ -1,6 +1,6 @@
 # @alchemy.run/docker
 
-Docker for [Alchemy](https://alchemy.run). Declare images, containers, networks, and volumes as typed resources, driven through your active Docker context. Other Alchemy providers use it to build and push the images they deploy.
+Docker for [Alchemy](https://alchemy.run). Declare images, containers, networks, and volumes as typed resources, driven through local or managed Docker endpoints. Other Alchemy providers use it to build and push the images they deploy.
 
 ```sh
 npm install alchemy @alchemy.run/docker effect
@@ -73,6 +73,19 @@ create-first, keeping
 the original if creation fails. Running and explicitly named containers
 require delete-first, which is not atomic; ensure host sources and volume
 subpaths exist before a replacement.
+
+## Portable Docker contexts
+
+A `Docker.Context` resource records its endpoint in the stack's state, so a CI runner that shares the state can plan and deploy through it without the context in its own Docker configuration:
+
+```typescript
+const remote = yield* Docker.Context("remote", {
+  docker: "host=ssh://deploy@example.com",
+});
+const network = yield* Docker.Network("remote-network", { context: remote });
+```
+
+The state holds the host and certificate file paths, never their contents: each runner needs its own SSH identity or the TLS files at those paths.
 
 ## Network configuration
 

@@ -1,0 +1,70 @@
+---
+title: PlanetScale
+description: Keep an ontology's facts in PlanetScale, in Postgres or in MySQL. The store speaks whichever the database does.
+---
+
+PlanetScale runs Postgres and MySQL databases. An ontology's [relational store](/ontology/relational-database) speaks both, and takes whichever the connection it is given speaks.
+
+## Keep the facts in PlanetScale Postgres
+
+A Role is a login of a database's branch. Its `origin` is the connection a Cloudflare Hyperdrive pools:
+
+```typescript title="alchemy.run.ts"
+const database = yield* Planetscale.PostgresDatabase("Bank", {
+  region: { slug: "us-east" },
+  clusterSize: "PS_10",
+});
+const branch = yield* Planetscale.PostgresBranch("Main", { database });
+const role = yield* Planetscale.PostgresRole("Store", {
+  database,
+  branch,
+  inheritedRoles: ["postgres"],
+});
+const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("BankEdge", { origin: role.origin });
+```
+
+```typescript title="src/BankStore.ts"
+import * as SQL from "@alchemy.run/sql/Postgres";
+
+const db = yield* Cloudflare.Hyperdrive.Connect(hyperdrive);
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.PostgresLayer({ url: db.connectionString })),
+  Layer.provide(Cloudflare.Hyperdrive.ConnectBinding),
+);
+```
+
+The role makes tables and views, so it inherits `postgres`. To give the store a role that only reads and writes rows, [make the schema in a migration](/ontology/relational-database#let-it-make-the-schema-or-use-migrations) instead.
+
+## Keep the facts in PlanetScale MySQL
+
+A MySQL database has a Password where Postgres has a Role:
+
+```typescript title="alchemy.run.ts"
+const database = yield* Planetscale.MySQLDatabase("Bank", {
+  region: { slug: "us-east" },
+  clusterSize: "PS_10",
+});
+const branch = yield* Planetscale.MySQLBranch("Main", {
+  database,
+  parentBranch: "main",
+  isProduction: false,
+});
+const password = yield* Planetscale.MySQLPassword("Store", { database, branch, role: "admin" });
+const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("BankEdge", {
+  origin: password.origin,
+});
+```
+
+```typescript title="src/BankStore.ts"
+import * as SQL from "@alchemy.run/sql/MySQL";
+
+const db = yield* Cloudflare.Hyperdrive.Connect(hyperdrive);
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.MySQLLayer({ url: db.connectionString })),
+  Layer.provide(Cloudflare.Hyperdrive.ConnectBinding),
+);
+```
+
+PlanetScale MySQL follows a [transitive property](/ontology/property#say-how-its-pairs-behave) as Postgres does. See [what differs in MySQL](/ontology/relational-database#know-what-differs-in-mysql).

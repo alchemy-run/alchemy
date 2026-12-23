@@ -42,6 +42,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -179,9 +180,6 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
    *  when two Layers provide the same key. */
   const providersByValue = new WeakMap<object, Frame>();
 
-  const isObject = (value: unknown): value is object =>
-    (typeof value === "object" || typeof value === "function") && value !== null;
-
   /** Term id → the frames built under that name. */
   const named = new Map<string, Set<Frame>>();
   /** A frame, as the one provider of a value. */
@@ -189,7 +187,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
   const NONE: ReadonlySet<Frame> = new Set();
 
   const providersOf = (key: string, value: unknown): ReadonlySet<Frame> => {
-    if (isObject(value)) {
+    if (Predicate.isObjectKeyword(value)) {
       const term = standing.get(value);
       if (term !== undefined) {
         const built = named.get(term);
@@ -294,7 +292,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
       for (const [key, value] of services) {
         // The innermost Layer that produced a value finished first, and is
         // its provider. A Layer that merges others only passes theirs on.
-        if (isObject(value)) {
+        if (Predicate.isObjectKeyword(value)) {
           if (providersByValue.has(value)) continue;
           providersByValue.set(value, frame);
         }
@@ -325,7 +323,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
       hosting.set(`${kind}:${name}`, host);
     },
     stands: (kind, name, value) => {
-      if (isObject(value)) standing.set(value, `${kind}:${name}`);
+      if (Predicate.isObjectKeyword(value)) standing.set(value, `${kind}:${name}`);
     },
     refers: (frame, relation, kind, name) => {
       const reference = { relation, to: `${kind}:${name}` };

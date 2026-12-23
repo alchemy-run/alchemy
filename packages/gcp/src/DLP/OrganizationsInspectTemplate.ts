@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DlpNotResolved,
   encodeDescription,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   organizationIdOf,
@@ -292,7 +292,8 @@ export const OrganizationsInspectTemplateProvider = () =>
       const currentName = current.name ?? name;
       const displayChanged = !sameText(current.displayName, displayName);
       const descriptionChanged = !sameText(current.description, description);
-      const configChanged = fingerprint(current.inspectConfig) !== fingerprint(inspectConfig);
+      const configChanged =
+        stablePrunedJson(current.inspectConfig) !== stablePrunedJson(inspectConfig);
       const limitedChanged =
         (current.allowLimitedAvailabilityInfoTypes === true) !== allowLimitedAvailabilityInfoTypes;
       const updateMask = updateMaskOf(

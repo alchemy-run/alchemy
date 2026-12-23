@@ -84,7 +84,7 @@ export type InstanceProps = {
    * Instance configuration id (`regional-us-central1`) or full name
    * (`projects/{project}/instanceConfigs/{config}`). Immutable —
    * changing it replaces the instance.
-   * @default `regional-{region}` for the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default `regional-{region}` for the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   config?: string;
   /**

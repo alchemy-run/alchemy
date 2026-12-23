@@ -3,7 +3,6 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import { CredentialsFromAmbientOrEnv } from "./Credentials.ts";
 import { GetSecret } from "./GetSecret.ts";
 import { makeHttpSecretBinding } from "./SecretHttp.ts";
@@ -39,10 +38,7 @@ export const GetSecretHttp = Layer.effect(
             // from outside the App, and the env is already the source of
             // truth once the secret exists.
             const fromEnv = yield* Config.Redacted(name).pipe(
-              Effect.map((value) => ({
-                name,
-                value: Redacted.value(value),
-              })),
+              Effect.map((value) => ({ name, value })),
               Effect.orElseSucceed(() => undefined),
             );
             if (fromEnv !== undefined) return fromEnv;

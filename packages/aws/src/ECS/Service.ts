@@ -3,7 +3,7 @@ import * as ecs from "@distilled.cloud/aws/ecs";
 import * as elbv2 from "@distilled.cloud/aws/elastic-load-balancing-v2";
 import * as iam from "@distilled.cloud/aws/iam";
 import type { Region } from "@distilled.cloud/aws/Region";
-import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import type { DnsConfig } from "alchemy/DNS/Adapter";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
@@ -17,6 +17,7 @@ import { Stack } from "alchemy/Stack";
 import { createInternalTags, diffTags } from "alchemy/Tags";
 import { toMillis, toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
@@ -928,7 +929,7 @@ export interface Service extends Resource<
      * declared deployment/placement/execute-command settings and the tags,
      * as observed. Lets `alchemy drift` detect out-of-band changes.
      */
-    configuration?: Record<string, unknown>;
+    configuration?: ReturnType<typeof observeServiceConfiguration>;
 
     /** Family of the synthesized task definition (image-owning form only). */
     taskFamily?: string;
@@ -2627,7 +2628,7 @@ const observeServiceConvergence = (input: {
   mode: ServiceConvergenceMode;
 }): Effect.Effect<
   ServiceConvergenceSnapshot,
-  ecs.DescribeServicesError | elbv2.DescribeTargetHealthError,
+  ecs.DescribeServicesError | ecs.ListServiceDeploymentsError | elbv2.DescribeTargetHealthError,
   ServiceConvergenceDependencies
 > =>
   Effect.gen(function* () {
@@ -2722,18 +2723,52 @@ const observeServiceConvergence = (input: {
     const deployments = service.deployments ?? [];
     const primary = deployments.find((deployment) => deployment.status === "PRIMARY");
     const deploymentController = service.deploymentController?.type ?? "ECS";
+    // DEFERRED early success completes the rollout while the source revision's tasks still drain (e.g. under task
+    // scale-in protection). DescribeServices keeps it IN_PROGRESS until they stop; its service deployment says SUCCESSFUL.
+    const deferredCleanup =
+      service.deploymentConfiguration?.earlySuccessCriteria?.enable === true &&
+      service.deploymentConfiguration.earlySuccessCriteria.sourceServiceRevisionCleanup ===
+        "DEFERRED";
+    const earlySucceeded =
+      deferredCleanup && primary !== undefined
+        ? yield* ecs
+            .listServiceDeployments({
+              cluster: input.clusterArn,
+              service: input.serviceName,
+              status: ["SUCCESSFUL"],
+              createdAt: {
+                after: DateTime.toDateUtc(
+                  DateTime.subtract(DateTime.makeUnsafe(primary.createdAt ?? 0), { minutes: 5 }),
+                ),
+              },
+            })
+            .pipe(
+              Effect.map(({ serviceDeployments }) =>
+                // The revision a service deployment targets has the id of its deployment, `ecs-svc/<id>`.
+                (serviceDeployments ?? []).some(
+                  (deployment) =>
+                    deployment.targetServiceRevisionArn?.split("/").pop() ===
+                    primary.id?.split("/").pop(),
+                ),
+              ),
+            )
+        : false;
     const countsConverged =
       service.schedulingStrategy === "DAEMON"
         ? pendingCount === 0
-        : runningCount === desiredCount && pendingCount === 0;
+        : deferredCleanup
+          ? (primary?.runningCount ?? 0) >= desiredCount
+          : runningCount === desiredCount && pendingCount === 0;
     const deploymentConverged =
-      deployments.length === 1 &&
+      (deferredCleanup || deployments.length === 1) &&
       primary !== undefined &&
       (input.expectedDeploymentId === undefined || primary.id === input.expectedDeploymentId) &&
       primary.taskDefinition === input.expectedTaskDefinitionArn &&
-      (deploymentController === "ECS"
-        ? primary.rolloutState === "COMPLETED"
-        : primary.rolloutState === undefined || primary.rolloutState === "COMPLETED");
+      (deferredCleanup
+        ? earlySucceeded
+        : deploymentController === "ECS"
+          ? primary.rolloutState === "COMPLETED"
+          : primary.rolloutState === undefined || primary.rolloutState === "COMPLETED");
     const targetsConverged = targetGroups.every(
       (targetGroup) =>
         !targetGroup.missing &&
@@ -2762,7 +2797,10 @@ const waitForServiceConvergence = (input: {
   timeout?: Duration.Input;
 }): Effect.Effect<
   ServiceConvergenceSnapshot,
-  ecs.DescribeServicesError | elbv2.DescribeTargetHealthError | ServiceDidNotStabilize,
+  | ecs.DescribeServicesError
+  | ecs.ListServiceDeploymentsError
+  | elbv2.DescribeTargetHealthError
+  | ServiceDidNotStabilize,
   ServiceConvergenceDependencies
 > => {
   const pollIntervalMillis = 5_000;
@@ -3261,15 +3299,7 @@ export const ServiceProvider = () =>
       return {
         stables: ["serviceArn", "serviceName", "clusterArn"],
         diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
-          // Effect-native runtime exports remain unevaluated during planning.
-          // Their identity is represented by the image hash, so they must not
-          // prevent source changes from reaching the hash comparison below.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? (Object.assign({}, desired, {
-                  exports: stripEffects(desired.exports),
-                }) as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           // serviceName change → delete-first replace (name is the identity).
           if ((yield* toServiceName(id, olds ?? {})) !== (yield* toServiceName(id, news ?? {}))) {

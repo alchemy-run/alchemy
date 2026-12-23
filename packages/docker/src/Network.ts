@@ -10,7 +10,13 @@ import * as Net from "effect/net";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { Docker, dockerEngineContextName, dockerPhysicalName } from "./Docker.ts";
+import {
+  Docker,
+  dockerEngineTarget,
+  sameDockerEngineConnection,
+  sameDockerEngineTarget,
+  dockerPhysicalName,
+} from "./Docker.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Address allocation settings for one Docker network subnet. */
@@ -275,7 +281,7 @@ export const NetworkProvider = () =>
         }),
 
         read: Effect.fn(function* ({ id, instanceId, olds, output }) {
-          const context = dockerEngineContextName(olds?.context);
+          const context = dockerEngineTarget(olds?.context);
           const name = yield* networkName(id, olds, instanceId);
           const info = yield* docker.network
             .inspect(name, context)
@@ -297,12 +303,12 @@ export const NetworkProvider = () =>
         diff: Effect.fn(function* ({ id, output, instanceId, news, olds }) {
           if (!isResolved(news) || !output) return undefined;
           const args = yield* makeNetworkArgs(id, news, instanceId);
-          if (dockerEngineContextName(olds?.context) !== dockerEngineContextName(news?.context)) {
+          if (!sameDockerEngineTarget(olds?.context, news?.context)) {
             return { action: "replace", deleteFirst: true };
           }
           const inspectCurrent = Effect.gen(function* () {
             const current = yield* docker.network
-              .inspect(output.name, dockerEngineContextName(olds?.context))
+              .inspect(output.name, dockerEngineTarget(olds?.context))
               .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
             if (current && current.Id !== output.id) {
               return yield* new OwnedBySomeoneElse({
@@ -326,11 +332,7 @@ export const NetworkProvider = () =>
             const current = yield* inspectCurrent;
             if (!current) return { action: "update" };
             observed = toNetworkAttributes(
-              yield* waitForOverlayAllocation(
-                docker,
-                current,
-                dockerEngineContextName(olds?.context),
-              ),
+              yield* waitForOverlayAllocation(docker, current, dockerEngineTarget(olds?.context)),
             );
           }
 
@@ -362,9 +364,14 @@ export const NetworkProvider = () =>
           if (incompleteOverlay) return { action: "update", stables: ["name"] };
           // Recreate a missing network without trying to delete its former generation.
           if (!(yield* inspectCurrent)) return { action: "update" };
+          // A noop retains old state props. Refresh client credentials in
+          // state without replacing an otherwise unchanged Docker network.
+          if (!sameDockerEngineConnection(olds?.context, news?.context)) {
+            return { action: "update" };
+          }
         }),
         reconcile: Effect.fn(function* ({ output, id, instanceId, news, olds }) {
-          const context = dockerEngineContextName(news?.context);
+          const context = dockerEngineTarget(news?.context);
           const args = yield* makeNetworkArgs(id, news, instanceId);
           if (output) {
             const refreshed = yield* docker.network
@@ -399,7 +406,7 @@ export const NetworkProvider = () =>
         }),
         delete: Effect.fn(({ olds, output }) =>
           docker.network
-            .remove(output.id, dockerEngineContextName(olds?.context))
+            .remove(output.id, dockerEngineTarget(olds?.context))
             .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void)),
         ),
       });
@@ -422,7 +429,7 @@ const overlayAllocationPending = (info: Docker.Network) =>
 const waitForOverlayAllocation = Effect.fn(function* (
   docker: Docker["Service"],
   initial: Docker.Network,
-  context?: string,
+  context?: Docker.Target,
 ) {
   if (!overlayAllocationPending(initial)) return initial;
   const info = yield* docker.network.inspect(initial.Id, context).pipe(

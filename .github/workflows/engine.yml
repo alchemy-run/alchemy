@@ -1,0 +1,236 @@
+name: Native engine
+
+# Builds `crates/symbolic`, the engine `Verify.model` runs, for each
+# platform it ships for. A release puts the programs in
+# `packages/symbolic/bin/<platform>-<arch>/`, where
+# `@alchemy.run/domain/Native` looks for the one that fits.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The engine's source as rustfmt writes it, with nothing clippy would say of it.
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The engine carries effect's own code, which the repository does not keep.
+      - name: Fetch effect
+        shell: bash
+        run: echo "EFFECT_DIST=$(crates/symbolic/fetch-effect.sh "$RUNNER_TEMP/effect")" >> "$GITHUB_ENV"
+
+      # `crates/rust-toolchain.toml` names the Rust, with rustfmt and clippy.
+      - name: Format
+        working-directory: crates
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        working-directory: crates
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        working-directory: crates
+        run: cargo test --locked
+
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    # A platform still being tried does not hold up the ones that ship.
+    continue-on-error: ${{ matrix.trial || false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linked against musl, so the program runs on any distribution whatever its libc.
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - platform: darwin-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: darwin-x64
+            runner: macos-15
+            target: x86_64-apple-darwin
+          # Named as Node names it: `process.platform` is `win32` there.
+          - platform: win32-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            program: symbolic.exe
+            trial: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The engine carries effect's own code, which the repository does not keep.
+      - name: Fetch effect
+        shell: bash
+        run: echo "EFFECT_DIST=$(crates/symbolic/fetch-effect.sh "$RUNNER_TEMP/effect")" >> "$GITHUB_ENV"
+
+      # The program is what its source makes it: where neither it nor this file has changed,
+      # the one built last time is taken, and nothing is compiled.
+      - name: Take the one already built
+        id: built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: engine/${{ matrix.platform }}
+          key: engine-${{ matrix.platform }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/rust-toolchain.toml', 'crates/symbolic/**', '.github/workflows/engine.yml') }}
+
+      - name: Install musl
+        if: steps.built.outputs.cache-hit != 'true' && contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
+      # `crates/rust-toolchain.toml` names the Rust it needs.
+      - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: crates
+        shell: bash
+        env:
+          PROGRAM: ${{ matrix.program || 'symbolic' }}
+        run: |
+          set -euo pipefail
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
+          mkdir -p ../engine/${{ matrix.platform }}
+          cp "target/${{ matrix.target }}/release/$PROGRAM" "../engine/${{ matrix.platform }}/$PROGRAM"
+          # Windows keeps what `strip` takes out in a file of its own.
+          if [ "$PROGRAM" = symbolic ]; then strip "../engine/${{ matrix.platform }}/$PROGRAM"; fi
+
+      # It has to start: a program that does not is no use to whoever installs it.
+      - name: Run it
+        if: matrix.platform != 'darwin-x64'
+        shell: bash
+        env:
+          PROGRAM: ${{ matrix.program || 'symbolic' }}
+        run: |
+          set -euo pipefail
+          # Given nothing to check it says so, and that is all that is asked of it here.
+          (echo '{}' | "engine/${{ matrix.platform }}/$PROGRAM" || true) | grep -q '"failed"'
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: symbolic-${{ matrix.platform }}
+          path: engine
+          if-no-files-found: error
+          retention-days: 7
+
+  # The same program with the solver built into it, from z3's source: one that proves with
+  # nothing installed where it runs. A trial: it is built and started on each push, and
+  # kept under a name of its own, so that no package carries it until it is asked to.
+  bundled:
+    name: bundled / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linked against musl with zig, which brings the C++ library z3 needs: the program
+          # then runs on any distribution, whatever its libc and however old.
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            zig: true
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            zig: true
+          - platform: darwin-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          # Built on the other processor: it is not started here, and its tests are not run.
+          - platform: darwin-x64
+            runner: macos-15
+            target: x86_64-apple-darwin
+            foreign: true
+          - platform: win32-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            program: symbolic.exe
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The engine carries effect's own code, which the repository does not keep.
+      - name: Fetch effect
+        shell: bash
+        run: echo "EFFECT_DIST=$(crates/symbolic/fetch-effect.sh "$RUNNER_TEMP/effect")" >> "$GITHUB_ENV"
+
+      # The program is what its source makes it: where neither it nor this file has changed,
+      # the one built last time is taken, and nothing is compiled.
+      - name: Take the one already built
+        id: built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: engine/${{ matrix.platform }}
+          key: bundled-engine-${{ matrix.platform }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/rust-toolchain.toml', 'crates/symbolic/**', '.github/workflows/engine.yml') }}
+
+      # z3 is some minutes to build, and does not change until `Cargo.lock` does.
+      - name: Keep what was built
+        if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crates/target
+          key: bundled-${{ matrix.platform }}-${{ hashFiles('crates/Cargo.lock', 'crates/rust-toolchain.toml') }}
+
+      - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: crates
+        shell: bash
+        env:
+          PROGRAM: ${{ matrix.program || 'symbolic' }}
+        run: |
+          set -euo pipefail
+          rustup target add ${{ matrix.target }}
+          if [ "${{ matrix.zig || false }}" = true ]; then
+            # zig comes as a Python package, which cargo-zigbuild runs with the `python3` on
+            # the path: both go in one place, and that place first on the path.
+            python3 -m venv "$RUNNER_TEMP/zig"
+            "$RUNNER_TEMP/zig/bin/pip" install --quiet ziglang==0.14.1 cargo-zigbuild==0.25.0
+            export PATH="$RUNNER_TEMP/zig/bin:$PATH"
+            cargo zigbuild --release --locked --features bundled --target ${{ matrix.target }}
+          else
+            cargo build --release --locked --features bundled --target ${{ matrix.target }}
+          fi
+          mkdir -p ../engine/${{ matrix.platform }}
+          cp "target/${{ matrix.target }}/release/$PROGRAM" "../engine/${{ matrix.platform }}/$PROGRAM"
+          if [ "$PROGRAM" = symbolic ]; then strip "../engine/${{ matrix.platform }}/$PROGRAM"; fi
+          ls -l "../engine/${{ matrix.platform }}/$PROGRAM"
+
+      # The solver in it reads a script, says what it cannot read, and answers the rest.
+      - name: Ask the solver in it
+        if: ${{ steps.built.outputs.cache-hit != 'true' && !matrix.foreign && !matrix.zig }}
+        working-directory: crates
+        shell: bash
+        run: cargo test --release --locked --features bundled --target ${{ matrix.target }} linked
+
+      - name: Run it
+        if: ${{ !matrix.foreign }}
+        shell: bash
+        env:
+          PROGRAM: ${{ matrix.program || 'symbolic' }}
+        run: |
+          set -euo pipefail
+          (echo '{}' | "engine/${{ matrix.platform }}/$PROGRAM" || true) | grep -q '"failed"'
+          # And it leans on nothing of the machine it was built on.
+          if [ "${{ matrix.zig || false }}" = true ]; then
+            if ldd "engine/${{ matrix.platform }}/$PROGRAM" 2>&1 | grep -q '=>'; then
+              echo "::error::the engine for ${{ matrix.platform }} is linked to a library of this machine"
+              exit 1
+            fi
+          fi
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bundled-symbolic-${{ matrix.platform }}
+          path: engine
+          if-no-files-found: error
+          retention-days: 7

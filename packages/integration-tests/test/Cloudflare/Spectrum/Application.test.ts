@@ -5,6 +5,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as spectrum from "@distilled.cloud/cloudflare/spectrum";
 import * as zones from "@distilled.cloud/cloudflare/zones";
+import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
@@ -16,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { testName } from "../../names.ts";
 import { resolveAuthoritativeIpv4 } from "../Utils/Http.ts";
 import SpectrumTcpWorker from "./fixtures/tcp-worker.ts";
+import SpectrumUdpWorker from "./fixtures/udp-worker.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -449,6 +451,92 @@ test.provider(
       const gone = yield* findApp(zoneId, dnsName, "tcp/9000");
       expect(gone).toBeUndefined();
     }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:spectrum",
+      "provider:cloudflare:worker",
+      "provider:cloudflare:zone",
+      "live",
+    ],
+    timeout: 240_000,
+  },
+);
+
+/**
+ * Send each message as its own datagram on one UDP flow and collect one
+ * reply per message. Retried (on a fresh flow) while the edge record and the
+ * Worker origin propagate: a datagram sent too early is simply lost.
+ */
+const udpRoundTrip = Effect.fn(
+  function* (host: string, port: number, messages: ReadonlyArray<string>) {
+    const socket = yield* NodeDatagramSocket.make({ connect: { address: host, port } });
+    const reader = yield* socket.reader;
+    const writer = yield* socket.writer;
+    const replies: Array<string> = [];
+    for (const [index, message] of messages.entries()) {
+      yield* writer.write({ payload: message });
+      while (replies.length <= index) {
+        for (const datagram of yield* reader.pull) {
+          replies.push(decoder.decode(datagram.payload));
+        }
+      }
+    }
+    return replies;
+  },
+  Effect.scoped,
+  Effect.timeout("5 seconds"),
+  Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 18 }),
+);
+
+// Like TCP, a UDP Worker origin is accepted on the Free testing zone. A zone
+// gets one UDP Worker-origin application next to its TCP one.
+test.provider(
+  "Worker origin — UDP through Spectrum reaches the Worker's connect handler",
+  Effect.fn(function* (stack) {
+    const zoneId = yield* resolveZoneId;
+    const dnsName = `${testName("alchemy-spectrum-udp")}.${zoneName}`;
+
+    yield* stack.destroy();
+    yield* purgeApps(zoneId, dnsName, "udp/9000");
+
+    const program = Effect.gen(function* () {
+      const worker = yield* SpectrumUdpWorker;
+      const app = yield* Cloudflare.Spectrum.Application("Udp", {
+        zoneId,
+        dns: { type: "CNAME", name: dnsName },
+        protocol: "udp/9000",
+        trafficType: "worker",
+        originWorkerId: worker.workerId,
+      });
+      return { worker, app };
+    });
+    const { worker, app } = yield* stack.deploy(program);
+
+    expect(app.protocol).toEqual("udp/9000");
+    expect(app.trafficType).toEqual("worker");
+    expect(app.originWorkerId).toEqual(worker.workerId);
+
+    const live = yield* getApp(zoneId, app.appId);
+    expect(live.protocol).toEqual("udp/9000");
+    expect("originWorkerId" in live && live.originWorkerId).toEqual(worker.workerId);
+
+    // Two datagrams on one flow come back as two replies: the handler
+    // reads one packet per chunk and writes one packet per write, and
+    // sees the socket as UDP.
+    const address = yield* resolveAuthoritativeIpv4(dnsName);
+    const replies = yield* udpRoundTrip(address, 9000, ["ping", "pong"]);
+    expect(replies).toEqual(["udp:PING", "udp:PONG"]);
+
+    // An unchanged redeploy is a no-op.
+    const plan = yield* stack.plan(program);
+    expect(plan.resources.Udp?.action).toEqual("noop");
+
+    yield* stack.destroy();
+
+    const gone = yield* findApp(zoneId, dnsName, "udp/9000");
+    expect(gone).toBeUndefined();
+  }, logLevel),
   {
     tags: [
       "provider:cloudflare",

@@ -1,0 +1,5 @@
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+# `llvm-tools` reads what `symbolic/coverage.sh` counts.
+components = ["rustfmt", "clippy", "llvm-tools"]
