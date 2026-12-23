@@ -35,6 +35,9 @@ fi
 # AWS.Logs.LogGroup /aws-glue/*: shared, service-managed groups Glue auto-creates
 # for every crawler/job in the account. Glue Crawler/Job providers reap only
 # their own streams in them; the empty groups themselves are spared.
+# Anthropic.Workspace alchemy-test-*: a workspace can only be archived, never
+# deleted, so the Anthropic suites share two standing ones instead of archiving
+# one per run.
 # Cloudflare API tokens: user tokens are never touched (the team's hand-made
 # superuser tokens live there). Account tokens are only deleted when their
 # name matches the engine-generated physical-name pattern (ends in 16 base32
@@ -95,5 +98,6 @@ pnpm -C ./stacks alchemy unsafe nuke --config ./src/nuke.ts  \
   --filter 'resource.Type === "AWS.KMS.Key" && String(resource.description).startsWith("Alchemy state store key")' \
   --filter 'resource.Type === "AWS.KMS.Alias" && String(resource.aliasName).startsWith("alias/alchemy-state")' \
   --filter 'resource.Type === "Daytona.ApiKey" && ["alchemy"].includes(resource.name)' \
+  --filter 'resource.Type === "Anthropic.Workspace" && ["alchemy-test-standing","alchemy-test-workspace"].includes(resource.name)' \
   --filter 'resource.Type === "AWS.IAM.AccessKey" && !/[a-z2-7]{16}$/.test(String(resource.userName))' \
   "$@"

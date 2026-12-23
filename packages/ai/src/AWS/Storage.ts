@@ -1,39 +1,13 @@
 /**
- * Where the harnesses of `@alchemy.run/ai/AWS` keep what they must remember.
+ * `AI.HarnessStorage` on AWS.
  *
  * @module
  */
 import * as DynamoDB from "@alchemy.run/aws/DynamoDB";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HarnessError } from "../Harness.ts";
-
-/**
- * What a harness on AWS remembers beside the service it runs on.
- * `AIAWS.ManagedAgentsHarness` keeps which session of the service each of yours
- * is, and which messages were sent: the service keeps everything else.
- * `AIAWS.AgentCoreHarness` keeps each session's transcript.
- *
- * Without one, a harness remembers for the life of the host only, and a
- * message's `requestId` stops being exactly-once when the host restarts.
- * Provide {@link TableStorage} wherever a host can restart.
- */
-export class HarnessStorage extends Context.Service<
-  HarnessStorage,
-  {
-    readonly get: (key: string) => Effect.Effect<string | undefined, HarnessError, RuntimeContext>;
-    /** Store `value` under `key` unless it has one. Says whether it was stored. */
-    readonly create: (
-      key: string,
-      value: string,
-    ) => Effect.Effect<boolean, HarnessError, RuntimeContext>;
-    readonly put: (key: string, value: string) => Effect.Effect<void, HarnessError, RuntimeContext>;
-    /** Remove a value. Does nothing when there is none. */
-    readonly delete: (key: string) => Effect.Effect<void, HarnessError, RuntimeContext>;
-  }
->()("AI.AWS.HarnessStorage") {}
+import { HarnessStorage } from "../HarnessStorage.ts";
 
 const failed = (operation: string) => (cause: { readonly message?: unknown }) =>
   new HarnessError({ message: `HarnessStorage ${operation}: ${String(cause.message)}`, cause });
@@ -59,7 +33,7 @@ const failed = (operation: string) => (cause: { readonly message?: unknown }) =>
  * ```
  *
  * @layer
- * @provides AI.AWS.HarnessStorage
+ * @provides AI.HarnessStorage
  * @peer @alchemy.run/aws
  */
 export const TableStorage = <E, R>(

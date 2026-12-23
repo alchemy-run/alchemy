@@ -20,6 +20,7 @@ const packages = [
   "git",
   "drizzle",
   "acme",
+  "anthropic",
   "axiom",
   "doppler",
   "infisical",

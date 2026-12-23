@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "devDependencies": {
+    "@alchemy.run/anthropic": "workspace:*",
     "@alchemy.run/archil": "workspace:*",
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/axiom": "workspace:*",

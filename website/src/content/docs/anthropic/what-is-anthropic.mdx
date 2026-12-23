@@ -1,0 +1,145 @@
+---
+title: What is the Claude Platform?
+description: The concepts behind Anthropic's Claude Platform — organizations and workspaces, the three kinds of credential, agents, environments, sessions, vaults, memory and skills — and how @alchemy.run/anthropic models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+The Claude Platform is Anthropic's API for Claude. It does two things. The Messages API answers one request with one response. Managed Agents runs Claude as an **agent**: you describe the agent once, and each run of it is a **session** in its own container, with the tools, credentials and memory you allow it.
+
+Take one small app: a `Writer` agent that writes release notes. Its sessions run in a `Sandbox` environment, read a `Notes` memory store, and reach one outside service with a credential from a `Team` vault. A Cloudflare Worker starts a session for each request. All of it lives in a `staging` workspace of the organization `acme`.
+
+<Tree
+  nodes={[
+    { id: "worker", label: "Api", type: "your Cloudflare Worker", icon: "square-function" },
+    {
+      id: "org", label: "acme", type: "organization", icon: "building", colGap: 4,
+      areas: ["workspace"],
+    },
+    {
+      id: "workspace", label: "staging", type: "workspace", parent: "org", icon: "folder", colGap: 4.5,
+      areas: ["agent environment vault notes", "session session session session"],
+      phoneAreas: ["vault environment", "agent notes", "session session"],
+    },
+    { id: "agent", label: "Writer", type: "agent", parent: "workspace", icon: "bot" },
+    { id: "environment", label: "Sandbox", type: "environment", parent: "workspace", icon: "package" },
+    { id: "vault", label: "Team", type: "vault", parent: "workspace", icon: "key-round" },
+    { id: "notes", label: "Notes", type: "memory store", parent: "workspace", icon: "book-open" },
+    { id: "session", label: "sesn_01…", type: "session", parent: "workspace", tone: "accent", icon: "box" },
+  ]}
+  areas={["worker", "org"]}
+  links={[
+    { from: "worker", to: "session", label: "creates one per request" },
+    { from: "agent", to: "session", label: "runs as" },
+    { from: "environment", to: "session", label: "container" },
+    { from: "vault", to: "session", label: "credentials" },
+    { from: "notes", to: "session", label: "mounted" },
+  ]}
+  caption="Your Worker creates a session for each request, as many as you need. Each session runs the Writer agent in a container built from the Sandbox environment, with the Notes memory store mounted and the Team vault's credentials attached to its outgoing requests. Everything belongs to the staging workspace of the organization acme."
+/>
+
+## Organizations and workspaces: who owns what
+
+An **organization** is your account with Anthropic: its members, its bill, its rate limits. A **workspace** is a part of it with its own API keys, members, limits and usage, and its own agents, files and vaults. Nothing in one workspace is visible from another.
+
+```typescript
+const staging = yield* Anthropic.Workspace("Staging", {});
+```
+
+A workspace cannot be deleted, only archived. See [Keys and access](/anthropic/keys-and-access).
+
+## Credentials: three kinds, three reaches
+
+An **API key** belongs to one workspace and can do anything in it. An **Admin API key** manages the organization: workspaces, members, invites, rate limits. An **OAuth access token**, from a browser sign-in, is the only credential service accounts, federation, telemetry destinations and MCP tunnels accept.
+
+A key has no scopes, and the API cannot create one. See [Keys and access](/anthropic/keys-and-access).
+
+## Agents: what stays the same between runs
+
+An **agent** is a model, a system prompt, tools, MCP servers and skills. Every change stores a new **version**, and a session runs the latest unless you pin one.
+
+```typescript
+const agent = yield* Anthropic.Agent("Writer", {
+  model: "claude-haiku-4-5",
+  system: "You write short, plain release notes. Answer with the notes alone.",
+  tools: [{ type: "agent_toolset_20260401" }],
+});
+```
+
+See [Agents and sessions](/anthropic/agents).
+
+## Environments: where a session runs
+
+An **environment** describes the container a session runs in: the packages installed, and the hosts it may reach. A `cloud` environment is a container Anthropic hosts. A `self_hosted` environment is a queue your own workers take sessions from.
+
+```typescript
+const environment = yield* Anthropic.Environment("Sandbox", {
+  networking: { type: "limited", allowedHosts: [] },
+});
+```
+
+## Sessions: one run of an agent
+
+A **session** is one run: an agent version, in a container of its environment, with a history of **events**. You send it user events, and read back what the agent said and did. Its container starts on the first event, and the session is `idle` when a turn is done.
+
+```typescript
+const sessions = yield* Anthropic.CreateSession(agent, environment);
+```
+
+Sessions are created while your app runs, so they come from a binding, not from the Stack.
+
+## Vaults: credentials the agent never sees
+
+A **vault** holds the credentials a session uses for MCP servers and outside APIs. The agent's code never reads a secret: the platform attaches it to a request as it leaves the container, and only for the hosts you name.
+
+```typescript
+const vault = yield* Anthropic.Vault("Team", {});
+```
+
+## Memory stores and skills: what an agent knows
+
+A **memory store** is a set of documents an agent reads and writes, kept from one session to the next. A **skill** is a folder with a `SKILL.md` that the agent loads when a task matches its description.
+
+```typescript
+const notes = yield* Anthropic.MemoryStore("Notes", {});
+const releaseNotes = yield* Anthropic.Skill("ReleaseNotes", { dir: "./skills/release-notes" });
+```
+
+## Deployments: an agent on a schedule
+
+A **deployment** starts a session of an agent on a cron schedule, with a first message you choose. Nothing of yours needs to be running.
+
+```typescript
+yield* Anthropic.Deployment("DailyReport", {
+  agent: { id: agent.agentId, version: agent.version },
+  environment: environment.environmentId,
+  initialEvents: [
+    { type: "user.message", content: [{ type: "text", text: "Write the daily report." }] },
+  ],
+  schedule: { expression: "0 9 * * 1-5", timezone: "America/Los_Angeles" },
+});
+```
+
+## The Messages API: Claude without an agent
+
+One request, one response, billed by the token. Alongside it: files you upload once and reference by id, batches that run requests in the background at half the price, and a call that counts a prompt's tokens without sending it.
+
+```typescript
+const createMessage = yield* Anthropic.CreateMessage();
+```
+
+See [Messages, files and batches](/anthropic/messages).
+
+## State: where Alchemy keeps its record
+
+The Claude Platform has no storage for Alchemy's own record of what each Stack created. Keep it on disk with `Alchemy.localState()`, or share it with your team and CI through `Cloudflare.state()` or `AWS.state()`.
+
+## How @alchemy.run/anthropic models these concepts
+
+Your profile holds the keys, and `Anthropic.providers()` deploys with them. What stays the same between runs (agents, environments, vaults, memory stores, skills, deployments, and the workspaces around them) are resources in the Stack. What your app makes while it runs (sessions, messages, batches, files, a vault or a profile per end user) comes from bindings a Worker or Function uses.
+
+None of what a binding creates is deleted when the Stack is destroyed. Sessions and vaults carry their stack, stage and host in their metadata, so you can find them again. Files and batches have no metadata: delete them when you are done with them.
+
+A host that uses a binding is given the Stack's own API key, as a secret. A key cannot be narrowed, so that host can do anything in the key's workspace.
+
+Next, build one: the [tutorial](/anthropic/tutorial/part-1) puts these ideas to work, one step at a time.

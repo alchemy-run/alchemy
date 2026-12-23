@@ -121,7 +121,8 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
             images: true,
           }),
         ),
-      ).toEqual({ contextWindow: 200_000, images: true });
+        // The id says which Claude model it is, for a harness Anthropic runs the model for.
+      ).toEqual({ contextWindow: 200_000, images: true, id: "claude-opus-5-5" });
       expect(
         yield* optionsOf(
           Fast,
@@ -139,14 +140,12 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
     }),
   );
 
-  test.effect("a missing key fails where the Layer is built", () =>
+  test.effect("an Anthropic model with no key is built, and calls nothing", () =>
     Effect.gen(function* () {
-      const exit = yield* ask(
-        Smart,
-        AIAnthropic.Model(Smart, { model: "claude-opus-5-5" }),
-        {},
-      ).pipe(Effect.exit);
-      expect(exit._tag).toBe("Failure");
+      // Claude Managed Agents names the model by its id and calls it itself:
+      // the Layer builds without a key, and its LanguageModel sends no request.
+      const sent = yield* ask(Smart, AIAnthropic.Model(Smart, { model: "claude-opus-5-5" }), {});
+      expect(sent).toEqual([]);
     }),
   );
 });

@@ -1,0 +1,65 @@
+---
+title: "Part 4: Stages and CI"
+description: Keep each stage's agents apart with a workspace per stage, and deploy from CI with keys in environment variables.
+sidebar:
+  order: 4
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+## Deploy a second stage
+
+A stage is a second copy of the Stack. Its resources get their own names, so they never collide with the first:
+
+<PackageManagers run="alchemy deploy --stage staging" />
+
+Both stages' agents now sit in the same workspace, the one your API key belongs to.
+
+## Use a workspace per stage
+
+An API key reaches one workspace, and everything in it. For a stage that cannot touch another's agents, vaults and memory, create a workspace for it in the Console, create a key there, and store that key in a profile of its own:
+
+<PackageManagers
+  script={`{run} alchemy profile edit --profile staging --add Anthropic
+{run} alchemy deploy --stage staging --profile staging`}
+/>
+
+The Worker gets the key it was deployed with, so the staging Worker can only reach the staging workspace.
+
+## Deploy from CI
+
+In CI, set the key as an environment variable. Alchemy reads it instead of a profile:
+
+```yaml
+# .github/workflows/deploy.yml
+name: deploy
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install
+      - run: pnpm alchemy deploy --stage prod
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+```
+
+To deploy with no stored Claude key, an organization admin sets up [workload identity](/anthropic/keys-and-access#the-oauth-access-token): a federation rule that lets this one repository act as a service account.
+
+## Tear a stage down
+
+<PackageManagers run="alchemy destroy --stage staging" />
+
+The agent is archived, and the environment, the skill and the memory store are deleted. Sessions the Worker started are not part of the Stack: delete them with `sessions.delete`, or from the Console.
+
+## Where to go next
+
+- [Agents and sessions](/anthropic/agents): vaults, schedules and the rest of the session client.
+- [Messages, files and batches](/anthropic/messages): call Claude without an agent.
+- [Keys and access](/anthropic/keys-and-access): workspaces, members and rate limits as resources.

@@ -1,0 +1,78 @@
+---
+title: "Part 1: Your First Agent"
+description: Declare a Claude Managed Agents agent and the environment its sessions run in, and deploy them.
+sidebar:
+  order: 1
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+You build a release-notes writer: an agent on Claude Managed Agents, and a Cloudflare Worker that starts a session of it for each request. You need a Claude API key in a profile ([Setup](/anthropic/setup)) and a Cloudflare account.
+
+## Install the providers
+
+<PackageManagers add="alchemy @alchemy.run/anthropic @alchemy.run/cloudflare effect" />
+
+## Declare an environment
+
+An environment is the container each session runs in. This one may reach nothing outside:
+
+```typescript
+// src/Agent.ts
+import * as Anthropic from "@alchemy.run/anthropic";
+
+export const Sandbox = Anthropic.Environment("Sandbox", {
+  networking: { type: "limited", allowedHosts: [] },
+});
+```
+
+## Declare the agent
+
+An agent is a model, a system prompt and tools. `agent_toolset_20260401` is the built-in set: a shell, and tools to read and write files.
+
+```diff lang="typescript"
+// src/Agent.ts
+import * as Anthropic from "@alchemy.run/anthropic";
+
++export const Writer = Anthropic.Agent("Writer", {
++  model: "claude-haiku-4-5",
++  system: "You write short, plain release notes. Answer with the notes alone.",
++  tools: [{ type: "agent_toolset_20260401" }],
++});
+```
+
+## Put them in a Stack
+
+```typescript
+// alchemy.run.ts
+import * as Anthropic from "@alchemy.run/anthropic";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Sandbox, Writer } from "./src/Agent.ts";
+
+const providers = Layer.mergeAll(Anthropic.providers(), Cloudflare.providers());
+
+export default Alchemy.Stack(
+  "ReleaseNotes",
+  { providers, state: Cloudflare.state() },
+  Effect.gen(function* () {
+    const agent = yield* Writer;
+    const environment = yield* Sandbox;
+    return { agentId: agent.agentId, environmentId: environment.environmentId };
+  }),
+);
+```
+
+`Cloudflare.state()` keeps Alchemy's record of what it created. The Claude Platform has nowhere to store it.
+
+## Deploy
+
+<PackageManagers run="alchemy deploy" />
+
+The agent and the environment now exist in your key's workspace. You can see both in the [Claude Console](https://platform.claude.com). Nothing runs yet: an agent does nothing until a session starts.
+
+## Next
+
+[Part 2](/anthropic/tutorial/part-2) starts sessions from a Worker.

@@ -11,3 +11,4 @@ export * from "./Eval.ts";
 export * from "./Model.ts";
 export * from "./Sandboxes.ts";
 export * from "./SnapshotWorkspaces.ts";
+export * from "./DurableObjectStorage.ts";

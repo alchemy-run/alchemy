@@ -60,6 +60,7 @@ export const TAB_ICONS: Record<string, string | undefined> = {
   Modal: b("modal"),
   Archil: b("archil"),
   Boat: b("boat"),
+  Anthropic: b("anthropic"),
   AI: l("bot"),
   // The Sandboxes dropdown's link to the AWS hub's Nitro Sandboxes page.
   "AWS Nitro": b("aws"),
@@ -153,6 +154,8 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Resources: l("boxes"),
   Concepts: l("book-text"),
   Sandboxes: l("box"),
+  Agents: l("bot"),
+  "Claude API": l("message-square"),
   Events: l("bell"),
   Clusters: l("network"),
   Workloads: l("container"),

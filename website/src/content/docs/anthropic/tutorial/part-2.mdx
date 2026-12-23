@@ -1,0 +1,118 @@
+---
+title: "Part 2: Sessions from a Worker"
+description: Bind the agent to a Cloudflare Worker, start a session for each request, and read what the agent wrote.
+sidebar:
+  order: 2
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+## Add a Worker with the session binding
+
+`Anthropic.CreateSession` gives the Worker a client for sessions of one agent in one environment:
+
+```typescript
+// src/Api.ts
+import * as Anthropic from "@alchemy.run/anthropic";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Sandbox, Writer } from "./Agent.ts";
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const sessions = yield* Anthropic.CreateSession(Writer, Sandbox);
+
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("ok");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Anthropic.CreateSessionHttp)),
+) {}
+```
+
+The Worker calls the API with your stack's API key, bound into it as a secret. See [what a binding gives its host](/anthropic/keys-and-access#what-a-binding-gives-its-host).
+
+## Start a session on POST
+
+A session's container starts when it gets its first user event. The `budget` stops a session that spends more than a quarter:
+
+```diff lang="typescript"
+// src/Api.ts
+      fetch: Effect.gen(function* () {
++        const request = yield* HttpServerRequest;
++        const url = new URL(request.url, "http://api");
++        const [, collection, id = ""] = url.pathname.split("/");
++        if (collection === "sessions" && request.method === "POST") {
++          const task = yield* request.text;
++          const session = yield* sessions.create({
++            title: "Release notes",
++            budget: { type: "limit", max_list_cost: { currency: "USD", amount: "25" } },
++            initial_events: [
++              { type: "user.message", content: [{ type: "text", text: task }] },
++            ],
++          });
++          return yield* HttpServerResponse.json({ sessionId: session.id }, { status: 201 });
++        }
+        return HttpServerResponse.text("ok");
+      }).pipe(Effect.orDie),
+```
+
+Import `HttpServerRequest` from `effect/http/HttpServerRequest`.
+
+## Read the agent's replies on GET
+
+A session's events are its history. `Anthropic.agentText` picks out what the agent said:
+
+```diff lang="typescript"
+// src/Api.ts
+          return yield* HttpServerResponse.json({ sessionId: session.id }, { status: 201 });
+        }
++        if (collection === "sessions") {
++          const session = yield* sessions.get(id);
++          if (session === undefined) return HttpServerResponse.text("not found", { status: 404 });
++          const events = yield* sessions.events(id).pipe(Stream.runCollect);
++          return yield* HttpServerResponse.json({
++            status: session.status,
++            replies: Anthropic.agentText(events),
++          });
++        }
+        return HttpServerResponse.text("ok");
+```
+
+Import `Stream` from `effect/Stream`. The turn is done when `status` is `idle`.
+
+## Add the Worker to the Stack
+
+```diff lang="typescript"
+// alchemy.run.ts
+import { Sandbox, Writer } from "./src/Agent.ts";
++import Api from "./src/Api.ts";
+
+  Effect.gen(function* () {
+    const agent = yield* Writer;
+    const environment = yield* Sandbox;
+-    return { agentId: agent.agentId, environmentId: environment.environmentId };
++    const api = yield* Api;
++    return { url: api.url.as<string>(), agentId: agent.agentId };
+  }),
+```
+
+## Deploy and try it
+
+<PackageManagers
+  script={`{run} alchemy deploy
+curl -X POST "$URL/sessions" -d 'Write release notes for: added dark mode; fixed a crash on login.'
+curl "$URL/sessions/$SESSION_ID"`}
+/>
+
+`$URL` is the `url` the deploy printed, and `$SESSION_ID` is the `sessionId` the first call returned. The second call shows `running` for a few seconds, then `idle` with the notes.
+
+Sessions your Worker starts are not part of the Stack. They are tagged with the stack, stage and Worker that started them, and they stay until you delete them.
+
+## Next
+
+[Part 3](/anthropic/tutorial/part-3) gives the agent a skill and a memory.

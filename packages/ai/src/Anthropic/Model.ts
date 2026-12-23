@@ -4,11 +4,14 @@
  * @module
  */
 import { AnthropicClient, AnthropicLanguageModel } from "@effect/ai-anthropic";
+import { LanguageModel } from "effect/ai";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import { HarnessError } from "../Harness.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
@@ -19,8 +22,11 @@ export interface ModelOptions extends HarnessOptions {
   /**
    * The Anthropic API key. A `Config` is read where the Layer is built, in
    * the runtime's Construction phase, so the deploy binds it as a secret.
+   * Leave it out and `ANTHROPIC_API_KEY` is read when it is set. A model
+   * with no key runs only on a harness where Anthropic calls the model
+   * itself (`AIAnthropic.Harness`).
    *
-   * @default Config.Redacted("ANTHROPIC_API_KEY")
+   * @default `ANTHROPIC_API_KEY`, when it is set
    */
   readonly apiKey?: Config.Config<Redacted.Redacted<string>> | Redacted.Redacted<string>;
   /**
@@ -35,7 +41,9 @@ export interface ModelOptions extends HarnessOptions {
 
 /**
  * Back a model with one of Anthropic's. The key is read from
- * `ANTHROPIC_API_KEY` unless you pass one.
+ * `ANTHROPIC_API_KEY` unless you pass one. Without a key, the model still
+ * runs on Claude Managed Agents (`AIAnthropic.Harness`), where Anthropic
+ * calls it by its id.
  *
  * **Example:** A model on Anthropic
  * ```typescript
@@ -82,24 +90,31 @@ export interface ModelOptions extends HarnessOptions {
  */
 export const Model = <Self, const Ms extends List = List>(
   model: ModelClass<Self, string, Ms>,
-  {
-    model: id,
-    apiKey = Config.Redacted("ANTHROPIC_API_KEY"),
-    apiUrl,
-    parameters,
-    ...harness
-  }: ModelOptions,
+  { model: id, apiKey, apiUrl, parameters, ...harness }: ModelOptions,
 ): Layer.Layer<Self, Config.ConfigError> =>
   Layer.unwrap(
     Effect.gen(function* () {
       // Read here, while the runtime is constructed: that is what binds the secret.
-      const key = Redacted.isRedacted(apiKey) ? apiKey : yield* apiKey;
-      return model.layer(
-        AnthropicLanguageModel.layer({ model: id, config: parameters }).pipe(
-          Layer.provide(AnthropicClient.layer({ apiKey: key, apiUrl })),
-          Layer.provide(FetchHttpClient.layer),
-        ),
-        harness,
-      );
+      const key =
+        apiKey === undefined
+          ? Option.getOrUndefined(yield* Config.option(Config.Redacted("ANTHROPIC_API_KEY")))
+          : Redacted.isRedacted(apiKey)
+            ? apiKey
+            : yield* apiKey;
+      const language =
+        key === undefined
+          ? Layer.effect(
+              LanguageModel.LanguageModel,
+              Effect.die(
+                new HarnessError({
+                  message: `The model ${model.modelName} has no Anthropic API key, so it runs only on Claude Managed Agents. Set ANTHROPIC_API_KEY, or pass apiKey to AIAnthropic.Model, to run it on another harness.`,
+                }),
+              ),
+            )
+          : AnthropicLanguageModel.layer({ model: id, config: parameters }).pipe(
+              Layer.provide(AnthropicClient.layer({ apiKey: key, apiUrl })),
+              Layer.provide(FetchHttpClient.layer),
+            );
+      return model.layer(language, { ...harness, id });
     }),
   );

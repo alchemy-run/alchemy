@@ -46,6 +46,7 @@ function providersSidebarEntry() {
       { label: "Turso", link: "/turso" },
       { label: "Convex", link: "/convex" },
       { label: "E2B", link: "/e2b" },
+      { label: "Anthropic", link: "/anthropic" },
       { label: "Daytona", link: "/daytona" },
       { label: "Modal", link: "/modal" },
       { label: "Archil", link: "/archil" },
@@ -1654,6 +1655,31 @@ export default defineConfig({
           ],
         },
         {
+          label: "Anthropic",
+          items: [
+            { label: "Overview", link: "/anthropic" },
+            { label: "What is the Claude Platform?", link: "/anthropic/what-is-anthropic" },
+            { label: "Setup", link: "/anthropic/setup" },
+            {
+              label: "Tutorial",
+              items: [{ autogenerate: { directory: "anthropic/tutorial" } }],
+            },
+            {
+              label: "Accounts & access",
+              items: [{ label: "Keys and access", link: "/anthropic/keys-and-access" }],
+            },
+            {
+              label: "Agents",
+              items: [{ label: "Agents and sessions", link: "/anthropic/agents" }],
+            },
+            {
+              label: "Claude API",
+              items: [{ label: "Messages, files and batches", link: "/anthropic/messages" }],
+            },
+            providerResourcesEntry("Anthropic"),
+          ],
+        },
+        {
           label: "Modal",
           items: [
             { label: "Overview", link: "/modal" },
@@ -2977,6 +3003,7 @@ export default defineConfig({
               items: [
                 { label: "Cloudflare", link: "/ai/cloudflare" },
                 { label: "AWS", link: "/ai/aws" },
+                { label: "Anthropic", link: "/ai/anthropic" },
                 { label: "Rivet", link: "/ai/rivet" },
                 { label: "Effect Cluster", link: "/ai/effect-cluster" },
                 { label: "In memory", link: "/ai/in-memory" },

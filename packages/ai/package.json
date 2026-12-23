@@ -145,6 +145,7 @@
     "acorn": "8.18.0"
   },
   "devDependencies": {
+    "@alchemy.run/anthropic": "workspace:*",
     "@alchemy.run/archil": "workspace:*",
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
@@ -162,6 +163,7 @@
     "typescript": "catalog:"
   },
   "peerDependencies": {
+    "@alchemy.run/anthropic": "workspace:*",
     "@alchemy.run/archil": "workspace:*",
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
@@ -177,6 +179,9 @@
     "effect": "catalog:"
   },
   "peerDependenciesMeta": {
+    "@alchemy.run/anthropic": {
+      "optional": true
+    },
     "@alchemy.run/archil": {
       "optional": true
     },

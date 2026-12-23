@@ -30,6 +30,7 @@ import {
   type Harness,
   type SessionEvent,
 } from "../Harness.ts";
+import { HarnessStorage } from "../HarnessStorage.ts";
 import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
 import { throughModel } from "../internal/turn.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
@@ -38,7 +39,6 @@ import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
 import { type RuntimeCommand, runtimeSessionSandbox } from "./internal/RuntimeSession.ts";
-import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */
 const ENGINE = "agentcore";
