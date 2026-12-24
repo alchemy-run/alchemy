@@ -1,16 +1,11 @@
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { FileSystem } from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import type { Path } from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
-import * as Scope from "effect/Scope";
 import type { Stdio } from "effect/Stdio";
 import type { Terminal } from "effect/Terminal";
-import * as Tracer from "effect/Tracer";
 import type { HttpEffect } from "../Http.ts";
 import * as Http from "../Http.ts";
 import * as Output from "../Output.ts";
@@ -18,6 +13,7 @@ import { packEnvValueKeepRedacted, RuntimeContext, readEnvValue } from "../Runti
 import { serveSandboxAgent, type SandboxAgentConfig } from "../SandboxAgent.ts";
 import { SANDBOX_IDLE_TIMEOUT_ENV, SANDBOX_TOKEN_ENV } from "../SandboxAgentClient.ts";
 import { optionalEnv } from "../Util/Env.ts";
+import { captureServices } from "./CaptureServices.ts";
 import { ManagedHttpShutdown } from "./ManagedHttpShutdown.ts";
 
 export type ProcessServices = ChildProcessSpawner | FileSystem | Path | Stdio | Terminal;
@@ -74,26 +70,9 @@ export const createHostRuntimeContext =
         }),
       get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
       run: (effect: Effect.Effect<void, never, any>) =>
-        // The program runs after Construction, so services provided around
-        // `run` (an event source's handler dependencies) are kept from
-        // registration. Scope, config, logging and tracing belong to the
-        // running program.
-        Effect.contextWith((registered: Context.Context<never>) =>
-          Effect.sync(() => {
-            const services = registered.pipe(
-              Context.omit(
-                ConfigProvider.ConfigProvider,
-                Layer.CurrentMemoMap,
-                Logger.CurrentLoggers,
-                Scope.Scope,
-                Tracer.ParentSpan,
-                Tracer.Tracer,
-              ),
-              Context.add(RuntimeContext, context),
-            );
-            runners.push(Effect.provide(effect, services));
-          }),
-        ),
+        Effect.map(captureServices(), (services) => {
+          runners.push(Effect.provide(effect, Context.add(services, RuntimeContext, context)));
+        }),
       serve: ((handler) =>
         Effect.sync(() => {
           // Register the HTTP handler as a runner. At container runtime the

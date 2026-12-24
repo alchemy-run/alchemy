@@ -19,6 +19,7 @@ import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import type { LogLine, LogsInput } from "alchemy/Provider";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
+import { captureServices } from "alchemy/Runtime/CaptureServices";
 import type { FunctionContext, FunctionListener } from "alchemy/Runtime/Function";
 import {
   envStrings,
@@ -1735,27 +1736,22 @@ export const Function: Platform<
         readEnvValue<T>(key),
       serve: (handler: HttpEffect) =>
         // A timeout reading the invocation fails the listener; the @ts-ignore accepts that.
-        /* oxlint-disable effecttsgo/missing-effect-error */
         ctx.listen(
           // @ts-ignore
           Effect.map(isResponseStreaming, (responseStream) =>
             makeFunctionHttpHandler(handler, { responseStream }),
           ),
         ),
-      /* oxlint-enable effecttsgo/missing-effect-error */
       listen: ((handler: FunctionListener | Effect.Effect<FunctionListener>) =>
         // Services provided around `listen`/`serve` have to be there when a
-        // deferred listener initializes and when its handler runs. Scope,
-        // invocation metadata and the layer memo map belong to that
-        // execution, so they are not frozen from registration.
-        Effect.contextWith((context) =>
-          Effect.sync(() => {
-            listeners.push({
-              init: Effect.isEffect(handler) ? handler : Effect.succeed(handler),
-              services: Context.omit(Scope.Scope, HandlerContext, Layer.CurrentMemoMap)(context),
-            });
-          }),
-        )) as any as FunctionContext<FunctionInitServices, FunctionInvocationServices>["listen"],
+        // deferred listener initializes and when its handler runs.
+        Effect.gen(function* () {
+          const services = yield* captureServices(HandlerContext);
+          listeners.push({
+            init: Effect.isEffect(handler) ? handler : Effect.succeed(handler),
+            services,
+          });
+        })) as any as FunctionContext<FunctionInitServices, FunctionInvocationServices>["listen"],
       exports: Effect.sync(() => ({
         // construct an Effect that produces the Function's entrypoint
         // Effect<(event, context) => Promise<any>>
