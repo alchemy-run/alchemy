@@ -1,0 +1,258 @@
+---
+title: Processes
+description: "Declare a process with AI.Process: prose that says how to do a piece of work with the tools, models and other processes it mentions. Reach sessions of it by key and talk to them."
+---
+
+A **process** is prose that says how to carry out a piece of work. The prose mentions what the work uses: tools, models, other processes. Mentioning something grants it to the process, and makes running the process require it. A **session** is one running instance: a conversation on a harness, with the process's prose as its instructions.
+
+## Declare a process
+
+A process is a class with a name, a description and its prose:
+
+```typescript title="src/Research.process.ts"
+import * as AI from "@alchemy.run/ai";
+
+export class Research extends AI.Process<Research>()("Research", {
+  description: "Answer a question about the code, with file paths.",
+})`
+  Answer questions about the repository in your working directory.
+  Search with ${AI.Grep} and open what looks relevant with ${AI.Read}.
+  Reply with file paths and line numbers. Never edit files.
+` {}
+```
+
+The model reads the prose with each mention replaced by its name: `grep` and `read` here. A session of `Research` may call those two tools and no others.
+
+## Mention a tool
+
+Any [tool](/ai/tools) can be mentioned: one of yours, a [coding tool](/ai/coding-tools), or an [MCP server](/ai/mcp-servers), which stands for every tool it offers.
+
+```typescript title="src/Release.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { Deploy } from "./Deploy.tool.ts";
+
+export class Release extends AI.Process<Release>()("Release", {
+  description: "Build the project and upload a release.",
+})`
+  Build the project with ${AI.Bash}, then upload the archive with ${Deploy}.
+` {}
+```
+
+`Release` now requires `Deploy`'s Layer and a Layer for `AI.Bash`. Leave either out and the program that runs it does not compile.
+
+## Mention a binding
+
+A tool is something the model calls. A binding mentioned in the prose is something the session's sandbox may do by itself, with its own programs. `GitHub.PushRepository` lets it clone, fetch and push one repository with `git`:
+
+```typescript title="src/Engineer.process.ts"
+import * as AI from "@alchemy.run/ai";
+import * as GitHub from "@alchemy.run/github";
+import { Repo } from "./Repo.ts";
+
+export class Engineer extends AI.Process<Engineer>()("Engineer", {
+  description: "Fix an issue and push a branch.",
+})`
+  Fix the issue you are given with ${AI.CodingTools}.
+  Your sandbox may run ${GitHub.PushRepository(Repo)}: push your branch with git.
+` {}
+```
+
+The model reads the mention as `git push https://github.com/acme/app`, and runs `git clone` and `git push` on that URL with its shell. The GitHub token is never in the sandbox: git's requests go through a [gateway](/ai/sandbox-gateway#an-agents-sandbox) that adds it.
+
+`Engineer` now requires `GitHub.PushRepository`'s Layer and `AI.Sandboxes`. A process that doesn't mention the binding gets nothing: its sessions' sandboxes can't reach the repository.
+
+## Talk to a session
+
+Yielding a process gives a client, and `get` reaches a session by a key you choose. A session's first message makes it. `prompt` sends a message and waits for the answer:
+
+```typescript
+const research = yield* Research;
+
+const reply = yield* research.get("parser").prompt("Where is the parser?");
+// reply.text
+```
+
+`send` stores the message and returns without waiting, and `requestId` makes it exactly-once:
+
+```typescript
+yield* research.get("parser").send("Also check the tests.", { requestId: "comment-812" });
+```
+
+## A process has no inputs
+
+A process is told what to do in the messages it is sent, so the prose is the same for every session and what one session works on is its first message:
+
+```typescript
+yield* research.get("issue-42").send("The question is in issue 42.", { requestId: "start" });
+```
+
+The same `requestId` on every delivery means code that may run twice gives the session its work once.
+
+## Start a session on a model
+
+`start` makes a session before it has a message, on a [model](/ai/models) the process mentions:
+
+```typescript
+yield* research.start("parser", { model: Fast });
+```
+
+Starting a key that already started does nothing. A process that mentions a guarded command of a [Domain model](/ai/domain) has to be started, because `start` is where you say who its session acts as. Until then, `send` and `prompt` fail with `NotStarted`.
+
+## Steer, withdraw and interrupt
+
+`send` queues a message: a session that is working reads it when its turn ends. `steer` gives a working session a message to read at its next step, without ending the turn:
+
+```typescript
+const session = research.get("parser");
+
+yield* session.steer("Only look in src.");
+```
+
+A session with nothing running starts a turn on a steered message, as it does on a sent one.
+
+`interrupt` stops the turn that is running. The session keeps its transcript:
+
+```typescript
+yield* session.interrupt;
+```
+
+`withdraw` takes back a message that is still queued, by the id its status lists it with:
+
+```typescript
+yield* session.withdraw(queued.id);
+```
+
+## Watch a session
+
+`events` is everything a session does, as a stream. Its first event is always the session's status: whether it is working, and what is queued.
+
+```typescript
+yield* session.events().pipe(
+  Stream.runForEach((event) =>
+    event.type === "status"
+      ? Effect.log(event.status, event.queued.length)
+      : event.type === "item"
+        ? Effect.log(event.seq, event.item.type)
+        : Effect.log(event.text, event.tools.length),
+  ),
+);
+```
+
+After the status come the stored items, then each new one as it happens. An item is a user message, an assistant message with the tools it called, or a tool's result. A `status` event is sent again whenever the session starts or stops working, or its queue changes.
+
+Each item has a `seq`. A client that reconnects passes the last one it saw and misses nothing:
+
+```typescript
+session.events({ after: lastSeq });
+```
+
+## Show an answer as it is written
+
+A `live` event is what the running turn has not stored yet: the answer so far, and the tool calls that have no result yet.
+
+```typescript
+if (event.type === "live") {
+  draft = event.text;
+  running = event.tools.filter((tool) => tool.status === "in_progress").map((tool) => tool.name);
+}
+```
+
+Each `live` event replaces the last one, so a reader keeps only the newest. It is never stored: the finished answer arrives as an item, and a `live` event with no text and no tools follows it. A harness sends one a few times a second rather than for every token.
+
+A [hosted session](/ai/hosting) runs in an object of its own. From outside it, `events` asks that object again every second. To have events pushed to a browser instead, see [Connect a front end](/ai/front-end#push-a-session-over-a-socket).
+
+## Ask where a session stands
+
+`status` answers once, without a stream: whether the session is working, what is queued, and `live`, the same snapshot a `live` event carries. A session nobody sent anything is idle.
+
+```typescript
+const { status, queued, live } = yield* session.status;
+```
+
+It works from anywhere the client does, a hosted session's included.
+
+An idle session says how its newest turn ended, until the next one starts:
+
+```typescript
+const { stopReason, error } = yield* session.status;
+if (stopReason === "error") yield* Effect.log(error);
+```
+
+`usage` says how full the session's context is, once its model has answered: the tokens in it, and how many the model takes.
+
+```typescript
+const { usage } = yield* session.status;
+if (usage !== undefined) yield* Effect.log(`${usage.used} of ${usage.size} tokens`);
+```
+
+## Read the transcript
+
+`history` returns a page of the same items, without waiting for new ones:
+
+```typescript
+const page = yield* session.history({ take: 50, order: "desc" });
+
+const older = yield* session.history({ take: 50, order: "desc", after: page.next });
+```
+
+`next` is absent on the last page.
+
+## Delete a session
+
+`delete` removes a session and everything stored for it. Call it on the client, with the session's key:
+
+```typescript
+yield* research.delete("parser");
+```
+
+A session that is working is stopped first. Then its transcript, what is queued for it, who it acts as and its sandbox are removed from the harness's storage, on [every host](/ai/hosting).
+
+The key is then as if it was never used:
+
+```typescript
+const page = yield* research.get("parser").history(); // { items: [] }
+```
+
+A message sent to it starts a new session. Deleting a key nobody used does nothing, so a delete can be retried.
+
+## A process has no output
+
+A session is not a function call. It has no end: it keeps its conversation and can be sent more messages at any time. It reports through the tools it is given: a command on a [Domain model](/ai/domain), a comment on an issue, a file in a bucket. What starts it never waits for a return value.
+
+## Separate the name from the prose
+
+A process can be declared by its name alone. `toLayer` then gives it prose, and each Layer is one way to carry the process out.
+
+```typescript title="src/Triage.process.ts"
+import * as AI from "@alchemy.run/ai";
+
+export class Triage extends AI.Process<Triage>()("Triage", {}) {}
+
+export const TriageLive = Triage.toLayer({
+  description: "Say what kind of issue this is.",
+})`
+  Read the issue you are given and the code it is about with ${AI.Grep} and ${AI.Read}.
+  Reply with one word: bug, feature or question.
+`;
+```
+
+Code that yields `Triage` depends on the name alone: it never sees the prose, the tools or the models. `TriageLive` requires what its own prose mentions, and a second Layer with other words and other tools can replace it without touching that code.
+
+## Say what a named process acts as
+
+A tool, command or model behind middleware that provides a request context needs a session [started as someone](/ai/delegation). Prose on the class works this out from its mentions. A process declared by name lists it, since its prose is in a Layer:
+
+```typescript title="src/Triage.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { Maintainer } from "./Maintainer.ts";
+
+export class Triage extends AI.Process<Triage>()("Triage", { as: [Maintainer] }) {}
+```
+
+`start` then takes `as: Maintainer.context(...)`, and `toLayer` rejects prose that mentions something behind middleware providing anything else.
+
+The name is also what a [Domain model](/ai/domain)'s policies use. Prose that mentions such a model's commands and views writes each mention as a thunk, `${() => Board.LabelIssue}`, because the model's files import the name: see [Break the cycle with thunks](/ai/domain#break-the-cycle-with-thunks).
+
+## Run it
+
+A process names no harness and no host. One Layer says which coding agent runs its sessions, and a host gives each session an instance of its own. See [Where sessions run](/ai/hosting) and [Choose a harness](/ai/harnesses).

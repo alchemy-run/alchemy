@@ -5,13 +5,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
-  asPlain,
   deadlineArnOf,
   fetchDeadlineTags,
   retryWhileFarmSettling,
@@ -45,8 +46,13 @@ export interface BudgetActionProps {
   /**
    * A description of the action.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
 }
+
+const toWireAction = (action: BudgetActionProps): deadline.BudgetActionToAdd => ({
+  ...action,
+  description: action.description,
+});
 
 export interface BudgetScheduleProps {
   /**
@@ -83,7 +89,7 @@ export interface BudgetProps {
   /**
    * A description of the budget.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Approximate dollar limit of the budget.
    */
@@ -145,8 +151,27 @@ export interface Budget extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  BudgetLookup
 > {}
+
+/**
+ * Props for {@link Budget.lookup}: find a budget this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type BudgetLookup =
+  | {
+      /** The farm it belongs to. */
+      farmId: string;
+      /** The id of the existing budget. */
+      budgetId: string;
+    }
+  | {
+      /** The farm it belongs to. */
+      farmId: string;
+      /** The display name of the existing budget. */
+      displayName: string;
+    };
 
 /**
  * An AWS Deadline Cloud budget — tracks a queue's approximate render spend
@@ -191,6 +216,16 @@ export interface Budget extends Resource<
  *     },
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing budget
+ * `Budget.lookup` references a budget Alchemy doesn't manage (created in the
+ * console or by another stack), found by `farmId` with `budgetId` or `displayName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing budget
+ * ```typescript
+ * const existing = AWS.Deadline.Budget.lookup({ farmId, displayName: "main" });
  * ```
  *
  * @resource
@@ -269,6 +304,14 @@ export const BudgetProvider = () =>
         stables: ["farmId", "budgetId", "budgetArn", "queueId"],
         // Keyed by a parent farm — sub-resource list() convention.
         list: () => Effect.succeed([]),
+        lookup: Effect.fn(function* (props) {
+          const arnOf = yield* deadlineArnOf;
+          const state =
+            "budgetId" in props
+              ? yield* readBudgetById(props.farmId, props.budgetId, arnOf)
+              : yield* findBudgetByDisplayName(props.farmId, props.displayName, arnOf);
+          return state?.attrs;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const arnOf = yield* deadlineArnOf;
           const farmId = output?.farmId ?? olds?.farmId;
@@ -318,7 +361,7 @@ export const BudgetProvider = () =>
                 description: news.description,
                 usageTrackingResource: { queueId: news.queueId },
                 approximateDollarLimit: news.approximateDollarLimit,
-                actions: news.actions,
+                actions: news.actions.map(toWireAction),
                 schedule: desiredSchedule,
                 tags: desiredTags,
               }),
@@ -360,7 +403,7 @@ export const BudgetProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (asPlain(described.description) ?? "")) ||
+              !sameValue(news.description, described.description)) ||
             desiredStatus !== described.status ||
             news.approximateDollarLimit !== described.approximateDollarLimit ||
             actionsToAdd.length > 0 ||
@@ -375,7 +418,7 @@ export const BudgetProvider = () =>
                 description: news.description,
                 status: news.status,
                 approximateDollarLimit: news.approximateDollarLimit,
-                actionsToAdd: actionsToAdd.length > 0 ? actionsToAdd : undefined,
+                actionsToAdd: actionsToAdd.length > 0 ? actionsToAdd.map(toWireAction) : undefined,
                 actionsToRemove: actionsToRemove.length > 0 ? actionsToRemove : undefined,
                 schedule: scheduleDrifted ? desiredSchedule : undefined,
               }),

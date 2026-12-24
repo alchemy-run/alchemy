@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import * as v8 from "node:v8";
 import { watchImport } from "@alchemy.run/node-utils/watch-import";
 import { trackBunImports } from "@alchemy.run/node-utils/watch-import-bun";
 import * as Cause from "effect/Cause";
@@ -26,8 +27,8 @@ import { TelemetryLive } from "../Telemetry/Layer.ts";
 import { LogProcess, parentLogLayer } from "../Util/LogRecord.ts";
 import { initialCwd } from "../Util/Node.ts";
 import { PlatformServices } from "../Util/PlatformServices.ts";
-import { logShutdown } from "../Util/Shutdown.ts";
-import { processTrace, withTraceParent } from "../Util/TraceParent.ts";
+import { logShutdown, parentExited } from "../Util/Shutdown.ts";
+import { withProcessTrace } from "../Util/TraceParent.ts";
 import { handleCliErrors, installShutdownFeedback } from "./commands/errors.ts";
 import { renderPlanning } from "./commands/render.ts";
 import { stackOutputsView } from "./components/view/StackOutputs.tsx";
@@ -136,10 +137,49 @@ const logReload = Effect.fn(function* (paths: ReadonlySet<string>) {
 });
 
 /**
+ * How far the heap may grow past its size at the first reload before the
+ * Node dev child is replaced, in megabytes. `ALCHEMY_DEV_RELOAD_HEAP_MB`
+ * overrides it; `0` replaces the process on every reload, as Bun does.
+ */
+const reloadHeapGrowth = Config.Number("ALCHEMY_DEV_RELOAD_HEAP_MB").pipe(
+  Config.withDefault(1024),
+  Effect.map((megabytes) => megabytes * 1024 * 1024),
+);
+
+/**
+ * Decides, at each reload, whether this process should be replaced instead
+ * of importing another generation. Node keeps every generation's modules for
+ * the life of the process (an ES module cannot be evicted), so the heap grows
+ * on each reload, by megabytes for an ordinary stack, until it hits V8's
+ * limit. Replace it once that growth passes {@link reloadHeapGrowth}, or half
+ * of the room the heap had left at the first reload where that is less
+ * (`--max-old-space-size`, a small machine), so the next generation can still
+ * plan and apply. Growth, not size, decides: a process that starts out large
+ * is as large again after a restart, and would restart on every reload.
+ */
+const makeHeapRecycle = Effect.gen(function* () {
+  const growth = yield* reloadHeapGrowth;
+  let baseline: number | undefined;
+  return Effect.gen(function* () {
+    const { used_heap_size: used, heap_size_limit: limit } = yield* Effect.sync(() =>
+      v8.getHeapStatistics(),
+    );
+    baseline ??= used;
+    if (used - baseline < Math.min(growth, (limit - baseline) / 2)) return false;
+    yield* Effect.logInfo(
+      `Restarting the dev process to release memory held by earlier reloads (${Math.round(used / 1024 / 1024)} MB in use)`,
+    );
+    return true;
+  });
+});
+
+/**
  * Node: one process, many generations. The Oxc loader imports the stack graph
  * under a fresh namespace each time; a change to any file it loaded
  * interrupts the parked run (whose scope tears down the dev widget) and the
- * loop imports the next generation.
+ * loop imports the next generation. Once the generations left behind fill
+ * the heap (see `makeHeapRecycle`), the change exits with DEV_RELOAD_EXIT_CODE instead, as
+ * every Bun reload does, and the supervisor starts a fresh process.
  */
 const runNodeDevWatcher = Effect.fn(function* (options: DevOptions) {
   const fs = yield* FileSystem.FileSystem;
@@ -171,19 +211,30 @@ const runNodeDevWatcher = Effect.fn(function* (options: DevOptions) {
     ),
     (watcher) => Effect.promise(() => watcher.close()),
   ).pipe(
-    Effect.flatMap((watcher) => {
-      const generation = devKeepAlive(runDev(options)).pipe(
-        Effect.provideService(StackModuleLoader, {
-          import: () => watcher.import().then(({ value }) => value),
-        }),
-        Effect.scoped,
-      );
-      return Effect.forever(
-        Effect.raceFirst(generation, nextChange(watcher)).pipe(
-          Effect.flatMap((paths) => (paths === undefined ? Effect.void : logReload(paths))),
-        ),
-      );
-    }),
+    Effect.flatMap(
+      Effect.fn(function* (watcher) {
+        const heapNeedsRecycle = yield* makeHeapRecycle;
+        const generation = devKeepAlive(runDev(options)).pipe(
+          Effect.provideService(StackModuleLoader, {
+            import: () => watcher.import().then(({ value }) => value),
+          }),
+          Effect.scoped,
+        );
+        return yield* Effect.raceFirst(generation, nextChange(watcher)).pipe(
+          Effect.flatMap((paths) =>
+            paths === undefined
+              ? Effect.succeed(false)
+              : logReload(paths).pipe(Effect.andThen(heapNeedsRecycle)),
+          ),
+          Effect.repeat({ until: (recycle) => recycle }),
+          Effect.andThen(
+            Effect.sync(() => {
+              process.exitCode = DEV_RELOAD_EXIT_CODE;
+            }),
+          ),
+        );
+      }),
+    ),
   );
 });
 
@@ -203,7 +254,7 @@ const runBunDevWatcher = (options: DevOptions) =>
     (tracker) => Effect.promise(() => tracker.close()),
   ).pipe(
     Effect.flatMap((tracker) =>
-      Effect.raceFirst(devKeepAlive(runDev(options)).pipe(Effect.scoped), nextChange(tracker)),
+      runDev(options).pipe(devKeepAlive, Effect.scoped, Effect.raceFirst(nextChange(tracker))),
     ),
     Effect.flatMap((paths) =>
       paths === undefined
@@ -241,11 +292,9 @@ export const devKeepAlive = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Ef
     ),
   );
 
-const makeExec = () => {
-  // Decoded eagerly when the program is constructed, not when it runs.
-  // oxlint-disable-next-line effecttsgo/schema-sync
-  const options = Schema.decodeSync(DevOptions)(JSON.parse(process.env.ALCHEMY_EXEC_OPTIONS!));
-  return Effect.gen(function* () {
+const makeExec = () =>
+  Effect.gen(function* () {
+    const options = yield* Config.schema(Schema.fromJsonString(DevOptions), "ALCHEMY_EXEC_OPTIONS");
     yield* installShutdownFeedback;
     // Subscribe to the spawner's sidecar log stream BEFORE the stack runs:
     // this process owns the terminal renderer, so sidecar output printed
@@ -256,23 +305,28 @@ const makeExec = () => {
     yield* forwardSidecarLogs;
     // Single-pass runs park nothing. Otherwise Node reloads the stack graph in
     // this process; Bun exits for the supervisor to respawn (see above).
-    return yield* (yield* devOnce)
+    const run = (yield* devOnce)
       ? devKeepAlive(runDev(options))
       : process.versions.bun !== undefined
         ? runBunDevWatcher(options)
         : runNodeDevWatcher(options);
+    // `alchemy dev` supervises this process. If it is SIGKILLed, nothing
+    // signals this one, so stop (finalizers included) once it is gone (#3369).
+    return yield* Effect.raceFirst(
+      run,
+      parentExited.pipe(Effect.andThen(Effect.logInfo("alchemy dev exited; shutting down"))),
+    );
   }).pipe(
     JsonConsole.captureStdoutAround,
     logShutdown("exec"),
     // Spans join the trace `alchemy dev` passed down, like the records
     // logged outside them already do.
-    withTraceParent(processTrace),
+    withProcessTrace,
     Effect.provide(Layer.provideMerge(parentLogLayer(), services)),
     Effect.provideService(LogProcess, "exec"),
     Effect.scoped,
     handleCliErrors,
   );
-};
 
 /** Fully wired sidecar CLI program. */
 export const exec: () => Effect.Effect<void, Effect.Error<ReturnType<typeof makeExec>>> = makeExec;

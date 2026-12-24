@@ -5,8 +5,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 import type * as ViteModule from "vite";
 import type { Config as WakuConfig } from "waku/config";
 import type * as WakuVitePlugins from "waku/vite-plugins";
@@ -84,6 +84,65 @@ export const makeWakuServerEntryPlugin = (wakuDirectory: string): ViteModule.Plu
     return undefined;
   },
 });
+
+/**
+ * Keeps a user worker entry out of the build process during SSG.
+ *
+ * waku rc.5+ runs static generation by importing `<rsc outDir>/index.js` in
+ * the build process and reading its `unstable_serverEntry` (rc.4 imported a
+ * separate `build.js` entry). With a user `main`, the deploy target's plugin
+ * builds the USER entry as `index` and waku's own entry under another name,
+ * so waku would import the user module, which typically imports
+ * `cloudflare:workers` and cannot load outside the runtime.
+ *
+ * After the rsc environment is written, `index.js` is swapped for a shim that
+ * re-exports waku's entry chunk; `restore` puts the user entry back once
+ * `buildApp` (and so the SSG pass) has finished. Without a user entry,
+ * `index.js` already is waku's entry and nothing is swapped. Harmless on
+ * rc.4, whose SSG never imports `index.js`.
+ */
+export const makeSsgEntryShimPlugin = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+): {
+  readonly plugin: ViteModule.Plugin;
+  readonly restore: Effect.Effect<void, PlatformError>;
+} => {
+  let saved: { readonly file: string; readonly source: Uint8Array } | undefined;
+  const isWakuEntry = (id: string | null | undefined) =>
+    !!id && id.replaceAll("\\", "/").endsWith(`/waku/${WAKU_SERVER_ENTRY_PATH}`);
+  return {
+    plugin: {
+      name: "alchemy-waku:ssg-entry-shim",
+      async writeBundle(options, bundle) {
+        if (this.environment.name !== "rsc" || !options.dir) return;
+        const index = bundle["index.js"];
+        if (index?.type !== "chunk" || isWakuEntry(index.facadeModuleId)) return;
+        const waku = Object.values(bundle).find(
+          (chunk) => chunk.type === "chunk" && chunk.isEntry && isWakuEntry(chunk.facadeModuleId),
+        );
+        if (!waku) return;
+        const file = path.join(options.dir, "index.js");
+        const specifier = JSON.stringify(`./${waku.fileName}`);
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const source = yield* fs.readFile(file);
+            yield* fs.writeFileString(
+              file,
+              `export * from ${specifier};\nexport { default } from ${specifier};\n`,
+            );
+            saved = { file, source };
+          }),
+        );
+      },
+    },
+    restore: Effect.suspend(() => {
+      const current = saved;
+      saved = undefined;
+      return current ? fs.writeFile(current.file, current.source) : Effect.void;
+    }),
+  };
+};
 
 /**
  * The inputs a {@link WakuTarget} hook receives: enough to synthesize the
@@ -396,46 +455,8 @@ export const makeWakuConfigInput = (inputs: WakuConfigInputs): WakuConfig => {
  * operation's value into the second. Capturing the initial value preserves an
  * explicit user override while keeping the two operations independent.
  */
+// oxlint-disable-next-line node/no-process-env -- the framework reads NODE_ENV from the environment itself
 const INITIAL_NODE_ENV = process.env.NODE_ENV;
-
-/**
- * Serializes cwd swaps across concurrent builds in one process (the same
- * discipline as the source provider's dev-server startup lock).
- */
-const cwdLock = Semaphore.makeUnsafe(1);
-
-/**
- * Run `effect` with `process.cwd()` set to the project root, restoring the
- * previous cwd afterwards. Waku's toolchain assumes cwd == root: the
- * html-shell plugin declares a cwd-relative `index.html` client input (a
- * root outside the cwd makes `vite:build-html` emit an invalid
- * `../index.html` asset name) and reads the html shell with bare relative
- * paths. A no-op when the cwd already is the root.
- */
-const withRootCwd = <A, E, R>(
-  root: string,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.flatMap(
-    Effect.sync(() => process.cwd() === NodePath.resolve(root)),
-    (isRoot) =>
-      isRoot
-        ? effect
-        : Semaphore.withPermits(
-            cwdLock,
-            1,
-          )(
-            Effect.acquireUseRelease(
-              Effect.sync(() => {
-                const previous = process.cwd();
-                process.chdir(root);
-                return previous;
-              }),
-              () => effect,
-              (previous) => Effect.sync(() => process.chdir(previous)),
-            ),
-          ),
-  );
 
 const PREVIEW_SERVER_GLOBAL = "__WAKU_START_PREVIEW_SERVER__";
 
@@ -450,8 +471,10 @@ interface WakuPreviewServer {
 
 /**
  * Replicates waku's `cmd-build.ts` `startPreviewServerImpl`: the SSG step of
- * `builder.buildApp()` (the adapter's `build`) calls
- * `unstable_startPreviewServer`, which throws unless this global is set. The
+ * `builder.buildApp()` (the adapter's `build`) starts a preview server. On
+ * waku rc.4 that is `unstable_startPreviewServer`, which throws unless this
+ * global is set; rc.5+ hands the build hook its own, but the `./adapter` fork
+ * still prefers this one (project root, pinned host and port). The
  * preview server resolves the SAME waku config as the build — upstream
  * parity: waku's CLI calls `combinedPlugins(config)` for both
  * `createBuilder` and `vite.preview`, reusing the loaded config's plugin
@@ -711,7 +734,7 @@ export const make = (
         // waku's CLI sets this before loading anything; waku's
         // environmentsPlugin bakes `process.env.NODE_ENV` into `define`.
         yield* Effect.sync(() => {
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
+          // oxlint-disable-next-line node/no-process-env -- sets NODE_ENV for waku, not config reading
           process.env.NODE_ENV = INITIAL_NODE_ENV ?? "production";
         });
         const wakuConfig = yield* makeConfig(project, root, hooks);
@@ -732,11 +755,11 @@ export const make = (
               ? FrameworkCore.selectEntryByFacade(userEntry)
               : (chunk) => chunk.name === WAKU_SERVER_ENTRY_MODULE,
         }).pipe(Effect.provideService(FileSystem.FileSystem, fs));
-        // The whole build runs under the project root cwd: waku's
-        // html-shell plugin declares a cwd-relative `index.html` client
-        // input and reads the shell with bare relative paths (see
-        // withRootCwd).
-        yield* withRootCwd(
+        const ssgEntryShim = makeSsgEntryShimPlugin(fs, path);
+        // Waku resolves its html shell and relative inputs from the cwd,
+        // which the build child sets to the project root.
+        yield* FrameworkCore.inProjectCwd(
+          "waku",
           root,
           Effect.tryPromise({
             try: async () => {
@@ -752,6 +775,7 @@ export const make = (
                   plugins: [
                     project.vitePlugins.unstable_combinedPlugins(wakuConfig),
                     collector.plugin,
+                    ssgEntryShim.plugin,
                   ],
                 },
                 null,
@@ -770,7 +794,20 @@ export const make = (
               }
             },
             catch: fail("Failed to build"),
-          }),
+          }).pipe(
+            // Restore the user entry whether or not the build succeeded; a
+            // failed restore fails the build (the output would ship the shim).
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              ssgEntryShim.restore.pipe(
+                Effect.mapError(fail("Failed to restore the user worker entry after SSG")),
+                Effect.andThen(exit),
+              ),
+            ),
+          ),
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
         );
         // Disk re-read: waku writes `__waku_build_metadata.js` and prunes
         // static-only server chunks during `buildApp` hooks, after the
@@ -797,7 +834,7 @@ export const make = (
           phase: "dev",
         });
         yield* Effect.sync(() => {
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- sets NODE_ENV for waku, not config reading
+          // oxlint-disable-next-line node/no-process-env -- sets NODE_ENV for waku, not config reading
           process.env.NODE_ENV = INITIAL_NODE_ENV ?? "development";
         });
         const wakuConfig = yield* makeConfig(project, root, hooks);
@@ -808,11 +845,11 @@ export const make = (
         const explicitPort = devOptions?.port || options?.port;
         const port = yield* FrameworkCore.resolveViteDevPort(project.vite.version, explicitPort);
         const host = devOptions?.host;
-        // The dev server *starts* under the project root cwd (waku
-        // resolves its html shell and relative inputs from the cwd at
-        // startup); the cwd is restored once the server is listening.
+        // Waku resolves its html shell and relative inputs from the cwd,
+        // which the dev child sets to the project root.
         const server = yield* Effect.acquireRelease(
-          withRootCwd(
+          FrameworkCore.inProjectCwd(
+            "waku",
             root,
             Effect.tryPromise({
               try: async () => {
@@ -830,6 +867,9 @@ export const make = (
               },
               catch: fail("Failed to start the waku dev server"),
             }),
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
           ),
           (server) => Effect.promise(async () => await server.close()),
         );
@@ -854,35 +894,7 @@ export const make = (
       }),
     });
 
-    // Waku's toolchain assumes `cwd === root` at dev startup (the html shell
-    // and relative inputs resolve from the cwd), so its startup window
-    // chdirs — which must not happen in a process hosting other sites' dev
-    // servers (the alchemy dev sidecar). Run the dev server in a dedicated
-    // child whose cwd IS the root instead (see core/DevChild.ts). Inside
-    // that child — or when the options cannot cross the process boundary
-    // (e.g. a deploy-target VALUE from the e2e harness) — the in-process
-    // path runs directly.
-    const dev: FrameworkCore.Framework["Service"]["dev"] = (devOptions) => {
-      if (FrameworkCore.isInsideDevChild() || !FrameworkCore.isJsonSerializable(options)) {
-        return inProcess.dev(devOptions);
-      }
-      const root = devOptions?.root ?? options?.root ?? process.cwd();
-      const port = devOptions?.port ?? options?.port;
-      return FrameworkCore.runDevChild({
-        framework: "waku",
-        module: "@alchemy.run/frontend-frameworks/waku",
-        callerUrl: import.meta.url,
-        rootDir: root,
-        makeOptions: { ...options, root },
-        devOptions: {
-          root,
-          ...(port !== undefined ? { port } : {}),
-          ...(devOptions?.host !== undefined ? { host: devOptions.host } : {}),
-        },
-      });
-    };
-
-    return FrameworkCore.Framework.of({ build: inProcess.build, dev });
+    return inProcess;
   });
 
 /**

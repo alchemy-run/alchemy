@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -12,9 +14,9 @@ import {
   createGatewayName,
   readAgentCoreTags,
   retryWhileConflict,
+  retryWhileRoleDenied,
   retryWhileValidation,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 export interface GatewayProps {
@@ -28,17 +30,20 @@ export interface GatewayProps {
   /**
    * A description of the gateway.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role the gateway assumes to invoke its targets. Must
    * trust `bedrock-agentcore.amazonaws.com`.
    */
   roleArn: string;
   /**
-   * The protocol the gateway speaks to callers.
+   * The protocol the gateway speaks to callers: `MCP` serves its targets'
+   * tools as one MCP server, and `HTTP` forwards requests to HTTP and
+   * inference targets, which `AWS.BedrockAgentCore.GatewayRule`s route.
+   * Fixed when the gateway is created: changing it replaces the gateway.
    * @default "MCP"
    */
-  protocolType?: control.GatewayProtocolType;
+  protocolType?: "MCP" | "HTTP";
   /**
    * Protocol-specific configuration (MCP instructions, search, supported
    * versions). Passed through to the AgentCore API unchanged.
@@ -59,6 +64,24 @@ export interface GatewayProps {
    * The ARN of a KMS key used to encrypt gateway data.
    */
   kmsKeyArn?: string;
+  /**
+   * The ARN of an `AWS.IAM.WorkloadIdentityTemplate` that names this gateway.
+   * With one, every AWS call it makes with its role carries its own
+   * identity, which a policy can match (`aws:OriginIdentity/Subject`) and
+   * CloudTrail records. Deploying it needs
+   * `iam:PassWorkloadIdentityTemplate` on the template. Once set it can be
+   * changed, and is left as it is when the prop is removed. In preview.
+   */
+  workloadIdentityTemplateArn?: string;
+  /**
+   * The `AWS.BedrockAgentCore.PolicyEngine` that decides which tool calls
+   * the gateway lets through. `LOG_ONLY` records each decision and blocks
+   * nothing; `ENFORCE` refuses every call no policy permits. The gateway's
+   * role needs `bedrock-agentcore:GetPolicyEngine`, `AuthorizeAction` and
+   * `PartiallyAuthorizeActions` on the engine and on the gateway. Removing
+   * the prop detaches the engine.
+   */
+  policyEngineConfiguration?: control.GatewayPolicyEngineConfiguration;
   /**
    * Set to `DEBUG` to surface detailed exception traces to callers.
    */
@@ -94,8 +117,25 @@ export interface Gateway extends Resource<
      * Current status of the gateway (e.g. `READY`).
      */
     status: string;
-  }
+    /**
+     * The ARN of the workload identity template that names this gateway,
+     * when it has one.
+     */
+    workloadIdentityTemplateArn: string | undefined;
+  },
+  never,
+  undefined,
+  GatewayLookup
 > {}
+
+/**
+ * Props for {@link Gateway.lookup}: find a gateway this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface GatewayLookup {
+  /** The id of the existing gateway. */
+  gatewayId: string;
+}
 
 /**
  * An Amazon Bedrock AgentCore Gateway — a managed MCP endpoint that turns
@@ -144,6 +184,16 @@ export interface Gateway extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing gateway
+ * `Gateway.lookup` references a gateway Alchemy doesn't manage (created in the
+ * console or by another stack), found by `gatewayId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing gateway
+ * ```typescript
+ * const existing = AWS.BedrockAgentCore.Gateway.lookup({ gatewayId: "..." });
+ * ```
+ *
  * @resource
  */
 export const Gateway = Resource<Gateway>("AWS.BedrockAgentCore.Gateway");
@@ -189,6 +239,7 @@ export const GatewayProvider = () =>
         gatewayUrl: gateway.gatewayUrl,
         name: gateway.name,
         status: gateway.status,
+        workloadIdentityTemplateArn: gateway.workloadIdentityTemplateArn,
       });
 
       return Gateway.Provider.of({
@@ -205,6 +256,15 @@ export const GatewayProvider = () =>
             );
             return hydrated.filter((g) => g !== undefined).map(toAttributes);
           }),
+
+        lookup: Effect.fn(function* ({ gatewayId }) {
+          const gateway = yield* getGatewayOrUndefined(gatewayId);
+          if (gateway === undefined || gateway.status === "DELETING") {
+            return undefined;
+          }
+          const attrs = toAttributes(gateway);
+          return attrs;
+        }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
           const gateway = output?.gatewayId
@@ -228,6 +288,9 @@ export const GatewayProvider = () =>
           if ((olds?.kmsKeyArn ?? undefined) !== (news?.kmsKeyArn ?? undefined)) {
             return { action: "replace" } as const;
           }
+          if ((olds?.protocolType ?? "MCP") !== (news?.protocolType ?? "MCP")) {
+            return { action: "replace" } as const;
+          }
           // description, role, authorizer, protocol config, and tags converge
           // via update.
         }),
@@ -237,7 +300,8 @@ export const GatewayProvider = () =>
           const name = output?.name ?? (yield* createName(id, props));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...props.tags, ...internalTags };
-          const protocolType = props.protocolType ?? "MCP";
+          // The API names only MCP: a gateway made without a protocol is an HTTP one.
+          const protocolType = props.protocolType === "HTTP" ? undefined : "MCP";
           const authorizerType = props.authorizerType ?? "AWS_IAM";
 
           // 1. OBSERVE
@@ -262,11 +326,17 @@ export const GatewayProvider = () =>
                 authorizerType,
                 authorizerConfiguration: props.authorizerConfiguration,
                 kmsKeyArn: props.kmsKeyArn,
+                policyEngineConfiguration: props.policyEngineConfiguration,
                 exceptionLevel: props.exceptionLevel,
+                workloadIdentityTemplateArn: props.workloadIdentityTemplateArn,
                 tags: desiredTags,
               })
               .pipe(
                 retryWhileValidation,
+                // With an engine, the service checks the role it was just given.
+                props.policyEngineConfiguration === undefined
+                  ? (self) => self
+                  : retryWhileRoleDenied,
                 Effect.catchTag("ConflictException", () => findByName(name)),
               );
             gateway =
@@ -289,11 +359,10 @@ export const GatewayProvider = () =>
 
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
-            (unredact(gateway.description) ?? undefined) !==
-              (props.description ?? unredact(gateway.description)) ||
+            (props.description !== undefined &&
+              !sameValue(gateway.description, props.description)) ||
             gateway.roleArn !== props.roleArn ||
             gateway.authorizerType !== authorizerType ||
-            (gateway.protocolType ?? "MCP") !== protocolType ||
             (gateway.exceptionLevel ?? undefined) !== (props.exceptionLevel ?? undefined) ||
             JSON.stringify(gateway.authorizerConfiguration ?? null) !==
               JSON.stringify(
@@ -301,7 +370,11 @@ export const GatewayProvider = () =>
               ) ||
             (props.protocolConfiguration !== undefined &&
               JSON.stringify(gateway.protocolConfiguration ?? null) !==
-                JSON.stringify(props.protocolConfiguration));
+                JSON.stringify(props.protocolConfiguration)) ||
+            (props.workloadIdentityTemplateArn !== undefined &&
+              gateway.workloadIdentityTemplateArn !== props.workloadIdentityTemplateArn) ||
+            gateway.policyEngineConfiguration?.arn !== props.policyEngineConfiguration?.arn ||
+            gateway.policyEngineConfiguration?.mode !== props.policyEngineConfiguration?.mode;
           if (drifted) {
             yield* control
               .updateGateway({
@@ -314,9 +387,17 @@ export const GatewayProvider = () =>
                 authorizerType,
                 authorizerConfiguration: props.authorizerConfiguration,
                 kmsKeyArn: props.kmsKeyArn,
+                policyEngineConfiguration: props.policyEngineConfiguration,
                 exceptionLevel: props.exceptionLevel,
+                workloadIdentityTemplateArn:
+                  props.workloadIdentityTemplateArn ?? gateway.workloadIdentityTemplateArn,
               })
-              .pipe(retryWhileConflict);
+              .pipe(
+                retryWhileConflict,
+                props.policyEngineConfiguration === undefined
+                  ? (self) => self
+                  : retryWhileRoleDenied,
+              );
             gateway = (yield* waitForSettled(gateway.gatewayId)) ?? gateway;
           }
 

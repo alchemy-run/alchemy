@@ -5,13 +5,15 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import type { PolicyDocument } from "../IAM/Policy.ts";
 import { normalizePolicyDocument, stringifyPolicyDocument } from "../IAM/Policy.ts";
-import { canonicalJson, tagListRecord } from "../internal/Observe.ts";
+import { tagListRecord } from "../internal/Observe.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 
@@ -23,8 +25,9 @@ export class ECRRepositoryUnexpectedResponse extends Data.TaggedError(
 }> {}
 
 export type RepositoryName = string;
-export type RepositoryArn = `arn:aws:ecr:${RegionID}:${AccountID}:repository/${RepositoryName}`;
-export type RepositoryUri = `${AccountID}.dkr.ecr.${RegionID}.amazonaws.com/${RepositoryName}`;
+export type RepositoryArn =
+  `arn:${Partition}:ecr:${RegionID}:${AccountID}:repository/${RepositoryName}`;
+export type RepositoryUri = `${AccountID}.dkr.ecr.${RegionID}.${string}/${RepositoryName}`;
 
 export interface RepositoryProps {
   /**
@@ -81,8 +84,18 @@ export interface Repository extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  RepositoryLookup
 > {}
+
+/**
+ * Props for {@link Repository.lookup}: find a repository this stack doesn't
+ * manage, in the ambient account and region, by name.
+ */
+export interface RepositoryLookup {
+  /** The name of the existing repository. */
+  repositoryName: string;
+}
 
 /**
  * An Amazon ECR repository for container images.
@@ -110,6 +123,17 @@ export interface Repository extends Resource<
  *     ],
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing repository
+ * `Repository.lookup` references a repository Alchemy doesn't manage (created in the
+ * console or by another stack), found by `repositoryName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference images in an existing repository
+ * ```typescript
+ * const repo = AWS.ECR.Repository.lookup({ repositoryName: "web" });
+ * const image = Output.interpolate`${repo.repositoryUri}:latest`;
  * ```
  *
  * @resource
@@ -151,7 +175,7 @@ export const RepositoryProvider = () =>
         declared === undefined
           ? Effect.undefined
           : ecr.getLifecyclePolicy({ repositoryName }).pipe(
-              Effect.map((res) => canonicalJson(res.lifecyclePolicyText)),
+              Effect.map((res) => stableJsonDocument(res.lifecyclePolicyText)),
               Effect.catchTag(
                 ["LifecyclePolicyNotFoundException", "RepositoryNotFoundException"],
                 () => Effect.undefined,
@@ -189,6 +213,27 @@ export const RepositoryProvider = () =>
           ) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* ({ repositoryName }) {
+          const described = yield* ecr
+            .describeRepositories({ repositoryNames: [repositoryName] })
+            .pipe(Effect.catchTag("RepositoryNotFoundException", () => Effect.undefined));
+          const repository = described?.repositories?.[0];
+          if (!repository?.repositoryArn || !repository.repositoryUri) return undefined;
+          const listedTags = yield* ecr.listTagsForResource({
+            resourceArn: repository.repositoryArn,
+          });
+          return {
+            repositoryName,
+            repositoryArn: repository.repositoryArn as RepositoryArn,
+            repositoryUri: repository.repositoryUri as RepositoryUri,
+            registryId: repository.registryId!,
+            imageTagMutability: repository.imageTagMutability ?? "MUTABLE",
+            scanOnPush: repository.imageScanningConfiguration?.scanOnPush ?? false,
+            lifecyclePolicyText: undefined,
+            policy: yield* readPolicy(repositoryName),
+            tags: tagListRecord(listedTags.tags),
+          };
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const repositoryName =

@@ -6,9 +6,13 @@ import type {
   DNSRequirements,
 } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -63,16 +67,14 @@ export interface CertificateProps {
   kind?: CertificateKind;
   /**
    * PEM-encoded certificate chain. Required when `kind` is `"custom"`.
-   * Updating it re-uploads in place (custom create upsert, or
-   * delete+create if the API conflicts).
+   * Updating it re-uploads in place via `createAppCustomCertificate`.
    */
   fullchain?: string;
   /**
-   * PEM-encoded private key. Required when `kind` is `"custom"`. Wrap
-   * with `Redacted.make` to keep it out of logs. Never stored in
-   * attributes.
+   * PEM-encoded private key. Required when `kind` is `"custom"`. Never
+   * stored in attributes.
    */
-  privateKey?: Redacted.Redacted<string> | string;
+  privateKey?: Redacted.Redacted<string>;
 }
 
 export type Certificate = Resource<
@@ -97,8 +99,20 @@ export type Certificate = Resource<
     source: CertificateSource;
   },
   never,
-  Providers
+  Providers,
+  CertificateLookup
 >;
+
+/**
+ * Props for {@link Certificate.lookup}: find a certificate this stack
+ * doesn't manage by its App and hostname.
+ */
+export interface CertificateLookup {
+  /** Fly App name the certificate is attached to. */
+  appName: string;
+  /** Hostname the certificate covers. */
+  hostname: string;
+}
 
 /**
  * A Fly.Certificate covers a hostname on an {@link App}. Default
@@ -176,6 +190,20 @@ export type Certificate = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing certificate
+ * `Certificate.lookup` references a certificate Alchemy doesn't manage
+ * (added with `fly certs add` or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted.
+ *
+ * **Example:** Read the DNS records Fly expects
+ * ```typescript
+ * const cert = Fly.Certificate.lookup({
+ *   appName: "my-site",
+ *   hostname: "www.example.com",
+ * });
+ * const target = cert.dnsRequirements;
+ * ```
+ *
  * @resource
  * @product Certificate
  */
@@ -208,13 +236,6 @@ const appNameOf = (value: unknown): string | undefined => {
     return rec.name;
   }
   return undefined;
-};
-
-const unwrapSecret = (
-  value: Redacted.Redacted<string> | string | undefined,
-): string | undefined => {
-  if (value === undefined) return undefined;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
 };
 
 const normalizePem = (pem: string | undefined): string => (pem ?? "").replace(/\r\n/g, "\n").trim();
@@ -366,39 +387,61 @@ const requireCustomMaterial = (
     ? new CertificateMaterialRequired({ hostname })
     : undefined;
 
-const createAcme = (appName: string, hostname: string) =>
+const conflictOwnedBySomeoneElse = (id: string, appName: string, hostname: string) =>
+  new OwnedBySomeoneElse({
+    message:
+      `Certificate '${hostname}' on Fly App '${appName}' already exists. ` +
+      "Re-run with `--adopt` (or wrap the effect in `adopt(true)`) to take it over.",
+    resourceType: "Fly.Certificate",
+    logicalId: id,
+    physicalName: `${appName}/${hostname}`,
+  });
+
+const createAcme = (id: string, appName: string, hostname: string) =>
   machines
     .createAppAcmeCertificate({
       app_name: appName,
       hostname,
     })
-    .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
+    .pipe(
+      // A Certificate has no ownership tags, so refuse create-race takeover unless adopted.
+      Effect.catchTag("Conflict", (error) =>
+        Effect.gen(function* () {
+          const existing = yield* getByHostname(appName, hostname);
+          if (existing !== undefined) {
+            return yield* conflictOwnedBySomeoneElse(id, appName, hostname);
+          }
+          return yield* error;
+        }),
+      ),
+    );
 
-const createCustom = (appName: string, hostname: string, fullchain: string, privateKey: string) =>
+const createCustom = (
+  id: string,
+  appName: string,
+  hostname: string,
+  fullchain: string,
+  privateKey: string,
+) =>
   machines
     .createAppCustomCertificate({
       app_name: appName,
       hostname,
       fullchain,
-      private_key: privateKey,
+      private_key: Redacted.make(privateKey),
     })
-    .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
-
-const replaceCustom = (appName: string, hostname: string, fullchain: string, privateKey: string) =>
-  Effect.gen(function* () {
-    yield* machines
-      .deleteAppCustomCertificate({
-        app_name: appName,
-        hostname,
-      })
-      .pipe(Effect.catchTag("NotFound", () => Effect.void));
-    yield* machines.createAppCustomCertificate({
-      app_name: appName,
-      hostname,
-      fullchain,
-      private_key: privateKey,
-    });
-  });
+    .pipe(
+      // A Certificate has no ownership tags, so refuse create-race takeover unless adopted.
+      Effect.catchTag("Conflict", (error) =>
+        Effect.gen(function* () {
+          const existing = yield* getByHostname(appName, hostname);
+          if (existing !== undefined) {
+            return yield* conflictOwnedBySomeoneElse(id, appName, hostname);
+          }
+          return yield* error;
+        }),
+      ),
+    );
 
 export const CertificateProvider = () =>
   Provider.succeed(Certificate, {
@@ -406,30 +449,61 @@ export const CertificateProvider = () =>
     nuke: { dependsOn: ["Fly.App"] },
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const appName = appNameOf(news.app);
-      const appChanged = appName !== undefined && appName !== output.appName;
-      const hostnameChanged = news.hostname !== output.hostname;
-      const nextKind = desiredKind(news);
-      const kindChanged = nextKind !== kindOf(output.source);
+      if (
+        news === undefined ||
+        output === undefined ||
+        Output.isExpr(news) ||
+        Effect.isEffect(news)
+      ) {
+        return undefined;
+      }
+      const fields = news as {
+        app?: Input<App>;
+        hostname?: Input<string>;
+        kind?: Input<CertificateKind>;
+      };
+      const resolvedApp =
+        fields.app !== undefined && isResolved(fields.app) ? fields.app : undefined;
+      const appResolved = fields.app === undefined || resolvedApp !== undefined;
+      const appName = resolvedApp !== undefined ? appNameOf(resolvedApp) : undefined;
+      const appChanged = !appResolved || (appName !== undefined && appName !== output.appName);
+      const resolvedHostname =
+        fields.hostname !== undefined && isResolved(fields.hostname) ? fields.hostname : undefined;
+      const hostnameResolved = fields.hostname === undefined || resolvedHostname !== undefined;
+      const hostnameChanged =
+        !hostnameResolved ||
+        (resolvedHostname !== undefined && resolvedHostname !== output.hostname);
+      const resolvedKind =
+        fields.kind !== undefined && isResolved(fields.kind) ? fields.kind : undefined;
+      const kindResolved = fields.kind === undefined || resolvedKind !== undefined;
+      const kindChanged =
+        !kindResolved || desiredKind({ kind: resolvedKind }) !== kindOf(output.source);
       if (appChanged || hostnameChanged || kindChanged) {
         return {
           action: "replace" as const,
-          // Same hostname cannot exist twice — delete the old kind first.
-          deleteFirst: !hostnameChanged && !appChanged,
+          // Same hostname cannot exist twice — delete the old certificate first
+          // unless the parent App changed or `hostname` is known to differ.
+          deleteFirst: !appChanged && (!hostnameResolved || resolvedHostname === output.hostname),
         };
       }
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ olds, output }) {
+    lookup: Effect.fn(function* ({ appName, hostname }) {
+      const found = yield* getByHostname(appName, hostname);
+      return found === undefined ? undefined : toAttrs(appName, found, hostname);
+    }),
+
+    read: Effect.fn(function* ({ olds, output, previous }) {
       const appName = output?.appName ?? appNameOf(olds?.app);
       const hostname = output?.hostname ?? olds?.hostname;
       if (appName === undefined || hostname === undefined) return undefined;
       const found = yield* getByHostname(appName, hostname);
       if (found === undefined) return undefined;
-      return toAttrs(appName, found, hostname);
+      const attrs = toAttrs(appName, found, hostname);
+      if (output !== undefined) return attrs;
+      if (previous?.appName === appName && previous.hostname === hostname) return attrs;
+      return Unowned(attrs);
     }),
 
     list: Effect.fn(function* () {
@@ -450,7 +524,7 @@ export const CertificateProvider = () =>
       return rows.flat();
     }),
 
-    reconcile: Effect.fn(function* ({ news, olds, output }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       const props = news ?? ({} as CertificateProps);
       const appName = appNameOf(props.app) ?? output?.appName;
       const hostname = props.hostname ?? output?.hostname;
@@ -484,14 +558,12 @@ export const CertificateProvider = () =>
       if (current === undefined) {
         if (kind === "custom") {
           const fullchain = props.fullchain;
-          const privateKey = unwrapSecret(props.privateKey);
+          const privateKey = reveal(props.privateKey);
           const missing = requireCustomMaterial(hostname, fullchain, privateKey);
           if (missing !== undefined) return yield* missing;
-          const created = yield* createCustom(appName, hostname, fullchain!, privateKey!);
-          current = created ?? (yield* getByHostname(appName, hostname));
+          current = yield* createCustom(id, appName, hostname, fullchain!, privateKey!);
         } else {
-          const created = yield* createAcme(appName, hostname);
-          current = created ?? (yield* getByHostname(appName, hostname));
+          current = yield* createAcme(id, appName, hostname);
         }
         createdThisPass = true;
       }
@@ -502,21 +574,22 @@ export const CertificateProvider = () =>
 
       if (kind === "custom") {
         const fullchain = props.fullchain;
-        const privateKey = unwrapSecret(props.privateKey);
+        const privateKey = reveal(props.privateKey);
         const missing = requireCustomMaterial(hostname, fullchain, privateKey);
         if (missing !== undefined) return yield* missing;
         const previousChain = olds?.fullchain;
-        const previousKey = unwrapSecret(olds?.privateKey);
+        const previousKey = reveal(olds?.privateKey);
         const materialChanged =
           olds === undefined ||
           normalizePem(fullchain) !== normalizePem(previousChain) ||
           normalizePem(privateKey) !== normalizePem(previousKey);
         if (!createdThisPass && materialChanged) {
-          const upserted = yield* createCustom(appName, hostname, fullchain!, privateKey!);
-          if (upserted === undefined) {
-            yield* replaceCustom(appName, hostname, fullchain!, privateKey!);
-          }
-          current = upserted ?? (yield* getByHostname(appName, hostname)) ?? current;
+          current = yield* machines.createAppCustomCertificate({
+            app_name: appName,
+            hostname,
+            fullchain: fullchain!,
+            private_key: Redacted.make(privateKey!),
+          });
         }
       } else if (current.configured !== true) {
         const checked = yield* machines

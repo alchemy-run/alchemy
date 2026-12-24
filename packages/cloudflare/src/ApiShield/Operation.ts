@@ -1,4 +1,4 @@
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as webAssets from "@distilled.cloud/cloudflare/web-assets";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -76,7 +76,50 @@ export interface OperationAttributes {
   lastUpdated: string;
 }
 
-export type Operation = Resource<TypeId, OperationProps, OperationAttributes, never, Providers>;
+export type Operation = Resource<
+  TypeId,
+  OperationProps,
+  OperationAttributes,
+  never,
+  Providers,
+  OperationLookup
+>;
+
+/**
+ * Props for {@link Operation.lookup}: find an operation this stack doesn't
+ * manage, by its id or by the `(method, host, endpoint)` tuple that
+ * identifies it.
+ */
+export type OperationLookup =
+  | {
+      /**
+       * The zone the existing operation belongs to.
+       */
+      zoneId: string;
+      /**
+       * The UUID of the existing operation.
+       */
+      operationId: string;
+    }
+  | {
+      /**
+       * The zone the existing operation belongs to.
+       */
+      zoneId: string;
+      /**
+       * The HTTP method of the existing operation.
+       */
+      method: OperationMethod;
+      /**
+       * The hostname of the existing operation.
+       */
+      host: string;
+      /**
+       * The endpoint path of the existing operation. Path parameters can use
+       * any name (`{id}`); Cloudflare stores them as `{var1}`, `{var2}`, ...
+       */
+      endpoint: string;
+    };
 
 /**
  * A Cloudflare API Shield operation — a registered API endpoint on a zone,
@@ -114,6 +157,27 @@ export type Operation = Resource<TypeId, OperationProps, OperationAttributes, ne
  * });
  * ```
  *
+ * ### Looking up an existing operation
+ * `Operation.lookup` references an operation Alchemy doesn't manage (saved
+ * from discovery, in the dashboard or by another stack), found by
+ * `operationId` or by its `method`, `host` and `endpoint`. It is read during
+ * plan/deploy and never created or deleted.
+ *
+ * **Example:** Override schema validation for a discovered endpoint
+ * ```typescript
+ * const getUser = Cloudflare.ApiShield.Operation.lookup({
+ *   zoneId: zone.zoneId,
+ *   method: "GET",
+ *   host: "api.example.com",
+ *   endpoint: "/api/v1/users/{id}",
+ * });
+ * yield* Cloudflare.SchemaValidation.OperationSetting("GetUserLog", {
+ *   zoneId: zone.zoneId,
+ *   operationId: getUser.operationId,
+ *   mitigationAction: "log",
+ * });
+ * ```
+ *
  * @see https://developers.cloudflare.com/api-shield/management-and-monitoring/endpoint-management/
  *
  * @resource
@@ -143,7 +207,7 @@ export const OperationProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          apiGateway.listOperations.pages({ zoneId: zone.id }).pipe(
+          webAssets.listOperations.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -182,6 +246,18 @@ export const OperationProvider = () =>
         return { action: "replace" } as const;
       }
       return undefined;
+    }),
+
+    lookup: Effect.fn(function* (props) {
+      const observed =
+        "operationId" in props
+          ? yield* getOperation(props.zoneId, props.operationId)
+          : yield* findByTuple(props.zoneId, {
+              method: props.method,
+              host: props.host,
+              endpoint: props.endpoint,
+            });
+      return observed ? toAttributes(observed, props.zoneId) : undefined;
     }),
 
     read: Effect.fn(function* ({ output, olds }) {
@@ -224,7 +300,7 @@ export const OperationProvider = () =>
       // 2. Ensure — Cloudflare upserts by identity: registering an existing
       //    `(method, host, endpoint)` tuple returns the existing operation,
       //    so there is no AlreadyExists race to tolerate.
-      const created = yield* apiGateway.createOperation({
+      const created = yield* webAssets.createOperation({
         zoneId,
         method: news.method,
         host: news.host,
@@ -235,7 +311,7 @@ export const OperationProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* apiGateway
+      yield* webAssets
         .deleteOperation({
           zoneId: output.zoneId,
           operationId: output.operationId,
@@ -245,7 +321,7 @@ export const OperationProvider = () =>
   });
 
 type ObservedOperation = Pick<
-  apiGateway.GetOperationResponse,
+  webAssets.GetOperationResponse,
   "operationId" | "method" | "host" | "endpoint" | "lastUpdated"
 >;
 
@@ -266,7 +342,7 @@ export const normalizeEndpoint = (endpoint: string): string => {
  * error code 10404) to `undefined`.
  */
 const getOperation = (zoneId: string, operationId: string) =>
-  apiGateway.getOperation({ zoneId, operationId }).pipe(
+  webAssets.getOperation({ zoneId, operationId }).pipe(
     Effect.map((op): ObservedOperation | undefined => op),
     Effect.catchTag("OperationNotFound", () => Effect.undefined),
   );
@@ -277,7 +353,7 @@ const getOperation = (zoneId: string, operationId: string) =>
  * comparison uses Cloudflare's normalized form.
  */
 const findByTuple = (zoneId: string, tuple: { method: string; host: string; endpoint: string }) =>
-  apiGateway.listOperations.items({ zoneId, host: [tuple.host], method: [tuple.method] }).pipe(
+  webAssets.listOperations.items({ zoneId, host: [tuple.host], method: [tuple.method] }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk).find(

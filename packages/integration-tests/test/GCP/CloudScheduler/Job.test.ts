@@ -2,9 +2,11 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as scheduler from "@distilled.cloud/gcp/cloudscheduler_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -40,6 +42,10 @@ test.provider(
           });
         }),
       );
+      yield* expectFound(
+        GCP.CloudScheduler.Job.lookup({ jobId: created.jobId, location: created.location }),
+        created,
+      );
 
       expect(created.jobId).toEqual(expect.any(String));
       expect(created.name).toContain("/jobs/");
@@ -59,6 +65,21 @@ test.provider(
       expect(fetched.state).toEqual("ENABLED");
       expect(fetched.description).toEqual("ping");
       expect(fetched.httpTarget?.uri).toEqual("https://example.com/");
+
+      // A run moves lastAttemptTime, status and scheduleTime on Cloud
+      // Scheduler, which must not report the job as drifted.
+      yield* scheduler.runProjectsLocationsJobs({ name: created.name });
+      yield* scheduler.getProjectsLocationsJobs({ name: created.name }).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (job) => job.lastAttemptTime !== undefined,
+          times: 20,
+        }),
+      );
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.Ping?.action).toEqual("unchanged");
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {

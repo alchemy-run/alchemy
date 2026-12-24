@@ -126,7 +126,9 @@ export interface TrailProps {
   enableLogFileValidation?: boolean;
   /**
    * ARN of the CloudWatch Logs log group to which CloudTrail delivers
-   * events. Requires `cloudWatchLogsRoleArn`.
+   * events. Requires `cloudWatchLogsRoleArn`. On an existing trail, omit
+   * both ARNs to leave delivery unchanged, or set both to empty strings
+   * to disable it.
    */
   cloudWatchLogsLogGroupArn?: string;
   /**
@@ -197,8 +199,18 @@ export interface Trail extends Resource<
     isLogging: boolean;
   },
   never,
-  Providers
+  Providers,
+  TrailLookup
 > {}
+
+/**
+ * Props for {@link Trail.lookup}: find a trail this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface TrailLookup {
+  /** The trail name of the existing trail. */
+  trailName: string;
+}
 
 /**
  * An AWS CloudTrail trail that records AWS API activity and delivers log
@@ -281,6 +293,16 @@ export interface Trail extends Resource<
  *   ],
  *   insightSelectors: [{ insightType: "ApiCallRateInsight" }],
  * });
+ * ```
+ *
+ * ### Looking up an existing trail
+ * `Trail.lookup` references a trail Alchemy doesn't manage (created in the
+ * console or by another stack), found by `trailName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing trail
+ * ```typescript
+ * const existing = AWS.CloudTrail.Trail.lookup({ trailName: "my-trail" });
  * ```
  *
  * @resource
@@ -409,6 +431,12 @@ export const TrailProvider = () =>
               { concurrency: 5 },
             );
           }),
+        lookup: Effect.fn(function* ({ trailName: name }) {
+          const trail = yield* readTrail(name);
+          if (trail === undefined) return undefined;
+          const attrs = yield* toAttributes(trail);
+          return attrs;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.trailName ?? (yield* createTrailName(id, olds ?? {}));
           const trail = yield* readTrail(name);
@@ -488,9 +516,12 @@ export const TrailProvider = () =>
           if ((trail.LogFileValidationEnabled ?? false) !== desired.EnableLogFileValidation) {
             settingsDelta.EnableLogFileValidation = desired.EnableLogFileValidation;
           }
+          // UpdateTrail requires the group when updating the delivery role.
           if (
             desired.CloudWatchLogsLogGroupArn !== undefined &&
-            trail.CloudWatchLogsLogGroupArn !== desired.CloudWatchLogsLogGroupArn
+            ((trail.CloudWatchLogsLogGroupArn ?? "") !== desired.CloudWatchLogsLogGroupArn ||
+              (desired.CloudWatchLogsRoleArn !== undefined &&
+                (trail.CloudWatchLogsRoleArn ?? "") !== desired.CloudWatchLogsRoleArn))
           ) {
             settingsDelta.CloudWatchLogsLogGroupArn = desired.CloudWatchLogsLogGroupArn;
             settingsDelta.CloudWatchLogsRoleArn = desired.CloudWatchLogsRoleArn;

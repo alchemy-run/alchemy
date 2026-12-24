@@ -3,9 +3,11 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -14,7 +16,6 @@ import {
   collectPages,
   encodeOwnershipLine,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   listAtLocation,
   normalizeLocation,
@@ -99,7 +100,7 @@ export type SecurityGatewayProps = {
   displayName?: string;
   /**
    * Regional hubs keyed by GCP region. Defaults to an internet-gateway
-   * hub in the stack's GCP region (`GCP.Region`, else the profile region,
+   * hub in the stack's GCP region (`GCP.region`, else the profile region,
    * else `us-central1`); once created, an unset value keeps the current hubs.
    */
   hubs?: Record<string, SecurityGatewayHub>;
@@ -145,8 +146,33 @@ export type SecurityGateway = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SecurityGatewayLookup
 >;
+
+/**
+ * Props for {@link SecurityGateway.lookup}: find a security gateway this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface SecurityGatewayLookup {
+  /**
+   * SecurityGateway id (the `{securityGateway}` segment of
+   * `projects/{projec
+   * t}/locations/{location}/securityGateways/{securityGateway}`). Must be
+   * 4-63 characters matching `[a-z]([a-z0-9-]{0,61}[a-z0-9])?`.
+   */
+  securityGatewayId: string;
+  /**
+   * Location. Security gateways live in `global`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A BeyondCorp Security Gateway that fronts Chrome Enterprise Premium
@@ -171,6 +197,19 @@ export type SecurityGateway = Resource<
  *   hubs: {
  *     "us-central1": { internetGateway: {} },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing security gateway
+ * `SecurityGateway.lookup` references a security gateway Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * security gateway.
+ *
+ * **Example:** Reference an existing security gateway
+ * ```typescript
+ * const securityGateway = GCP.BeyondCorp.SecurityGateway.lookup({
+ *   securityGatewayId: "my-security-gateway",
  * });
  * ```
  *
@@ -342,6 +381,15 @@ export const SecurityGatewayProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ securityGatewayId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, DEFAULT_GLOBAL);
+      const name = resourceName(env.project, location, securityGatewayId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const securityGatewayId = yield* toPhysicalId(
@@ -390,14 +438,12 @@ export const SecurityGatewayProvider = () =>
       if (current === undefined) {
         const created = yield* beyondcorp
           .createProjectsLocationsSecurityGateways({
+            displayName: desiredDisplayName,
+            hubs,
+            serviceDiscovery: news.serviceDiscovery,
+            proxyProtocolConfig: news.proxyProtocolConfig,
             parent: parentOf(env.project, location),
             securityGatewayId,
-            body: {
-              displayName: desiredDisplayName,
-              hubs,
-              serviceDiscovery: news.serviceDiscovery,
-              proxyProtocolConfig: news.proxyProtocolConfig,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -414,17 +460,16 @@ export const SecurityGatewayProvider = () =>
 
       const mask = fieldMask([
         (current.displayName ?? "") !== desiredDisplayName && "display_name",
-        fingerprint(hubKeys(toHubs(current.hubs))) !== fingerprint(hubKeys(hubSpec)) && "hubs",
+        stablePrunedJson(hubKeys(toHubs(current.hubs))) !== stablePrunedJson(hubKeys(hubSpec)) &&
+          "hubs",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* beyondcorp.patchProjectsLocationsSecurityGateways({
+          displayName: desiredDisplayName,
+          hubs,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            displayName: desiredDisplayName,
-            hubs,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

@@ -1,5 +1,6 @@
-import * as recommendationengine from "@distilled.cloud/gcp/recommendationengine_v1beta1";
+import * as recommendationengine from "@distilled.cloud/gcp/unstable/recommendationengine_v1beta1";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { alchemyLabelKeys } from "../Labels.ts";
@@ -221,35 +222,13 @@ export const parseOwnership = (
 export const hasOwnershipMarker = (text: string | undefined) =>
   Object.keys(parseOwnership(text).labels).some((key) => key.startsWith("alchemy-"));
 
-export const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-export const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
-export const sameJson = (left: unknown, right: unknown) => fingerprint(left) === fingerprint(right);
+export const sameJson = (left: unknown, right: unknown) =>
+  stablePrunedJson(left) === stablePrunedJson(right);
 
 export const sameStringList = (
   left: readonly string[] | undefined,
   right: readonly string[] | undefined,
-) => fingerprint([...(left ?? [])].sort()) === fingerprint([...(right ?? [])].sort());
+) => stablePrunedJson([...(left ?? [])].sort()) === stablePrunedJson([...(right ?? [])].sort());
 
 export const sameText = (left: string | undefined, right: string | undefined) =>
   (left ?? "") === (right ?? "");

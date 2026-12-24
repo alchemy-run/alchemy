@@ -12,9 +12,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 export class SFNTestFunction extends Lambda.Function<Lambda.Function>()("SFNTestFunction") {}
 
 export default SFNTestFunction.make(
@@ -183,19 +180,23 @@ export default SFNTestFunction.make(
 
         if (request.method === "POST" && pathname === "/start-sync") {
           const body = (yield* request.json) as unknown as { input?: string };
-          const result = yield* startSyncExecution({ input: body.input });
+          const result = yield* startSyncExecution({
+            input: body.input === undefined ? undefined : Redacted.make(body.input),
+          });
           return yield* HttpServerResponse.json({
             executionArn: result.executionArn,
             status: result.status,
-            output: plain(result.output),
-            error: plain(result.error),
-            cause: plain(result.cause),
+            output: result.output?.pipe(Redacted.value),
+            error: result.error?.pipe(Redacted.value),
+            cause: result.cause?.pipe(Redacted.value),
           });
         }
 
         if (request.method === "POST" && pathname === "/start") {
           const body = (yield* request.json) as unknown as { input?: string };
-          const result = yield* startExecution({ input: body.input });
+          const result = yield* startExecution({
+            input: body.input === undefined ? undefined : Redacted.make(body.input),
+          });
           return yield* HttpServerResponse.json({
             executionArn: result.executionArn,
           });
@@ -213,7 +214,7 @@ export default SFNTestFunction.make(
           const result = yield* describeStandardExecution({ executionArn });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
+            output: result.output?.pipe(Redacted.value),
           });
         }
 
@@ -222,8 +223,8 @@ export default SFNTestFunction.make(
           const result = yield* describeCallbackExecution({ executionArn });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
-            error: plain(result.error),
+            output: result.output?.pipe(Redacted.value),
+            error: result.error?.pipe(Redacted.value),
           });
         }
 
@@ -255,8 +256,8 @@ export default SFNTestFunction.make(
             output: string;
           };
           yield* sendTaskSuccess({
-            taskToken: body.token,
-            output: body.output,
+            taskToken: Redacted.make(body.token),
+            output: Redacted.make(body.output),
           });
           return yield* HttpServerResponse.json({ sent: true });
         }
@@ -268,16 +269,16 @@ export default SFNTestFunction.make(
             cause?: string;
           };
           yield* sendTaskFailure({
-            taskToken: body.token,
-            error: body.error,
-            cause: body.cause,
+            taskToken: Redacted.make(body.token),
+            error: body.error === undefined ? undefined : Redacted.make(body.error),
+            cause: body.cause === undefined ? undefined : Redacted.make(body.cause),
           });
           return yield* HttpServerResponse.json({ sent: true });
         }
 
         if (request.method === "POST" && pathname === "/task-heartbeat") {
           const body = (yield* request.json) as unknown as { token: string };
-          yield* sendTaskHeartbeat({ taskToken: body.token });
+          yield* sendTaskHeartbeat({ taskToken: Redacted.make(body.token) });
           return yield* HttpServerResponse.json({ sent: true });
         }
 
@@ -287,7 +288,7 @@ export default SFNTestFunction.make(
             type?: "STANDARD" | "EXPRESS";
           };
           const report = yield* validateDefinition({
-            definition: body.definition,
+            definition: Redacted.make(body.definition),
             type: body.type,
             severity: "ERROR",
           });
@@ -295,8 +296,8 @@ export default SFNTestFunction.make(
             result: report.result,
             diagnostics: report.diagnostics.map((diagnostic) => ({
               severity: diagnostic.severity,
-              code: plain(diagnostic.code),
-              message: plain(diagnostic.message),
+              code: Redacted.value(diagnostic.code),
+              message: Redacted.value(diagnostic.message),
             })),
           });
         }
@@ -307,13 +308,13 @@ export default SFNTestFunction.make(
             input?: string;
           };
           const result = yield* testState({
-            definition: body.definition,
-            input: body.input,
+            definition: Redacted.make(body.definition),
+            input: body.input === undefined ? undefined : Redacted.make(body.input),
           });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
-            error: plain(result.error),
+            output: result.output?.pipe(Redacted.value),
+            error: result.error?.pipe(Redacted.value),
           });
         }
 
@@ -323,8 +324,8 @@ export default SFNTestFunction.make(
           };
           const result = yield* stopExecution({
             executionArn: body.executionArn,
-            error: "TestStop",
-            cause: "stopped by integration test",
+            error: Redacted.make("TestStop"),
+            cause: Redacted.make("stopped by integration test"),
           });
           return yield* HttpServerResponse.json({
             stopDate: result.stopDate.toISOString(),
@@ -343,8 +344,9 @@ export default SFNTestFunction.make(
             workerName: "sfn-bindings-test",
           });
           return yield* HttpServerResponse.json({
-            taskToken: task.taskToken ?? null,
-            input: plain(task.input) ?? null,
+            // The SDK returns the token as Redacted; JSON would print a placeholder.
+            taskToken: task.taskToken?.pipe(Redacted.value) ?? null,
+            input: task.input?.pipe(Redacted.value) ?? null,
           });
         }
 
@@ -353,7 +355,7 @@ export default SFNTestFunction.make(
           const result = yield* describeActivityExecution({ executionArn });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
+            output: result.output?.pipe(Redacted.value),
           });
         }
 
@@ -401,7 +403,7 @@ export default SFNTestFunction.make(
 
         if (request.method === "POST" && pathname === "/start-map") {
           const result = yield* startMapExecution({
-            input: JSON.stringify({ items: [1, 2] }),
+            input: Redacted.make(JSON.stringify({ items: [1, 2] })),
           });
           return yield* HttpServerResponse.json({
             executionArn: result.executionArn,

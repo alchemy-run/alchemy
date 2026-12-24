@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -28,7 +30,7 @@ export interface CodeInterpreterProps {
    * A description of the code interpreter. Changing it triggers a
    * replacement (the API has no update operation).
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role sessions assume to access AWS resources (e.g. S3
    * buckets) from executed code. Changing it triggers a replacement.
@@ -66,8 +68,20 @@ export interface CodeInterpreter extends Resource<
      * Current status of the code interpreter (e.g. `READY`).
      */
     status: string;
-  }
+  },
+  never,
+  undefined,
+  CodeInterpreterLookup
 > {}
+
+/**
+ * Props for {@link CodeInterpreter.lookup}: find a code interpreter this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface CodeInterpreterLookup {
+  /** The id of the existing code interpreter. */
+  codeInterpreterId: string;
+}
 
 /**
  * A custom Amazon Bedrock AgentCore Code Interpreter — an isolated sandbox
@@ -114,6 +128,16 @@ export interface CodeInterpreter extends Resource<
  *     return HttpServerResponse.json({ output: Array.from(output) });
  *   }),
  * };
+ * ```
+ *
+ * ### Looking up an existing code interpreter
+ * `CodeInterpreter.lookup` references a code interpreter Alchemy doesn't manage (created in the
+ * console or by another stack), found by `codeInterpreterId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing code interpreter
+ * ```typescript
+ * const existing = AWS.BedrockAgentCore.CodeInterpreter.lookup({ codeInterpreterId: "..." });
  * ```
  *
  * @resource
@@ -176,6 +200,13 @@ export const CodeInterpreterProvider = () =>
             return hydrated.filter((c) => c !== undefined).map(toAttributes);
           }),
 
+        lookup: Effect.fn(function* ({ codeInterpreterId }) {
+          const ci = yield* getLiveOrUndefined(codeInterpreterId);
+          if (ci === undefined) return undefined;
+          const attrs = toAttributes(ci);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const ci = output?.codeInterpreterId
             ? yield* getLiveOrUndefined(output.codeInterpreterId)
@@ -195,7 +226,7 @@ export const CodeInterpreterProvider = () =>
           const newName = yield* createName(id, newProps);
           if (
             oldName !== newName ||
-            (oldProps.description ?? undefined) !== (newProps.description ?? undefined) ||
+            !sameValue(oldProps.description, newProps.description) ||
             (oldProps.executionRoleArn ?? undefined) !== (newProps.executionRoleArn ?? undefined) ||
             JSON.stringify(oldProps.networkConfiguration ?? { networkMode: "SANDBOX" }) !==
               JSON.stringify(newProps.networkConfiguration ?? { networkMode: "SANDBOX" })

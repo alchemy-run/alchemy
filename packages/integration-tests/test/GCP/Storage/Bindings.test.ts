@@ -2,10 +2,11 @@ import * as GCP from "@alchemy.run/gcp";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
 import { callProbe, expectProbe } from "../bindingHost.ts";
 import StorageBindingsHost, {
@@ -17,7 +18,14 @@ import StorageBindingsHost, {
   SEED_KEY,
   SEED_TEXT,
   SignAssets,
+  SignPutAssets,
+  SIGNED_PUT_KEY,
+  SIGNED_PUT_TEXT,
   WriteAssets,
+  MOUNT_WRITE_KEY,
+  MOUNT_WRITE_TEXT,
+  MountReadAssets,
+  MountWriteAssets,
 } from "./fixtures/bindings-host.ts";
 
 const testOptions = { providers: GCP.providers() };
@@ -35,6 +43,9 @@ let buckets: {
   put: string;
   delete: string;
   sign: string;
+  signPut: string;
+  mountRead: string;
+  mountWrite: string;
 };
 
 /** Roles the host's service account holds on one bucket's IAM policy. */
@@ -76,6 +87,9 @@ describe(
               put: (yield* PutAssets).bucketName,
               delete: (yield* DeleteAssets).bucketName,
               sign: (yield* SignAssets).bucketName,
+              signPut: (yield* SignPutAssets).bucketName,
+              mountRead: (yield* MountReadAssets).bucketName,
+              mountWrite: (yield* MountWriteAssets).bucketName,
             };
           }),
         );
@@ -90,12 +104,52 @@ describe(
           put: out.put,
           delete: out.delete,
           sign: out.sign,
+          signPut: out.signPut,
+          mountRead: out.mountRead,
+          mountWrite: out.mountWrite,
         };
       }),
       { timeout: 900_000 },
     );
 
     afterAll(sharedStack.destroy(), { timeout: 600_000 });
+
+    describe("MountBucket", () => {
+      test.provider(
+        "read-only mount reads objects as files, with objectViewer on the bucket only",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ text: string; writeRefused: boolean }>(
+              baseUrl,
+              "mountBucketRead",
+            );
+            expect(out).toEqual({ text: SEED_TEXT, writeRefused: true });
+            expect(yield* bucketRoles(buckets.mountRead)).toEqual(["roles/storage.objectViewer"]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:storage", "live"],
+          timeout: 600_000,
+        },
+      );
+
+      test.provider(
+        "writable mount writes files as objects, with objectUser on the bucket only",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ text: string }>(baseUrl, "mountBucketWrite");
+            expect(out.text).toEqual(MOUNT_WRITE_TEXT);
+
+            // Out of band: the file landed in the bucket as an object.
+            const object = yield* objectOf(buckets.mountWrite, MOUNT_WRITE_KEY);
+            expect(object?.size).toEqual(String(MOUNT_WRITE_TEXT.length));
+            expect(yield* bucketRoles(buckets.mountWrite)).toEqual(["roles/storage.objectUser"]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:storage", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
 
     describe("ReadBucket", () => {
       test.provider(
@@ -263,16 +317,22 @@ describe(
         "mints a V4 URL that downloads without credentials; grants objectViewer on the bucket and tokenCreator on the host's own account",
         (_stack) =>
           Effect.gen(function* () {
-            const { url } = yield* expectProbe<{ url: string }>(baseUrl, "signGetObjectUrl");
+            const { method, url, headers } = yield* expectProbe<{
+              method: string;
+              url: string;
+              headers: Record<string, string>;
+            }>(baseUrl, "signGetObjectUrl");
+            expect(method).toBe("GET");
+            expect(headers).toEqual({});
             expect(url).toContain(`https://storage.googleapis.com/${buckets.sign}/seed/hello.txt?`);
             expect(url).toContain(`X-Goog-Credential=${encodeURIComponent(hostAccount)}`);
 
             // No credentials: the signature alone authorizes the download.
             // The signer's bucket grant may still be propagating.
-            const body = yield* HttpClient.get(url).pipe(
+            const response = yield* HttpClient.get(url).pipe(
               Effect.flatMap((response) =>
                 response.status === 200
-                  ? response.text
+                  ? Effect.succeed(response)
                   : Effect.fail(new Error(`HTTP ${response.status}`)),
               ),
               Effect.retry({
@@ -280,7 +340,10 @@ describe(
                 times: 24,
               }),
             );
-            expect(body).toEqual(SEED_TEXT);
+            expect(response.headers["content-disposition"]).toBe(
+              'attachment; filename="hello.txt"',
+            );
+            expect(yield* response.text).toEqual(SEED_TEXT);
 
             expect(yield* bucketRoles(buckets.sign)).toEqual(["roles/storage.objectViewer"]);
             const accountPolicy = yield* iam.getIamPolicyProjectsServiceAccounts({
@@ -293,6 +356,66 @@ describe(
                 )
                 .map((binding) => binding.role),
             ).toEqual(["roles/iam.serviceAccountTokenCreator"]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:storage", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
+
+    describe("SignPutObjectUrl", () => {
+      test.provider(
+        "mints a V4 upload URL that pins type, size and no-overwrite; grants objectUser on the bucket",
+        (_stack) =>
+          Effect.gen(function* () {
+            const upload = yield* expectProbe<{
+              method: string;
+              url: string;
+              headers: Record<string, string>;
+            }>(baseUrl, "signPutObjectUrl");
+            expect(upload.method).toBe("PUT");
+            expect(upload.url).toContain(
+              `https://storage.googleapis.com/${buckets.signPut}/signed/upload.txt?`,
+            );
+            expect(upload.headers).toEqual({
+              "content-length": String(SIGNED_PUT_TEXT.length),
+              "content-type": "text/plain",
+              "x-goog-if-generation-match": "0",
+              "x-goog-meta-source": "signed-put",
+            });
+
+            const put = (body: string, headers: Record<string, string>) =>
+              HttpClient.execute(
+                HttpClientRequest.put(upload.url).pipe(
+                  HttpClientRequest.setHeaders(headers),
+                  HttpClientRequest.bodyText(body, "text/plain"),
+                ),
+              );
+
+            // Without the signed headers Cloud Storage refuses the request:
+            // it names the signed header the client did not send.
+            const unsigned = yield* put(SIGNED_PUT_TEXT, {});
+            expect(unsigned.status).toBe(400);
+            expect(yield* unsigned.text).toContain("MalformedSecurityHeader");
+            // No credentials: the signature alone authorizes the upload.
+            // The signer's bucket grant may still be propagating.
+            const uploaded = yield* put(SIGNED_PUT_TEXT, upload.headers).pipe(
+              Effect.flatMap((response) =>
+                response.status === 200
+                  ? Effect.succeed(response)
+                  : Effect.fail(new Error(`HTTP ${response.status}`)),
+              ),
+              Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 24 }),
+            );
+            expect(uploaded.status).toBe(200);
+            // ifGenerationMatch "0": a second upload to the same key is refused.
+            expect((yield* put(SIGNED_PUT_TEXT, upload.headers)).status).toBe(412);
+
+            const object = yield* objectOf(buckets.signPut, SIGNED_PUT_KEY);
+            expect(object?.contentType).toBe("text/plain");
+            expect(object?.metadata).toEqual({ source: "signed-put" });
+            expect(yield* bucketRoles(buckets.signPut)).toEqual(["roles/storage.objectUser"]);
           }),
         {
           tags: ["provider:gcp", "provider:gcp:storage", "live"],

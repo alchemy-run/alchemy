@@ -1,4 +1,4 @@
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -44,6 +44,11 @@ export type ServiceAccountKey = Resource<
  * Workload Identity) where you can: a key is a long-lived secret. Some
  * organizations block key creation with the
  * `iam.disableServiceAccountKeyCreation` policy.
+ *
+ * Google generates the key pair and returns the private key once, so it
+ * lives in Alchemy's state. To keep the private key out of Alchemy, upload
+ * the certificate of a key pair you hold with
+ * {@link ServiceAccountPublicKey}.
  *
  * ### Creating a Key
  * **Example:** Key for a service account
@@ -109,8 +114,8 @@ export const ServiceAccountKeyProvider = () =>
       // for a few seconds after the account is created.
       const key = yield* iam
         .createProjectsServiceAccountsKeys({
+          privateKeyType: "TYPE_GOOGLE_CREDENTIALS_FILE",
           name: `projects/-/serviceAccounts/${news.serviceAccount}`,
-          body: { privateKeyType: "TYPE_GOOGLE_CREDENTIALS_FILE" },
         })
         .pipe(
           Effect.retry({
@@ -123,7 +128,11 @@ export const ServiceAccountKeyProvider = () =>
       return {
         name,
         serviceAccount: news.serviceAccount,
-        ...(yield* decodeKeyFile(name, key.privateKeyData ?? "")),
+        // The key file is base64 JSON, decoded into the key's fields.
+        ...(yield* decodeKeyFile(
+          name,
+          key.privateKeyData === undefined ? "" : Redacted.value(key.privateKeyData),
+        )),
       };
     }),
 

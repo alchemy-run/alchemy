@@ -3,9 +3,11 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -15,7 +17,6 @@ import {
   encodeOwnershipLine,
   expandName,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   listAtLocation,
   normalizeLocation,
@@ -123,8 +124,38 @@ export type SecurityGatewaysApplication = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SecurityGatewaysApplicationLookup
 >;
+
+/**
+ * Props for {@link SecurityGatewaysApplication.lookup}: find a security
+ * gateways application this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface SecurityGatewaysApplicationLookup {
+  /**
+   * Application id (the `{application}` segment of
+   * `.../securityGateways/{securityGateway}/applications/{application}`).
+   */
+  applicationId: string;
+  /**
+   * Location of the parent gateway. Inferred from `securityGateway` when
+   * that value is a full resource name.
+   */
+  location?: string;
+  /**
+   * Parent SecurityGateway resource name
+   * (`projects/{project}/locations/{loc
+   * ation}/securityGateways/{securityGateway}`) or gateway id.
+   */
+  securityGateway: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A BeyondCorp Security Gateway application that matches host and
@@ -158,6 +189,20 @@ export type SecurityGatewaysApplication = Resource<
  *       },
  *     },
  *   ],
+ * });
+ * ```
+ *
+ * ### Looking up an existing security gateways application
+ * `SecurityGatewaysApplication.lookup` references a security gateways
+ * application Alchemy doesn't manage (created in the console or by another
+ * stack). It is read during plan/deploy, never created, updated or deleted,
+ * and binds like a declared security gateways application.
+ *
+ * **Example:** Reference an existing security gateways application
+ * ```typescript
+ * const securityGatewaysApplication = GCP.BeyondCorp.SecurityGatewaysApplication.lookup({
+ *   applicationId: "my-application",
+ *   securityGateway: "my-security-gateway",
  * });
  * ```
  *
@@ -299,6 +344,23 @@ export const SecurityGatewaysApplicationProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ applicationId, location: lookupLocation, securityGateway }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(
+        lookupLocation ??
+          (securityGateway ? locationFromParent(securityGateway, DEFAULT_GLOBAL) : undefined),
+        DEFAULT_GLOBAL,
+      );
+      const parent = securityGateway
+        ? parentGatewayName(env.project, location, securityGateway)
+        : undefined;
+      const name = parent ? resourceNameOf(parent, applicationId) : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(
@@ -362,14 +424,12 @@ export const SecurityGatewaysApplicationProvider = () =>
       if (current === undefined) {
         const created = yield* beyondcorp
           .createProjectsLocationsSecurityGatewaysApplications({
+            displayName: desiredDisplayName,
+            endpointMatchers,
+            schema: news.schema,
+            upstreams,
             parent,
             applicationId,
-            body: {
-              displayName: desiredDisplayName,
-              endpointMatchers,
-              schema: news.schema,
-              upstreams,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -384,22 +444,21 @@ export const SecurityGatewaysApplicationProvider = () =>
 
       const mask = fieldMask([
         (current.displayName ?? "") !== desiredDisplayName && "display_name",
-        fingerprint(toMatchers(current.endpointMatchers)) !== fingerprint(endpointMatchers) &&
-          "endpoint_matchers",
+        stablePrunedJson(toMatchers(current.endpointMatchers)) !==
+          stablePrunedJson(endpointMatchers) && "endpoint_matchers",
         (current.schema ?? "") !== (news.schema ?? "") && "schema",
-        fingerprint(toUpstreams(current.upstreams)) !== fingerprint(upstreams) && "upstreams",
+        stablePrunedJson(toUpstreams(current.upstreams)) !== stablePrunedJson(upstreams) &&
+          "upstreams",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* beyondcorp.patchProjectsLocationsSecurityGatewaysApplications({
+          displayName: desiredDisplayName,
+          endpointMatchers,
+          schema: news.schema,
+          upstreams,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            displayName: desiredDisplayName,
-            endpointMatchers,
-            schema: news.schema,
-            upstreams,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

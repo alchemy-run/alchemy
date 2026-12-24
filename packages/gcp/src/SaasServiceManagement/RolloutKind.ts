@@ -4,9 +4,11 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -14,7 +16,6 @@ import {
   collectPages,
   expandName,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   lastSegment,
   normalizeLocation,
@@ -61,7 +62,7 @@ export type RolloutKindProps = {
    * Region of the rollout kind (`us-central1`, …). Immutable — changing
    * it replaces the rollout kind. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -142,8 +143,33 @@ export type RolloutKind = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RolloutKindLookup
 >;
+
+/**
+ * Props for {@link RolloutKind.lookup}: find a rollout kind this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface RolloutKindLookup {
+  /**
+   * RolloutKind id (the `{rollout_kind_id}` segment of
+   * `projects/{project}/l
+   * ocations/{location}/rolloutKinds/{rollout_kind_id}`).
+   */
+  rolloutKindId: string;
+  /**
+   * Region of the rollout kind (`us-central1`, …). `US-CENTRAL1` is
+   * accepted and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An App Lifecycle Manager rollout kind — the policy a Rollout follows
@@ -170,6 +196,19 @@ export type RolloutKind = Resource<
  *   rolloutKindId: kind.rolloutKindId,
  *   unitKind: storeKind.name,
  *   errorBudget: { allowedCount: 1, allowedPercentage: 5 },
+ * });
+ * ```
+ *
+ * ### Looking up an existing rollout kind
+ * `RolloutKind.lookup` references a rollout kind Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * rollout kind.
+ *
+ * **Example:** Reference an existing rollout kind
+ * ```typescript
+ * const rolloutKind = GCP.SaasServiceManagement.RolloutKind.lookup({
+ *   rolloutKindId: "my-rollout-kind",
  * });
  * ```
  *
@@ -261,6 +300,15 @@ export const RolloutKindProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ rolloutKindId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceName(env.project, location, COLLECTION, rolloutKindId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const rolloutKindId = yield* toPhysicalId(
@@ -306,18 +354,16 @@ export const RolloutKindProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsRolloutKinds({
+            unitKind,
+            rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
+            updateUnitKindStrategy: news.updateUnitKindStrategy,
+            errorBudget: news.errorBudget,
+            unitFilter: news.unitFilter,
+            unitUpdatePacing: news.unitUpdatePacing,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             rolloutKindId,
-            body: {
-              unitKind,
-              rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
-              updateUnitKindStrategy: news.updateUnitKindStrategy,
-              errorBudget: news.errorBudget,
-              unitFilter: news.unitFilter,
-              unitUpdatePacing: news.unitUpdatePacing,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -332,7 +378,7 @@ export const RolloutKindProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const strategyChanged =
         news.rolloutOrchestrationStrategy !== undefined &&
         (current.rolloutOrchestrationStrategy ?? "") !== news.rolloutOrchestrationStrategy;
@@ -341,12 +387,12 @@ export const RolloutKindProvider = () =>
         (current.updateUnitKindStrategy ?? "") !== news.updateUnitKindStrategy;
       const budgetChanged =
         news.errorBudget !== undefined &&
-        fingerprint(current.errorBudget) !== fingerprint(news.errorBudget);
+        stablePrunedJson(current.errorBudget) !== stablePrunedJson(news.errorBudget);
       const filterChanged =
         news.unitFilter !== undefined && (current.unitFilter ?? "") !== news.unitFilter;
       const pacingChanged =
         news.unitUpdatePacing !== undefined &&
-        fingerprint(current.unitUpdatePacing) !== fingerprint(news.unitUpdatePacing);
+        stablePrunedJson(current.unitUpdatePacing) !== stablePrunedJson(news.unitUpdatePacing);
       const mask = fieldMask([
         labelsChanged && "labels",
         annotationsChanged && "annotations",
@@ -359,19 +405,16 @@ export const RolloutKindProvider = () =>
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsRolloutKinds({
+          etag: current.etag,
+          rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
+          updateUnitKindStrategy: news.updateUnitKindStrategy,
+          errorBudget: news.errorBudget,
+          unitFilter: news.unitFilter,
+          unitUpdatePacing: news.unitUpdatePacing,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
-            updateUnitKindStrategy: news.updateUnitKindStrategy,
-            errorBudget: news.errorBudget,
-            unitFilter: news.unitFilter,
-            unitUpdatePacing: news.unitUpdatePacing,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 

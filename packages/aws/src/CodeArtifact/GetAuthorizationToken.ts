@@ -38,9 +38,8 @@ export interface GetAuthorizationTokenRequest {
  * const getToken = yield* AWS.CodeArtifact.GetAuthorizationToken(domain);
  *
  * const res = yield* getToken({ duration: "1 hour" });
- * const token = Redacted.isRedacted(res.authorizationToken)
- *   ? Redacted.value(res.authorizationToken)
- *   : res.authorizationToken; // pass to `npm config set //…:_authToken=`
+ * const token =
+ *   res.authorizationToken === undefined ? undefined : Redacted.value(res.authorizationToken); // pass to `npm config set //…:_authToken=`
  * ```
  *
  * @binding

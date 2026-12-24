@@ -12,6 +12,7 @@ description: Give an agent the commands and reads of an Api as tools, inside the
 | Served    | Tools                 | Kind of tool |
 | --------- | --------------------- | ------------ |
 | Command   | `send`                | write        |
+| Query     | `ask`                 | read         |
 | View      | `get`, `list`, `snapshot` | read     |
 | Stream    | `peek`, `list`        | read         |
 | Aggregate | `get`                 | read         |
@@ -53,6 +54,18 @@ A read is marked read-only and idempotent, and a command destructive, as an MCP 
 }
 ```
 
+That generated description is all an agent knows about a command it hasn't seen. Give the command a `description` in its [annotations](/domain/annotations), and the tool uses it instead:
+
+```typescript title="src/DepositMoney.command.ts"
+export class DepositMoney extends Domain.Command(
+  "DepositMoney",
+  { input: { accountId: AccountId, amount: Schema.Int }, events: [MoneyDeposited] },
+  { description: "Put money into an account. The amount is in cents." },
+) {}
+```
+
+A read tool keeps its generated sentence and adds the description of the view, stream or aggregate after it: "Get the current AccountSummary of a key. An account's balance and owner."
+
 `layer` holds the tools' handlers. It needs what the Api needs to serve: the hosted model and the Layers of the middleware of what it serves.
 
 ## An agent in the app
@@ -77,6 +90,8 @@ const answer = LanguageModel.generateText({
 ```
 
 A rejection (`InsufficientFunds`) or a middleware error (`Unauthenticated`) comes back to the model as the tool's typed failure, so the model can tell the user or try again. Any other error is a defect: the model does not see it.
+
+A command's tool answers at the commit, so a read tool called straight after can be a moment behind. An agent carries no receipt between the two calls. Provide [`Domain.DefaultConsistency`](/domain/command#set-it-for-a-whole-client) as `"strong"` to the tools' Layer, and every command tool answers once the views have applied it. The same holds for an MCP server.
 
 ## An MCP server
 

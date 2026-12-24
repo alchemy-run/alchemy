@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -11,7 +12,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_LOCATION,
   encodeOwnershipLine,
-  fingerprint,
   hasOwnershipMarker,
   internalLabels,
   lastSegment,
@@ -350,10 +350,7 @@ export const SecuritySettingProvider = () =>
 
       if (current === undefined) {
         const created = yield* dialogflow
-          .createProjectsLocationsSecuritySettings({
-            parent,
-            body,
-          })
+          .createProjectsLocationsSecuritySettings({ ...body, parent })
           .pipe(Effect.catchTag("Conflict", () => findByDisplayName(parent, displayName)));
         current =
           created?.name !== undefined ? yield* waitUntilReadable(created.name, getByName) : created;
@@ -369,12 +366,14 @@ export const SecuritySettingProvider = () =>
       const scopeChanged = !sameText(current.redactionScope, news.redactionScope);
       const inspectChanged = !sameText(current.inspectTemplate, news.inspectTemplate);
       const deidentifyChanged = !sameText(current.deidentifyTemplate, news.deidentifyTemplate);
-      const purgeChanged = fingerprint(current.purgeDataTypes) !== fingerprint(news.purgeDataTypes);
+      const purgeChanged =
+        stablePrunedJson(current.purgeDataTypes) !== stablePrunedJson(news.purgeDataTypes);
       const audioChanged =
-        fingerprint(audioOf(current.audioExportSettings)) !== fingerprint(news.audioExportSettings);
+        stablePrunedJson(audioOf(current.audioExportSettings)) !==
+        stablePrunedJson(news.audioExportSettings);
       const insightsChanged =
-        fingerprint(insightsOf(current.insightsExportSettings)) !==
-        fingerprint(news.insightsExportSettings);
+        stablePrunedJson(insightsOf(current.insightsExportSettings)) !==
+        stablePrunedJson(news.insightsExportSettings);
       const windowChanged = (current.retentionWindowDays ?? 0) !== (news.retentionWindowDays ?? 0);
       const retentionStrategyChanged = !sameText(current.retentionStrategy, body.retentionStrategy);
 
@@ -391,6 +390,7 @@ export const SecuritySettingProvider = () =>
         retentionStrategyChanged
       ) {
         current = yield* dialogflow.patchProjectsLocationsSecuritySettings({
+          ...body,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "display_name" : undefined,
@@ -404,7 +404,6 @@ export const SecuritySettingProvider = () =>
             windowChanged ? "retention_window_days" : undefined,
             retentionStrategyChanged ? "retention_strategy" : undefined,
           ),
-          body: { ...body, name: currentName },
         });
       }
 

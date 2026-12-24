@@ -1,5 +1,4 @@
 import type { Config } from "effect/Config";
-import type { Effect } from "effect/Effect";
 import type * as S from "effect/Schema";
 import type { Primitive } from ".//Util/data.ts";
 import type { Output } from "./Output.ts";
@@ -8,25 +7,29 @@ export type Function = (...args: any[]) => any;
 export type Constructor = new (...args: any[]) => any;
 type PolicyLike = { kind: "alchemy/Policy" };
 
+/**
+ * A prop value: the value itself, an `Output`, or a `Config`, at any depth.
+ * The engine resolves these before the provider sees them. A plan-time
+ * Effect is not an Input: yield it first, or lift it with
+ * `Output.fromEffect(effect)` when the value must stay lazy (for example a
+ * stage-dependent field in a class-form resource's props).
+ */
 export type Input<T> =
   | T
   | Output<T>
   | Config<T>
-  // TODO(sam): extract Requirements in Resource
-  | Effect<T, any, any>
   | (T extends S.Schema<any>
       ? never
-      :
-          | Output<T, any>
-          | (T extends Primitive
-              ? never
-              : T extends any[]
-                ? number extends T["length"]
-                  ? Input<T[number]>[]
-                  : Inputs<T>
-                : T extends object
-                  ? { [K in keyof T]: Input<T[K]> }
-                  : never));
+      : | Output<T, any>
+        | (T extends Primitive
+            ? never
+            : T extends any[]
+              ? number extends T["length"]
+                ? Input<T[number]>[]
+                : Inputs<T>
+              : T extends object
+                ? { [K in keyof T]: Input<T[K]> }
+                : never));
 
 export type InputProps<T extends Record<string, any>, Static extends keyof T = never> = {
   [K in keyof T]: K extends Static ? T[K] : Input<T[K]>;

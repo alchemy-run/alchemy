@@ -3,6 +3,8 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as datamigration from "@distilled.cloud/gcp/datamigration_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { expectFound } from "../lookup.ts";
 import { logLevel, currentProject, runSlowLifecycle, waitUntilGone } from "./common.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -47,7 +49,7 @@ test.provider.skipIf(!runSlowLifecycle)(
               host: "10.0.0.8",
               port: 3306,
               username: "alchemy",
-              password: "AlchemyTestPass1",
+              password: Redacted.make("AlchemyTestPass1"),
             },
           });
           const dest = yield* GCP.DataMigration.ConnectionProfile("MysqlDest", {
@@ -58,7 +60,7 @@ test.provider.skipIf(!runSlowLifecycle)(
                 sourceId: source.name,
                 databaseVersion: "MYSQL_8_0",
                 tier: "db-n1-standard-1",
-                rootPassword: "AlchemyTestPass1",
+                rootPassword: Redacted.make("AlchemyTestPass1"),
                 dataDiskSizeGb: "10",
               },
             },
@@ -74,6 +76,13 @@ test.provider.skipIf(!runSlowLifecycle)(
           });
           return { source, dest, job };
         }),
+      );
+      yield* expectFound(
+        GCP.DataMigration.MigrationJob.lookup({
+          migrationJobId: created.job.migrationJobId,
+          location: created.job.location,
+        }),
+        created.job,
       );
 
       expect(created.job.migrationJobId).toEqual(expect.any(String));

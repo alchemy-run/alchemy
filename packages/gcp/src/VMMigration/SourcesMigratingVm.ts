@@ -4,15 +4,16 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   fieldMask,
-  fingerprint,
   forEachSource,
   hasAlchemyLabelMap,
   normalizeLocation,
@@ -42,7 +43,7 @@ export type SourcesMigratingVmProps = {
   source: string;
   /**
    * Region used when `source` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -121,8 +122,36 @@ export type SourcesMigratingVm = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SourcesMigratingVmLookup
 >;
+
+/**
+ * Props for {@link SourcesMigratingVm.lookup}: find a sources migrating vm
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface SourcesMigratingVmLookup {
+  /**
+   * Migrating VM id.
+   */
+  migratingVmId: string;
+  /**
+   * Region used when `source` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent source. Full name
+   * `projects/{project}/locations/{location}/sources/{source}` or the
+   * source id (combined with `location`).
+   */
+  source: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A VM Migration migrating VM: a source VM plus the replication and
@@ -145,6 +174,20 @@ export type SourcesMigratingVm = Resource<
  *     zone: "us-central1-a",
  *     targetProject: target.name,
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing sources migrating vm
+ * `SourcesMigratingVm.lookup` references a sources migrating vm Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared sources migrating vm.
+ *
+ * **Example:** Reference an existing sources migrating vm
+ * ```typescript
+ * const sourcesMigratingVm = GCP.VMMigration.SourcesMigratingVm.lookup({
+ *   migratingVmId: "my-migrating-vm",
+ *   source: "my-source",
  * });
  * ```
  *
@@ -238,6 +281,21 @@ export const SourcesMigratingVmProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({
+      migratingVmId,
+      location: lookupLocation,
+      source: lookupSource,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const source =
+        lookupSource !== undefined ? sourceOf(lookupSource, env.project, location) : "";
+      const name = source.length > 0 ? resourceName(source, migratingVmId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -289,17 +347,15 @@ export const SourcesMigratingVmProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsSourcesMigratingVms({
+            sourceVmId: news.sourceVmId,
+            displayName,
+            description: news.description,
+            labels: desiredLabels,
+            policy: news.policy,
+            computeEngineTargetDefaults: news.computeEngineTargetDefaults,
+            computeEngineDisksTargetDefaults: news.computeEngineDisksTargetDefaults,
             parent: source,
             migratingVmId,
-            body: {
-              sourceVmId: news.sourceVmId,
-              displayName,
-              description: news.description,
-              labels: desiredLabels,
-              policy: news.policy,
-              computeEngineTargetDefaults: news.computeEngineTargetDefaults,
-              computeEngineDisksTargetDefaults: news.computeEngineDisksTargetDefaults,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -322,13 +378,13 @@ export const SourcesMigratingVmProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
-      const policyChanged = fingerprint(current.policy) !== fingerprint(news.policy);
+      const policyChanged = stablePrunedJson(current.policy) !== stablePrunedJson(news.policy);
       const vmTargetChanged =
-        fingerprint(userVmTarget(current.computeEngineTargetDefaults)) !==
-        fingerprint(userVmTarget(news.computeEngineTargetDefaults));
+        stablePrunedJson(userVmTarget(current.computeEngineTargetDefaults)) !==
+        stablePrunedJson(userVmTarget(news.computeEngineTargetDefaults));
       const disksTargetChanged =
-        fingerprint(userDisksTarget(current.computeEngineDisksTargetDefaults)) !==
-        fingerprint(userDisksTarget(news.computeEngineDisksTargetDefaults));
+        stablePrunedJson(userDisksTarget(current.computeEngineDisksTargetDefaults)) !==
+        stablePrunedJson(userDisksTarget(news.computeEngineDisksTargetDefaults));
       const mask = fieldMask([
         labelsChanged && "labels",
         displayNameChanged && "displayName",
@@ -340,17 +396,14 @@ export const SourcesMigratingVmProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* vm.patchProjectsLocationsSourcesMigratingVms({
+          displayName,
+          description: news.description,
+          labels: desiredLabels,
+          policy: news.policy,
+          computeEngineTargetDefaults: news.computeEngineTargetDefaults,
+          computeEngineDisksTargetDefaults: news.computeEngineDisksTargetDefaults,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            displayName,
-            description: news.description,
-            labels: desiredLabels,
-            policy: news.policy,
-            computeEngineTargetDefaults: news.computeEngineTargetDefaults,
-            computeEngineDisksTargetDefaults: news.computeEngineDisksTargetDefaults,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

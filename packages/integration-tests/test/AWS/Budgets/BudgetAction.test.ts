@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as budgets from "@distilled.cloud/aws/budgets";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -78,7 +79,9 @@ const deployAction = (thresholdValue: number) =>
       },
       executionRoleArn: execRole.roleArn,
       approvalModel: "MANUAL",
-      subscribers: [{ subscriptionType: "EMAIL", address: "budget-test@example.com" }],
+      subscribers: [
+        { subscriptionType: "EMAIL", address: Redacted.make("budget-test@example.com") },
+      ],
       tags: { Team: "alchemy-test" },
     });
 

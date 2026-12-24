@@ -23,9 +23,8 @@ interface SessionPreferences {
 }
 
 export const sigilCli = () =>
-  Layer.effect(
-    Cli,
-    Effect.map(Interaction, (cli) => {
+  Interaction.pipe(
+    Effect.map((cli) => {
       const preferences: SessionPreferences = { planExpanded: true };
       return Cli.of({
         startPlanningSession: (label, detail, title) =>
@@ -35,6 +34,7 @@ export const sigilCli = () =>
         startApplySession: (plan, options) => startApplySession(cli, plan, options, preferences),
       });
     }),
+    Layer.effect(Cli),
   );
 
 const approvePlan = Effect.fn(function* <P extends Plan>(
@@ -102,8 +102,8 @@ const startPlanningSession = Effect.fn(function* (
         title: title === undefined ? undefined : `${nextLabel} · ${title}`,
         spinning: options?.spinning ?? true,
       }),
-    succeed: (message?: string) => finish(Effect.flatMap(settled(message), progress.succeed)),
-    fail: (message?: string) => finish(Effect.flatMap(settled(message), progress.fail)),
+    succeed: (message?: string) => settled(message).pipe(Effect.flatMap(progress.succeed), finish),
+    fail: (message?: string) => settled(message).pipe(Effect.flatMap(progress.fail), finish),
     close: finish(progress.close),
   };
 });
@@ -160,17 +160,22 @@ const startApplySession = Effect.fn(function* <P extends Plan>(
     })
     .pipe(Scope.provide(scope));
   const close = live.close.pipe(Effect.ensuring(Scope.close(scope, Exit.void)));
+  const startedAt = yield* Clock.currentTimeMillis;
   return {
     done: (outcome) =>
-      Effect.sync(() => {
-        const outputReady = progress.snapshot().output !== undefined;
-        progress.finish(
-          outcome,
-          labels[outcome],
-          options?.dev && outcome === "success" && outputReady ? "output" : "plan",
-        );
-        if (!options?.dev) progress.setViewport("full");
-      }).pipe(Effect.andThen(options?.dev ? Effect.void : close)),
+      Clock.currentTimeMillis.pipe(
+        Effect.map((now) => {
+          const outputReady = progress.snapshot().output !== undefined;
+          progress.finish(
+            outcome,
+            labels[outcome],
+            options?.dev && outcome === "success" && outputReady ? "output" : "plan",
+            now - startedAt,
+          );
+          if (!options?.dev) progress.setViewport("full");
+        }),
+        Effect.andThen(options?.dev ? Effect.void : close),
+      ),
     close,
     emit: (event: ApplyEvent) => Effect.sync(() => progress.emit(event)),
     setOutput: (value: unknown) => Effect.sync(() => progress.setOutput(value)),

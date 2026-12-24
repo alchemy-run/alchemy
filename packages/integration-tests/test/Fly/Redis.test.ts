@@ -2,18 +2,37 @@ import * as Fly from "@alchemy.run/fly";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
+import { Random } from "alchemy/Random";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import RedisApi, { Cache, REDIS_VALUE, RedisIp, RedisSite } from "./fixtures/redis-api.ts";
+import * as Schema from "effect/Schema";
+import { testName } from "../names.ts";
+import RedisApi, {
+  Cache,
+  REDIS_ECHO,
+  REDIS_PIPELINE_VALUE,
+  REDIS_VALUE,
+  RedisIp,
+  RedisSite,
+} from "./fixtures/redis-api.ts";
 import { flyApi } from "./limit.ts";
+import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
+
+const CommandsResponse = Schema.Struct({
+  ok: Schema.Boolean,
+  echoed: Schema.String,
+  pipelined: Schema.String,
+});
 
 const waitUntilRedisGone = (redisId: string, name: string) =>
   Fly.findRedisAddOn({ id: redisId, name }).pipe(
@@ -65,6 +84,7 @@ describe.sequential("Redis", () => {
             return yield* Fly.Redis("Cache");
           }),
         );
+        yield* expectFound(Fly.Redis.lookup({ name: created.name }), created);
 
         expect(created.redisId).toEqual(expect.any(String));
         expect(created.redisId.length).toBeGreaterThan(0);
@@ -173,28 +193,104 @@ describe.sequential("Redis", () => {
           }),
         );
 
-        expect(created.primaryRegion).toEqual("iad");
+        let activeId = created.redisId;
+        let activeName = created.name;
 
-        const replaced = yield* stack.deploy(
-          Effect.gen(function* () {
-            return yield* Fly.Redis("ReplaceRegion", {
-              primaryRegion: "ewr",
-            });
-          }),
-        );
+        yield* Effect.gen(function* () {
+          expect(created.primaryRegion).toEqual("iad");
 
-        expect(replaced.primaryRegion).toEqual("ewr");
-        expect(replaced.redisId).not.toEqual(created.redisId);
+          const regionReplacePlan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("ReplaceRegion", {
+                primaryRegion: "fra",
+              });
+            }),
+          );
+          expect(regionReplacePlan.resources.ReplaceRegion?.action).toEqual("replace");
+          if (regionReplacePlan.resources.ReplaceRegion?.action === "replace") {
+            expect(regionReplacePlan.resources.ReplaceRegion.deleteFirst).not.toEqual(true);
+          }
 
-        const fetched = yield* Fly.findRedisAddOn({
-          id: replaced.redisId,
-          name: replaced.name,
-        });
-        expect(fetched?.primaryRegion).toEqual("ewr");
+          const unresolvedSiblingPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              const seed = yield* Random("Seed", { bytes: 8 });
+              return yield* Fly.Redis("ReplaceRegion", {
+                primaryRegion: "fra",
+                plan: Output.map(seed.text, (text) => Redacted.value(text)),
+              });
+            }),
+          );
+          expect(unresolvedSiblingPlan.resources.ReplaceRegion?.action).toEqual("replace");
 
-        yield* stack.destroy();
+          const unresolvedRegionWithReadRegionsPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              const seed = yield* Random("RegionSeed", { bytes: 4 });
+              return yield* Fly.Redis("ReplaceRegion", {
+                primaryRegion: Output.map(seed.text, () => "fra"),
+                readRegions: ["iad"],
+              });
+            }),
+          );
+          // An unresolved prop is unknown, not changed: the database stays.
+          expect(unresolvedRegionWithReadRegionsPlan.resources.ReplaceRegion?.action).not.toEqual(
+            "replace",
+          );
 
-        const gone = yield* waitUntilRedisGone(replaced.redisId, replaced.name);
+          const unresolvedNamePlan = yield* stack.plan(
+            Effect.gen(function* () {
+              const seed = yield* Random("NameSeed", { bytes: 4 });
+              return yield* Fly.Redis("ReplaceRegion", {
+                name: Output.map(seed.text, (text) => `r-${Redacted.value(text)}`),
+                primaryRegion: "iad",
+              });
+            }),
+          );
+          expect(unresolvedNamePlan.resources.ReplaceRegion?.action).not.toEqual("replace");
+
+          const unresolvedOrgPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              const seed = yield* Random("OrgSeed", { bytes: 4 });
+              return yield* Fly.Redis("ReplaceRegion", {
+                primaryRegion: "iad",
+                orgSlug: Output.map(seed.text, (text) => Redacted.value(text)),
+              });
+            }),
+          );
+          expect(unresolvedOrgPlan.resources.ReplaceRegion?.action).not.toEqual("replace");
+
+          const failedReplace = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.Redis("ReplaceRegion", {
+                  primaryRegion: "zzz",
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(failedReplace)).toEqual(true);
+          expect(yield* Fly.findRedisAddOn({ id: created.redisId })).toBeDefined();
+
+          const replaced = yield* stack.deploy(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("ReplaceRegion", {
+                primaryRegion: "fra",
+              });
+            }),
+          );
+          activeId = replaced.redisId;
+          activeName = replaced.name;
+
+          expect(replaced.primaryRegion).toEqual("fra");
+          expect(replaced.redisId).not.toEqual(created.redisId);
+
+          const fetched = yield* Fly.findRedisAddOn({
+            id: replaced.redisId,
+            name: replaced.name,
+          });
+          expect(fetched?.primaryRegion).toEqual("fra");
+        }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
+
+        const gone = yield* waitUntilRedisGone(activeId, activeName);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     { tags: ["provider:fly", "provider:fly:redis", "live"], timeout: 120_000 },
@@ -277,6 +373,18 @@ describe.sequential("Redis", () => {
         expect(read.ok).toEqual(true);
         expect(read.value).toEqual(REDIS_VALUE);
 
+        const commands = yield* untilOk(
+          HttpClient.get(`${deployed.api.url}/commands`).pipe(
+            Effect.flatMap((res) =>
+              res.status === 200 ? res.json : Effect.fail(new Error(`api returned ${res.status}`)),
+            ),
+            Effect.flatMap(Schema.decodeUnknownEffect(CommandsResponse)),
+          ),
+        );
+        expect(commands.ok).toEqual(true);
+        expect(commands.echoed).toEqual(REDIS_ECHO);
+        expect(commands.pipelined).toEqual(REDIS_PIPELINE_VALUE);
+
         yield* stack.destroy();
 
         const redisGone = yield* waitUntilRedisGone(deployed.cache.redisId, deployed.cache.name);
@@ -321,6 +429,298 @@ describe.sequential("Redis", () => {
         yield* stack.destroy();
 
         const gone = yield* waitUntilRedisGone(created.redisId, created.name);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    { tags: ["provider:fly", "provider:fly:redis", "live"], timeout: 120_000 },
+  );
+
+  test.provider(
+    "stamps metadata, keeps orgSlug stable, plans an omitted primaryRegion as the default, propagates errors, and validates before deleteFirst",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const orgSlug = yield* Fly.resolveOrgSlug();
+        const explicitName = testName("fly-red-meta");
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.Redis("Hardened", {
+              name: explicitName,
+              primaryRegion: "fra",
+            });
+          }),
+        );
+
+        let activeId = created.redisId;
+
+        yield* Effect.gen(function* () {
+          expect(created.primaryRegion).toEqual("fra");
+          expect(created.orgSlug).toEqual(orgSlug);
+
+          const fetched = yield* Fly.findRedisAddOn({ id: created.redisId });
+          expect(fetched).toBeDefined();
+          expect(fetched?.metadata).toMatchObject({ "alchemy::stack": stack.name });
+          const aliasSlug = fetched?.orgSlug ?? orgSlug;
+
+          const provider = yield* Provider.findProvider(Fly.Redis);
+          const listed = yield* provider.list();
+          expect(listed.some((row) => row.redisId === created.redisId)).toEqual(true);
+
+          // The same name arriving through an Output that is unresolved at plan
+          // time (its upstream is created in this deploy) keeps the database.
+          const viaOutput = yield* stack.deploy(
+            Effect.gen(function* () {
+              const seed = yield* Random("NameSeed", { bytes: 4 });
+              return yield* Fly.Redis("Hardened", {
+                name: Output.map(seed.text, () => explicitName),
+                primaryRegion: "fra",
+              });
+            }),
+          );
+          expect(viaOutput.redisId).toEqual(created.redisId);
+
+          const omitToAliasPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("Hardened", {
+                name: explicitName,
+                primaryRegion: "fra",
+                orgSlug: aliasSlug,
+              });
+            }),
+          );
+          expect(omitToAliasPlan.resources.Hardened?.action).not.toEqual("replace");
+
+          const pinnedAlias = yield* stack.deploy(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("Hardened", {
+                name: explicitName,
+                primaryRegion: "fra",
+                orgSlug: aliasSlug,
+              });
+            }),
+          );
+          expect(pinnedAlias.redisId).toEqual(created.redisId);
+
+          const sameOrgPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("Hardened", {
+                name: explicitName,
+                primaryRegion: "fra",
+                orgSlug: aliasSlug,
+              });
+            }),
+          );
+          expect(sameOrgPlan.resources.Hardened?.action).toEqual("noop");
+
+          const aliasToRawPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("Hardened", {
+                name: explicitName,
+                primaryRegion: "fra",
+                orgSlug,
+              });
+            }),
+          );
+          expect(aliasToRawPlan.resources.Hardened?.action).not.toEqual("replace");
+
+          const omitRegionPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("Hardened", {
+                name: explicitName,
+                orgSlug: aliasSlug,
+              });
+            }),
+          );
+          // An omitted primaryRegion means "iad", whatever region is deployed;
+          // the pinned name forces the old database out first.
+          expect(omitRegionPlan.resources.Hardened).toMatchObject({
+            action: "replace",
+            deleteFirst: true,
+          });
+
+          const evictionUpdated = yield* stack.deploy(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("Hardened", {
+                name: explicitName,
+                primaryRegion: "fra",
+                orgSlug: aliasSlug,
+                eviction: true,
+              });
+            }),
+          );
+          expect(evictionUpdated.redisId).toEqual(created.redisId);
+          expect(evictionUpdated.primaryRegion).toEqual("fra");
+          expect(evictionUpdated.eviction).toEqual(true);
+
+          const sameRegionReadReplicaPlan = yield* stack
+            .plan(
+              Effect.gen(function* () {
+                return yield* Fly.Redis("Hardened", {
+                  name: explicitName,
+                  primaryRegion: "fra",
+                  orgSlug,
+                  readRegions: ["fra"],
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(sameRegionReadReplicaPlan)).toEqual(true);
+          if (Result.isFailure(sameRegionReadReplicaPlan)) {
+            expect(sameRegionReadReplicaPlan.failure).toMatchObject({
+              _tag: "Fly.RedisInvalidReadRegions",
+            });
+          }
+
+          const pinnedMissingOrgPlan = yield* stack
+            .plan(
+              Effect.gen(function* () {
+                return yield* Fly.Redis("Hardened", {
+                  name: explicitName,
+                  primaryRegion: "fra",
+                  orgSlug: testName("missing-org"),
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(pinnedMissingOrgPlan)).toEqual(true);
+          if (Result.isFailure(pinnedMissingOrgPlan)) {
+            expect(pinnedMissingOrgPlan.failure).toMatchObject({ _tag: "Fly.RedisOrgMissing" });
+          }
+
+          const invalidReadRegions = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.Redis("Hardened", {
+                  name: explicitName,
+                  primaryRegion: "fra",
+                  orgSlug,
+                  eviction: true,
+                  readRegions: ["iad", "zzz"],
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(invalidReadRegions)).toEqual(true);
+          if (Result.isFailure(invalidReadRegions)) {
+            expect(invalidReadRegions.failure).toMatchObject({ _tag: "FlyUnprocessable" });
+          }
+
+          const badPlanReplace = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.Redis("Hardened", {
+                  name: explicitName,
+                  primaryRegion: "iad",
+                  orgSlug,
+                  plan: "nonexistent-redis-plan",
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(badPlanReplace)).toEqual(true);
+          if (Result.isFailure(badPlanReplace)) {
+            expect(badPlanReplace.failure).toMatchObject({ _tag: "Fly.RedisPlanNotFound" });
+          }
+          expect(yield* Fly.findRedisAddOn({ id: created.redisId })).toBeDefined();
+
+          const badRegionReplace = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.Redis("Hardened", {
+                  name: explicitName,
+                  primaryRegion: "zzz",
+                  orgSlug,
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(badRegionReplace)).toEqual(true);
+          if (Result.isFailure(badRegionReplace)) {
+            expect(badRegionReplace.failure).toMatchObject({ _tag: "Fly.RedisRegionUnsupported" });
+          }
+          expect(yield* Fly.findRedisAddOn({ id: created.redisId })).toBeDefined();
+
+          const badReadRegionsReplace = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.Redis("Hardened", {
+                  name: explicitName,
+                  primaryRegion: "iad",
+                  orgSlug,
+                  readRegions: ["zzz"],
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(badReadRegionsReplace)).toEqual(true);
+          if (Result.isFailure(badReadRegionsReplace)) {
+            expect(badReadRegionsReplace.failure).toMatchObject({
+              _tag: "Fly.RedisRegionUnsupported",
+            });
+          }
+          expect(yield* Fly.findRedisAddOn({ id: created.redisId })).toBeDefined();
+
+          const missingOrg = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const kept = yield* Fly.Redis("Hardened", {
+                  name: explicitName,
+                  primaryRegion: "fra",
+                  orgSlug,
+                  eviction: true,
+                });
+                const missing = yield* Fly.Redis("MissingOrg", {
+                  orgSlug: testName("missing-org"),
+                });
+                return { kept, missing };
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(missingOrg)).toEqual(true);
+          if (Result.isFailure(missingOrg)) {
+            expect(missingOrg.failure).toMatchObject({ _tag: "Fly.RedisOrgMissing" });
+          }
+
+          const badReadRegionsCreate = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const kept = yield* Fly.Redis("Hardened", {
+                  name: explicitName,
+                  primaryRegion: "fra",
+                  orgSlug,
+                  eviction: true,
+                });
+                const invalid = yield* Fly.Redis("InvalidReadRegions", {
+                  primaryRegion: "fra",
+                  readRegions: ["fra"],
+                });
+                return { kept, invalid };
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(badReadRegionsCreate)).toEqual(true);
+          if (Result.isFailure(badReadRegionsCreate)) {
+            expect(badReadRegionsCreate.failure).toMatchObject({
+              _tag: "Fly.RedisInvalidReadRegions",
+            });
+          }
+
+          const replacedPinned = yield* stack.deploy(
+            Effect.gen(function* () {
+              return yield* Fly.Redis("Hardened", {
+                name: explicitName,
+                primaryRegion: "iad",
+                orgSlug,
+              });
+            }),
+          );
+          activeId = replacedPinned.redisId;
+          expect(replacedPinned.name).toEqual(explicitName);
+          expect(replacedPinned.primaryRegion).toEqual("iad");
+          expect(replacedPinned.redisId).not.toEqual(created.redisId);
+        }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
+
+        const gone = yield* waitUntilRedisGone(activeId, created.name);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     { tags: ["provider:fly", "provider:fly:redis", "live"], timeout: 120_000 },

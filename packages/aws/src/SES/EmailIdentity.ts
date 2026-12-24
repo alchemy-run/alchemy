@@ -7,6 +7,7 @@ import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "al
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -79,11 +80,27 @@ export interface EmailIdentity extends Resource<
     verificationStatus: sesv2.VerificationStatus | undefined;
     /**
      * The Easy DKIM CNAME tokens for a domain identity. Publish each token as
-     * `{token}._domainkey.{domain} CNAME {token}.dkim.amazonses.com` to
+     * `{token}._domainkey.{domain} CNAME {token}.{dkimSigningHostedZone}` to
      * complete verification. Empty for email-address identities.
      */
     dkimTokens: string[];
     dkimStatus: sesv2.DkimStatus | undefined;
+    /**
+     * The DNS zone the Easy DKIM CNAME records point into, e.g.
+     * `dkim.amazonses.com`, `dkim.eu-south-1.amazonses.com` or
+     * `dkim.eusc-de-east-1.amazonses.eu`. It differs by region and partition,
+     * so build each record's target as `{token}.{dkimSigningHostedZone}`
+     * rather than hardcoding a suffix. `undefined` for email-address
+     * identities and for domains signed with your own DKIM key (BYODKIM).
+     */
+    dkimSigningHostedZone: string | undefined;
+    /**
+     * The Easy DKIM CNAME records to publish for a domain identity, one per
+     * token: `name` is `{token}._domainkey.{domain}` and `value` is
+     * `{token}.{dkimSigningHostedZone}`. Empty for email-address identities
+     * and for domains signed with your own DKIM key (BYODKIM).
+     */
+    dkimRecords: EmailIdentityDkimRecord[];
     /**
      * Default configuration set, the declared DKIM, feedback-forwarding and
      * MAIL FROM settings, and the tags, as observed. Lets `alchemy drift`
@@ -100,8 +117,28 @@ export interface EmailIdentity extends Resource<
     };
   },
   never,
-  Providers
+  Providers,
+  EmailIdentityLookup
 > {}
+
+/**
+ * An Easy DKIM CNAME record that verifies a domain identity.
+ */
+export interface EmailIdentityDkimRecord {
+  /** The record name, `{token}._domainkey.{domain}`. */
+  name: string;
+  /** The CNAME target, `{token}.{dkimSigningHostedZone}`. */
+  value: string;
+}
+
+/**
+ * Props for {@link EmailIdentity.lookup}: find an email identity this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface EmailIdentityLookup {
+  /** The email address or domain of the existing identity. */
+  emailIdentity: string;
+}
 
 /**
  * An Amazon SES v2 email identity — a verified email address or domain that
@@ -109,8 +146,9 @@ export interface EmailIdentity extends Resource<
  *
  * Creating the identity starts verification: email-address identities receive
  * a verification email, and domain identities get Easy DKIM tokens (exposed
- * as the `dkimTokens` attribute) to publish as CNAME records. The identity
- * is usable for sending once `verificationStatus` is `SUCCESS`.
+ * as the `dkimTokens` attribute) to publish as CNAME records pointing into
+ * `dkimSigningHostedZone`; `dkimRecords` has each record ready to publish.
+ * The identity is usable for sending once `verificationStatus` is `SUCCESS`.
  * ### Creating Identities
  * **Example:** Domain Identity
  * ```typescript
@@ -120,6 +158,34 @@ export interface EmailIdentity extends Resource<
  *   emailIdentity: "mail.example.com",
  * });
  * // publish identity.dkimTokens as CNAME records to verify
+ * ```
+ *
+ * **Example:** Publish the Easy DKIM CNAME Records
+ * ```typescript
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Output from "alchemy/Output";
+ *
+ * const identity = yield* SES.EmailIdentity("Sender", {
+ *   emailIdentity: "mail.example.com",
+ * });
+ * // SES always issues three Easy DKIM tokens.
+ * for (const i of [0, 1, 2]) {
+ *   yield* Cloudflare.DNS.Record(`Dkim${i}`, {
+ *     zoneId,
+ *     type: "CNAME",
+ *     name: identity.dkimRecords.pipe(Output.map((records) => records[i]!.name)),
+ *     content: identity.dkimRecords.pipe(Output.map((records) => records[i]!.value)),
+ *   });
+ * }
+ * ```
+ *
+ * **Example:** Build the Records from Tokens
+ * ```typescript
+ * // The target zone differs by region and partition, so read it from
+ * // dkimSigningHostedZone instead of hardcoding dkim.amazonses.com.
+ * const targets = Output.all(identity.dkimTokens, identity.dkimSigningHostedZone).pipe(
+ *   Output.map(([tokens, zone]) => tokens.map((token) => `${token}.${zone}`)),
+ * );
  * ```
  *
  * **Example:** Email Address Identity
@@ -193,6 +259,19 @@ export interface EmailIdentity extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing email identity
+ * `EmailIdentity.lookup` references an email identity Alchemy doesn't manage (created in the
+ * console or by another stack), found by `emailIdentity`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Send from an existing verified domain
+ * ```typescript
+ * const domain = AWS.SES.EmailIdentity.lookup({ emailIdentity: "example.com" });
+ *
+ * // init
+ * const sendEmail = yield* AWS.SES.SendEmail(domain);
+ * ```
+ *
  * @resource
  */
 export const EmailIdentity = Resource<EmailIdentity>("AWS.SES.EmailIdentity");
@@ -202,7 +281,19 @@ const toTagRecord = (
 ): Record<string, string> => Object.fromEntries((tags ?? []).map((tag) => [tag.Key, tag.Value]));
 
 const identityArnOf = (region: string, accountId: string, name: string) =>
-  `arn:aws:ses:${region}:${accountId}:identity/${name}`;
+  `arn:${partitionOf(region)}:ses:${region}:${accountId}:identity/${name}`;
+
+const dkimRecordsOf = (
+  name: string,
+  identity: sesv2.GetEmailIdentityResponse,
+): EmailIdentityDkimRecord[] => {
+  const zone = identity.DkimAttributes?.SigningHostedZone;
+  if (zone === undefined) return [];
+  return (identity.DkimAttributes?.Tokens ?? []).map((token) => ({
+    name: `${token}._domainkey.${name}`,
+    value: `${token}.${zone}`,
+  }));
+};
 
 const toAttributes = (
   name: string,
@@ -216,6 +307,8 @@ const toAttributes = (
   verificationStatus: identity.VerificationStatus,
   dkimTokens: [...(identity.DkimAttributes?.Tokens ?? [])],
   dkimStatus: identity.DkimAttributes?.Status,
+  dkimSigningHostedZone: identity.DkimAttributes?.SigningHostedZone,
+  dkimRecords: dkimRecordsOf(name, identity),
 });
 
 /**
@@ -287,6 +380,16 @@ export const EmailIdentityProvider = () =>
             );
             return attrs.filter((a) => a !== undefined);
           }),
+
+        lookup: Effect.fn(function* ({ emailIdentity }) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const found = yield* getIdentity(emailIdentity);
+          if (!found) return undefined;
+          return {
+            ...toAttributes(emailIdentity, identityArnOf(region, accountId, emailIdentity), found),
+            configuration: observeIdentityConfiguration(found, undefined, toTagRecord(found.Tags)),
+          };
+        }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
           const { accountId, region } = yield* AWSEnvironment.current;

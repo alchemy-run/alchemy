@@ -2,6 +2,8 @@ import * as sesv2 from "@distilled.cloud/aws/sesv2";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -115,9 +117,17 @@ export const Contact = Resource<Contact>("AWS.SES.Contact");
 // SES stores contact metadata as an opaque JSON string. Serialize only at the
 // API boundary, and compare on a canonical (sorted-key) form so a re-ordered
 // object is not mistaken for a change.
-const stringifyAttributes = (
-  attributes: Record<string, unknown> | undefined,
-): string | undefined => (attributes === undefined ? undefined : JSON.stringify(attributes));
+const stringifyAttributes = (attributes: Record<string, unknown> | undefined): string | undefined =>
+  attributes === undefined ? undefined : JSON.stringify(attributes);
+
+// AWS marks `AttributesData` sensitive, so distilled types it as
+// `Redacted<string>` (alchemy-run/distilled#3259); older distilled releases
+// type it as `string`. Both encoders accept a plain string, the older one
+// only that, so the plain string goes out and only its type follows the SDK.
+type AttributesData = NonNullable<sesv2.CreateContactRequest["AttributesData"]>;
+
+const toAttributesData = (json: string | undefined): AttributesData | undefined =>
+  json as unknown as AttributesData | undefined;
 
 const normalizeAttributes = (
   attributes: Record<string, unknown> | string | undefined,
@@ -132,17 +142,7 @@ const normalizeAttributes = (
       return attributes;
     }
   }
-  const canonical = (input: unknown): unknown =>
-    Array.isArray(input)
-      ? input.map(canonical)
-      : input !== null && typeof input === "object"
-        ? Object.fromEntries(
-            Object.entries(input as Record<string, unknown>)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([key, val]) => [key, canonical(val)]),
-          )
-        : input;
-  return JSON.stringify(canonical(value));
+  return stableJson(value);
 };
 
 const samePreferences = (
@@ -247,7 +247,9 @@ export const ContactProvider = () =>
         reconcile: Effect.fn(function* ({ news, output }) {
           const contactListName = output?.contactListName ?? news.contactListName;
           const emailAddress = output?.emailAddress ?? news.emailAddress;
-          const attributesData = yield* Effect.sync(() => stringifyAttributes(news.attributes));
+          const attributesData = yield* Effect.sync(() =>
+            toAttributesData(stringifyAttributes(news.attributes)),
+          );
 
           // 1. OBSERVE — cloud state is authoritative.
           const observed = yield* getContact(contactListName, emailAddress);
@@ -292,7 +294,7 @@ export const ContactProvider = () =>
               managesAttributes &&
               (yield* Effect.sync(
                 () =>
-                  normalizeAttributes(observed.AttributesData) !==
+                  normalizeAttributes(reveal(observed.AttributesData)) !==
                   normalizeAttributes(news.attributes),
               ));
 

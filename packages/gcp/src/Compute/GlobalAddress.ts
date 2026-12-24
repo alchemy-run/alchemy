@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -101,8 +102,6 @@ export type GlobalAddress = Resource<
     id: string | undefined;
     /** Resource self-link. */
     selfLink: string | undefined;
-    /** `RESERVING`, `RESERVED`, or `IN_USE`. */
-    status: string | undefined;
     /** `EXTERNAL` or `INTERNAL`. */
     addressType: string | undefined;
     /** `IPV4` or `IPV6`. */
@@ -123,12 +122,28 @@ export type GlobalAddress = Resource<
     labels: Record<string, string>;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
-    /** Self-links of resources using this address. */
-    users: ReadonlyArray<string>;
   },
   never,
-  Providers
+  Providers,
+  GlobalAddressLookup
 >;
+
+/**
+ * Props for {@link GlobalAddress.lookup}: find a global address this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface GlobalAddressLookup {
+  /**
+   * Name of the address.
+   */
+  addressName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine address — a reserved anycast IP for global
@@ -163,6 +178,19 @@ export type GlobalAddress = Resource<
  *   purpose: "VPC_PEERING",
  *   network: "projects/my-project/global/networks/main",
  *   prefixLength: 16,
+ * });
+ * ```
+ *
+ * ### Looking up an existing global address
+ * `GlobalAddress.lookup` references a global address Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * global address.
+ *
+ * **Example:** Reference an existing global address
+ * ```typescript
+ * const globalAddress = GCP.Compute.GlobalAddress.lookup({
+ *   addressName: "my-address",
  * });
  * ```
  *
@@ -204,7 +232,8 @@ const toAttrs = (address: compute.Address, project: string) => ({
   address: address.address,
   id: address.id,
   selfLink: address.selfLink,
-  status: address.status,
+  // `status` and `users` are left out on purpose: both change when something
+  // attaches to the address, which would read as drift on an untouched address.
   addressType: address.addressType,
   ipVersion: address.ipVersion,
   prefixLength: address.prefixLength,
@@ -215,7 +244,6 @@ const toAttrs = (address: compute.Address, project: string) => ({
   description: address.description,
   labels: userLabels(address.labels),
   creationTimestamp: address.creationTimestamp,
-  users: address.users ?? [],
 });
 
 const addressTypeOf = (value: string | undefined) =>
@@ -332,6 +360,13 @@ export const GlobalAddressProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ addressName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, addressName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const addressName = yield* toName(id, olds?.addressName, output?.addressName);
@@ -371,19 +406,17 @@ export const GlobalAddressProvider = () =>
       if (current === undefined) {
         const created = yield* compute
           .insertGlobalAddresses({
+            name: addressName,
+            description: news.description,
+            address: news.address,
+            addressType: news.addressType,
+            ipVersion: news.ipVersion,
+            prefixLength: news.prefixLength,
+            purpose: news.purpose,
+            network: news.network,
+            networkTier: news.networkTier,
+            ipv6EndpointType: news.ipv6EndpointType,
             project: env.project,
-            body: {
-              name: addressName,
-              description: news.description,
-              address: news.address,
-              addressType: news.addressType,
-              ipVersion: news.ipVersion,
-              prefixLength: news.prefixLength,
-              purpose: news.purpose,
-              network: news.network,
-              networkTier: news.networkTier,
-              ipv6EndpointType: news.ipv6EndpointType,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -409,12 +442,10 @@ export const GlobalAddressProvider = () =>
       if (upsert.length > 0 || removed.length > 0) {
         yield* compute
           .setLabelsGlobalAddresses({
+            labels: desiredLabels,
+            labelFingerprint: current.labelFingerprint,
             project: env.project,
             resource: addressName,
-            body: {
-              labels: desiredLabels,
-              labelFingerprint: current.labelFingerprint,
-            },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = (yield* getByName(env.project, addressName)) ?? current;

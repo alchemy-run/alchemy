@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -10,7 +11,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_BRANCH,
   expandDataStore,
-  fingerprint,
   MAX_DOCUMENT_ID_LENGTH,
   parseResourceName,
   rfc1035,
@@ -274,9 +274,9 @@ export const DataStoresBranchesDocumentProvider = () =>
       if (current === undefined) {
         const created = yield* discoveryengine
           .createProjectsLocationsDataStoresBranchesDocuments({
+            ...body,
             parent: branchParent(parent, branch),
             documentId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -286,11 +286,11 @@ export const DataStoresBranchesDocumentProvider = () =>
         return yield* new DataStoresBranchesDocumentNotResolved({ resourceName: name });
       }
 
-      const jsonChanged = fingerprint(current.jsonData) !== fingerprint(jsonData);
+      const jsonChanged = stablePrunedJson(current.jsonData) !== stablePrunedJson(jsonData);
       const structChanged =
         news.jsonData === undefined &&
-        fingerprint(current.structData) !== fingerprint(news.structData);
-      const contentChanged = fingerprint(current.content) !== fingerprint(news.content);
+        stablePrunedJson(current.structData) !== stablePrunedJson(news.structData);
+      const contentChanged = stablePrunedJson(current.content) !== stablePrunedJson(news.content);
       const parentChanged =
         news.parentDocumentId !== undefined &&
         (current.parentDocumentId ?? "") !== news.parentDocumentId;
@@ -299,6 +299,7 @@ export const DataStoresBranchesDocumentProvider = () =>
 
       if (jsonChanged || structChanged || contentChanged || parentChanged || schemaChanged) {
         current = yield* discoveryengine.patchProjectsLocationsDataStoresBranchesDocuments({
+          ...body,
           name: current.name ?? name,
           allowMissing: true,
           updateMask: [
@@ -310,7 +311,6 @@ export const DataStoresBranchesDocumentProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: { ...body, name: current.name ?? name },
         });
       }
 

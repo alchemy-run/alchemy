@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as emrc from "@distilled.cloud/aws/emr-containers";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -77,8 +78,8 @@ test.provider(
                 releaseLabel,
                 jobDriver: {
                   sparkSubmitJobDriver: {
-                    entryPoint: "s3://alchemy-test-emrc/scripts/etl.py",
-                    sparkSubmitParameters: "--conf spark.executor.instances=1",
+                    entryPoint: Redacted.make("s3://alchemy-test-emrc/scripts/etl.py"),
+                    sparkSubmitParameters: Redacted.make("--conf spark.executor.instances=1"),
                   },
                 },
                 jobTags: { Origin: "alchemy-test" },

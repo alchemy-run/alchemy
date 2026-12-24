@@ -4,6 +4,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, tagRecord } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -63,8 +64,18 @@ export interface ApiKey extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  ApiKeyLookup
 > {}
+
+/**
+ * Props for {@link ApiKey.lookup}: find an API key this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ApiKeyLookup {
+  /** The id of the existing API key. */
+  apiKeyId: string;
+}
 
 /**
  * API Gateway API key for usage plans and `apiKeyRequired` methods.
@@ -76,13 +87,21 @@ export interface ApiKey extends Resource<
  *   generateDistinctId: true,
  * });
  * ```
+ *
+ * ### Looking up an existing API key
+ * `ApiKey.lookup` references an API key Alchemy doesn't manage (created in the
+ * console or by another stack), found by `apiKeyId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Attach an existing key to a usage plan
+ * ```typescript
+ * const partner = AWS.ApiGateway.ApiKey.lookup({ apiKeyId: "abcdef1234" });
+ * const keyId = partner.id;
+ * ```
  */
 const ApiKeyResource = Resource<ApiKey>("AWS.ApiGateway.ApiKey");
 
 export { ApiKeyResource as ApiKey };
-
-const resolvedValue = (value: Redacted.Redacted<string> | undefined) =>
-  value ? Redacted.value(value) : undefined;
 
 const generatedName = (id: string, props: ApiKeyProps) =>
   props.name
@@ -118,11 +137,18 @@ export const ApiKeyProvider = () =>
           if (
             // API Gateway never returns the key value after create, so rotating
             // a user-supplied value is modeled as replacement instead of patch.
-            resolvedValue(news.value) !== resolvedValue(olds.value) ||
+            reveal(news.value) !== reveal(olds.value) ||
             news.customerId !== olds.customerId
           ) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* ({ apiKeyId }) {
+          const k = yield* ag
+            .getApiKey({ apiKey: apiKeyId, includeValue: false })
+            .pipe(Effect.catchTag("NotFoundException", () => Effect.undefined));
+          if (!k?.id) return undefined;
+          return { id: k.id, name: k.name, enabled: k.enabled, tags: tagRecord(k.tags) };
         }),
         read: Effect.fn(function* ({ output }) {
           if (!output?.id) return undefined;

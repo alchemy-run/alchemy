@@ -1,0 +1,177 @@
+---
+title: Accept UDP packets
+description: Serve UDP from a Worker's connect handler, expose it on a public port with Spectrum, and keep per-client state in a Durable Object.
+---
+import Sequence from "../../../../components/diagrams/Sequence.astro";
+
+A Worker can answer UDP as well as TCP. A Spectrum application with a
+`udp/<port>` protocol and the Worker as its origin groups packets by the
+client's IP and source port into a flow. It calls the Worker's `connect`
+handler once per flow, the same handler that serves
+[TCP connections](/cloudflare/compute/tcp).
+
+<Sequence
+  actors={[
+    { id: "client", label: "UDP client" },
+    { id: "spectrum", label: "Spectrum", type: "edge port" },
+    { id: "worker", label: "Echo", type: "Worker", tone: "accent" },
+  ]}
+  steps={[
+    { from: "client", to: "spectrum", label: "ping → udp.example.com:9000" },
+    { from: "spectrum", to: "worker", label: "connect(socket)" },
+    { from: "worker", to: "client", label: "PING", dashed: true },
+    { from: "client", to: "worker", label: "pong" },
+    { from: "worker", to: "client", label: "PONG", dashed: true },
+  ]}
+  caption="Each client's packets form one flow and reach one connect call. The flow ends once it idles."
+/>
+
+## Answer each packet
+
+Return a `connect` handler. On a UDP flow each chunk `pull` returns is one
+whole datagram, and each `write` sends one datagram back to the client.
+UDP reaches a Worker from compatibility date `2026-12-16`; on an older
+date, add the `udp_ingress` flag.
+
+```typescript
+// src/echo.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+
+const decoder = new TextDecoder();
+
+export default class Echo extends Cloudflare.Worker<Echo>()(
+  "Echo",
+  { main: import.meta.url, compatibility: { flags: ["udp_ingress"] } },
+  Effect.gen(function* () {
+    return {
+      connect: Effect.fn(function* (socket) {
+        const { pull } = yield* socket.reader;
+        const writer = yield* socket.writer;
+        while (true) {
+          for (const packet of yield* pull) {
+            const text = typeof packet === "string" ? packet : decoder.decode(packet);
+            yield* writer.write(text.toUpperCase());
+          }
+        }
+      }, Effect.catch(() => Effect.void)),
+    };
+  }),
+) {}
+```
+
+Spectrum ends the flow after it idles, and `pull` then fails, so the
+handler catches it and ends. The client's next packet starts a new flow
+and a new `connect` call. An empty datagram is a valid packet, not the
+end of the flow.
+
+Keep each payload under 1,200 bytes. Spectrum drops fragmented UDP
+packets.
+
+## Serve TCP and UDP from one Worker
+
+`socket.protocol` is `"udp"` for a UDP flow and `"tcp"` for a TCP
+connection. A Worker that is the origin of both a TCP and a UDP
+application branches on it inside one `connect` handler.
+
+## Keep state in a Durable Object
+
+A flow lasts only until it idles, so state that outlives it belongs in a
+Durable Object. A UDP socket can't cross RPC: read the packets in the
+Worker and send each payload on.
+
+```typescript
+// src/room.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+
+export default class Room extends Cloudflare.DurableObject<Room>()(
+  "Room",
+  Effect.gen(function* () {
+    return Effect.gen(function* () {
+      let packets = 0;
+      return {
+        receive: (payload: Uint8Array) =>
+          Effect.sync(() => {
+            packets += 1;
+            return new TextEncoder().encode(`${packets}:${payload.length}`);
+          }),
+      };
+    });
+  }),
+) {}
+```
+
+The first byte of each packet names the room.
+
+```typescript
+// src/game.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import Room from "./room.ts";
+
+export default class Game extends Cloudflare.Worker<Game>()(
+  "Game",
+  { main: import.meta.url, compatibility: { flags: ["udp_ingress"] } },
+  Effect.gen(function* () {
+    const rooms = yield* Room;
+    return {
+      connect: Effect.fn(function* (socket) {
+        const { pull } = yield* socket.reader;
+        const writer = yield* socket.writer;
+        while (true) {
+          for (const packet of yield* pull) {
+            if (typeof packet === "string" || packet.length < 2) continue;
+            const room = rooms.getByName(`room-${packet[0]}`);
+            yield* writer.write(yield* room.receive(packet.subarray(1)));
+          }
+        }
+      }, Effect.catch(() => Effect.void)),
+    };
+  }),
+) {}
+```
+
+## Put the Worker on a public port
+
+A Spectrum application with a `udp/<port>` protocol and
+`trafficType: "worker"` sends every flow on its port to the Worker named
+by `originWorkerId`.
+
+```typescript
+// alchemy.run.ts
+import * as Alchemy from "alchemy";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import Echo from "./src/echo.ts";
+
+export default Alchemy.Stack(
+  "UdpEcho",
+  { providers: Cloudflare.providers(), state: Cloudflare.state() },
+  Effect.gen(function* () {
+    const zone = Cloudflare.Zone.Zone.lookup({ name: "example.com" });
+    const echo = yield* Echo;
+    const app = yield* Cloudflare.Spectrum.Application("EchoUdp", {
+      zoneId: zone.zoneId,
+      dns: { type: "CNAME", name: "udp.example.com" },
+      protocol: "udp/9000",
+      trafficType: "worker",
+      originWorkerId: echo.workerId,
+    });
+    return { host: app.dnsName };
+  }),
+);
+```
+
+After the deploy, `printf ping | nc -u -w 1 udp.example.com 9000` prints
+`PING`.
+
+Without Spectrum Enterprise, a zone gets one UDP Worker-origin
+application next to its one TCP application, each on one port. A UDP
+application takes no edge TLS, so leave `tls` unset.
+
+## Develop locally
+
+Spectrum has no local emulator, and UDP flows only arrive from Spectrum:
+another Worker can't open a UDP socket to yours. Test the public port
+against a deployed stack.

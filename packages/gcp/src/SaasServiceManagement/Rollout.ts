@@ -4,9 +4,11 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -14,7 +16,6 @@ import {
   collectPages,
   expandName,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   lastSegment,
   normalizeLocation,
@@ -55,7 +56,7 @@ export type RolloutProps = {
    * Region of the rollout (`us-central1`, …). Immutable — changing it
    * replaces the rollout. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -64,15 +65,10 @@ export type RolloutProps = {
    */
   rolloutKind?: string;
   /**
-   * Release rolled out to target units. Mutually exclusive with
-   * `flagRelease`. Immutable — changing it replaces the rollout.
+   * Release rolled out to target units. Immutable — changing it replaces
+   * the rollout.
    */
   release?: string;
-  /**
-   * Flag release rolled out to target units. Mutually exclusive with
-   * `release`. Immutable — changing it replaces the rollout.
-   */
-  flagRelease?: string;
   /**
    * CEL filter reducing the eligible unit population for this rollout.
    */
@@ -117,8 +113,6 @@ export type Rollout = Resource<
     release: string | undefined;
     /** Release id (last path segment). */
     releaseId: string | undefined;
-    /** Flag release resource name. */
-    flagRelease: string | undefined;
     /** CEL unit filter. */
     unitFilter: string | undefined;
     /** Effective unit filter snapshotted at start. */
@@ -155,15 +149,39 @@ export type Rollout = Resource<
     endTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RolloutLookup
 >;
 
 /**
+ * Props for {@link Rollout.lookup}: find a rollout this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface RolloutLookup {
+  /**
+   * Rollout id (the `{rollout_id}` segment of
+   * `projects/{project}/locations/{location}/rollouts/{rollout_id}`).
+   */
+  rolloutId: string;
+  /**
+   * Region of the rollout (`us-central1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
+
+/**
  * An App Lifecycle Manager rollout — one execution of a RolloutKind
- * against a Release (or FlagRelease).
+ * against a Release.
  *
- * `rolloutId`, `location`, `rolloutKind`, `release`, and `flagRelease`
- * replace the rollout. Unit filter, strategy override, control action,
+ * `rolloutId`, `location`, `rolloutKind`, and `release` replace the
+ * rollout. Unit filter, strategy override, control action,
  * labels, and annotations update in place. Requests to pause or cancel
  * are only accepted while the rollout is non-terminal.
  *
@@ -188,6 +206,18 @@ export type Rollout = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing rollout
+ * `Rollout.lookup` references a rollout Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared rollout.
+ *
+ * **Example:** Reference an existing rollout
+ * ```typescript
+ * const rollout = GCP.SaasServiceManagement.Rollout.lookup({
+ *   rolloutId: "my-rollout",
+ * });
+ * ```
+ *
  * @resource
  * @category SaasServiceManagement
  */
@@ -205,7 +235,6 @@ const toAttrs = (item: saasservicemgmt.Rollout, project: string) => {
     rolloutKindId: item.rolloutKind ? lastSegment(item.rolloutKind) : undefined,
     release: item.release,
     releaseId: item.release ? lastSegment(item.release) : undefined,
-    flagRelease: item.flagRelease,
     unitFilter: item.unitFilter,
     effectiveUnitFilter: item.effectiveUnitFilter,
     rolloutOrchestrationStrategy: item.rolloutOrchestrationStrategy,
@@ -288,12 +317,18 @@ export const RolloutProvider = () =>
         extra:
           (news.rolloutKind !== undefined &&
             !sameRef(olds?.rolloutKind ?? output?.rolloutKind, news.rolloutKind)) ||
-          (news.release !== undefined &&
-            !sameRef(olds?.release ?? output?.release, news.release)) ||
-          (news.flagRelease !== undefined &&
-            (olds?.flagRelease ?? output?.flagRelease ?? "") !== news.flagRelease),
+          (news.release !== undefined && !sameRef(olds?.release ?? output?.release, news.release)),
       });
     }),
+
+    lookup: Effect.fn(function* ({ rolloutId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceName(env.project, location, COLLECTION, rolloutId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -337,18 +372,15 @@ export const RolloutProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsRollouts({
+            rolloutKind,
+            release,
+            unitFilter: news.unitFilter,
+            rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
+            control: news.control,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             rolloutId,
-            body: {
-              rolloutKind,
-              release,
-              flagRelease: news.flagRelease,
-              unitFilter: news.unitFilter,
-              rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
-              control: news.control,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -363,14 +395,15 @@ export const RolloutProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const filterChanged =
         news.unitFilter !== undefined && (current.unitFilter ?? "") !== news.unitFilter;
       const strategyChanged =
         news.rolloutOrchestrationStrategy !== undefined &&
         (current.rolloutOrchestrationStrategy ?? "") !== news.rolloutOrchestrationStrategy;
       const controlChanged =
-        news.control !== undefined && fingerprint(current.control) !== fingerprint(news.control);
+        news.control !== undefined &&
+        stablePrunedJson(current.control) !== stablePrunedJson(news.control);
       const mask = fieldMask([
         labelsChanged && "labels",
         annotationsChanged && "annotations",
@@ -381,17 +414,14 @@ export const RolloutProvider = () =>
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsRollouts({
+          etag: current.etag,
+          unitFilter: news.unitFilter,
+          rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
+          control: news.control,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            unitFilter: news.unitFilter,
-            rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
-            control: news.control,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 

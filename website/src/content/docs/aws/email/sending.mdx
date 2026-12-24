@@ -9,7 +9,7 @@ SES sends email for you. Before it sends from an address, you prove you own it: 
 
 An identity is a domain like `mail.example.com` or a single address. A domain identity is verified with **DKIM**: SES gives you three keys to publish as DNS records, and signs every message with them, so receiving servers can check the mail really came from your domain.
 
-Every message you send builds or spends your **reputation**: how often your mail bounces, is marked as spam, or is opened. Receiving servers use it to decide whether your mail reaches the inbox. Everything after the first send in this chapter, from contact lists to dedicated IPs, exists to protect it.
+Every message you send builds or spends your **reputation**: how often your mail bounces, is marked as spam, or is opened. Receiving servers use it to decide whether your mail reaches the inbox. Everything after the first send, from contact lists to dedicated IPs, exists to protect it.
 
 :::note
 New SES accounts start in the **sandbox**: you can only send to
@@ -49,11 +49,27 @@ generates Easy DKIM tokens you publish as CNAME records:
 const identity = yield* SES.EmailIdentity("Sender", {
   emailIdentity: "mail.example.com",
 });
-// publish identity.dkimTokens as CNAME records to finish verifying
 ```
 
-Each token in `identity.dkimTokens` is published as
-`{token}._domainkey.mail.example.com CNAME {token}.dkim.amazonses.com`.
+`identity.dkimRecords` holds the three CNAME records to publish, so
+verification is one DNS record per entry:
+
+```typescript
+for (const i of [0, 1, 2]) {
+  yield* Cloudflare.DNS.Record(`Dkim${i}`, {
+    zoneId,
+    type: "CNAME",
+    name: identity.dkimRecords.pipe(Output.map((records) => records[i]!.name)),
+    content: identity.dkimRecords.pipe(Output.map((records) => records[i]!.value)),
+  });
+}
+```
+
+Each record is `{token}._domainkey.mail.example.com CNAME
+{token}.{dkimSigningHostedZone}`. The target zone depends on the region
+and partition (`dkim.amazonses.com`, `dkim.eu-south-1.amazonses.com`,
+`dkim.eusc-de-east-1.amazonses.eu`, …), which is why the raw
+`dkimTokens` and `dkimSigningHostedZone` are exposed too.
 For an address identity (`hello@example.com` instead of a domain),
 SES emails a verification link and there are no DKIM records to
 publish. The identity is usable once `verificationStatus` reaches

@@ -4,16 +4,17 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   connectionProfileOf,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   locationParent,
@@ -59,7 +60,7 @@ export type MigrationJobProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the job.
    * `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -249,8 +250,32 @@ export type MigrationJob = Resource<
     endTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  MigrationJobLookup
 >;
+
+/**
+ * Props for {@link MigrationJob.lookup}: find a migration job this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface MigrationJobLookup {
+  /**
+   * Migration job id (the `{migrationJob}` segment of
+   * `projects/{project}/locations/{location}/migrationJobs/{migrationJob}`).
+   */
+  migrationJobId: string;
+  /**
+   * Region (`us-central1`, …). `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Database Migration Service migration job: copies data from a source
@@ -269,7 +294,7 @@ export type MigrationJob = Resource<
  *     host: "10.0.0.8",
  *     port: 3306,
  *     username: "dms",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  * });
  * const dest = yield* GCP.DataMigration.ConnectionProfile("MysqlDest", {
@@ -278,7 +303,7 @@ export type MigrationJob = Resource<
  *       sourceId: source.name,
  *       databaseVersion: "MYSQL_8_0",
  *       tier: "db-n1-standard-1",
- *       rootPassword: process.env.MYSQL_ROOT_PASSWORD,
+ *       rootPassword: yield* Config.redacted("MYSQL_ROOT_PASSWORD"),
  *     },
  *   },
  * });
@@ -287,6 +312,19 @@ export type MigrationJob = Resource<
  *   source: source.name,
  *   destination: dest.name,
  *   staticIpConnectivity: {},
+ * });
+ * ```
+ *
+ * ### Looking up an existing migration job
+ * `MigrationJob.lookup` references a migration job Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * migration job.
+ *
+ * **Example:** Reference an existing migration job
+ * ```typescript
+ * const migrationJob = GCP.DataMigration.MigrationJob.lookup({
+ *   migrationJobId: "my-migration-job",
  * });
  * ```
  *
@@ -433,6 +471,15 @@ export const MigrationJobProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ migrationJobId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, migrationJobId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const migrationJobId = yield* toPhysicalId(
@@ -511,9 +558,9 @@ export const MigrationJobProvider = () =>
       if (current === undefined) {
         const created = yield* dm
           .createProjectsLocationsMigrationJobs({
+            ...body,
             parent: locationParent(env.project, location),
             migrationJobId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -530,21 +577,25 @@ export const MigrationJobProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
-      const dumpFlagsChanged = fingerprint(current.dumpFlags) !== fingerprint(news.dumpFlags);
+      const dumpFlagsChanged =
+        stablePrunedJson(current.dumpFlags) !== stablePrunedJson(news.dumpFlags);
       const dumpPathChanged = (current.dumpPath ?? "") !== (news.dumpPath ?? "");
       const dumpTypeChanged =
         news.dumpType !== undefined && (current.dumpType ?? "") !== news.dumpType;
       const performanceChanged =
-        fingerprint(current.performanceConfig) !== fingerprint(news.performanceConfig);
+        stablePrunedJson(current.performanceConfig) !== stablePrunedJson(news.performanceConfig);
       const filterChanged = (current.filter ?? "") !== (news.filter ?? "");
-      const objectsChanged = fingerprint(current.objectsConfig) !== fingerprint(news.objectsConfig);
+      const objectsChanged =
+        stablePrunedJson(current.objectsConfig) !== stablePrunedJson(news.objectsConfig);
       const conversionChanged =
-        fingerprint(current.conversionWorkspace) !== fingerprint(news.conversionWorkspace);
+        stablePrunedJson(current.conversionWorkspace) !==
+        stablePrunedJson(news.conversionWorkspace);
       const vpcChanged =
-        fingerprint(current.vpcPeeringConnectivity) !== fingerprint(news.vpcPeeringConnectivity);
+        stablePrunedJson(current.vpcPeeringConnectivity) !==
+        stablePrunedJson(news.vpcPeeringConnectivity);
       const sshChanged =
-        fingerprint(publicReverseSsh(current.reverseSshConnectivity)) !==
-        fingerprint(publicReverseSsh(news.reverseSshConnectivity));
+        stablePrunedJson(publicReverseSsh(current.reverseSshConnectivity)) !==
+        stablePrunedJson(publicReverseSsh(news.reverseSshConnectivity));
       const nextKind = connectivityKind({
         staticIpConnectivity,
         vpcPeeringConnectivity: news.vpcPeeringConnectivity,
@@ -553,16 +604,18 @@ export const MigrationJobProvider = () =>
       const previousKind = connectivityKind(current);
       const staticChanged = nextKind === "static" && previousKind !== "static";
       const homogeneousChanged =
-        fingerprint(current.mysqlHomogeneousConfig) !== fingerprint(news.mysqlHomogeneousConfig) ||
-        fingerprint(current.postgresHomogeneousConfig) !==
-          fingerprint(news.postgresHomogeneousConfig) ||
-        fingerprint(current.sqlserverHomogeneousMigrationJobConfig) !==
-          fingerprint(news.sqlserverHomogeneousMigrationJobConfig) ||
-        fingerprint(current.sqlserverToPostgresConfig) !==
-          fingerprint(news.sqlserverToPostgresConfig) ||
-        fingerprint(current.oracleToPostgresConfig) !== fingerprint(news.oracleToPostgresConfig) ||
-        fingerprint(current.postgresToSqlserverConfig) !==
-          fingerprint(news.postgresToSqlserverConfig);
+        stablePrunedJson(current.mysqlHomogeneousConfig) !==
+          stablePrunedJson(news.mysqlHomogeneousConfig) ||
+        stablePrunedJson(current.postgresHomogeneousConfig) !==
+          stablePrunedJson(news.postgresHomogeneousConfig) ||
+        stablePrunedJson(current.sqlserverHomogeneousMigrationJobConfig) !==
+          stablePrunedJson(news.sqlserverHomogeneousMigrationJobConfig) ||
+        stablePrunedJson(current.sqlserverToPostgresConfig) !==
+          stablePrunedJson(news.sqlserverToPostgresConfig) ||
+        stablePrunedJson(current.oracleToPostgresConfig) !==
+          stablePrunedJson(news.oracleToPostgresConfig) ||
+        stablePrunedJson(current.postgresToSqlserverConfig) !==
+          stablePrunedJson(news.postgresToSqlserverConfig);
       const mask = fieldMask([
         labelsChanged && "labels",
         displayNameChanged && "displayName",
@@ -586,12 +639,9 @@ export const MigrationJobProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* dm.patchProjectsLocationsMigrationJobs({
+          ...body,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            ...body,
-            name: current.name ?? name,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);
