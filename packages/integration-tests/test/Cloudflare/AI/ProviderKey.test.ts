@@ -240,3 +240,65 @@ test.provider(
     ],
   },
 );
+
+test.provider(
+  "replacing the parent AI.Gateway cascades replacement through ProviderKey",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const gatewayV1 = `${GATEWAY_ID}-gw-v1`;
+      const gatewayV2 = `${GATEWAY_ID}-gw-v2`;
+
+      const program = (gatewayId: string) =>
+        Effect.gen(function* () {
+          const store = yield* Cloudflare.SecretsStore.Store("PkGwReplaceStore");
+          const gateway = yield* Cloudflare.AI.Gateway("PkGwReplaceGateway", {
+            id: gatewayId,
+            storeId: store.storeId,
+          });
+          return yield* Cloudflare.AI.ProviderKey("PkGwReplaceKey", {
+            store,
+            gatewayId: gateway.gatewayId,
+            providerSlug: PROVIDER_SLUG,
+            value: Redacted.make("alchemy-test-not-a-real-key"),
+          });
+        });
+
+      const v1 = yield* stack.deploy(program(gatewayV1));
+      expect(v1.secret.secretName).toEqual(`${gatewayV1}_${PROVIDER_SLUG}_default`);
+      expect(v1.gatewayProvider.gatewayId).toEqual(gatewayV1);
+
+      const plan = yield* stack.plan(program(gatewayV2));
+      expect(plan.resources.PkGwReplaceGateway!.action).toEqual("replace");
+      expect(plan.resources["PkGwReplaceKey/Secret"]!.action).toEqual("replace");
+      expect(plan.resources["PkGwReplaceKey/Provider"]!.action).toEqual("replace");
+
+      const v2 = yield* stack.deploy(program(gatewayV2));
+      expect(v2.secret.secretName).toEqual(`${gatewayV2}_${PROVIDER_SLUG}_default`);
+      expect(v2.secret.secretId).not.toEqual(v1.secret.secretId);
+      expect(v2.gatewayProvider.gatewayId).toEqual(gatewayV2);
+      expect(v2.gatewayProvider.secretId).toEqual(v2.secret.secretId);
+      expect(v2.gatewayProvider.providerConfigId).not.toEqual(v1.gatewayProvider.providerConfigId);
+
+      // The previous gateway's secret must be reclaimed with no orphan left behind.
+      const oldSecret = yield* secretsStore
+        .getStoreSecret({
+          accountId: v1.secret.accountId,
+          storeId: v1.secret.storeId,
+          secretId: v1.secret.secretId,
+        })
+        .pipe(Effect.catchTag("SecretNotFound", () => Effect.succeed(undefined)));
+      expect(oldSecret).toBeUndefined();
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:ai",
+      "provider:cloudflare:secretsstore",
+      "live",
+    ],
+  },
+);
