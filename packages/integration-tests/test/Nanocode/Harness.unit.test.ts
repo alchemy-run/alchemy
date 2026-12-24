@@ -35,6 +35,28 @@ const layer = (path: string, wait: Effect.Effect<void> = Effect.void) =>
   Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
     Layer.provideMerge(Layer.mergeAll(cannedLive(wait), SqliteStorage(path))),
   );
+/** Storage in memory whose transactions go through `on`. */
+const intercepted = (
+  on: (
+    statements: Contracts.Statement[],
+    run: () => ReturnType<Contracts.SqlHost["transaction"]>,
+  ) => ReturnType<Contracts.SqlHost["transaction"]>,
+) =>
+  Layer.effect(
+    Storage,
+    Effect.gen(function* () {
+      const storage = yield* Storage;
+      const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+      return {
+        ...storage,
+        sql: {
+          ...host,
+          transaction: (kind, op, statements, ...rest) =>
+            on(statements, () => host.transaction(kind, op, statements, ...rest)),
+        },
+      };
+    }),
+  ).pipe(Layer.provide(SqliteStorage(":memory:")));
 const png = { mediaType: "image/png", data: base64ToBytes(pixel) } as const;
 const pdf = { mediaType: "application/pdf", data: report, fileName: "q3.pdf" } as const;
 
@@ -344,6 +366,40 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(live));
       }).pipe(Effect.provide(SqliteStorage(":memory:"))),
     );
+  test.live("a stored message whose reply is lost runs before what is sent next", () => {
+    let lose = false;
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("lost");
+      yield* session.prompt("Warm up.");
+      lose = true;
+      const sent = session.send("first-marker", { requestId: "one" });
+      expect((yield* Effect.flip(sent)).message).toContain("reply lost");
+      yield* session.prompt("second-marker");
+      const { items } = yield* session.history();
+      expect(items.flatMap(({ item }) => (item.type === "user" ? [item.text] : []))).toEqual([
+        "Warm up.",
+        "first-marker",
+        "second-marker",
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              cannedLive(Effect.void),
+              intercepted(async (statements, run) => {
+                const rows = await run();
+                if (!lose || !statements.some(([query]) => /^INSERT INTO \w+_inbox/.test(query)))
+                  return rows;
+                lose = false;
+                throw new Error("reply lost");
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
   for (const [outcome, stored, lookup] of [
     ["is final when its reply is lost", false, "answers"],
     ["ends its followers when its reply and lookup are lost", false, "fails"],
@@ -595,6 +651,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       class Large extends AI.Model<Large>()("large") {}
       class Switcher extends AI.Process<Switcher>()("Switcher", {}) {}
       const rounds: string[] = [];
+      let refuse = false;
       const used = Response.Usage.make({
         inputTokens: {
           total: 31_900,
@@ -630,7 +687,13 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           Layer.mergeAll(
             Small.layer(answers("small"), { contextWindow: 32_000, maxTokens: 1000 }),
             Large.layer(answers("large")),
-            SqliteStorage(":memory:"),
+            intercepted(async (statements, run) => {
+              if (refuse && statements.some((params) => String(params[2]).includes('"small"'))) {
+                refuse = false;
+                throw new Error("storage unavailable");
+              }
+              return run();
+            }),
           ),
         ),
       );
@@ -650,6 +713,17 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         expect(small.rounds.length).toBeGreaterThan(1);
         expect(new Set(small.rounds)).toEqual(new Set(["small"]));
         expect(yield* ask(Large)).toEqual(large);
+        // A switch that failed first still gets the small model's window.
+        refuse = true;
+        const again = { model: Small, requestId: "again" };
+        expect((yield* Effect.flip(session.prompt("Take a note.", again))).message).toContain(
+          "storage unavailable",
+        );
+        rounds.length = 0;
+        yield* session.prompt("Take a note.", again);
+        expect(refuse).toBe(false);
+        expect(rounds.length).toBeGreaterThan(1);
+        expect(new Set(rounds)).toEqual(new Set(["small"]));
       }).pipe(Effect.provide(live));
     },
     { timeout: 20000 },

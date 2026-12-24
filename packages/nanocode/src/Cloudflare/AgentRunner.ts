@@ -204,6 +204,18 @@ function createRunner({ instructions, tools, limits, actorKeys = [] }: Catalog):
     hands: "attached",
     async authenticate(request, bindings) {
       const principal = await authenticate(request, bindings);
+      const name = sessionName(request);
+      // A session this isolate holds takes a turn without asking its object first. A deleted
+      // one has no actor either, so this comes before the refusal of one never started.
+      if (
+        principal &&
+        name !== undefined &&
+        bindings.generation !== undefined &&
+        (await sessionObject(bindings.SESSIONS, principal.account, name).alchemyReplaced(
+          bindings.generation,
+        ))
+      )
+        throw Object.assign(new Error("session deleted"), { name: "Lease.DeletedError" });
       if (
         principal &&
         settings.process &&
@@ -211,14 +223,8 @@ function createRunner({ instructions, tools, limits, actorKeys = [] }: Catalog):
       )
         return null;
       if (principal && bindings.stream) bindings.stream.principal = principal;
-      const name = sessionName(request);
-      if (principal && name !== undefined) {
-        const stub = sessionObject(bindings.SESSIONS, principal.account, name);
-        // A session this isolate holds takes a turn without asking its object first.
-        if (bindings.generation !== undefined && (await stub.alchemyReplaced(bindings.generation)))
-          throw Object.assign(new Error("session deleted"), { name: "Lease.DeletedError" });
+      if (principal && name !== undefined)
         await dropDeleted(runner, bindings, principal.account, name);
-      }
       return principal;
     },
     egress: (bindings) => (settings.guardModels ? bindings.TOOLS! : egress(bindings)),
@@ -392,10 +398,11 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
   }
   if (!name || name.includes("\0")) return new Response(null, { status: 400 });
   if (state) {
-    const refusal = await refuseUnstarted(bindings, principal, name);
-    if (refusal) return refusal;
     const url = new URL(request.url);
     const stub = sessionObject(bindings.SESSIONS, principal.account, name);
+    if (generation !== undefined && (await stub.alchemyReplaced(generation))) return gone();
+    const refusal = await refuseUnstarted(bindings, principal, name);
+    if (refusal) return refusal;
     const implicit = implicitModel(settings.provider, settings.model);
     if (readModel && url.searchParams.has("exists"))
       return Response.json({ exists: await stub.alchemyExists() });

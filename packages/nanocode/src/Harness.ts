@@ -409,7 +409,12 @@ function makeEngine(
             ? refuse("Session was deleted")
             : body.pipe(
                 Effect.exit,
-                Effect.flatMap((exit) => Effect.andThen(closeIdle, exit)),
+                Effect.flatMap((exit) => {
+                  // What failed can have changed the store and not the runtime, or the other
+                  // way round. The next use opens one from the store.
+                  if (Exit.isFailure(exit) && opened) opened.reusable = false;
+                  return Effect.andThen(closeIdle, exit);
+                }),
               ),
         ).pipe(
           Effect.catchDefect((defect) => Effect.fail(defect)),
@@ -1298,8 +1303,7 @@ function makeEngine(
         settings: (settings) =>
           task(
             Effect.gen(function* () {
-              const session = yield* requireIdle;
-              const { runtime, entry } = session;
+              const { runtime, entry } = yield* requireIdle;
               if (!entry.native) return yield* refuse("Nanocode settings require a native model");
               if (entry.size || entry.stopReason)
                 return yield* refuse("Configure Nanocode settings before the first turn");
@@ -1308,11 +1312,6 @@ function makeEngine(
               if (settings.service_tier !== undefined) next.service_tier = settings.service_tier;
               yield* attempt(() => runtime.settings(next)).pipe(
                 Effect.andThen(() => save({ ...entry, settings: next })),
-                Effect.tapCause(() =>
-                  Effect.sync(() => {
-                    session.reusable = false;
-                  }),
-                ),
               );
               entry.settings = next;
             }),

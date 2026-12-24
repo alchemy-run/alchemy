@@ -551,6 +551,7 @@ test(
       reply: "verified",
       denied: "Failure",
       switched: "Failure",
+      followed: "SessionDeleted",
       cleared: true,
     });
   }),

@@ -89,7 +89,12 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             const reply = yield* session.prompt("who");
             const switched = yield* Effect.result(session.prompt("again", { model: Restricted }));
             const previous = yield* session.history();
+            const follower = yield* session
+              .events()
+              .pipe(Stream.runDrain, Effect.flip, Effect.timeout("20 seconds"), Effect.forkChild);
+            yield* Effect.sleep("2 seconds");
             yield* interview.delete(key);
+            const { cause } = yield* Fiber.join(follower);
             yield* interview.start(key, { as: Owner.context("bob") });
             const fresh = yield* session.history();
             const other = crypto.randomUUID();
@@ -102,6 +107,7 @@ export default class SplitProcess extends Worker<SplitProcess>()(
               reply: reply.text,
               denied: denied._tag,
               switched: switched._tag,
+              followed: (cause as { _tag?: string } | undefined)?._tag,
               cleared: previous.items.length > 0 && fresh.items.length === 0,
             });
           }).pipe(Effect.catch((error) => HttpServerResponse.json({ error: String(error) })));
