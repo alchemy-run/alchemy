@@ -23,6 +23,8 @@ export interface ExecResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** The sandbox cut the output off at its own limit. */
+  readonly truncated?: boolean;
 }
 
 export interface ExecOptions {
@@ -97,6 +99,8 @@ export interface SandboxHandle {
       readonly stderr?: string;
       /** Daytona prints both streams as one. */
       readonly result?: string;
+      /** The platform cut the output off at its own limit. */
+      readonly truncated?: boolean;
     },
     unknown,
     RuntimeContext
@@ -256,6 +260,7 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
           exitCode: result.exitCode ?? 0,
           stdout: result.stdout ?? result.result ?? "",
           stderr: result.stderr ?? "",
+          ...(result.truncated ? { truncated: true } : {}),
         })),
         // A harness runs this where the platform's runtime context is provided.
       ) as unknown as Effect.Effect<ExecResult, SandboxError>;
@@ -287,9 +292,11 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
       // A harness runs this where the platform's runtime context is provided.
     ) as unknown as Effect.Effect<A, SandboxError>;
   const files = handle.files;
+  // A platform's own file calls can be shell commands, which take a leading hyphen as an option.
+  const named = (path: string) => (path.startsWith("-") ? `./${path}` : path);
   const readFile = (operation: string, path: string) =>
     files !== undefined
-      ? own(operation, path, files.read(path))
+      ? own(operation, path, files.read(named(path)))
       : // A pipeline ends with its last command's status: a file that
         // cannot be read is refused first, not read as empty.
         Effect.map(
@@ -308,7 +315,7 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
       Effect.map(readFile("readTextFile", path), (bytes) => new TextDecoder().decode(bytes)),
     writeFile: (path, content) =>
       files !== undefined
-        ? Effect.asVoid(own("writeFile", path, files.write(path, content)))
+        ? Effect.asVoid(own("writeFile", path, files.write(named(path), content)))
         : Effect.gen(function* () {
             const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
             yield* file("writeFile", path, `mkdir -p -- "$(dirname -- "$0")" && : >"$0"`);

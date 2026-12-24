@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as AI from "./CodingTools.ts";
-import { Sandbox, Sandboxes, type SandboxError } from "./Sandbox.ts";
+import { type ExecResult, Sandbox, Sandboxes, type SandboxError } from "./Sandbox.ts";
 
 /**
  * A tool whose calls run in the session's sandbox. Its handler asks for the
@@ -47,6 +47,8 @@ export const Bash = AI.Bash.make(
       exitCode: Schema.Number,
       stdout: Schema.String,
       stderr: Schema.String,
+      /** The sandbox cut the output off before its end. */
+      truncated: Schema.optional(Schema.Boolean),
     }),
   },
   inSandbox(
@@ -59,6 +61,7 @@ export const Bash = AI.Bash.make(
         exitCode: result.exitCode,
         stdout: tail(result.stdout),
         stderr: tail(result.stderr),
+        ...(result.truncated ? { truncated: true } : {}),
       };
     }),
   ),
@@ -179,17 +182,20 @@ export const Edit = AI.Edit.make(
 
 /**
  * Shell that sets `p` to the path in `$1`, with a leading `~` as the home
- * directory: a path given as an argument is not expanded by a shell.
+ * directory: a path given as an argument is not expanded by a shell. A file
+ * named `-` is given as `./-`, which `grep` and `cd` don't read as their own `-`.
  */
-const HOME_PATH = 'p=$1; case $p in "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"} ;; esac';
+const HOME_PATH = 'p=$1; case $p in "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"} ;; -) p=./- ;; esac';
 
 const MAX_LINES = 200;
 
-const lines = (text: string) => {
-  const all = text.split("\n").filter((line) => line.length > 0);
+const lines = ({ stdout, truncated = false }: ExecResult) => {
+  // Output the sandbox cut off can end inside a line, which is then no match to report.
+  const whole = truncated ? stdout.slice(0, stdout.lastIndexOf("\n") + 1) : stdout;
+  const all = whole.split("\n").filter((line) => line.length > 0);
   return {
     matches: all.slice(0, MAX_LINES),
-    truncated: all.length > MAX_LINES,
+    truncated: truncated || all.length > MAX_LINES,
   };
 };
 
@@ -235,7 +241,7 @@ export const Grep = AI.Grep.make(
       if (result.exitCode > 1) {
         return yield* Effect.fail(result.stderr.trim() || "grep could not search");
       }
-      return lines(result.stdout);
+      return lines(result);
     }),
   ),
 );
@@ -274,7 +280,7 @@ export const Glob = AI.Glob.make(
       if (result.exitCode !== 0) {
         return yield* Effect.fail(result.stderr.trim() || "glob could not search");
       }
-      return lines(result.stdout);
+      return lines(result);
     }),
   ),
 );

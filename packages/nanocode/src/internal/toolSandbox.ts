@@ -128,7 +128,12 @@ export function workspaceForTool(
                 timeout_ms: options?.timeout ?? null,
               },
             );
-            return { exitCode: result.exit_code, stdout: result.stdout, stderr: result.stderr };
+            return {
+              exitCode: result.exit_code,
+              stdout: result.stdout,
+              stderr: result.stderr,
+              truncated: result.truncated,
+            };
           } finally {
             signal.removeEventListener("abort", cancel);
           }

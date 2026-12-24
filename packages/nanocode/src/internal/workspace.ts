@@ -57,17 +57,21 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
     async run({ command, cwd, timeout_ms, stdin }, signal) {
       const exec = (args: string[]) =>
         run(sandbox.exec(args, { cwd, timeout: timeout_ms ?? 600_000 }), { signal });
-      const { stdout, stderr, exitCode } =
-        stdin === undefined
-          ? await exec(["bash", "-c", command])
-          : await withInput(stdin, (file) =>
-              exec(["sh", "-c", 'exec bash -c "$1" < "$2"', "sh", command, file]),
-            );
+      const {
+        stdout,
+        stderr,
+        exitCode,
+        truncated = false,
+      } = stdin === undefined
+        ? await exec(["bash", "-c", command])
+        : await withInput(stdin, (file) =>
+            exec(["sh", "-c", 'exec bash -c "$1" < "$2"', "sh", command, file]),
+          );
       return {
         stdout: stdout.slice(0, outputLimit),
         stderr: stderr.slice(0, outputLimit),
         exit_code: exitCode,
-        truncated: stdout.length > outputLimit || stderr.length > outputLimit,
+        truncated: truncated || stdout.length > outputLimit || stderr.length > outputLimit,
       };
     },
   } satisfies Contracts.WorkspaceHost;

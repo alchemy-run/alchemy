@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { workspaceForTool } from "../../../nanocode/src/internal/toolSandbox.ts";
 import { Editor, EditorLive, model, scripted, Scripted, file } from "./fixtures/Editor.ts";
 import { usage } from "./fixtures/Vision.ts";
 
@@ -155,6 +156,9 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
             await said(tools.write({ path: "-data/report.txt", content: "kept" })),
             await said(tools.glob({ path: "-data", pattern: "*" })),
             await said(tools.write({ path: "-data/report.txt/below", content: "lost" })),
+            await said(tools.write({ path: "-/notes.txt", content: "kept" })),
+            await said(tools.glob({ path: "-", pattern: "*" })),
+            await said(tools.grep({ path: "-", pattern: "kept" })),
             await said(tools.bash({ command: "true", timeout: 0 })),
           ]) + ">");
         `);
@@ -164,7 +168,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
           Effect.provide(
             Editor.toLayer({
               description: "Edit.",
-            })`Use ${AI.CodeMode(AI.Edit, AI.Write, AI.Glob, AI.Bash)}.`.pipe(
+            })`Use ${AI.CodeMode(AI.Edit, AI.Write, AI.Grep, AI.Glob, AI.Bash)}.`.pipe(
               Layer.provideMerge(
                 Layer.mergeAll(
                   HarnessLive,
@@ -185,6 +189,9 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
           { bytes: 4 },
           { matches: ["report.txt"], truncated: false },
           expect.stringContaining("mkdir"),
+          { bytes: 4 },
+          { matches: ["notes.txt"], truncated: false },
+          { matches: ["./-/notes.txt:1:kept"], truncated: false },
           expect.stringContaining("greater than 0"),
         ]);
         // The session's own directory is the only other entry beside the two files.
@@ -197,6 +204,80 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
         expect(yield* fs.readFile(marked)).toEqual(new TextEncoder().encode("\uFEFFready\r\n"));
         expect(yield* fs.readFile(binary)).toEqual(new Uint8Array([100, 0xff, 0xfe]));
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 10000 },
+  );
+  test.live(
+    "output the workspace cut off is reported, and its own file calls get no path like an option",
+    () => {
+      const written: string[] = [];
+      const service = {
+        run: async () => ({
+          stdout: "src/a.ts:1:one\nsrc/b.ts:2:two\nsrc/unfin",
+          stderr: "",
+          exit_code: 0,
+          truncated: true,
+        }),
+        write: async (_call: unknown, path: string) => {
+          written.push(path);
+        },
+      };
+      const env = {
+        WORK: {
+          getByName: () => ({ id: { toString: () => "object" }, alchemyWorkspace: async () => 1 }),
+        },
+        WORKSANDBOX: service,
+      };
+      const open = workspaceForTool(env, "WORK", {
+        account_id: "account",
+        session_name: "name",
+        session_id: "session",
+      } as never)!;
+      const script = scripted(`
+        text("<" + JSON.stringify([
+          await tools.grep({ pattern: "o" }),
+          await tools.glob({ pattern: "**" }),
+          (await tools.bash({ command: "cat long" })).truncated,
+          await tools.write({ path: "-data/report.txt", content: "kept" }),
+        ]) + ">");
+      `);
+      return Effect.gen(function* () {
+        const { text } = yield* (yield* Editor).get("cut").prompt("Search.");
+        const matches = ["src/a.ts:1:one", "src/b.ts:2:two"];
+        expect(JSON.parse(text.slice(text.indexOf("<") + 1, text.lastIndexOf(">")))).toEqual([
+          { matches, truncated: true },
+          { matches, truncated: true },
+          true,
+          { bytes: 4 },
+        ]);
+        expect(written).toEqual(["./-data/report.txt"]);
+      }).pipe(
+        Effect.provide(
+          Editor.toLayer({
+            description: "Search.",
+          })`Use ${AI.CodeMode(AI.Write, AI.Grep, AI.Glob, AI.Bash)}.`.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                HarnessLive,
+                CodingTools,
+                AI.DefaultModel(Scripted),
+                RuntimeContext.phantom,
+              ),
+            ),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                script,
+                Layer.succeed(AI.Sandboxes, {
+                  open: () => open,
+                  suspend: () => Effect.void,
+                  remove: () => Effect.void,
+                }),
+                SqliteStorage(":memory:"),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
     { timeout: 10000 },
   );
   test.live(
