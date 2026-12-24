@@ -115,12 +115,13 @@ export const pinCollectionEnvironment = <
 ): A => {
   const wrap = (provider: ProviderService | undefined) => {
     if (provider === undefined) return undefined;
-    // Stamp the registration-captured live environment so Binding clients
+    // Expose the registration-captured live environment so Binding clients
     // for `Alchemy.remote()` resources can provide it closest — in a
     // `dev` run ambient is the emulator, and an unwrapped live client
-    // would miss the real cloud.
-    Object.assign(provider, { liveDataPlane: () => environment });
-    return withProviderContext(provider, environment);
+    // would miss the real cloud. Set on a copy: a `Provider.succeed` service
+    // is a constant of its layer, so whatever is written on it lives as long
+    // as the layer and outlasts this build.
+    return withProviderContext({ ...provider, liveDataPlane: () => environment }, environment);
   };
   const wrapped: Record<string, ProviderService> = {};
   for (const [type, provider] of Object.entries(collection.providers)) {

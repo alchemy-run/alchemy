@@ -588,3 +588,28 @@ test.provider(
     }),
   { tags: ["unit"] },
 );
+
+/** What the next plan of `ReplannedWidget` names its tool. */
+let toolName = "first";
+class ReplannedWidget extends Widget()("ReplannedWidget") {}
+const ReplannedWidgetLive = ReplannedWidget.make(
+  { name: "replanned" },
+  Effect.suspend(() => framed("Tool", toolName)(Effect.succeed({}))),
+);
+
+test.provider(
+  "planning a class again records only the new build",
+  (stack) =>
+    Effect.gen(function* () {
+      const replanned = Effect.gen(function* () {
+        yield* ReplannedWidget as unknown as Effect.Effect<{ name: string }>;
+      }).pipe(Effect.provide([ReplannedWidgetLive as Layer.Layer<never>]));
+      yield* stack.plan(replanned);
+      toolName = "second";
+      yield* stack.plan(replanned);
+      expect(JSON.parse(stored.ALCHEMY_CAPABILITIES as string).terms).toEqual({
+        "Tool:second": [],
+      });
+    }),
+  { tags: ["unit"] },
+);

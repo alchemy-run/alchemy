@@ -1,8 +1,11 @@
 import * as AWS from "@alchemy.run/aws";
-import { expect } from "@alchemy.run/test";
+import { pinCollectionEnvironment } from "@alchemy.run/aws/Local/ProviderContext";
+import { expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import type { ProviderService } from "alchemy/Provider";
+import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -60,4 +63,29 @@ test.provider(
       expect(missing).toEqual([]);
     }),
   { tags: ["provider:aws", "local"] },
+);
+
+// A `Provider.succeed` service is one object for every build of its layer.
+it.effect(
+  "a provider in two collections keeps the environment of each",
+  () =>
+    Effect.sync(() => {
+      const provider: ProviderService = {
+        list: () => Effect.succeed([]),
+        reconcile: () => Effect.succeed({}),
+        delete: () => Effect.void,
+      };
+      const collection = {
+        kind: "ProviderCollection",
+        get: () => provider,
+        providers: { "Test.Shared": provider },
+      } as const;
+      const first = Layer.succeed(Stage, "first");
+      const second = Layer.succeed(Stage, "second");
+      const pinnedToFirst = pinCollectionEnvironment(collection, first);
+      const pinnedToSecond = pinCollectionEnvironment(collection, second);
+      expect(pinnedToFirst.providers["Test.Shared"]?.liveDataPlane?.()).toBe(first);
+      expect(pinnedToSecond.providers["Test.Shared"]?.liveDataPlane?.()).toBe(second);
+    }),
+  { tags: ["unit", "provider:aws", "local"] },
 );
