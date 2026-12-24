@@ -135,7 +135,10 @@ export const NodePoolProvider = () =>
       }
       const name = olds.name ?? (yield* physicalName(id));
       const byName = yield* observeByName(clusterId, name);
-      return Option.getOrUndefined(Option.map(byName, (p) => toAttrs(clusterId, p)));
+      return byName.pipe(
+        Option.map((p) => toAttrs(clusterId, p)),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

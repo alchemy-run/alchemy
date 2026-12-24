@@ -552,11 +552,9 @@ export const objectStorage = (
         }),
       )) as ObjectStorage["delete"],
     list: <T>(query: ListOptions = {}) =>
-      run(
-        Effect.map(
-          list(query),
-          (rows) => new Map(rows.map(([key, value]) => [key, decode<T>(value)])),
-        ),
+      list(query).pipe(
+        Effect.map((rows) => new Map(rows.map(([key, value]) => [key, decode<T>(value)]))),
+        run,
       ),
     // Held across the whole transaction, as Cloudflare's gate is: nothing
     // else on the instance reads what it has written before it commits.
@@ -576,13 +574,16 @@ export const objectStorage = (
               );
             }
             writing = new Map();
-            return Effect.flatMap(Effect.exit(restore(effect)), (exit) => {
-              const writes = writing!;
-              writing = undefined;
-              return Exit.isFailure(exit)
-                ? exit
-                : commit(writes).pipe(Effect.orDie, lock.withPermits(1), Effect.as(exit.value));
-            });
+            return restore(effect).pipe(
+              Effect.exit,
+              Effect.flatMap((exit) => {
+                const writes = writing!;
+                writing = undefined;
+                return Exit.isFailure(exit)
+                  ? exit
+                  : commit(writes).pipe(Effect.orDie, lock.withPermits(1), Effect.as(exit.value));
+              }),
+            );
           }),
         ),
       ) as never,

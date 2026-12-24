@@ -107,7 +107,7 @@ export const writePack = (
                 : Stream.empty;
             }),
           );
-          return Stream.concat(Stream.concat(head, zdata), progress);
+          return head.pipe(Stream.concat(zdata), Stream.concat(progress));
         },
       );
 
@@ -115,7 +115,7 @@ export const writePack = (
         Effect.sync((): PackEvent => ({ _tag: "data", bytes: sha.digest() })),
       );
 
-      return Stream.concat(Stream.concat(header, body), trailer);
+      return header.pipe(Stream.concat(body), Stream.concat(trailer));
     }),
   );
 

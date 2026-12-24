@@ -211,6 +211,8 @@ export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output
             },
           );
       }
+      // The overloads above type the result; `make` takes `Req` behind the @ts-expect-error.
+      /* oxlint-disable effecttsgo/missing-effect-context */
       return eff!.pipe(
         // @ts-expect-error
         make({
@@ -226,6 +228,7 @@ export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output
             secrets: options?.secrets,
           }),
       );
+      /* oxlint-enable effecttsgo/missing-effect-context */
     },
   ),
 ) as any;
@@ -359,7 +362,8 @@ export const build = <ROut = never>(options: MakeStackProps<ROut>) =>
         Layer.provideMerge(
           Option.match(stateScope, {
             onNone: () => state,
-            onSome: (stateScope) => Layer.effectContext(Layer.buildWithScope(state, stateScope)),
+            onSome: (stateScope) =>
+              state.pipe(Layer.buildWithScope(stateScope), Layer.effectContext),
           }),
         ),
         Layer.provideMerge(stackConfigLayer(options.secrets)),

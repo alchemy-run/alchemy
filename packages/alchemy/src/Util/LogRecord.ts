@@ -248,8 +248,8 @@ export const LOG_FD_ENV = "ALCHEMY_LOG_FD";
  * when the variable is unset.
  */
 export const parentLogLayer = (): Layer.Layer<never> =>
-  Layer.unwrap(
-    Effect.map(optionalEnv(LOG_FD_ENV), (raw) => {
+  optionalEnv(LOG_FD_ENV).pipe(
+    Effect.map((raw) => {
       const fd = Number(raw);
       if (!Number.isInteger(fd) || fd < 3) return Layer.empty;
       const write = (line: string) => {
@@ -263,6 +263,7 @@ export const parentLogLayer = (): Layer.Layer<never> =>
         mergeWithExisting: true,
       });
     }),
+    Layer.unwrap,
   );
 
 /** An event of a `type` this version doesn't know: decoded, never validated. */
