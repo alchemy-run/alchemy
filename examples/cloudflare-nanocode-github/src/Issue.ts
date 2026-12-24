@@ -47,6 +47,9 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
     const createComment = yield* GitHub.CreateIssueComment(repo);
     const listComments = yield* GitHub.ListIssueComments(repo);
 
+    const isOpen = (issue: number) =>
+      Effect.map(getIssue({ issue_number: issue }), ({ state }) => state === "open");
+
     return Effect.gen(function* () {
       const session = harness.session("issue");
 
@@ -56,7 +59,7 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
         "answer",
         Effect.fn(function* (job: Job) {
           // Closing the issue deleted its session, and this job must not make a new one.
-          if ((yield* getIssue({ issue_number: job.issue })).state !== "open") return;
+          if (!(yield* isOpen(job.issue))) return;
           // A failed turn stays failed under its ID, so say so instead of running the job again.
           const text = yield* Effect.gen(function* () {
             if (!(yield* session.exists)) yield* harness.session("issue", { instructions }).open();
@@ -75,6 +78,8 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
             if (comments.some((comment) => comment.body?.includes(delivery))) return;
             if (comments.length < 100) break;
           }
+          // Closing the issue meanwhile ended the turn: there is nobody to answer.
+          if (!(yield* isOpen(job.issue))) return;
           yield* createComment({
             issue_number: job.issue,
             body: `${text}\n\n${MARKER}\n${delivery}`,

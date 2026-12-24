@@ -117,7 +117,9 @@ the Distilled operations, inputs and typed errors. `ReadSessions` exposes only
 the requests a read-only token may send.
 
 ```ts
-const sessions = yield* Nanocode.ReadWriteSessions(
+import { ReadWriteSessions } from "@alchemy.run/nanocode/Cloudflare";
+
+const sessions = yield* ReadWriteSessions(
   Cloudflare.Worker.ref("Assistant"),
   yield* Config.Redacted("ASSISTANT_TOKEN"),
 );

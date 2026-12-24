@@ -500,8 +500,8 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
                 logged(0, "assistant.delta", { item_id: "a", text: "o", offset: 0 }),
                 logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
                 logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
-                logged(0, "tool.input.delta", { call_id: "t", text: "ab", offset: 0 }),
-                logged(0, "tool.input.delta", { call_id: "t", text: "bc", offset: 1 }),
+                logged(0, "tool.input.delta", { call_id: "t", text: "ab", offset: 10 }),
+                logged(0, "tool.input.delta", { call_id: "t", text: "bc", offset: 11 }),
                 logged(0, "reasoning.summary.delta", { item_id: "r", text: "th", offset: 0 }),
                 logged(0, "reasoning.summary.delta", { item_id: "r", text: "think", offset: 0 }),
               ]

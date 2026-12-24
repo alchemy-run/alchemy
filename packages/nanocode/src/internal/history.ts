@@ -142,7 +142,7 @@ export class Progress {
         if (frame.type === "tool_input") {
           if (previous && previous.status !== "pending") return;
           const input = typeof previous?.input === "string" ? previous.input : "";
-          const value = append(input, frame.delta, frame.offset, input.length);
+          const value = this.grow(input, "tool:" + callId, frame.delta, frame.offset);
           if (previous && value === input) return;
           next = { ...tool, status: "pending", input: value };
         }
