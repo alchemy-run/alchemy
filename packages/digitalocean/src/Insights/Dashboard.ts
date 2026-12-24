@@ -2,6 +2,7 @@ import * as DO from "@distilled.cloud/digitalocean";
 import type { Dashboard as ApiDashboard } from "@distilled.cloud/digitalocean";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
@@ -63,22 +64,7 @@ const toAttrs = (dashboard: ApiDashboard): DashboardAttributes => ({
 const observe = (uuid: string) =>
   noneIfNotFound(DO.getInsightDashboard({ uuid }).pipe(Effect.map((r) => r.dashboard)));
 
-const canonical = (text: string) => {
-  const sort = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(sort)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.entries(value)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, v]) => [k, sort(v)]),
-          )
-        : value;
-  return Effect.try({
-    try: () => JSON.stringify(sort(JSON.parse(text))),
-    catch: () => text,
-  }).pipe(Effect.orElseSucceed(() => text));
-};
+const canonical = (text: string) => Effect.sync(() => stableJsonDocument(text));
 
 export const DashboardProvider = () =>
   Provider.succeed(Dashboard, {
@@ -87,7 +73,7 @@ export const DashboardProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observe(output.dashboardId);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     reconcile: Effect.fn(function* ({ news, output }) {
       const spec = JSON.stringify(news.definition);

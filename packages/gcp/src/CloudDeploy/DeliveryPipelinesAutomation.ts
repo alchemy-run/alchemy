@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -114,7 +114,7 @@ export type DeliveryPipelinesAutomationProps = {
   deliveryPipeline: string;
   /**
    * Region used when `deliveryPipeline` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -467,17 +467,15 @@ export const DeliveryPipelinesAutomationProvider = () =>
       if (current === undefined) {
         const created = yield* clouddeploy
           .createProjectsLocationsDeliveryPipelinesAutomations({
+            serviceAccount: news.serviceAccount,
+            selector: desiredSelector,
+            rules: desiredRules,
+            description: news.description,
+            suspended: desiredSuspended,
+            annotations: desiredAnnotations,
+            labels: desiredLabels,
             parent: deliveryPipeline,
             automationId,
-            body: {
-              serviceAccount: news.serviceAccount,
-              selector: desiredSelector,
-              rules: desiredRules,
-              description: news.description,
-              suspended: desiredSuspended,
-              annotations: desiredAnnotations,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -494,29 +492,29 @@ export const DeliveryPipelinesAutomationProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         !sameText(current.description, news.description) && "description",
         !sameBool(current.suspended, desiredSuspended) && "suspended",
         !sameText(current.serviceAccount, news.serviceAccount) && "serviceAccount",
-        fingerprint(toSelector(current.selector)) !== fingerprint(desiredSelector) && "selector",
-        fingerprint(stripAutomationRules(current.rules)) !== fingerprint(desiredRules) && "rules",
+        stablePrunedJson(toSelector(current.selector)) !== stablePrunedJson(desiredSelector) &&
+          "selector",
+        stablePrunedJson(stripAutomationRules(current.rules)) !== stablePrunedJson(desiredRules) &&
+          "rules",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* clouddeploy.patchProjectsLocationsDeliveryPipelinesAutomations({
+          etag: current.etag,
+          serviceAccount: news.serviceAccount,
+          selector: desiredSelector,
+          rules: desiredRules,
+          description: news.description,
+          suspended: desiredSuspended,
+          annotations: desiredAnnotations,
+          labels: desiredLabels,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            etag: current.etag,
-            serviceAccount: news.serviceAccount,
-            selector: desiredSelector,
-            rules: desiredRules,
-            description: news.description,
-            suspended: desiredSuspended,
-            annotations: desiredAnnotations,
-            labels: desiredLabels,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

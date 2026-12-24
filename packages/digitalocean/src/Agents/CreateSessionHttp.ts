@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import {
   CreateSession,
   SessionBindingNotConfigured,
@@ -45,21 +45,15 @@ export const CreateSessionHttp = Layer.succeed(
     const token =
       runtime === undefined
         ? undefined
-        : yield* runtime.get<string | Redacted.Redacted<string>>(envKey(env, "token"));
+        : yield* runtime.get<Redacted.Redacted<string>>(envKey(env, "token"));
     const configId =
       runtime === undefined ? undefined : yield* runtime.get<string>(envKey(env, "config"));
     const layer =
       token === undefined
         ? undefined
-        : Layer.mergeAll(
-            DO.fromApiKey({ apiKey: typeof token === "string" ? Redacted.make(token) : token }),
-            FetchHttpClient.layer,
-          );
+        : Layer.mergeAll(DO.fromApiKey({ apiKey: token }), FetchHttpClient.layer);
 
-    const call = <A, E>(
-      operation: string,
-      effect: Effect.Effect<A, E, DO.DigitalOceanOpContext>,
-    ) =>
+    const call = <A, E>(operation: string, effect: Effect.Effect<A, E, DO.DigitalOceanOpContext>) =>
       layer === undefined
         ? Effect.fail(new SessionError({ operation, cause: "not bound" }))
         : effect.pipe(

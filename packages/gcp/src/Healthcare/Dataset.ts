@@ -32,7 +32,7 @@ export type DatasetProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * dataset. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -222,11 +222,9 @@ export const DatasetProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           healthcare.createProjectsLocationsDatasets({
+            timeZone: news.timeZone,
             parent,
             datasetId,
-            body: {
-              timeZone: news.timeZone,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -243,11 +241,9 @@ export const DatasetProvider = () =>
       if (!sameText(current.timeZone, news.timeZone)) {
         current = yield* retryTransient(
           healthcare.patchProjectsLocationsDatasets({
+            timeZone: news.timeZone,
             name: currentName,
             updateMask: "timeZone",
-            body: {
-              timeZone: news.timeZone,
-            },
           }),
         );
       }

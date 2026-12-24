@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   normalizeLocation,
@@ -52,7 +52,7 @@ export type ConnectionProfileProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * profile. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -202,7 +202,7 @@ export interface ConnectionProfileLookup {
  *     host: "10.0.0.8",
  *     port: 3306,
  *     username: "dms",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  *   labels: { env: "test" },
  * });
@@ -216,7 +216,7 @@ export interface ConnectionProfileLookup {
  *       sourceId: source.name,
  *       databaseVersion: "MYSQL_8_0",
  *       tier: "db-n1-standard-1",
- *       rootPassword: process.env.MYSQL_ROOT_PASSWORD,
+ *       rootPassword: yield* Config.redacted("MYSQL_ROOT_PASSWORD"),
  *     },
  *   },
  * });
@@ -450,7 +450,7 @@ const listOwned = (project: string, region: string) =>
     );
 
 const secretChanged = (newsHasSecret: boolean, publicPrevious: unknown, publicNext: unknown) =>
-  newsHasSecret || fingerprint(publicPrevious) !== fingerprint(publicNext);
+  newsHasSecret || stablePrunedJson(publicPrevious) !== stablePrunedJson(publicNext);
 
 export const ConnectionProfileProvider = () =>
   Provider.succeed(ConnectionProfile, {
@@ -468,15 +468,15 @@ export const ConnectionProfileProvider = () =>
         alloydb: olds?.alloydb ?? output?.alloydb,
       });
       const nextKind = kindOf(news) || previousKind;
-      const previousCloudsql = fingerprint(
+      const previousCloudsql = stablePrunedJson(
         publicCloudsql(olds?.cloudsql ?? output?.cloudsql)?.settings,
       );
-      const nextCloudsql = fingerprint(publicCloudsql(news.cloudsql)?.settings);
-      const previousAlloy = fingerprint({
+      const nextCloudsql = stablePrunedJson(publicCloudsql(news.cloudsql)?.settings);
+      const previousAlloy = stablePrunedJson({
         clusterId: olds?.alloydb?.clusterId ?? output?.alloydb?.clusterId,
         settings: publicAlloydb(olds?.alloydb ?? output?.alloydb)?.settings,
       });
-      const nextAlloy = fingerprint({
+      const nextAlloy = stablePrunedJson({
         clusterId: news.alloydb?.clusterId,
         settings: publicAlloydb(news.alloydb)?.settings,
       });
@@ -563,11 +563,11 @@ export const ConnectionProfileProvider = () =>
       if (current === undefined) {
         const created = yield* dm
           .createProjectsLocationsConnectionProfiles({
+            ...body,
             parent: locationParent(env.project, location),
             connectionProfileId,
             skipValidation: news.skipValidation,
             validateOnly: news.validateOnly,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -638,21 +638,18 @@ export const ConnectionProfileProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* dm.patchProjectsLocationsConnectionProfiles({
+          displayName,
+          labels: desiredLabels,
+          provider: news.provider,
+          role: news.role,
+          mysql: news.mysql,
+          postgresql: news.postgresql,
+          oracle: news.oracle,
+          sqlserver: news.sqlserver,
           name: current.name ?? name,
           updateMask: mask,
           skipValidation: news.skipValidation,
           validateOnly: news.validateOnly,
-          body: {
-            name: current.name ?? name,
-            displayName,
-            labels: desiredLabels,
-            provider: news.provider,
-            role: news.role,
-            mysql: news.mysql,
-            postgresql: news.postgresql,
-            oracle: news.oracle,
-            sqlserver: news.sqlserver,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

@@ -44,7 +44,7 @@ export const json = <S extends Schema.Top>(schema: S) =>
   Schema.toCodecJson(schema) as unknown as Schema.Codec<unknown, unknown>;
 
 export const payloadCodec = (rpc: Rpc.AnyWithProps) => json(rpc.payloadSchema);
-export const exitCodec = (rpc: Rpc.AnyWithProps) => json(Rpc.exitSchema(rpc as Rpc.Any));
+export const exitCodec = (rpc: Rpc.AnyWithProps) => (rpc as Rpc.Any).pipe(Rpc.exitSchema, json);
 export const chunkCodec = (rpc: Rpc.AnyWithProps) =>
   json(RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.successSchema.success : Schema.Unknown);
 
@@ -81,3 +81,10 @@ export const parseEntityObjectName = (name: string) => {
     id: name.slice(colon + 1 + length),
   };
 };
+
+/**
+ * The header a WebSocket upgrade forwarded to an entity's object carries
+ * its call in: `{ tag, payload, headers }`, as JSON. The caller sets it,
+ * overwriting any a client sent.
+ */
+export const OBJECT_CALL_HEADER = "x-cluster-call";

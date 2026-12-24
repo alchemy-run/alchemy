@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DataplexNotResolved,
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   normalizeLocation,
@@ -44,7 +44,7 @@ export type AspectTypeProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * AspectType. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -248,10 +248,10 @@ export const AspectTypeProvider = () =>
           env.region,
         ),
         extra:
-          fingerprint(news.dataClassification ?? olds?.dataClassification) !==
-            fingerprint(olds?.dataClassification ?? output?.dataClassification) ||
-          fingerprint(news.authorization ?? olds?.authorization) !==
-            fingerprint(olds?.authorization ?? output?.authorization),
+          stablePrunedJson(news.dataClassification ?? olds?.dataClassification) !==
+            stablePrunedJson(olds?.dataClassification ?? output?.dataClassification) ||
+          stablePrunedJson(news.authorization ?? olds?.authorization) !==
+            stablePrunedJson(olds?.authorization ?? output?.authorization),
       });
     }),
 
@@ -307,16 +307,14 @@ export const AspectTypeProvider = () =>
       if (current === undefined) {
         const created = yield* retryQuota(
           dataplex.createProjectsLocationsAspectTypes({
+            description: news.description,
+            displayName: news.displayName,
+            labels: desiredLabels,
+            metadataTemplate: news.metadataTemplate,
+            dataClassification: news.dataClassification,
+            authorization: news.authorization,
             parent: parentOf(env.project, location),
             aspectTypeId,
-            body: {
-              description: news.description,
-              displayName: news.displayName,
-              labels: desiredLabels,
-              metadataTemplate: news.metadataTemplate,
-              dataClassification: news.dataClassification,
-              authorization: news.authorization,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -335,11 +333,16 @@ export const AspectTypeProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
       const templateChanged =
-        fingerprint(current.metadataTemplate) !== fingerprint(news.metadataTemplate);
+        stablePrunedJson(current.metadataTemplate) !== stablePrunedJson(news.metadataTemplate);
 
       if (labelsChanged || descriptionChanged || displayNameChanged || templateChanged) {
         const operation = yield* retryQuota(
           dataplex.patchProjectsLocationsAspectTypes({
+            etag: current.etag,
+            labels: desiredLabels,
+            description: news.description,
+            displayName: news.displayName,
+            metadataTemplate: news.metadataTemplate,
             name: current.name ?? name,
             updateMask: [
               labelsChanged ? "labels" : undefined,
@@ -349,14 +352,6 @@ export const AspectTypeProvider = () =>
             ]
               .filter((field): field is string => field !== undefined)
               .join(","),
-            body: {
-              name: current.name ?? name,
-              etag: current.etag,
-              labels: desiredLabels,
-              description: news.description,
-              displayName: news.displayName,
-              metadataTemplate: news.metadataTemplate,
-            },
           }),
         );
         yield* waitForOperation(operation);

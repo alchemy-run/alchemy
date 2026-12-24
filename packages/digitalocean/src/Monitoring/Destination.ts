@@ -27,7 +27,7 @@ export type DestinationProps = {
     | {
         endpoint: string;
         username: string;
-        password: string | Redacted.Redacted<string>;
+        password: Redacted.Redacted<string>;
         indexName?: string;
         retentionDays?: number;
       };
@@ -94,7 +94,7 @@ const configOf = (props: DestinationProps) => {
         endpoint: o.endpoint,
         credentials: {
           username: o.username,
-          password: typeof o.password === "string" ? o.password : Redacted.value(o.password),
+          password: o.password,
         },
         index_name: o.indexName,
         retention_days: o.retentionDays,
@@ -119,7 +119,7 @@ export const DestinationProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observe(output.destinationId);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

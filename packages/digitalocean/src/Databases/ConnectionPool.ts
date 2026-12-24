@@ -8,7 +8,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
-import { toRedactedOrUndefined } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 import { clusterCaCertificate, waitUntilOnline } from "./Cluster.ts";
 
@@ -103,8 +102,8 @@ const toAttrs = (clusterId: string, pool: ApiConnectionPool, caCertificate?: str
   name: pool.name,
   host: pool.connection?.host,
   port: pool.connection?.port,
-  uri: toRedactedOrUndefined(pool.connection?.uri),
-  privateUri: toRedactedOrUndefined(pool.private_connection?.uri),
+  uri: pool.connection?.uri,
+  privateUri: pool.private_connection?.uri,
   caCertificate,
 });
 
@@ -115,8 +114,9 @@ export const ConnectionPoolProvider = () =>
       const name = output?.name ?? olds.name ?? (yield* physicalName(id));
       const clusterId = output?.clusterId ?? olds.clusterId;
       const observed = yield* observe(clusterId, name);
-      return Option.getOrUndefined(
-        Option.map(observed, (p) => toAttrs(clusterId, p, output?.caCertificate)),
+      return observed.pipe(
+        Option.map((p) => toAttrs(clusterId, p, output?.caCertificate)),
+        Option.getOrUndefined,
       );
     }),
     diff: Effect.fn(function* ({ olds, news, output }) {

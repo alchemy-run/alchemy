@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_HIVE_VERSION,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   locationParent,
@@ -54,7 +54,7 @@ export type FederationProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * federation. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -343,13 +343,11 @@ export const FederationProvider = () =>
       if (current === undefined) {
         const created = yield* metastore
           .createProjectsLocationsFederations({
+            version,
+            backendMetastores: backends,
+            labels: desiredLabels,
             parent: locationParent(env.project, location),
             federationId,
-            body: {
-              version,
-              backendMetastores: backends,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -377,17 +375,15 @@ export const FederationProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const backendsChanged =
-        fingerprint(toBackends(current.backendMetastores)) !== fingerprint(backends);
+        stablePrunedJson(toBackends(current.backendMetastores)) !== stablePrunedJson(backends);
       const mask = fieldMask([labelsChanged && "labels", backendsChanged && "backendMetastores"]);
 
       if (mask.length > 0) {
         const operation = yield* metastore.patchProjectsLocationsFederations({
+          labels: desiredLabels,
+          backendMetastores: backends,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            labels: desiredLabels,
-            backendMetastores: backends,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

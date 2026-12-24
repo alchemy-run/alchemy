@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -22,7 +23,6 @@ import {
   normalizeLocation,
   projectOf,
   resourceNameFromOperation,
-  stableJson,
   toDisplayName,
   toLabels,
   userLabels,
@@ -33,7 +33,7 @@ export type IndexProps = {
   /**
    * Vertex AI location (`us-central1`, …). Immutable — changing it
    * replaces the index.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -305,16 +305,14 @@ export const IndexProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsIndexes({
+            displayName,
+            description: news.description,
+            labels: desiredLabels,
+            indexUpdateMethod,
+            metadata: news.metadata,
+            metadataSchemaUri: news.metadataSchemaUri,
+            encryptionSpec: news.encryptionSpec,
             parent: `projects/${env.project}/locations/${location}`,
-            body: {
-              displayName,
-              description: news.description,
-              labels: desiredLabels,
-              indexUpdateMethod,
-              metadata: news.metadata,
-              metadataSchemaUri: news.metadataSchemaUri,
-              encryptionSpec: news.encryptionSpec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -345,6 +343,10 @@ export const IndexProvider = () =>
 
       if (descriptionChanged || displayChanged || labelsChanged || metadataChanged) {
         const operation = yield* aiplatform.patchProjectsLocationsIndexes({
+          displayName,
+          description: news.description,
+          labels: desiredLabels,
+          metadata: news.metadata,
           name,
           updateMask: [
             descriptionChanged ? "description" : undefined,
@@ -354,13 +356,6 @@ export const IndexProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name,
-            displayName,
-            description: news.description,
-            labels: desiredLabels,
-            metadata: news.metadata,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(name);

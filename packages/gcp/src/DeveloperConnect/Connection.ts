@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   compact,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -249,7 +249,7 @@ export type ConnectionProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the connection. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -954,9 +954,9 @@ export const ConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* developerconnect
           .createProjectsLocationsConnections({
+            ...body,
             parent: parentOf(env.project, location),
             connectionId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -991,37 +991,37 @@ export const ConnectionProvider = () =>
         bitbucketDataCenterConfig: toBitbucketDataCenter(news.bitbucketDataCenterConfig),
         secureSourceManagerInstanceConfig: toSsm(news.secureSourceManagerInstanceConfig),
       });
-      const scmChanged = fingerprint(observedScm) !== fingerprint(desiredScm);
+      const scmChanged = stablePrunedJson(observedScm) !== stablePrunedJson(desiredScm);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(userAnnotations(current.annotations)) !==
-          fingerprint(userAnnotations(annotations)) && "annotations",
+        stablePrunedJson(userAnnotations(current.annotations)) !==
+          stablePrunedJson(userAnnotations(annotations)) && "annotations",
         !sameBool(current.disabled, desiredDisabled) && "disabled",
         scmChanged && scmField(nextKind ?? observedKind),
         !sameBool(current.gitProxyConfig?.enabled, news.gitProxyConfig?.enabled) &&
           "gitProxyConfig",
-        fingerprint(current.cryptoKeyConfig) !== fingerprint(news.cryptoKeyConfig) &&
+        stablePrunedJson(current.cryptoKeyConfig) !== stablePrunedJson(news.cryptoKeyConfig) &&
           "cryptoKeyConfig",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* developerconnect
           .patchProjectsLocationsConnections({
-            name: current.name ?? name,
-            updateMask: mask,
-            body: compact({
+            ...compact({
               etag: current.etag,
               ...body,
               disabled: desiredDisabled,
             }),
+            name: current.name ?? name,
+            updateMask: mask,
           })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (operation === undefined) {
           const created = yield* developerconnect
             .createProjectsLocationsConnections({
+              ...body,
               parent: parentOf(env.project, location),
               connectionId,
-              body,
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {

@@ -1,9 +1,10 @@
-import * as cnr from "@distilled.cloud/gcp/cloudnumberregistry_v1alpha";
+import * as cnr from "@distilled.cloud/gcp/unstable/cloudnumberregistry_v1alpha";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   ResourceNotResolved,
   expandName,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -356,17 +356,15 @@ export const CustomRangeProvider = () =>
       if (current === undefined) {
         const created = yield* cnr
           .createProjectsLocationsCustomRanges({
+            realm,
+            parentRange,
+            ipv4CidrRange: news.ipv4CidrRange,
+            ipv6CidrRange: news.ipv6CidrRange,
+            description: news.description,
+            attributes,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             customRangeId,
-            body: {
-              realm,
-              parentRange,
-              ipv4CidrRange: news.ipv4CidrRange,
-              ipv6CidrRange: news.ipv6CidrRange,
-              description: news.description,
-              attributes,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -385,20 +383,17 @@ export const CustomRangeProvider = () =>
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.description, news.description) && "description",
         attributes !== undefined &&
-          fingerprint(toAttributes(current.attributes)) !== fingerprint(attributes) &&
+          stablePrunedJson(toAttributes(current.attributes)) !== stablePrunedJson(attributes) &&
           "attributes",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* cnr.patchProjectsLocationsCustomRanges({
+          labels: desiredLabels,
+          description: news.description,
+          attributes,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            attributes,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

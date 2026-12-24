@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -15,7 +16,6 @@ import {
   desiredAnnotations,
   expandName,
   fieldMask,
-  fingerprint,
   forEachRepository,
   hasAlchemyLabelMap,
   normalizeLocation,
@@ -48,7 +48,7 @@ export type RepositoriesBranchRuleProps = {
   repository: string;
   /**
    * Region used when `repository` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -401,22 +401,20 @@ export const RepositoriesBranchRuleProvider = () =>
       if (current === undefined) {
         const created = yield* ssm
           .createProjectsLocationsRepositoriesBranchRules({
+            includePattern,
+            disabled: news.disabled === true ? true : undefined,
+            requirePullRequest: news.requirePullRequest === true ? true : undefined,
+            minimumApprovalsCount: news.minimumApprovalsCount,
+            minimumReviewsCount: news.minimumReviewsCount,
+            allowStaleReviews: news.allowStaleReviews === true ? true : undefined,
+            requireLinearHistory: news.requireLinearHistory === true ? true : undefined,
+            requireCommentsResolved: news.requireCommentsResolved === true ? true : undefined,
+            requireCodeOwnerApproval: news.requireCodeOwnerApproval === true ? true : undefined,
+            requiredStatusChecks:
+              requiredStatusChecks.length > 0 ? requiredStatusChecks : undefined,
+            annotations,
             parent: repository,
             branchRuleId,
-            body: {
-              includePattern,
-              disabled: news.disabled === true ? true : undefined,
-              requirePullRequest: news.requirePullRequest === true ? true : undefined,
-              minimumApprovalsCount: news.minimumApprovalsCount,
-              minimumReviewsCount: news.minimumReviewsCount,
-              allowStaleReviews: news.allowStaleReviews === true ? true : undefined,
-              requireLinearHistory: news.requireLinearHistory === true ? true : undefined,
-              requireCommentsResolved: news.requireCommentsResolved === true ? true : undefined,
-              requireCodeOwnerApproval: news.requireCodeOwnerApproval === true ? true : undefined,
-              requiredStatusChecks:
-                requiredStatusChecks.length > 0 ? requiredStatusChecks : undefined,
-              annotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -447,28 +445,26 @@ export const RepositoriesBranchRuleProvider = () =>
           "requireCommentsResolved",
         (current.requireCodeOwnerApproval === true) !== (news.requireCodeOwnerApproval === true) &&
           "requireCodeOwnerApproval",
-        fingerprint(toChecks(current.requiredStatusChecks)) !== fingerprint(requiredStatusChecks) &&
-          "requiredStatusChecks",
+        stablePrunedJson(toChecks(current.requiredStatusChecks)) !==
+          stablePrunedJson(requiredStatusChecks) && "requiredStatusChecks",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* ssm.patchProjectsLocationsRepositoriesBranchRules({
+          etag: current.etag,
+          includePattern,
+          disabled: news.disabled === true,
+          requirePullRequest: news.requirePullRequest === true,
+          minimumApprovalsCount: news.minimumApprovalsCount,
+          minimumReviewsCount: news.minimumReviewsCount,
+          allowStaleReviews: news.allowStaleReviews === true,
+          requireLinearHistory: news.requireLinearHistory === true,
+          requireCommentsResolved: news.requireCommentsResolved === true,
+          requireCodeOwnerApproval: news.requireCodeOwnerApproval === true,
+          requiredStatusChecks,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            etag: current.etag,
-            includePattern,
-            disabled: news.disabled === true,
-            requirePullRequest: news.requirePullRequest === true,
-            minimumApprovalsCount: news.minimumApprovalsCount,
-            minimumReviewsCount: news.minimumReviewsCount,
-            allowStaleReviews: news.allowStaleReviews === true,
-            requireLinearHistory: news.requireLinearHistory === true,
-            requireCommentsResolved: news.requireCommentsResolved === true,
-            requireCodeOwnerApproval: news.requireCodeOwnerApproval === true,
-            requiredStatusChecks,
-            annotations,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

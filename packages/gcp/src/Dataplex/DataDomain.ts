@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DataplexNotResolved,
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   normalizeLocation,
@@ -42,7 +42,7 @@ export type DataDomainProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * domain.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -293,15 +293,13 @@ export const DataDomainProvider = () =>
       if (current === undefined) {
         const created = yield* retryQuota(
           dataplex.createProjectsLocationsDataDomains({
+            displayName: news.displayName,
+            description: news.description,
+            parentDataDomain: news.parentDataDomain,
+            labels: desiredLabels,
+            contacts: news.contacts,
             parent: parentOf(env.project, location),
             dataDomainId,
-            body: {
-              displayName: news.displayName,
-              description: news.description,
-              parentDataDomain: news.parentDataDomain,
-              labels: desiredLabels,
-              contacts: news.contacts,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -319,10 +317,15 @@ export const DataDomainProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== news.displayName;
-      const contactsChanged = fingerprint(current.contacts) !== fingerprint(news.contacts);
+      const contactsChanged =
+        stablePrunedJson(current.contacts) !== stablePrunedJson(news.contacts);
 
       if (labelsChanged || descriptionChanged || displayNameChanged || contactsChanged) {
         const operation = yield* dataplex.patchProjectsLocationsDataDomains({
+          displayName: news.displayName,
+          description: news.description,
+          labels: desiredLabels,
+          contacts: news.contacts,
           name: current.name ?? name,
           updateMask: [
             labelsChanged ? "labels" : undefined,
@@ -332,13 +335,6 @@ export const DataDomainProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: current.name ?? name,
-            displayName: news.displayName,
-            description: news.description,
-            labels: desiredLabels,
-            contacts: news.contacts,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

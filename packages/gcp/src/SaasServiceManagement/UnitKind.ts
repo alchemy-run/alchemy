@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   collectPages,
   expandName,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   lastSegment,
   normalizeLocation,
@@ -70,7 +70,7 @@ export type UnitKindProps = {
    * Region of the unit kind (`us-central1`, …). Immutable — changing it
    * replaces the unit kind. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -309,8 +309,8 @@ export const UnitKindProvider = () =>
         extra:
           !sameRef(olds?.saas ?? output?.saas, news.saas) ||
           (news.dependencies !== undefined &&
-            fingerprint(news.dependencies) !==
-              fingerprint(olds?.dependencies ?? output?.dependencies)),
+            stablePrunedJson(news.dependencies) !==
+              stablePrunedJson(olds?.dependencies ?? output?.dependencies)),
       });
     }),
 
@@ -363,17 +363,15 @@ export const UnitKindProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsUnitKinds({
+            saas,
+            defaultRelease,
+            dependencies,
+            inputVariableMappings: news.inputVariableMappings,
+            outputVariableMappings: news.outputVariableMappings,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             unitKindId,
-            body: {
-              saas,
-              defaultRelease,
-              dependencies,
-              inputVariableMappings: news.inputVariableMappings,
-              outputVariableMappings: news.outputVariableMappings,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(
             // A Saas created seconds earlier is unreadable here until it
@@ -397,15 +395,17 @@ export const UnitKindProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const defaultReleaseChanged =
         news.defaultRelease !== undefined && !sameRef(current.defaultRelease, defaultRelease);
       const inputChanged =
         news.inputVariableMappings !== undefined &&
-        fingerprint(current.inputVariableMappings) !== fingerprint(news.inputVariableMappings);
+        stablePrunedJson(current.inputVariableMappings) !==
+          stablePrunedJson(news.inputVariableMappings);
       const outputChanged =
         news.outputVariableMappings !== undefined &&
-        fingerprint(current.outputVariableMappings) !== fingerprint(news.outputVariableMappings);
+        stablePrunedJson(current.outputVariableMappings) !==
+          stablePrunedJson(news.outputVariableMappings);
       const mask = fieldMask([
         labelsChanged && "labels",
         annotationsChanged && "annotations",
@@ -416,17 +416,14 @@ export const UnitKindProvider = () =>
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsUnitKinds({
+          etag: current.etag,
+          defaultRelease,
+          inputVariableMappings: news.inputVariableMappings,
+          outputVariableMappings: news.outputVariableMappings,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            defaultRelease,
-            inputVariableMappings: news.inputVariableMappings,
-            outputVariableMappings: news.outputVariableMappings,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 

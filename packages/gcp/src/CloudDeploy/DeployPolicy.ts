@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -143,7 +143,7 @@ export type DeployPolicyProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the policy. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -467,16 +467,14 @@ export const DeployPolicyProvider = () =>
       if (current === undefined) {
         const created = yield* clouddeploy
           .createProjectsLocationsDeployPolicies({
+            selectors: news.selectors,
+            rules: news.rules,
+            description: news.description,
+            suspended: desiredSuspended,
+            annotations: desiredAnnotations,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             deployPolicyId,
-            body: {
-              selectors: news.selectors,
-              rules: news.rules,
-              description: news.description,
-              suspended: desiredSuspended,
-              annotations: desiredAnnotations,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -493,27 +491,26 @@ export const DeployPolicyProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         !sameText(current.description, news.description) && "description",
         !sameBool(current.suspended, desiredSuspended) && "suspended",
-        fingerprint(toSelectors(current.selectors)) !== fingerprint(news.selectors) && "selectors",
-        fingerprint(toRules(current.rules)) !== fingerprint(news.rules) && "rules",
+        stablePrunedJson(toSelectors(current.selectors)) !== stablePrunedJson(news.selectors) &&
+          "selectors",
+        stablePrunedJson(toRules(current.rules)) !== stablePrunedJson(news.rules) && "rules",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* clouddeploy.patchProjectsLocationsDeployPolicies({
+          etag: current.etag,
+          selectors: news.selectors,
+          rules: news.rules,
+          description: news.description,
+          suspended: desiredSuspended,
+          annotations: desiredAnnotations,
+          labels: desiredLabels,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            etag: current.etag,
-            selectors: news.selectors,
-            rules: news.rules,
-            description: news.description,
-            suspended: desiredSuspended,
-            annotations: desiredAnnotations,
-            labels: desiredLabels,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

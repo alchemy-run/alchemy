@@ -87,8 +87,8 @@ export const QueryDatabaseLocal = Layer.effect(
       // Deferred accessor — resolves the databaseId against the tracker at
       // apply time. No `host.bind`: the local variant registers no binding.
       const databaseId = yield* database.databaseId;
-      return makeQueryDatabaseClientFrom(
-        Effect.flatMap(databaseId, (id) =>
+      return databaseId.pipe(
+        Effect.flatMap((id) =>
           isLocalId(id)
             ? Effect.succeed(makeD1DatabaseFromTransport(localTransport(id)))
             : Effect.map(environment, ({ accountId }) =>
@@ -98,6 +98,7 @@ export const QueryDatabaseLocal = Layer.effect(
                 ),
               ),
         ),
+        makeQueryDatabaseClientFrom,
       );
     });
   }),

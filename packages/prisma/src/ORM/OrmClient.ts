@@ -133,11 +133,10 @@ type Refinement<
   >,
   | Terminal
   | (Cardinality<Relation<C, Ns, M, Rel>> extends "1:1" | "N:1"
-      ?
-          | "combine"
-          | (string extends keyof AggregateBuilder<C, M, Ns>
-              ? never
-              : keyof AggregateBuilder<C, M, Ns>)
+      ? | "combine"
+        | (string extends keyof AggregateBuilder<C, M, Ns>
+            ? never
+            : keyof AggregateBuilder<C, M, Ns>)
       : never)
 >;
 type RefinedValue<Rel, T> = T extends {
@@ -421,9 +420,9 @@ const node = (root: Effect.Effect<unknown, any, any>, path: readonly PathStep[])
       if (!STREAMING_TERMINALS.has(last.prop)) return effect;
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the ORM proxy builds query Effects from property paths at runtime
       return Object.assign(effect, {
-        stream: Stream.unwrap(
-          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the ORM proxy builds query Effects from property paths at runtime
-          Effect.flatMap(root, (base) =>
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the ORM proxy builds query Effects from property paths at runtime
+        stream: root.pipe(
+          Effect.flatMap((base) =>
             Effect.try({
               try: () =>
                 Stream.fromAsyncIterable(
@@ -433,6 +432,7 @@ const node = (root: Effect.Effect<unknown, any, any>, path: readonly PathStep[])
               catch: wrapPrismaError,
             }),
           ),
+          Stream.unwrap,
         ),
       });
     },

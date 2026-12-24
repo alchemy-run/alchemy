@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -13,7 +14,6 @@ import {
   AuthProviderNotResolved,
   clipDescription,
   fieldMask,
-  fingerprint,
   getByName,
   hasSecretUpdate,
   listOwned,
@@ -47,7 +47,7 @@ export type AuthProviderProps = {
   /**
    * Location of the auth provider. Immutable — changing it replaces the
    * auth provider.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -329,27 +329,22 @@ export const AuthProviderProvider = () =>
 
       if (current !== undefined && current.deleted === true) {
         current = yield* agentidentity
-          .undeleteProjectsLocationsAuthProviders({
-            name: current.name ?? name,
-            body: {},
-          })
+          .undeleteProjectsLocationsAuthProviders({ name: current.name ?? name })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
       }
 
       if (current === undefined) {
         const created = yield* agentidentity
           .createProjectsLocationsAuthProviders({
+            labels: desiredLabels,
+            description,
+            allowedScopes: allowedScopes.length > 0 ? allowedScopes : undefined,
+            blockedScopes: blockedScopes.length > 0 ? blockedScopes : undefined,
+            workloadIds:
+              workloadIds !== undefined && workloadIds.length > 0 ? workloadIds : undefined,
+            authProviderTypeParams: typeParams,
             parent: `projects/${env.project}/locations/${location}`,
             authProviderId,
-            body: {
-              labels: desiredLabels,
-              description,
-              allowedScopes: allowedScopes.length > 0 ? allowedScopes : undefined,
-              blockedScopes: blockedScopes.length > 0 ? blockedScopes : undefined,
-              workloadIds:
-                workloadIds !== undefined && workloadIds.length > 0 ? workloadIds : undefined,
-              authProviderTypeParams: typeParams,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(output?.name ?? name)));
         current = created ?? undefined;
@@ -361,10 +356,7 @@ export const AuthProviderProvider = () =>
 
       const resource = current.name ?? name;
       if (current.deleted === true) {
-        current = yield* agentidentity.undeleteProjectsLocationsAuthProviders({
-          name: resource,
-          body: {},
-        });
+        current = yield* agentidentity.undeleteProjectsLocationsAuthProviders({ name: resource });
       }
 
       const observedLabels = tagRecord(current.labels);
@@ -377,7 +369,7 @@ export const AuthProviderProvider = () =>
       const desiredTypeParams = publicTypeParams(news.authProviderTypeParams);
       const typeParamsChanged =
         (observedTypeParams !== undefined &&
-          fingerprint(observedTypeParams) !== fingerprint(desiredTypeParams)) ||
+          stablePrunedJson(observedTypeParams) !== stablePrunedJson(desiredTypeParams)) ||
         hasSecretUpdate(news.authProviderTypeParams, olds?.authProviderTypeParams);
       const workloadChanged =
         workloadIds !== undefined &&
@@ -395,17 +387,14 @@ export const AuthProviderProvider = () =>
 
       if (mask.length > 0) {
         current = yield* agentidentity.patchProjectsLocationsAuthProviders({
+          labels: desiredLabels,
+          description,
+          allowedScopes,
+          blockedScopes,
+          workloadIds,
+          authProviderTypeParams: typeParams,
           name: resource,
           updateMask: mask,
-          body: {
-            name: resource,
-            labels: desiredLabels,
-            description,
-            allowedScopes,
-            blockedScopes,
-            workloadIds,
-            authProviderTypeParams: typeParams,
-          },
         });
       }
 
@@ -414,12 +403,10 @@ export const AuthProviderProvider = () =>
       if (desiredDisabled && !observedDisabled) {
         current = yield* agentidentity.disableProjectsLocationsAuthProviders({
           name: current.name ?? resource,
-          body: {},
         });
       } else if (!desiredDisabled && observedDisabled) {
         current = yield* agentidentity.enableProjectsLocationsAuthProviders({
           name: current.name ?? resource,
-          body: {},
         });
       }
 

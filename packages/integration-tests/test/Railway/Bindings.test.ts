@@ -10,6 +10,7 @@ import * as S3 from "@distilled.cloud/aws/s3";
 import { Query } from "@distilled.cloud/core/query";
 import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as Alchemy from "alchemy";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -19,6 +20,7 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectPresignedRoundTrip } from "../S3Presign.ts";
 import { Site } from "./fixtures/bindings-shared.ts";
 import BucketApi, { Data as BucketData, OBJECT_BODY, OBJECT_KEY } from "./fixtures/bucket-api.ts";
 import RedisApi, { Cache, REDIS_VALUE } from "./fixtures/redis-api.ts";
@@ -44,7 +46,9 @@ class NotReady extends Data.TaggedError("NotReady")<{ status: number; body?: unk
   }
 }
 
-const asVariableMap = (value: unknown): Record<string, string> => {
+const asVariableMap = (variables: unknown): Record<string, string> => {
+  // distilled marks the variables map sensitive, so it arrives as Redacted.
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -273,7 +277,7 @@ describe(
           const url = Railway.redisConnectionUrl({
             host: out.proxyDomain,
             port: out.proxyPort,
-            password: password!,
+            password: Redacted.make(password!),
           });
           const pong = yield* Railway.runRedisCommand(url, "PING").pipe(
             Effect.retry({ schedule: Schedule.spaced("4 seconds"), times: 10 }),
@@ -339,6 +343,15 @@ describe(
             const text =
               got.Body === undefined ? "" : yield* Stream.mkString(Stream.decodeText(got.Body));
             expect(text).toEqual(OBJECT_BODY);
+          }).pipe(logLevel),
+          { timeout: 120_000 },
+        );
+
+        test(
+          "presigns PUT and GET URLs that pin the upload",
+          Effect.gen(function* () {
+            const out = yield* stack;
+            yield* expectPresignedRoundTrip(out.bucketUrl!);
           }).pipe(logLevel),
           { timeout: 120_000 },
         );

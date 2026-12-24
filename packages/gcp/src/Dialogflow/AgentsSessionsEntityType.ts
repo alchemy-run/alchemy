@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -15,7 +16,6 @@ import {
   DEFAULT_SESSION,
   encodeOwnershipLine,
   expandAgent,
-  fingerprint,
   hasOwnershipMarker,
   internalLabels,
   lastSegment,
@@ -343,10 +343,7 @@ export const AgentsSessionsEntityTypeProvider = () =>
 
       if (current === undefined) {
         const created = yield* dialogflow
-          .createProjectsLocationsAgentsSessionsEntityTypes({
-            parent,
-            body,
-          })
+          .createProjectsLocationsAgentsSessionsEntityTypes({ ...body, parent })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
@@ -357,15 +354,15 @@ export const AgentsSessionsEntityTypeProvider = () =>
 
       const currentName = current.name ?? name;
       const modeChanged = (current.entityOverrideMode ?? DEFAULT_MODE) !== entityOverrideMode;
-      const entitiesChanged = fingerprint(current.entities) !== fingerprint(entities);
+      const entitiesChanged = stablePrunedJson(current.entities) !== stablePrunedJson(entities);
 
       if (modeChanged || entitiesChanged) {
         current =
           // The body always carries both fields; an `entities` update mask
           // is silently ignored by the API, so replace the whole resource.
           yield* dialogflow.patchProjectsLocationsAgentsSessionsEntityTypes({
+            ...body,
             name: currentName,
-            body: { ...body, name: currentName },
           });
       }
 

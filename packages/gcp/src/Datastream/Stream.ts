@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   connectionProfileOf,
   emptyMessage,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   listAtLocation,
@@ -60,7 +60,7 @@ export type StreamProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * stream. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -205,7 +205,7 @@ export interface StreamLookup {
  *   mysqlProfile: {
  *     hostname: "10.0.0.8",
  *     username: "datastream",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  *   force: true,
  * });
@@ -438,11 +438,11 @@ export const StreamProvider = () =>
       if (current === undefined) {
         const created = yield* ds
           .createProjectsLocationsStreams({
+            ...body,
             parent: locationParent(env.project, location),
             streamId,
             force: news.force,
             validateOnly: news.validateOnly,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         yield* settleOperation(created);
@@ -458,21 +458,22 @@ export const StreamProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
       const sourceChanged =
-        fingerprint(sourceConfigWithoutProfile(current.sourceConfig)) !==
-        fingerprint(sourceConfigWithoutProfile(sourceConfig));
+        stablePrunedJson(sourceConfigWithoutProfile(current.sourceConfig)) !==
+        stablePrunedJson(sourceConfigWithoutProfile(sourceConfig));
       const destinationChanged =
-        fingerprint(destinationConfigWithoutProfile(current.destinationConfig)) !==
-        fingerprint(destinationConfigWithoutProfile(destinationConfig));
+        stablePrunedJson(destinationConfigWithoutProfile(current.destinationConfig)) !==
+        stablePrunedJson(destinationConfigWithoutProfile(destinationConfig));
       const backfillChanged =
-        fingerprint({
+        stablePrunedJson({
           backfillAll: current.backfillAll,
           backfillNone: emptyMessage(current.backfillNone),
         }) !==
-        fingerprint({
+        stablePrunedJson({
           backfillAll,
           backfillNone: backfillAll === undefined ? backfillNone : undefined,
         });
-      const ruleSetsChanged = fingerprint(current.ruleSets) !== fingerprint(news.ruleSets);
+      const ruleSetsChanged =
+        stablePrunedJson(current.ruleSets) !== stablePrunedJson(news.ruleSets);
       const stateChanged = news.state !== undefined && (current.state ?? "") !== news.state;
       const mask = fieldMask([
         labelsChanged && "labels",
@@ -499,11 +500,11 @@ export const StreamProvider = () =>
         }
         if (stateChanged) patch.state = news.state;
         const operation = yield* ds.patchProjectsLocationsStreams({
+          ...patch,
           name: current.name ?? name,
           updateMask: mask,
           force: news.force,
           validateOnly: news.validateOnly,
-          body: patch,
         });
         yield* settleOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

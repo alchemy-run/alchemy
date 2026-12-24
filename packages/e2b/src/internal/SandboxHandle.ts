@@ -15,6 +15,7 @@ import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -40,24 +41,20 @@ import type {
   StartOptions,
 } from "../SandboxClient.ts";
 
-const encoder = new TextEncoder();
-
-const toBase64 = (data: string | Uint8Array) => {
-  const bytes = typeof data === "string" ? encoder.encode(data) : data;
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
-
 const seconds = (duration: Duration.Input) =>
   Math.max(1, Math.round(Duration.toMillis(Duration.fromInputUnsafe(duration)) / 1000));
 
-const redact = (token: string | Redacted.Redacted<string> | null | undefined) =>
-  token === undefined || token === null
-    ? undefined
-    : Redacted.isRedacted(token)
-      ? token
-      : Redacted.make(token);
+/** Read a file and collect its streamed body; an empty response is an empty file. */
+const readBytes = (path: string) =>
+  envd
+    .readFile({ path })
+    .pipe(
+      Effect.flatMap((response) =>
+        response.body === undefined
+          ? Effect.succeed(new Uint8Array())
+          : Stream.mkUint8Array(response.body),
+      ),
+    );
 
 /**
  * `allowOut` lists the only destinations a sandbox may reach: E2B allows
@@ -84,16 +81,16 @@ interface Reach {
 const reachOf = (
   info: {
     readonly sandboxID: string;
-    readonly envdAccessToken?: string | Redacted.Redacted<string>;
-    readonly trafficAccessToken?: string | Redacted.Redacted<string> | null;
+    readonly envdAccessToken?: Redacted.Redacted<string>;
+    readonly trafficAccessToken?: Redacted.Redacted<string> | null;
     readonly domain?: string | null;
   },
   domain: string,
   trafficToken?: Redacted.Redacted<string>,
 ): Reach => ({
   sandboxId: info.sandboxID,
-  accessToken: redact(info.envdAccessToken),
-  trafficToken: redact(info.trafficAccessToken) ?? trafficToken,
+  accessToken: info.envdAccessToken,
+  trafficToken: info.trafficAccessToken ?? trafficToken,
   domain: info.domain ?? domain,
 });
 
@@ -145,7 +142,10 @@ const makeOperations = (
   const inSandbox = <A, E>(effect: Effect.Effect<A, E, Envd>) =>
     Effect.flatMap(reach, (r) => effect.pipe(Effect.provide(connection(r))));
   const streamInSandbox = <A, E>(stream: Stream.Stream<A, E, Envd>) =>
-    Stream.unwrap(Effect.map(reach, (r) => stream.pipe(Stream.provide(connection(r)))));
+    reach.pipe(
+      Effect.map((r) => stream.pipe(Stream.provide(connection(r)))),
+      Stream.unwrap,
+    );
   /** A control-plane call on this sandbox. */
   const onSandbox = <A, E>(
     call: (sandboxID: string) => Effect.Effect<A, E, sandboxes.E2BOpContext>,
@@ -232,7 +232,7 @@ const makeOperations = (
         output: Stream.fromQueue(queue),
         write: (data) =>
           inSandbox(
-            process.sendProcessInput({ process: selector, input: { stdin: toBase64(data) } }),
+            process.sendProcessInput({ process: selector, input: { stdin: Base64.encode(data) } }),
           ).pipe(Effect.asVoid),
         closeStdin: () =>
           inSandbox(process.closeProcessStdin({ process: selector })).pipe(Effect.asVoid),
@@ -314,7 +314,10 @@ const makeOperations = (
             output: proc.output.pipe(Stream.map((chunk) => chunk.data)),
             write: (data: string | Uint8Array) =>
               inSandbox(
-                process.sendProcessInput({ process: selector, input: { pty: toBase64(data) } }),
+                process.sendProcessInput({
+                  process: selector,
+                  input: { pty: Base64.encode(data) },
+                }),
               ).pipe(Effect.asVoid),
             resize: (size: { readonly cols: number; readonly rows: number }) =>
               inSandbox(process.updateProcess({ process: selector, pty: { size } })).pipe(
@@ -326,18 +329,10 @@ const makeOperations = (
         }),
     },
     files: {
-      read: (path) => inSandbox(envd.readFile({ path })),
+      read: (path) => inSandbox(readBytes(path)),
       readText: (path) =>
-        inSandbox(envd.readFile({ path })).pipe(
-          Effect.map((bytes) => new TextDecoder().decode(bytes)),
-        ),
-      write: (path, data) =>
-        inSandbox(
-          envd.writeFiles({
-            path,
-            file: new Blob([typeof data === "string" ? data : new Uint8Array(data)]),
-          }),
-        ).pipe(Effect.asVoid),
+        inSandbox(readBytes(path)).pipe(Effect.map((bytes) => new TextDecoder().decode(bytes))),
+      write: (path, data) => inSandbox(envd.writeFiles({ path, body: data })).pipe(Effect.asVoid),
       list: (path, options) =>
         inSandbox(filesystem.listDir({ path, depth: options?.depth ?? 1 })).pipe(
           Effect.map((res) => res.entries ?? []),

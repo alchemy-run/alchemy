@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   LIST_LOCATIONS,
   MAX_SESSION_TEMPLATE_ID_LENGTH,
   emptyOnMissing,
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   normalizeLocation,
@@ -36,7 +36,7 @@ export type SessionTemplateProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * template. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -235,10 +235,10 @@ const listLocation = (project: string, location: string) =>
 
 const templateChanged = (current: dataproc.SessionTemplate, desired: dataproc.SessionTemplate) =>
   (current.description ?? "") !== (desired.description ?? "") ||
-  fingerprint(current.jupyterSession) !== fingerprint(desired.jupyterSession) ||
-  fingerprint(current.sparkConnectSession) !== fingerprint(desired.sparkConnectSession) ||
-  fingerprint(current.runtimeConfig) !== fingerprint(desired.runtimeConfig) ||
-  fingerprint(current.environmentConfig) !== fingerprint(desired.environmentConfig);
+  stablePrunedJson(current.jupyterSession) !== stablePrunedJson(desired.jupyterSession) ||
+  stablePrunedJson(current.sparkConnectSession) !== stablePrunedJson(desired.sparkConnectSession) ||
+  stablePrunedJson(current.runtimeConfig) !== stablePrunedJson(desired.runtimeConfig) ||
+  stablePrunedJson(current.environmentConfig) !== stablePrunedJson(desired.environmentConfig);
 
 export const SessionTemplateProvider = () =>
   Provider.succeed(SessionTemplate, {
@@ -326,8 +326,8 @@ export const SessionTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* dataproc
           .createProjectsLocationsSessionTemplates({
+            ...desired,
             parent: locationParent(env.project, location),
-            body: desired,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -343,11 +343,8 @@ export const SessionTemplateProvider = () =>
 
       if (labelsChanged || templateChanged(current, desired)) {
         current = yield* dataproc.patchProjectsLocationsSessionTemplates({
+          ...desired,
           name: current.name ?? name,
-          body: {
-            ...desired,
-            name: current.name ?? name,
-          },
         });
       }
 

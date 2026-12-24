@@ -59,8 +59,6 @@ http
       "content-type": "text/plain",
       "set-cookie": "a=1",
       "x-fixture": "async-server",
-      // Alchemy doesn't wrap the server or set listen variables for it.
-      "x-port-env": process.env.PORT ?? "unset",
     });
     res.end(`greeting=${process.env.GREETING ?? "missing"}`);
   })

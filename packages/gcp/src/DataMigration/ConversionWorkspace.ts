@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   encodeOwnershipLine,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   locationParent,
   normalizeLocation,
@@ -47,7 +47,7 @@ export type ConversionWorkspaceProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * workspace. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -270,7 +270,7 @@ const listOwned = (project: string, region: string) =>
     );
 
 const engineOf = (value: DatabaseEngineInfo | undefined) =>
-  fingerprint({
+  stablePrunedJson({
     engine: value?.engine,
     version: value?.version,
   });
@@ -354,16 +354,14 @@ export const ConversionWorkspaceProvider = () =>
       if (current === undefined) {
         const created = yield* dm
           .createProjectsLocationsConversionWorkspaces({
+            displayName,
+            source: news.source,
+            destination: news.destination,
+            sourceProvider: news.sourceProvider,
+            destinationProvider: news.destinationProvider,
+            globalSettings,
             parent: locationParent(env.project, location),
             conversionWorkspaceId,
-            body: {
-              displayName,
-              source: news.source,
-              destination: news.destination,
-              sourceProvider: news.sourceProvider,
-              destinationProvider: news.destinationProvider,
-              globalSettings,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -379,7 +377,7 @@ export const ConversionWorkspaceProvider = () =>
       const observedDisplay = current.displayName ?? "";
       const displayNameChanged = observedDisplay !== displayName;
       const settingsChanged =
-        fingerprint(settingsOf(current.globalSettings)) !== fingerprint(globalSettings);
+        stablePrunedJson(settingsOf(current.globalSettings)) !== stablePrunedJson(globalSettings);
       const mask = fieldMask([
         displayNameChanged && "displayName",
         settingsChanged && "globalSettings",
@@ -387,13 +385,10 @@ export const ConversionWorkspaceProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* dm.patchProjectsLocationsConversionWorkspaces({
+          displayName,
+          globalSettings,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            displayName,
-            globalSettings,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

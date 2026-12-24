@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -10,7 +11,6 @@ import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  fingerprint,
   hasAlchemyAttributeMap,
   listLineageEvents,
   listOwnedProcesses,
@@ -70,7 +70,7 @@ export type ProcessesRunsLineageEventProps = {
   lineageEventId?: string;
   /**
    * Region used when `run` / `process` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -294,7 +294,7 @@ const identityFingerprint = (news: {
   endTime?: string;
   links?: LineageEventLink[];
 }) =>
-  fingerprint({
+  stablePrunedJson({
     startTime: news.startTime,
     endTime: news.endTime,
     links: linksOf(news.links),
@@ -410,13 +410,11 @@ export const ProcessesRunsLineageEventProvider = () =>
         const startTime = news.startTime ?? (yield* nowIso());
         const created = yield* datalineage
           .createProjectsLocationsProcessesRunsLineageEvents({
+            name,
+            startTime,
+            endTime: news.endTime,
+            links: linksOf(news.links),
             parent: run,
-            body: {
-              name,
-              startTime,
-              endTime: news.endTime,
-              links: linksOf(news.links),
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

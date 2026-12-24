@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   gkeClusterName,
   listAtLocation,
   listLabeledPages,
@@ -143,7 +143,7 @@ export type TargetProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the target. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -531,22 +531,20 @@ export const TargetProvider = () =>
       if (current === undefined) {
         const created = yield* clouddeploy
           .createProjectsLocationsTargets({
+            description: news.description,
+            requireApproval: desiredApproval,
+            gke: destination.gke,
+            run: destination.run,
+            anthosCluster: destination.anthosCluster,
+            customTarget: destination.customTarget,
+            multiTarget: destination.multiTarget,
+            executionConfigs: news.executionConfigs,
+            deployParameters: desiredParameters,
+            associatedEntities: news.associatedEntities,
+            annotations: desiredAnnotations,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             targetId,
-            body: {
-              description: news.description,
-              requireApproval: desiredApproval,
-              gke: destination.gke,
-              run: destination.run,
-              anthosCluster: destination.anthosCluster,
-              customTarget: destination.customTarget,
-              multiTarget: destination.multiTarget,
-              executionConfigs: news.executionConfigs,
-              deployParameters: desiredParameters,
-              associatedEntities: news.associatedEntities,
-              annotations: desiredAnnotations,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -563,45 +561,43 @@ export const TargetProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         !sameText(current.description, news.description) && "description",
         !sameBool(current.requireApproval, desiredApproval) && "requireApproval",
-        fingerprint(toGke(current.gke)) !== fingerprint(destination.gke) && "gke",
-        fingerprint(toRun(current.run)) !== fingerprint(destination.run) && "run",
-        fingerprint(toAnthos(current.anthosCluster)) !== fingerprint(destination.anthosCluster) &&
-          "anthosCluster",
-        fingerprint(toCustom(current.customTarget)) !== fingerprint(destination.customTarget) &&
-          "customTarget",
-        fingerprint(toMulti(current.multiTarget)) !== fingerprint(destination.multiTarget) &&
-          "multiTarget",
-        fingerprint(toExecutionConfigs(current.executionConfigs)) !==
-          fingerprint(news.executionConfigs) && "executionConfigs",
-        fingerprint(stringMap(current.deployParameters)) !== fingerprint(desiredParameters) &&
-          "deployParameters",
-        fingerprint(current.associatedEntities) !== fingerprint(news.associatedEntities) &&
-          "associatedEntities",
+        stablePrunedJson(toGke(current.gke)) !== stablePrunedJson(destination.gke) && "gke",
+        stablePrunedJson(toRun(current.run)) !== stablePrunedJson(destination.run) && "run",
+        stablePrunedJson(toAnthos(current.anthosCluster)) !==
+          stablePrunedJson(destination.anthosCluster) && "anthosCluster",
+        stablePrunedJson(toCustom(current.customTarget)) !==
+          stablePrunedJson(destination.customTarget) && "customTarget",
+        stablePrunedJson(toMulti(current.multiTarget)) !==
+          stablePrunedJson(destination.multiTarget) && "multiTarget",
+        stablePrunedJson(toExecutionConfigs(current.executionConfigs)) !==
+          stablePrunedJson(news.executionConfigs) && "executionConfigs",
+        stablePrunedJson(stringMap(current.deployParameters)) !==
+          stablePrunedJson(desiredParameters) && "deployParameters",
+        stablePrunedJson(current.associatedEntities) !==
+          stablePrunedJson(news.associatedEntities) && "associatedEntities",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* clouddeploy.patchProjectsLocationsTargets({
+          etag: current.etag,
+          description: news.description,
+          requireApproval: desiredApproval,
+          gke: destination.gke,
+          run: destination.run,
+          anthosCluster: destination.anthosCluster,
+          customTarget: destination.customTarget,
+          multiTarget: destination.multiTarget,
+          executionConfigs: news.executionConfigs,
+          deployParameters: desiredParameters,
+          associatedEntities: news.associatedEntities,
+          annotations: desiredAnnotations,
+          labels: desiredLabels,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            etag: current.etag,
-            description: news.description,
-            requireApproval: desiredApproval,
-            gke: destination.gke,
-            run: destination.run,
-            anthosCluster: destination.anthosCluster,
-            customTarget: destination.customTarget,
-            multiTarget: destination.multiTarget,
-            executionConfigs: news.executionConfigs,
-            deployParameters: desiredParameters,
-            associatedEntities: news.associatedEntities,
-            annotations: desiredAnnotations,
-            labels: desiredLabels,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

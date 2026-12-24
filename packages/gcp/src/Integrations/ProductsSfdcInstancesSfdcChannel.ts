@@ -41,7 +41,7 @@ export type ProductsSfdcInstancesSfdcChannelProps = {
   /**
    * Location used when `sfdcInstance` is a bare id. Immutable —
    * changing it replaces the channel.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -295,11 +295,9 @@ export const ProductsSfdcInstancesSfdcChannelProvider = () =>
         const created = yield* integrations
           .createProjectsLocationsProductsSfdcInstancesSfdcChannels({
             parent: sfdcInstance,
-            body: {
-              displayName,
-              description,
-              channelTopic: news.channelTopic,
-            },
+            displayName,
+            description,
+            channelTopic: news.channelTopic,
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(sfdcInstance, id)));
         current = created ?? (yield* findOwned(sfdcInstance, id));
@@ -324,12 +322,9 @@ export const ProductsSfdcInstancesSfdcChannelProvider = () =>
             descriptionChanged ? "description" : undefined,
             topicChanged ? "channel_topic" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            description,
-            channelTopic: news.channelTopic,
-          },
+          displayName,
+          description,
+          channelTopic: news.channelTopic,
         });
       }
 

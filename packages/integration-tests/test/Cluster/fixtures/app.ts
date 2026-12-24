@@ -36,10 +36,17 @@ export const frontApp = <R>(Tally?: ReturnType<typeof tallyOn<R>>) =>
         const request = yield* HttpServerRequest;
         const url = new URL(request.url, "http://front");
         const [route, id = "x", arg] = url.pathname.split("/").filter((s) => s.length > 0);
+        // Platforms that health-check the front (Railway) get an answer
+        // without a call into the cluster.
+        if (route === "health") return HttpServerResponse.text("ok");
         if (route === "wf") return yield* workflows(url);
         const counter = yield* counters.getByName(id);
         const json = (value: unknown) => HttpServerResponse.json(value);
         switch (route) {
+          case "configuration":
+            return yield* json({
+              matches: yield* (yield* turnstiles.getByName(id)).ConfigurationMatches(),
+            });
           case "increment":
             return yield* json({ value: yield* counter.Increment({ amount: Number(arg ?? 1) }) });
           case "get":

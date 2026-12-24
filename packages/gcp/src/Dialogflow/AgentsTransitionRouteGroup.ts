@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import {
   DEFAULT_LOCATION,
   encodeOwnershipLine,
   expandAgent,
-  fingerprint,
   hasOwnershipMarker,
   internalLabels,
   lastSegment,
@@ -327,9 +327,9 @@ export const AgentsTransitionRouteGroupProvider = () =>
       if (current === undefined) {
         const created = yield* dialogflow
           .createProjectsLocationsAgentsTransitionRouteGroups({
+            ...body,
             parent: agent,
             languageCode: news.languageCode,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => findByDisplayName(agent, displayName)));
         current = created ?? undefined;
@@ -342,17 +342,18 @@ export const AgentsTransitionRouteGroupProvider = () =>
       const currentName = current.name ?? name;
       const displayChanged = !sameText(current.displayName, displayName);
       const routesChanged =
-        fingerprint(routesOf(current.transitionRoutes)) !== fingerprint(news.transitionRoutes);
+        stablePrunedJson(routesOf(current.transitionRoutes)) !==
+        stablePrunedJson(news.transitionRoutes);
 
       if (displayChanged || routesChanged) {
         current = yield* dialogflow.patchProjectsLocationsAgentsTransitionRouteGroups({
+          ...body,
           name: currentName,
           languageCode: news.languageCode,
           updateMask: updateMaskOf(
             displayChanged ? "display_name" : undefined,
             routesChanged ? "transition_routes" : undefined,
           ),
-          body: { ...body, name: currentName },
         });
       }
 

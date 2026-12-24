@@ -1,14 +1,16 @@
 import * as iam from "@distilled.cloud/aws/iam";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, diffTags, hasTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { IamAction } from "./actions.generated.ts";
 import {
@@ -95,34 +97,43 @@ export interface ServiceControlPolicyDocument {
  * the offending value) instead of throwing inside a provider.
  */
 export const normalizePolicyDocument = (json: string | object): string => {
-  const stable = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.length === 1
-        ? stable(value[0])
-        : value.map(stable)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.entries(value as Record<string, unknown>)
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([k, v]) => [k, stable(v)]),
-          )
-        : value;
+  const normalize = (value: unknown) => stableJson(collapseSingletons(value));
   if (typeof json === "string") {
     try {
-      return JSON.stringify(stable(JSON.parse(json)));
+      return normalize(JSON.parse(json));
     } catch {
       try {
-        return JSON.stringify(stable(JSON.parse(decodeURIComponent(json))));
+        return normalize(JSON.parse(decodeURIComponent(json)));
       } catch {
         return json;
       }
     }
   }
-  return JSON.stringify(stable(json));
+  return normalize(json);
 };
 
+// IAM reads `["x"]` and `"x"` as the same value in any position.
+const collapseSingletons = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.length === 1
+      ? collapseSingletons(value[0])
+      : value.map(collapseSingletons)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value).map(([key, nested]) => [key, collapseSingletons(nested)]),
+        )
+      : value;
+
+/**
+ * Whether two IAM policy documents grant the same thing, ignoring key order
+ * and one-item lists written as scalars. Reconcile uses it so a policy that
+ * only changes formatting is not written again.
+ */
+export const policyDocumentsEqual = (a: PolicyDocument, b: PolicyDocument): boolean =>
+  deepEqual(collapseSingletons(a), collapseSingletons(b));
+
 export type PolicyName = string;
-export type PolicyArn = `arn:aws:iam::${AccountID}:policy/${string}`;
+export type PolicyArn = `arn:${Partition}:iam::${AccountID}:policy/${string}`;
 
 export interface PolicyProps {
   /**
@@ -256,9 +267,10 @@ export const PolicyProvider = () =>
           : createPhysicalName({ id, maxLength: 128 });
 
       const toPolicyArn = Effect.fn(function* (id: string, props: PolicyProps) {
-        const { accountId } = yield* AWSEnvironment.current;
+        const { accountId, partition } = yield* AWSEnvironment.current;
         const policyName = yield* toPolicyName(id, props);
         return policyArnFromParts({
+          partition,
           accountId,
           path: props.path,
           policyName,
@@ -407,11 +419,16 @@ export const PolicyProvider = () =>
           }
         }),
         lookup: Effect.fn(function* (props) {
-          const { accountId } = yield* AWSEnvironment.current;
+          const { accountId, partition } = yield* AWSEnvironment.current;
           return yield* readPolicyAttributes(
             "policyArn" in props
               ? props.policyArn
-              : policyArnFromParts({ accountId, path: props.path, policyName: props.policyName }),
+              : policyArnFromParts({
+                  partition,
+                  accountId,
+                  path: props.path,
+                  policyName: props.policyName,
+                }),
           );
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
@@ -476,7 +493,10 @@ export const PolicyProvider = () =>
             policyArn,
             versionId: observed?.DefaultVersionId,
           });
-          if (JSON.stringify(observedDocument ?? null) !== JSON.stringify(news.policyDocument)) {
+          if (
+            observedDocument === undefined ||
+            !policyDocumentsEqual(observedDocument, news.policyDocument)
+          ) {
             yield* prunePolicyVersions(policyArn);
             const createdVersion = yield* iam.createPolicyVersion({
               PolicyArn: policyArn,

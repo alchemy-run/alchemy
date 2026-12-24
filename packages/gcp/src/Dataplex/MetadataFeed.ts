@@ -6,6 +6,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -15,7 +16,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import { waitForOperation } from "./operations.ts";
 import {
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   listMetadataFeeds,
@@ -57,7 +57,7 @@ export type MetadataFeedProps = {
   metadataFeedId?: string;
   /**
    * Region. Immutable — changing it replaces the feed.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -257,10 +257,7 @@ const grantDataplexPubsub = (project: string, topic: string | undefined) =>
         bindings.push({ role, members: [member] });
       }
     }
-    yield* pubsub.setIamPolicyProjectsTopics({
-      resource,
-      body: { policy: { ...policy, bindings } },
-    });
+    yield* pubsub.setIamPolicyProjectsTopics({ policy: { ...policy, bindings }, resource });
   }).pipe(
     Effect.retry({
       while: (error) => error._tag === "Conflict" || error._tag === "TooManyRequests",
@@ -370,14 +367,12 @@ export const MetadataFeedProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsMetadataFeeds({
+            scope,
+            filters,
+            labels: desiredLabels,
+            pubsubTopic: news.pubsubTopic,
             parent: locationParent(env.project, location),
             metadataFeedId: feedId,
-            body: {
-              scope,
-              filters,
-              labels: desiredLabels,
-              pubsubTopic: news.pubsubTopic,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -393,8 +388,8 @@ export const MetadataFeedProvider = () =>
       const observedLabels = tagRecord(current.labels);
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
-      const scopeChanged = fingerprint(current.scope) !== fingerprint(scope);
-      const filtersChanged = fingerprint(current.filters) !== fingerprint(filters);
+      const scopeChanged = stablePrunedJson(current.scope) !== stablePrunedJson(scope);
+      const filtersChanged = stablePrunedJson(current.filters) !== stablePrunedJson(filters);
       const topicChanged = (current.pubsubTopic ?? "") !== (news.pubsubTopic ?? "");
 
       if (labelsChanged || scopeChanged || filtersChanged || topicChanged) {
@@ -405,14 +400,12 @@ export const MetadataFeedProvider = () =>
           topicChanged ? "pubsub_topic" : undefined,
         ].filter((field): field is string => field !== undefined);
         const operation = yield* dataplex.patchProjectsLocationsMetadataFeeds({
+          scope,
+          filters,
+          labels: desiredLabels,
+          pubsubTopic: news.pubsubTopic,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            scope,
-            filters,
-            labels: desiredLabels,
-            pubsubTopic: news.pubsubTopic,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(current.name ?? name);

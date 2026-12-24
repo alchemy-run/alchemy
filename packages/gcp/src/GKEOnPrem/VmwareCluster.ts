@@ -62,7 +62,7 @@ export type VmwareClusterProps = {
   /**
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the cluster. `US-CENTRAL1` is accepted and normalized.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -471,9 +471,9 @@ export const VmwareClusterProvider = () =>
       if (current === undefined) {
         const created = yield* gkeonprem
           .createProjectsLocationsVmwareClusters({
+            ...body,
             parent: parentOf(env.project, location),
             vmwareClusterId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -517,12 +517,10 @@ export const VmwareClusterProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* gkeonprem.patchProjectsLocationsVmwareClusters({
+          ...body,
+          etag: current.etag,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            ...body,
-            etag: current.etag,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -14,7 +15,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   normalizeLocation,
@@ -83,7 +83,7 @@ export type FeatureOnlineStoresFeatureViewProps = {
   featureViewId?: string;
   /**
    * Region used when `featureOnlineStore` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -446,19 +446,17 @@ export const FeatureOnlineStoresFeatureViewProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsFeatureOnlineStoresFeatureViews({
+            labels: desiredLabels,
+            bigQuerySource: news.bigQuerySource,
+            featureRegistrySource: news.featureRegistrySource,
+            vertexRagSource: news.vertexRagSource,
+            syncConfig: news.syncConfig,
+            indexConfig: news.indexConfig,
+            optimizedConfig: news.optimizedConfig,
+            serviceAgentType: news.serviceAgentType,
             parent,
             featureViewId: viewId,
             runSyncImmediately: news.runSyncImmediately === true,
-            body: {
-              labels: desiredLabels,
-              bigQuerySource: news.bigQuerySource,
-              featureRegistrySource: news.featureRegistrySource,
-              vertexRagSource: news.vertexRagSource,
-              syncConfig: news.syncConfig,
-              indexConfig: news.indexConfig,
-              optimizedConfig: news.optimizedConfig,
-              serviceAgentType: news.serviceAgentType,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -482,7 +480,7 @@ export const FeatureOnlineStoresFeatureViewProvider = () =>
         !specifiedEquals(news.featureRegistrySource, current.featureRegistrySource);
       const syncChanged =
         news.syncConfig !== undefined &&
-        fingerprint(current.syncConfig) !== fingerprint(news.syncConfig);
+        stablePrunedJson(current.syncConfig) !== stablePrunedJson(news.syncConfig);
       const optimizedChanged =
         news.optimizedConfig !== undefined &&
         !specifiedEquals(news.optimizedConfig, current.optimizedConfig);
@@ -509,17 +507,14 @@ export const FeatureOnlineStoresFeatureViewProvider = () =>
 
         const patched = yield* aiplatform
           .patchProjectsLocationsFeatureOnlineStoresFeatureViews({
+            labels: desiredLabels,
+            bigQuerySource: news.bigQuerySource,
+            featureRegistrySource: news.featureRegistrySource,
+            syncConfig: news.syncConfig,
+            optimizedConfig: news.optimizedConfig,
+            serviceAgentType: news.serviceAgentType,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              bigQuerySource: news.bigQuerySource,
-              featureRegistrySource: news.featureRegistrySource,
-              syncConfig: news.syncConfig,
-              optimizedConfig: news.optimizedConfig,
-              serviceAgentType: news.serviceAgentType,
-            },
           })
           .pipe(
             Effect.retry({

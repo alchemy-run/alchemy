@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   collectPages,
   expandName,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   lastSegment,
   normalizeLocation,
@@ -70,7 +70,7 @@ export type UnitProps = {
    * Region of the unit (`us-central1`, …). Immutable — changing it
    * replaces the unit. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -386,16 +386,14 @@ export const UnitProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsUnits({
+            unitKind,
+            tenant,
+            managementMode: news.managementMode,
+            maintenance: news.maintenance,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             unitId,
-            body: {
-              unitKind,
-              tenant,
-              managementMode: news.managementMode,
-              maintenance: news.maintenance,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -410,10 +408,10 @@ export const UnitProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const maintenanceChanged =
         news.maintenance !== undefined &&
-        fingerprint(current.maintenance) !== fingerprint(news.maintenance);
+        stablePrunedJson(current.maintenance) !== stablePrunedJson(news.maintenance);
       const mask = fieldMask([
         labelsChanged && "labels",
         annotationsChanged && "annotations",
@@ -422,15 +420,12 @@ export const UnitProvider = () =>
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsUnits({
+          etag: current.etag,
+          maintenance: news.maintenance,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            maintenance: news.maintenance,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 

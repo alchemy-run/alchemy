@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { serveProbes } from "../../bindingHost.ts";
 
@@ -24,7 +25,7 @@ export default class RecaptchaBindingsHost extends GCP.Function<RecaptchaBinding
     return {
       fetch: serveProbes({
         createAssessment: createAssessment({
-          body: { event: { token: "03AGdBq27", expectedAction: "login" } },
+          event: { token: Redacted.make("03AGdBq27"), expectedAction: "login" },
         }).pipe(
           Effect.retry({
             // A just-created key takes a moment to propagate.

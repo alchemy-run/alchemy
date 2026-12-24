@@ -15,6 +15,7 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 import { CloudflareEnvironment } from "./CloudflareEnvironment.ts";
 import { isLocalId } from "./LocalRuntime.ts";
 
@@ -40,6 +41,22 @@ export const localGatewayRuntime = Layer.unwrap(
     });
   }),
 );
+
+/**
+ * One gateway session at a time in this process. Each gateway is a workerd
+ * process over the shared storage directory, and the first one up can be
+ * elected the directory's storage owner (see the runtime's
+ * `SharedStorage`): every other runtime reaches the simulators through it.
+ * Gateways are short-lived, so an owner that stops while another gateway's
+ * request is in flight drops that request, and a dropped batch may have
+ * committed (#4035). Run one at a time, so an owning gateway is gone before
+ * the next one boots and elects a new owner.
+ */
+const gatewaySessions = Semaphore.makeUnsafe(1);
+
+/** Run a gateway session (open, use, close) exclusively in this process. */
+export const withGatewaySession = <A, E, R>(session: Effect.Effect<A, E, R>) =>
+  gatewaySessions.withPermits(1)(session);
 
 /** Sanitize an id into a workerd instance-name-safe suffix. */
 export const gatewayName = (prefix: string, id: string) =>

@@ -1,5 +1,5 @@
-import * as persistent from "@distilled.cloud/modal/persistent";
 import * as sandbox from "@distilled.cloud/modal/sandbox";
+import * as sx from "@distilled.cloud/modal/sx";
 import * as router from "@distilled.cloud/modal/task_command_router";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
@@ -13,6 +13,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import type * as Socket from "effect/socket/Socket";
@@ -20,7 +21,7 @@ import * as Stream from "effect/Stream";
 import { buildImage, gpuConfig, ImageBuildOps, type ImageBuildSpec } from "./ImageBuild.ts";
 import { environmentOf, type ErrorOf, operations, seconds } from "./internal.ts";
 import { connectTcp } from "./internal/TcpConnect.ts";
-import { streamRouter, withRouter } from "./ModalBindings.ts";
+import { type RouterAccess, streamRouter, withRouter } from "./ModalBindings.ts";
 import { type ModalMounts, modalMountsOf, type SandboxMount } from "./Mounts.ts";
 
 /** A sandbox ended (or never became ready) before the call could finish. */
@@ -675,10 +676,10 @@ export const SandboxOps = operations({
   wait: sandbox.sandboxWaitV2,
   terminate: sandbox.sandboxTerminateV2,
   usage: sandbox.sandboxGetTimeRangeStats,
-  createPersistent: persistent.createPersistentSandbox,
-  getPersistent: persistent.getPersistentSandbox,
-  resumePersistent: persistent.resumePersistentSandbox,
-  terminatePersistent: persistent.terminatePersistentSandbox,
+  createPersistent: sx.createSxSandbox,
+  getPersistent: sx.getSxSandbox,
+  resumePersistent: sx.resumeSxSandbox,
+  terminatePersistent: sx.terminateSxSandbox,
   images: ImageBuildOps,
   http: HttpClient.HttpClient,
 });
@@ -689,7 +690,7 @@ export type SandboxOps = Effect.Success<typeof SandboxOps>;
 const routerOps = {
   execStart: withRouter(router.taskExecStart),
   execStdinWrite: withRouter(router.taskExecStdinWrite),
-  execStdioRead: withRouter(router.taskExecStdioRead),
+  execStdioRead: streamRouter(router.taskExecStdioRead),
   execWait: withRouter(router.taskExecWait),
   // A running command's output, each chunk as the router sends it; the
   // stream ends when the command closes the descriptor.
@@ -755,7 +756,7 @@ export const sandboxHandle = (
   });
 
   const viaRouter = <Op, A, E>(
-    resolve: (access: { readonly url: string; readonly jwt: string }) => Effect.Effect<Op>,
+    resolve: (access: RouterAccess) => Effect.Effect<Op>,
     f: (op: Op, taskId: string) => Effect.Effect<A, E>,
   ) =>
     Effect.gen(function* () {
@@ -826,8 +827,8 @@ export const sandboxHandle = (
       });
     }
     const read = (fileDescriptor: router.TaskExecStdioFileDescriptor) =>
-      stdioRead({ taskId: id, execId, offset: "0", fileDescriptor }).pipe(
-        Effect.map(({ items }) => streamText(items)),
+      Stream.runCollect(stdioRead({ taskId: id, execId, offset: "0", fileDescriptor })).pipe(
+        Effect.map(streamText),
       );
     const [stdout, stderr, exit] = yield* Effect.all(
       [
@@ -928,15 +929,17 @@ export const sandboxHandle = (
       );
       return {
         id: running.execId,
-        output: Stream.merge(
-          Stream.map(running.output("TASK_EXEC_STDIO_FILE_DESCRIPTOR_STDOUT"), (data) => ({
+        output: running.output("TASK_EXEC_STDIO_FILE_DESCRIPTOR_STDOUT").pipe(
+          Stream.map((data) => ({
             fd: "stdout" as const,
             data,
           })),
-          Stream.map(running.output("TASK_EXEC_STDIO_FILE_DESCRIPTOR_STDERR"), (data) => ({
-            fd: "stderr" as const,
-            data,
-          })),
+          Stream.merge(
+            Stream.map(running.output("TASK_EXEC_STDIO_FILE_DESCRIPTOR_STDERR"), (data) => ({
+              fd: "stderr" as const,
+              data,
+            })),
+          ),
         ),
         write: (data: string | Uint8Array) => running.write(data),
         kill: (signal: "SIGTERM" | "SIGKILL" = "SIGTERM") =>
@@ -1074,9 +1077,9 @@ export const sandboxHandle = (
         const url = new URL(request.url, "http://sandbox");
         // The tunnel routes by host, so a proxied request's own `host` goes.
         return ops.http.execute(
-          HttpClientRequest.setUrl(
-            HttpClientRequest.removeHeader(request, "host"),
-            `${origin}${url.pathname}${url.search}`,
+          request.pipe(
+            HttpClientRequest.removeHeader("host"),
+            HttpClientRequest.setUrl(`${origin}${url.pathname}${url.search}`),
           ),
         );
       }) as SandboxPortOf<never>["fetch"],
@@ -1101,7 +1104,12 @@ export const sandboxHandle = (
       if (!response.url || !response.token) {
         return yield* new SandboxUnexpectedResponse({ message: "Modal returned no connect token" });
       }
-      return { url: response.url, token: response.token };
+      // distilled returns the token as Redacted once it marks it sensitive.
+      const token =
+        typeof response.token === "string"
+          ? response.token
+          : Redacted.value<string>(response.token);
+      return { url: response.url, token };
     }),
     snapshotFilesystem: (_timeout) =>
       viaRouter(routerOps.snapshotFilesystem, (op, task) =>
@@ -1332,6 +1340,7 @@ export interface PersistentSandboxHandleOf<R> {
   session(): Effect.Effect<
     SandboxHandleOf<R>,
     | SandboxOpError<"getPersistent">
+    | SandboxOpError<"wait">
     | SandboxOpError<"resumePersistent">
     | SandboxUnexpectedResponse,
     R
@@ -1339,7 +1348,7 @@ export interface PersistentSandboxHandleOf<R> {
   /** Terminate the box for good. */
   terminate(): Effect.Effect<
     void,
-    Exclude<SandboxOpError<"terminatePersistent">, { readonly _tag: "PersistentSandboxNotFound" }>,
+    Exclude<SandboxOpError<"terminatePersistent">, { readonly _tag: "SxSandboxNotFound" }>,
     R
   >;
 }
@@ -1355,13 +1364,18 @@ export const persistentSandboxHandle = (
 ): RawPersistentSandboxHandle => ({
   persistentSandboxId,
   session: Effect.fn(function* () {
-    const running = yield* ops.getPersistent({ persistentSandboxId });
-    if (running.sandboxId) return sandboxHandle(ops, running.sandboxId, target);
+    const { currentSandboxId } = yield* ops.getPersistent({ sxId: persistentSandboxId });
+    // `currentSandboxId` is the most recent session, running or finished. A
+    // zero-timeout wait reports a result only once that session has ended.
+    if (currentSandboxId) {
+      const { result } = yield* ops.wait({ sandboxId: currentSandboxId, timeout: 0 });
+      if (result === undefined) return sandboxHandle(ops, currentSandboxId, target);
+    }
     // A paused box resumes from its last session's filesystem. Modal answers
     // busy while the previous session is still saving it.
-    const resumed = yield* ops.resumePersistent({ persistentSandboxId }).pipe(
+    const resumed = yield* ops.resumePersistent({ sxId: persistentSandboxId }).pipe(
       Effect.retry({
-        while: (error) => error._tag === "PersistentSandboxBusy",
+        while: (error) => error._tag === "SxSandboxBusy",
         schedule: Schedule.spaced("1 second"),
         times: 60,
       }),
@@ -1375,8 +1389,8 @@ export const persistentSandboxHandle = (
   }),
   terminate: Effect.fn(function* () {
     yield* ops
-      .terminatePersistent({ persistentSandboxId })
-      .pipe(Effect.catchTag("PersistentSandboxNotFound", () => Effect.void));
+      .terminatePersistent({ sxId: persistentSandboxId })
+      .pipe(Effect.catchTag("SxSandboxNotFound", () => Effect.void));
   }),
 });
 
@@ -1395,10 +1409,10 @@ export const createPersistentSandbox = Effect.fn(function* (
       yield* modalMountsOf(options.mounts),
     ),
   });
-  if (!created.persistentSandboxId) {
+  if (!created.sxId) {
     return yield* new SandboxUnexpectedResponse({
       message: "Modal returned no persistent sandbox id",
     });
   }
-  return persistentSandboxHandle(ops, created.persistentSandboxId, target);
+  return persistentSandboxHandle(ops, created.sxId, target);
 });

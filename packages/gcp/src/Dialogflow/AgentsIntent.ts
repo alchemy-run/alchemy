@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -22,7 +23,6 @@ import {
   encodeOwnership,
   encodeOwnershipLine,
   expandAgent,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationOf,
@@ -375,9 +375,9 @@ export const AgentsIntentProvider = () =>
       if (current === undefined) {
         const created = yield* dialogflow
           .createProjectsLocationsAgentsIntents({
+            ...body,
             parent: agent,
             languageCode: news.languageCode,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => findByDisplayName(agent, displayName)));
         current = created ?? undefined;
@@ -393,9 +393,10 @@ export const AgentsIntentProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const phrasesChanged =
-        fingerprint(phrasesOf(current.trainingPhrases)) !== fingerprint(news.trainingPhrases);
+        stablePrunedJson(phrasesOf(current.trainingPhrases)) !==
+        stablePrunedJson(news.trainingPhrases);
       const parametersChanged =
-        fingerprint(parametersOf(current.parameters)) !== fingerprint(news.parameters);
+        stablePrunedJson(parametersOf(current.parameters)) !== stablePrunedJson(news.parameters);
       const priorityChanged = (current.priority ?? 0) !== (news.priority ?? 0);
       const fallbackChanged = (current.isFallback === true) !== isFallback;
       const descriptionChanged = (current.description ?? "") !== description;
@@ -412,6 +413,7 @@ export const AgentsIntentProvider = () =>
         dtmfChanged
       ) {
         current = yield* dialogflow.patchProjectsLocationsAgentsIntents({
+          ...body,
           name: currentName,
           languageCode: news.languageCode,
           updateMask: updateMaskOf(
@@ -424,7 +426,6 @@ export const AgentsIntentProvider = () =>
             descriptionChanged ? "description" : undefined,
             dtmfChanged ? "dtmf_pattern" : undefined,
           ),
-          body: { ...body, name: currentName },
         });
       }
 

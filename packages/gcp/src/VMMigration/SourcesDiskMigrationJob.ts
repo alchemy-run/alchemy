@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   fieldMask,
-  fingerprint,
   forEachSource,
   hasAlchemyLabelMap,
   normalizeLocation,
@@ -42,7 +42,7 @@ export type SourcesDiskMigrationJobProps = {
   source: string;
   /**
    * Region used when `source` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -319,12 +319,10 @@ export const SourcesDiskMigrationJobProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsSourcesDiskMigrationJobs({
+            targetDetails,
+            awsSourceDiskDetails: news.awsSourceDiskDetails,
             parent: source,
             diskMigrationJobId,
-            body: {
-              targetDetails,
-              awsSourceDiskDetails: news.awsSourceDiskDetails,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -347,11 +345,11 @@ export const SourcesDiskMigrationJobProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const targetChanged =
-        fingerprint({
+        stablePrunedJson({
           ...current.targetDetails,
           labels: undefined,
         }) !==
-        fingerprint({
+        stablePrunedJson({
           ...targetDetails,
           labels: undefined,
         });
@@ -359,12 +357,9 @@ export const SourcesDiskMigrationJobProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* vm.patchProjectsLocationsSourcesDiskMigrationJobs({
+          targetDetails,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            targetDetails,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

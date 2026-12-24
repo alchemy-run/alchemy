@@ -66,14 +66,26 @@ describe("vinext Cloudflare build", () => {
           expect(entries).toEqual(["dist/server/index.js"]);
           expect(names[0]).toBe("dist/server/index.js");
           // (Source maps are on by default, as with `@cloudflare/vite-plugin`.)
-          expect(
-            String(output.serverModules?.[0]?.content).replace(
+          const code = (name: string) =>
+            String(output.serverModules?.find((module) => module.name === name)?.content).replace(
               /\n\/\/# sourceMappingURL=.*\n?$/,
               "",
-            ),
-          ).toMatch(
-            /\{fetch\(\w+,\w+,\w+\)\{return \w+\.fetch\(\w+,\w+,\w+\)\}\};export\{\w+ as default\};$/,
-          );
+            );
+          const entry = code("dist/server/index.js");
+          // vinext 1.4's server chunking can move the main into a shared chunk,
+          // leaving the entry a facade that re-exports its default.
+          const facade = /^export\{(\w+) as default\}from"\.\/([^"]+)";$/.exec(entry);
+          if (facade === null) {
+            expect(entry).toMatch(
+              /\{fetch\(\w+,\w+,\w+\)\{return \w+\.fetch\(\w+,\w+,\w+\)\}\};export\{\w+ as default\};$/,
+            );
+          } else {
+            const chunk = code(`dist/server/${facade[2]}`);
+            const wrapper =
+              /(\w+)=\{fetch\((\w+),(\w+),(\w+)\)\{return \w+\.fetch\(\2,\3,\4\)\}\}/.exec(chunk);
+            expect(wrapper).not.toBeNull();
+            expect(chunk).toMatch(new RegExp(`export\\{[^}]*\\b${wrapper![1]} as ${facade[1]}\\b`));
+          }
         }),
       ),
     300_000,

@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -11,7 +12,6 @@ import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   expandDataStore,
-  fingerprint,
   parseJsonObject,
   parseResourceName,
   rfc1035,
@@ -236,11 +236,7 @@ export const DataStoresSchemaProvider = () =>
 
       if (current === undefined) {
         const created = yield* discoveryengine
-          .createProjectsLocationsDataStoresSchemas({
-            parent,
-            schemaId,
-            body,
-          })
+          .createProjectsLocationsDataStoresSchemas({ ...body, parent, schemaId })
           .pipe(
             Effect.retry({
               while: (error) => error._tag === "DataStoreNotReady",
@@ -262,20 +258,17 @@ export const DataStoresSchemaProvider = () =>
       const stripComment = (json: string | undefined) => {
         const obj = parseJsonObject(json);
         if (obj && "$comment" in obj) delete obj.$comment;
-        return fingerprint(obj ?? json);
+        return stablePrunedJson(obj ?? json);
       };
       const schemaChanged =
         stripComment(current.jsonSchema) !== stripComment(jsonSchema) ||
         (news.jsonSchema === undefined &&
-          fingerprint(current.structSchema) !== fingerprint(news.structSchema));
+          stablePrunedJson(current.structSchema) !== stablePrunedJson(news.structSchema));
 
       if (schemaChanged) {
         const patched = yield* discoveryengine.patchProjectsLocationsDataStoresSchemas({
+          ...body,
           name: current.name ?? name,
-          body: {
-            ...body,
-            name: current.name ?? name,
-          },
         });
         yield* waitForOperation(patched);
         current = (yield* getByName(current.name ?? name)) ?? current;

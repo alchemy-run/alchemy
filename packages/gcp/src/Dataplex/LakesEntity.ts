@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -10,7 +11,6 @@ import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  fingerprint,
   lastSegment,
   listChildResources,
   listEntities,
@@ -417,19 +417,17 @@ export const LakesEntityProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsLakesZonesEntities({
+            id: entityId,
+            displayName: news.displayName,
+            description,
+            type,
+            asset,
+            dataPath: news.dataPath,
+            dataPathPattern: news.dataPathPattern,
+            system,
+            format,
+            schema,
             parent: zone,
-            body: {
-              id: entityId,
-              displayName: news.displayName,
-              description,
-              type,
-              asset,
-              dataPath: news.dataPath,
-              dataPathPattern: news.dataPathPattern,
-              system,
-              format,
-              schema,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -442,8 +440,8 @@ export const LakesEntityProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
       const patternChanged = (current.dataPathPattern ?? "") !== (news.dataPathPattern ?? "");
-      const formatChanged = fingerprint(current.format) !== fingerprint(format);
-      const schemaChanged = fingerprint(current.schema) !== fingerprint(schema);
+      const formatChanged = stablePrunedJson(current.format) !== stablePrunedJson(format);
+      const schemaChanged = stablePrunedJson(current.schema) !== stablePrunedJson(schema);
 
       if (
         descriptionChanged ||
@@ -453,20 +451,18 @@ export const LakesEntityProvider = () =>
         schemaChanged
       ) {
         current = yield* dataplex.updateProjectsLocationsLakesZonesEntities({
+          id: entityId,
+          etag: current.etag,
+          displayName: news.displayName,
+          description,
+          type,
+          asset,
+          dataPath: news.dataPath,
+          dataPathPattern: news.dataPathPattern,
+          system,
+          format,
+          schema,
           name: current.name ?? name,
-          body: {
-            id: entityId,
-            etag: current.etag,
-            displayName: news.displayName,
-            description,
-            type,
-            asset,
-            dataPath: news.dataPath,
-            dataPathPattern: news.dataPathPattern,
-            system,
-            format,
-            schema,
-          },
         });
       }
 

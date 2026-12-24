@@ -1,13 +1,14 @@
-import { createHash } from "node:crypto";
 import type { AppSecret } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { App, listOwnedApps } from "./App.ts";
 import { createFlyVolumeName, matchesAlchemyPhysicalName } from "./Metadata.ts";
@@ -32,10 +33,10 @@ export interface SecretProps {
    */
   name?: string;
   /**
-   * Secret value. Wrap with `Redacted.make(...)` so it is never logged.
-   * Updated in place via `updateSecrets`. Never persisted in attributes.
+   * Secret value. Updated in place via `updateSecrets`. Never persisted
+   * in attributes.
    */
-  value: Redacted.Redacted<string> | string;
+  value: Redacted.Redacted<string>;
 }
 
 export type Secret = Resource<
@@ -52,6 +53,12 @@ export type Secret = Resource<
     createdAt: string | undefined;
     /** RFC3339 last-update timestamp. */
     updatedAt: string | undefined;
+    /**
+     * The App's secrets version after this secret's last write. Pass it as
+     * a Machine's `minSecretsVersion` so the Machine is guaranteed to see the
+     * value, and restarts with a new one.
+     */
+    version: number | undefined;
   },
   never,
   Providers,
@@ -166,6 +173,26 @@ const SecretResource = Resource<Secret>("Fly.Secret");
  * });
  * ```
  *
+ * ### Wait for the value on Machines
+ * `version` is the App's secrets version after the secret's last write.
+ * A Machine whose `minSecretsVersion` is `version` is guaranteed to see the
+ * value, and restarts when a rotation raises it.
+ *
+ * **Example:** Machines that see the current token
+ * ```typescript
+ * const token = yield* Fly.Secret("ApiToken", {
+ *   app: Site,
+ *   name: "API_TOKEN",
+ *   value: Redacted.make("sk_live_…"),
+ * });
+ * const web = yield* Fly.Machine("Web", {
+ *   app: Site,
+ *   region: "iad",
+ *   image: "my-image:tag",
+ *   minSecretsVersion: token.version,
+ * });
+ * ```
+ *
  * ### Get a secret at runtime
  * {@link GetSecret} is bound to one Secret. Provide
  * {@link GetSecretHttp}. Fly only returns plaintext from a Machine in
@@ -243,9 +270,6 @@ const appNameOf = (value: unknown): string | undefined => {
   return typeof rec.appName === "string" && rec.appName.length > 0 ? rec.appName : undefined;
 };
 
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const resolveName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
     // User env-var names are stored as-is (case-sensitive). Generated
@@ -259,13 +283,19 @@ const toAttrs = (
   appName: string,
   secret: AppSecret,
   fallbackName: string,
+  version?: number,
 ): Secret["Attributes"] => ({
   appName,
   name: secret.name ?? fallbackName,
   digest: secret.digest,
   createdAt: secret.created_at,
   updatedAt: secret.updated_at,
+  version,
 });
+
+/** The secrets version a write reports, under its current or deprecated key. */
+const writtenVersion = (response: { version?: number; Version?: number }) =>
+  response.version ?? response.Version;
 
 const getByName = (appName: string, secretName: string) =>
   machines
@@ -287,14 +317,7 @@ const listSecrets = (appName: string) =>
       Effect.catchTag(["NotFound", "Forbidden"], () => Effect.succeed([])),
     );
 
-const flyDigestCandidates = (plain: string) =>
-  Effect.sync(() => {
-    const utf8 = Buffer.from(plain, "utf8");
-    return [
-      createHash("md5").update(utf8).digest("hex"),
-      createHash("sha256").update(utf8).digest("hex"),
-    ];
-  });
+const SCOPED_SERVICE_SECRET = /^ALCHEMY_[0-9A-F]{8}_/;
 
 export const SecretProvider = () =>
   Provider.succeed(Secret, {
@@ -302,17 +325,17 @@ export const SecretProvider = () =>
     nuke: { dependsOn: ["Fly.App"] },
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const desiredName = news.name !== undefined ? news.name : output.name;
+      if (news === undefined || output === undefined) return undefined;
+      const fields = news as { app?: Input<App>; name?: Input<string> };
+      const desiredName =
+        fields.name !== undefined && isResolved(fields.name) ? fields.name : output.name;
       const nameChanged = desiredName !== output.name;
-      const nextApp = appNameOf(news.app);
+      const nextApp =
+        fields.app !== undefined && isResolved(fields.app) ? appNameOf(fields.app) : undefined;
       const appChanged = nextApp !== undefined && nextApp !== output.appName;
       if (nameChanged || appChanged) {
         return {
           action: "replace" as const,
-          // Same (app, name) cannot exist twice — delete the old secret first.
-          deleteFirst: nameChanged && !appChanged,
         };
       }
       return undefined;
@@ -323,14 +346,15 @@ export const SecretProvider = () =>
       return found === undefined ? undefined : toAttrs(appName, found, name);
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const appName = output?.appName ?? (olds !== undefined ? appNameOf(olds.app) : undefined);
       if (appName === undefined) return undefined;
       const name = yield* resolveName(id, olds?.name, output?.name);
       const found = yield* getByName(appName, name);
       if (found === undefined) return undefined;
-      const attrs = toAttrs(appName, found, name);
+      const attrs = toAttrs(appName, found, name, output?.version);
       if (output !== undefined) return attrs;
+      if (previous?.appName === appName && previous.name === name) return attrs;
       return matchesAlchemyPhysicalName(name) ? attrs : Unowned(attrs);
     }),
 
@@ -343,8 +367,14 @@ export const SecretProvider = () =>
             Effect.map((secrets) =>
               secrets.flatMap((secret) => {
                 const name = secret.name;
-                if (!matchesAlchemyPhysicalName(name)) return [];
-                return [toAttrs(app.appName, secret, name ?? "")];
+                if (
+                  name === undefined ||
+                  SCOPED_SERVICE_SECRET.test(name) ||
+                  !matchesAlchemyPhysicalName(name)
+                ) {
+                  return [];
+                }
+                return [toAttrs(app.appName, secret, name)];
               }),
             ),
           ),
@@ -353,7 +383,7 @@ export const SecretProvider = () =>
       return rows.flat();
     }),
 
-    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
+    reconcile: Effect.fn(function* ({ id, news, output }) {
       const props = news ?? ({} as SecretProps);
       const appName = appNameOf(props.app) ?? output?.appName;
       if (appName === undefined) {
@@ -362,7 +392,6 @@ export const SecretProvider = () =>
         });
       }
       const name = yield* resolveName(id, props.name, output?.name);
-      const desiredPlain = unwrapSecret(props.value);
 
       // Observe by cached identity, then the desired (app, name).
       let current =
@@ -373,44 +402,65 @@ export const SecretProvider = () =>
       ) {
         current = yield* getByName(appName, name);
       }
+      if (output === undefined && current !== undefined && !matchesAlchemyPhysicalName(name)) {
+        return yield* new OwnedBySomeoneElse({
+          resourceType: "Fly.Secret",
+          logicalId: id,
+          physicalName: `${appName}/${name}`,
+          message: `Fly secret '${name}' on app '${appName}' already exists. Re-run with --adopt to take it over.`,
+        });
+      }
 
+      // A write reports the version that holds it; with no write, the one
+      // the last write reported still does.
+      let version =
+        output?.appName === appName && output.name === name ? output.version : undefined;
       let createdThisRun = false;
       if (current === undefined) {
-        yield* machines
-          .createSecret({
+        const created = yield* Effect.result(
+          machines.createSecret({
             app_name: appName,
             secret_name: name,
-            value: desiredPlain,
-          })
-          .pipe(Effect.catchTag("Conflict", () => Effect.void));
+            value: props.value,
+          }),
+        );
+        if (Result.isFailure(created)) {
+          if (created.failure._tag !== "Conflict") {
+            return yield* created.failure;
+          }
+          // Refuse adopting a foreign explicit-name secret on a create race.
+          if (!matchesAlchemyPhysicalName(name)) {
+            return yield* new OwnedBySomeoneElse({
+              resourceType: "Fly.Secret",
+              logicalId: id,
+              physicalName: `${appName}/${name}`,
+              message: `Fly secret '${name}' on app '${appName}' already exists. Re-run with --adopt to take it over.`,
+            });
+          }
+        } else {
+          version = writtenVersion(created.success);
+          createdThisRun = true;
+        }
         current = yield* getByName(appName, name);
-        createdThisRun = true;
       }
 
       if (current === undefined) {
         return yield* new SecretNotCreated({ appName, secretName: name });
       }
 
-      // Sync — skip if we just created. Prefer observed digest vs hash of
-      // desired; otherwise re-put when olds is absent (adoption) or the
-      // previous value differs. Never log the plaintext.
+      // Sync — skip only if we just created. Fly's digest is opaque, so any
+      // reconcile of an existing Secret (rotation, adoption, or drift repair)
+      // writes the desired value. Never log the plaintext.
       if (!createdThisRun) {
-        const candidates = yield* flyDigestCandidates(desiredPlain);
-        const digestMatches = current.digest !== undefined && candidates.includes(current.digest);
-        const previousPlain = olds?.value !== undefined ? unwrapSecret(olds.value) : undefined;
-        const valueChanged = previousPlain === undefined || previousPlain !== desiredPlain;
-        if (!digestMatches && valueChanged) {
-          yield* machines
-            .updateSecrets({
-              app_name: appName,
-              values: { [name]: desiredPlain },
-            })
-            .pipe(Effect.catchTag("Conflict", () => Effect.void));
-          current = (yield* getByName(appName, name)) ?? current;
-        }
+        const updated = yield* machines.updateSecrets({
+          app_name: appName,
+          values: { [name]: props.value },
+        });
+        version = writtenVersion(updated) ?? version;
+        current = (yield* getByName(appName, name)) ?? current;
       }
 
-      return toAttrs(appName, current, name);
+      return toAttrs(appName, current, name, version);
     }),
 
     delete: Effect.fn(function* ({ output }) {

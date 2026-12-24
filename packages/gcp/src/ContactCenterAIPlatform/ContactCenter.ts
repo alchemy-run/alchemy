@@ -1,9 +1,10 @@
-import * as ccaip from "@distilled.cloud/gcp/contactcenteraiplatform_v1alpha1";
+import * as ccaip from "@distilled.cloud/gcp/unstable/contactcenteraiplatform_v1alpha1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   ContactCenterNotResolved,
   DEFAULT_INSTANCE_SIZE,
-  fingerprint,
   isTerminated,
   listOwnedContactCenters,
   locationParent,
@@ -46,7 +46,7 @@ export type ContactCenterProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * instance. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -370,7 +370,7 @@ export const ContactCenterProvider = () =>
           (previousKms !== undefined && news.kmsKey !== undefined && previousKms !== news.kmsKey) ||
           (olds?.instanceConfig !== undefined &&
             news.instanceConfig !== undefined &&
-            fingerprint(olds.instanceConfig) !== fingerprint(news.instanceConfig)),
+            stablePrunedJson(olds.instanceConfig) !== stablePrunedJson(news.instanceConfig)),
       });
     }),
 
@@ -442,25 +442,23 @@ export const ContactCenterProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           ccaip.createProjectsLocationsContactCenters({
+            displayName,
+            customerDomainPrefix,
+            instanceConfig,
+            labels: desiredLabels,
+            userEmail: news.userEmail,
+            adminUser: news.adminUser,
+            kmsKey: news.kmsKey,
+            ccaipManagedUsers: news.ccaipManagedUsers,
+            samlParams: news.samlParams,
+            featureConfig: news.featureConfig,
+            privateAccess: news.privateAccess,
+            advancedReportingEnabled: news.advancedReportingEnabled,
+            early: channel.early,
+            normal: channel.normal,
+            critical: channel.critical,
             parent,
             contactCenterId,
-            body: {
-              displayName,
-              customerDomainPrefix,
-              instanceConfig,
-              labels: desiredLabels,
-              userEmail: news.userEmail,
-              adminUser: news.adminUser,
-              kmsKey: news.kmsKey,
-              ccaipManagedUsers: news.ccaipManagedUsers,
-              samlParams: news.samlParams,
-              featureConfig: news.featureConfig,
-              privateAccess: news.privateAccess,
-              advancedReportingEnabled: news.advancedReportingEnabled,
-              early: channel.early,
-              normal: channel.normal,
-              critical: channel.critical,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -528,22 +526,20 @@ export const ContactCenterProvider = () =>
       if (mask.length > 0) {
         const patched = yield* retryTransient(
           ccaip.patchProjectsLocationsContactCenters({
+            labels: desiredLabels,
+            displayName,
+            userEmail: news.userEmail,
+            adminUser: news.adminUser,
+            ccaipManagedUsers: news.ccaipManagedUsers,
+            samlParams: news.samlParams,
+            featureConfig: news.featureConfig,
+            privateAccess: news.privateAccess,
+            advancedReportingEnabled: news.advancedReportingEnabled,
+            early: channel.early,
+            normal: channel.normal,
+            critical: channel.critical,
             name: currentName,
             updateMask: mask,
-            body: {
-              labels: desiredLabels,
-              displayName,
-              userEmail: news.userEmail,
-              adminUser: news.adminUser,
-              ccaipManagedUsers: news.ccaipManagedUsers,
-              samlParams: news.samlParams,
-              featureConfig: news.featureConfig,
-              privateAccess: news.privateAccess,
-              advancedReportingEnabled: news.advancedReportingEnabled,
-              early: channel.early,
-              normal: channel.normal,
-              critical: channel.critical,
-            },
           }),
         ).pipe(
           Effect.retry({

@@ -43,7 +43,7 @@ export type LakeProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the lake.
    * `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -306,14 +306,12 @@ export const LakeProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsLakes({
+            displayName: news.displayName,
+            description: news.description,
+            labels: desiredLabels,
+            metastore: desiredMetastore ? { service: desiredMetastore } : undefined,
             parent: locationParent(env.project, location),
             lakeId,
-            body: {
-              displayName: news.displayName,
-              description: news.description,
-              labels: desiredLabels,
-              metastore: desiredMetastore ? { service: desiredMetastore } : undefined,
-            },
           })
           .pipe(
             Effect.retry({
@@ -348,14 +346,12 @@ export const LakeProvider = () =>
           metastoreChanged ? "metastore.service" : undefined,
         ].filter((field): field is string => field !== undefined);
         const operation = yield* dataplex.patchProjectsLocationsLakes({
+          displayName: news.displayName,
+          description: news.description,
+          labels: desiredLabels,
+          metastore: desiredMetastore ? { service: desiredMetastore } : undefined,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            displayName: news.displayName,
-            description: news.description,
-            labels: desiredLabels,
-            metastore: desiredMetastore ? { service: desiredMetastore } : undefined,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(current.name ?? name);

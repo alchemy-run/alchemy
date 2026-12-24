@@ -73,7 +73,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the database alone.
       yield* stack.destroy();
-      const survivor = yield* d1.getDatabase({ accountId, databaseId });
+      const survivor = yield* d1.getD1({ accountId, databaseId });
       expect(survivor.name).toBe(name);
     }),
   { tags, timeout: 240_000 },

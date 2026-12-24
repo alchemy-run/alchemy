@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -14,7 +15,6 @@ import {
   clusterName,
   expandParent,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -168,7 +168,7 @@ export type RestorePlanProps = {
   /**
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the plan. Must match the target cluster region.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -469,15 +469,13 @@ export const RestorePlanProvider = () =>
       if (current === undefined) {
         const created = yield* gkebackup
           .createProjectsLocationsRestorePlans({
+            cluster,
+            backupPlan,
+            restoreConfig: news.restoreConfig,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             restorePlanId,
-            body: {
-              cluster,
-              backupPlan,
-              restoreConfig: news.restoreConfig,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -505,20 +503,18 @@ export const RestorePlanProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.description, news.description) && "description",
-        fingerprint(toRestoreConfig(current.restoreConfig)) !== fingerprint(news.restoreConfig) &&
-          "restoreConfig",
+        stablePrunedJson(toRestoreConfig(current.restoreConfig)) !==
+          stablePrunedJson(news.restoreConfig) && "restoreConfig",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* gkebackup.patchProjectsLocationsRestorePlans({
+          etag: current.etag,
+          labels: desiredLabels,
+          description: news.description,
+          restoreConfig: news.restoreConfig,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            etag: current.etag,
-            labels: desiredLabels,
-            description: news.description,
-            restoreConfig: news.restoreConfig,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

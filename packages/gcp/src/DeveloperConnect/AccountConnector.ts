@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -14,7 +16,6 @@ import type { ServiceDirectoryConfig } from "./Connection.ts";
 import {
   compact,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -36,7 +37,7 @@ export type CustomOAuthConfig = {
    * Client secret of the OAuth application. Input only — not returned
    * on read.
    */
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   /**
    * Service Directory config for a private OAuth host.
    */
@@ -117,7 +118,7 @@ export type AccountConnectorProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the connector. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -392,7 +393,7 @@ const listOwned = (project: string, region: string) =>
   );
 
 const immutableCustomKey = (config: CustomOAuthConfig | undefined) =>
-  fingerprint({
+  stablePrunedJson({
     scmProvider: config?.scmProvider,
     hostUri: config?.hostUri,
     tokenUri: config?.tokenUri,
@@ -426,8 +427,8 @@ export const AccountConnectorProvider = () =>
           (previousProvider !== undefined &&
             nextProvider !== undefined &&
             previousProvider !== nextProvider) ||
-          (previousCustom !== fingerprint(undefined) &&
-            nextCustom !== fingerprint(undefined) &&
+          (previousCustom !== stablePrunedJson(undefined) &&
+            nextCustom !== stablePrunedJson(undefined) &&
             previousCustom !== nextCustom),
       });
     }),
@@ -492,9 +493,9 @@ export const AccountConnectorProvider = () =>
       if (current === undefined) {
         const created = yield* developerconnect
           .createProjectsLocationsAccountConnectors({
+            ...body,
             parent: parentOf(env.project, location),
             accountConnectorId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -511,12 +512,12 @@ export const AccountConnectorProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(userAnnotations(current.annotations)) !==
-          fingerprint(userAnnotations(annotations)) && "annotations",
-        fingerprint(fromProviderOauth(current.providerOauthConfig)) !==
-          fingerprint(news.providerOauthConfig) && "providerOauthConfig",
-        fingerprint(fromCustomOauth(current.customOauthConfig)) !==
-          fingerprint({
+        stablePrunedJson(userAnnotations(current.annotations)) !==
+          stablePrunedJson(userAnnotations(annotations)) && "annotations",
+        stablePrunedJson(fromProviderOauth(current.providerOauthConfig)) !==
+          stablePrunedJson(news.providerOauthConfig) && "providerOauthConfig",
+        stablePrunedJson(fromCustomOauth(current.customOauthConfig)) !==
+          stablePrunedJson({
             ...news.customOauthConfig,
             clientSecret: undefined,
           }) && "customOauthConfig",
@@ -526,20 +527,20 @@ export const AccountConnectorProvider = () =>
       if (mask.length > 0) {
         const operation = yield* developerconnect
           .patchProjectsLocationsAccountConnectors({
-            name: current.name ?? name,
-            updateMask: mask,
-            body: compact({
+            ...compact({
               etag: current.etag,
               ...body,
             }),
+            name: current.name ?? name,
+            updateMask: mask,
           })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (operation === undefined) {
           const created = yield* developerconnect
             .createProjectsLocationsAccountConnectors({
+              ...body,
               parent: parentOf(env.project, location),
               accountConnectorId,
-              body,
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {

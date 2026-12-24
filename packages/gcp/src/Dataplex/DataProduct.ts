@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DataplexNotResolved,
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   normalizeLocation,
@@ -43,7 +43,7 @@ export type DataProductProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * product.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -294,17 +294,15 @@ export const DataProductProvider = () =>
       if (current === undefined) {
         const created = yield* retryQuota(
           dataplex.createProjectsLocationsDataProducts({
+            displayName: news.displayName,
+            description: news.description,
+            labels: desiredLabels,
+            ownerEmails: news.ownerEmails,
+            icon: news.icon,
+            accessGroups: news.accessGroups,
+            accessApprovalConfig: news.accessApprovalConfig,
             parent: parentOf(env.project, location),
             dataProductId,
-            body: {
-              displayName: news.displayName,
-              description: news.description,
-              labels: desiredLabels,
-              ownerEmails: news.ownerEmails,
-              icon: news.icon,
-              accessGroups: news.accessGroups,
-              accessApprovalConfig: news.accessApprovalConfig,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -323,12 +321,14 @@ export const DataProductProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== news.displayName;
       const ownersChanged =
-        fingerprint([...(current.ownerEmails ?? [])].sort()) !==
-        fingerprint([...(news.ownerEmails ?? [])].sort());
+        stablePrunedJson([...(current.ownerEmails ?? [])].sort()) !==
+        stablePrunedJson([...(news.ownerEmails ?? [])].sort());
       const iconChanged = (current.icon ?? "") !== (news.icon ?? "");
-      const groupsChanged = fingerprint(current.accessGroups) !== fingerprint(news.accessGroups);
+      const groupsChanged =
+        stablePrunedJson(current.accessGroups) !== stablePrunedJson(news.accessGroups);
       const approvalChanged =
-        fingerprint(current.accessApprovalConfig) !== fingerprint(news.accessApprovalConfig);
+        stablePrunedJson(current.accessApprovalConfig) !==
+        stablePrunedJson(news.accessApprovalConfig);
 
       if (
         labelsChanged ||
@@ -340,6 +340,14 @@ export const DataProductProvider = () =>
         approvalChanged
       ) {
         const operation = yield* dataplex.patchProjectsLocationsDataProducts({
+          etag: current.etag,
+          displayName: news.displayName,
+          description: news.description,
+          labels: desiredLabels,
+          ownerEmails: news.ownerEmails,
+          icon: news.icon,
+          accessGroups: news.accessGroups,
+          accessApprovalConfig: news.accessApprovalConfig,
           name: current.name ?? name,
           updateMask: [
             labelsChanged ? "labels" : undefined,
@@ -352,17 +360,6 @@ export const DataProductProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            displayName: news.displayName,
-            description: news.description,
-            labels: desiredLabels,
-            ownerEmails: news.ownerEmails,
-            icon: news.icon,
-            accessGroups: news.accessGroups,
-            accessApprovalConfig: news.accessApprovalConfig,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

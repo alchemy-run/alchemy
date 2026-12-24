@@ -30,7 +30,7 @@ export type EvaluationItemProps = {
   evaluationItemId?: string;
   /**
    * Region. Immutable — changing it replaces the item.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -266,15 +266,13 @@ export const EvaluationItemProvider = () =>
       if (current === undefined) {
         current = yield* aiplatform
           .createProjectsLocationsEvaluationItems({
+            displayName,
+            evaluationItemType: news.evaluationItemType,
+            gcsUri: news.gcsUri,
+            evaluationRequest: news.evaluationRequest,
+            metadata: news.metadata,
+            labels: desiredLabels,
             parent: `projects/${env.project}/locations/${location}`,
-            body: {
-              displayName,
-              evaluationItemType: news.evaluationItemType,
-              gcsUri: news.gcsUri,
-              evaluationRequest: news.evaluationRequest,
-              metadata: news.metadata,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(id, env.project, location)));
       }

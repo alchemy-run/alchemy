@@ -11,9 +11,11 @@ import {
   hasAlchemyTags,
   tagRecord,
 } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface RotationProps {
@@ -121,20 +123,7 @@ const RotationResource = Resource<Rotation>("AWS.SSMContacts.Rotation");
 
 export { RotationResource as Rotation };
 
-const normalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, normalize(v)]),
-    );
-  }
-  return value;
-};
-const same = (l: unknown, r: unknown) =>
-  JSON.stringify(normalize(l)) === JSON.stringify(normalize(r));
+const same = (l: unknown, r: unknown) => stableJson(l) === stableJson(r);
 
 export const RotationProvider = () =>
   Provider.effect(
@@ -146,7 +135,7 @@ export const RotationProvider = () =>
 
       const rotationArn = Effect.fn(function* (name: string) {
         const { accountId, region } = yield* AWSEnvironment.current;
-        return `arn:aws:ssm-contacts:${region}:${accountId}:rotation/${name}`;
+        return `arn:${partitionOf(region)}:ssm-contacts:${region}:${accountId}:rotation/${name}`;
       });
 
       const getRotation = (arn: string) =>

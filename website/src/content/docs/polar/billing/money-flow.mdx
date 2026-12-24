@@ -1,0 +1,42 @@
+---
+title: Money flow
+description: How a payment through Polar becomes your payout — Polar as merchant of record, sales tax and VAT, Polar's fees, and your balance.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+Polar is the **merchant of record**: it, not you, sells to the customer. It works out sales tax and VAT at checkout from the buyer's location, collects it with the payment, files it and pays it to each country. Polar's fee comes out of each payment, and the rest goes to your **balance**, which you withdraw to your bank. Your own income tax stays yours.
+
+<Tree
+  nodes={[
+    { id: "buyer", label: "Swedish buyer", type: "pays $12.50", icon: "circle-user-round" },
+    { id: "polar", label: "Polar", type: "merchant of record", icon: "brand:polar", specs: [["VAT 25%", "$2.50 → Sweden"], ["fee 5% + 50¢", "≈ $1.13"]] },
+    { id: "balance", label: "acme balance", type: "USD", specs: [["credited", "≈ $8.87"]] },
+    { id: "bank", label: "Your bank", type: "Stripe Connect Express", icon: "landmark" },
+  ]}
+  areas={["buyer polar", "bank balance"]}
+  phoneAreas={["buyer", "polar", "balance", "bank"]}
+  colGap={4}
+  links={[
+    { from: "buyer", to: "polar", label: "pays" },
+    { from: "polar", to: "balance", label: "credits" },
+    { from: "balance", to: "bank", label: "withdraw" },
+  ]}
+  caption="A $10 plan sold to a consumer in Sweden: Polar adds 25% VAT and pays it to Sweden, takes its fee on the full $12.50, and credits the rest to your balance."
+/>
+
+## Tax
+
+Prices are tax-exclusive or tax-inclusive (`taxBehavior` on a [price](/polar/catalog/products#currencies-and-tax)). A business buyer with a valid VAT number pays no VAT: it's a reverse charge, and they account for it themselves.
+
+## Fees
+
+Polar's fee is a percentage plus a fixed amount per payment, and depends on the organization's plan: from 5% + 50¢ on the free plan to lower rates on paid plans. Cards issued outside the US cost an extra 1.5%. The fee is taken on the total including tax, and a dispute costs a fixed fee whatever its outcome. See [Polar's fees](https://polar.sh/docs/merchant-of-record/fees) for current rates.
+
+## Balance and payouts
+
+Your balance is kept in US dollars. Payments settle into it after a delay, and you withdraw it in the dashboard to a payout account (Stripe Connect Express), at most once a day. Payouts and plans are dashboard-only; there's no API for them.
+
+## Before taking real payments
+
+Polar reviews each production organization before it can take payments: it needs a product, a way to deliver it, a verified identity, a payout account, and a website and support email. See [Organizations and tokens](/polar/organizations-and-tokens#going-live).

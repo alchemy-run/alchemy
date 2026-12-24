@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import {
   DEFAULT_ENABLEMENT,
   defaultShaCustomConfig,
   encodeDescription,
-  fingerprint,
   folderIdOf,
   folderParent,
   hasOwnershipMarker,
@@ -252,13 +252,11 @@ export const FolderSecurityHealthAnalyticsSettingsCustomModuleProvider = () =>
       if (current === undefined) {
         const created = yield* scc
           .createFoldersSecurityHealthAnalyticsSettingsCustomModules({
+            displayName,
+            customConfig,
+            enablementState,
+            cloudProvider,
             parent,
-            body: {
-              displayName,
-              customConfig,
-              enablementState,
-              cloudProvider,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(parent, id)));
         current = created ?? undefined;
@@ -273,7 +271,7 @@ export const FolderSecurityHealthAnalyticsSettingsCustomModuleProvider = () =>
       const currentName = current.name ?? "";
       const updateMask = updateMaskOf(
         !sameText(current.displayName, displayName) ? "displayName" : undefined,
-        fingerprint(current.customConfig) !== fingerprint(customConfig)
+        stablePrunedJson(current.customConfig) !== stablePrunedJson(customConfig)
           ? "customConfig"
           : undefined,
         !sameText(current.enablementState, enablementState) ? "enablementState" : undefined,
@@ -281,9 +279,11 @@ export const FolderSecurityHealthAnalyticsSettingsCustomModuleProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* scc.patchFoldersSecurityHealthAnalyticsSettingsCustomModules({
+          displayName,
+          customConfig,
+          enablementState,
           name: currentName,
           updateMask,
-          body: { displayName, customConfig, enablementState },
         });
       }
 

@@ -3,9 +3,14 @@ import * as Cluster from "@alchemy.run/effect-cluster";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import * as ecs from "@distilled.cloud/aws/ecs";
+import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
+import * as State from "alchemy/State";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { conformanceTests, waitForReady } from "./conformance.ts";
+import * as Redacted from "effect/Redacted";
+import { conformanceTests, hostedConfig, waitForReady } from "./conformance.ts";
 import Front from "./fixtures/aws/front.ts";
 import { Lives } from "./fixtures/aws/index.ts";
 import { scheduledConformanceTests } from "./scheduled-conformance.ts";
@@ -16,6 +21,36 @@ const { test, beforeAll, afterAll } = Test.make(testOptions);
 const sharedStack = Core.scratchStack(testOptions, "ClusterAws", import.meta.url);
 
 let baseUrl = "";
+
+/** Out-of-band reads run with the AWS credentials and region the stack deploys with. */
+const aws = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Core.withProviders(effect, testOptions, sharedStack.name);
+
+interface RunnerService {
+  fqn: string;
+  serviceName: string;
+  clusterArn: string;
+  taskDefinitionArn: string;
+}
+
+/** Every runner service the stack deployed, from its state. */
+const runnerServices = Effect.gen(function* () {
+  const state = yield* yield* State.State;
+  const at = { stack: sharedStack.name, stage: sharedStack.stage };
+  const services: RunnerService[] = [];
+  for (const fqn of yield* state.list(at)) {
+    const row = yield* state.get({ ...at, fqn });
+    if (State.isResourceState(row) && row.resourceType === "AWS.ECS.Service" && row.attr) {
+      services.push({ fqn, ...(row.attr as Omit<RunnerService, "fqn">) });
+    }
+  }
+  return services;
+}).pipe(Effect.provide(sharedStack.state));
+
+/** The task definition of every runner service the stack deployed, from its state. */
+const runnerTaskDefinitions = runnerServices.pipe(
+  Effect.map((services) => services.map((service) => service.taskDefinitionArn)),
+);
 
 // The Effect Cluster conformance cases, against Postgres on RDS and runners
 // on ECS Fargate, called from a Lambda function through the public gateways.
@@ -30,7 +65,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.gen(function* () {
             const front = yield* Front;
             return { url: front.functionUrl };
-          }).pipe(Effect.provide(Lives)),
+          }).pipe(Effect.provide(Lives), Effect.provide(hostedConfig)),
         );
         expect(url).toBeTruthy();
         baseUrl = String(url).replace(/\/+$/, "");
@@ -41,7 +76,125 @@ describe.skipIf(!!process.env.FAST)(
 
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 1_200_000 });
 
-    conformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
+    test(
+      "runner task definitions name the database URL and gateway token, never hold them",
+      aws(
+        Effect.gen(function* () {
+          const arns = yield* runnerTaskDefinitions;
+          // The Default and Legacy pools.
+          expect(arns).toHaveLength(2);
+          const secretKeys = new Set<string>();
+          for (const arn of arns) {
+            const { taskDefinition } = yield* ecs.describeTaskDefinition({ taskDefinition: arn });
+            const container = taskDefinition?.containerDefinitions?.[0];
+            const environment = container?.environment ?? [];
+            expect(environment.map((variable) => variable.name)).not.toContain(
+              "CLUSTER_DATABASE_URL",
+            );
+            expect(environment.map((variable) => variable.name)).not.toContain(
+              "CLUSTER_GATEWAY_TOKEN",
+            );
+            // Only references, each a Secrets Manager secret pinned to a version.
+            const refs = container?.secrets ?? [];
+            expect(refs.map((ref) => ref.name).sort()).toEqual([
+              "CLUSTER_DATABASE_URL",
+              "CLUSTER_GATEWAY_TOKEN",
+              "CLUSTER_SECRET_ENV",
+            ]);
+            // No other secret either: no packed Redacted value.
+            for (const variable of environment) {
+              expect(variable.value ?? "").not.toContain('"_tag":"Redacted"');
+            }
+            const config = JSON.stringify(taskDefinition);
+            for (const ref of refs) {
+              expect(ref.valueFrom).toMatch(
+                /^arn:aws:secretsmanager:[^:]+:\d+:secret:[^:]+:::[0-9a-f-]+$/,
+              );
+              const parts = ref.valueFrom!.split(":");
+              const { SecretString } = yield* secretsmanager.getSecretValue({
+                SecretId: parts.slice(0, 7).join(":"),
+                VersionId: parts[9],
+              });
+              const value = SecretString === undefined ? "" : reveal(SecretString);
+              // Neither the value, nor the password inside the URL, nor
+              // any secret in the JSON object of the rest.
+              const pieces =
+                ref.name === "CLUSTER_DATABASE_URL"
+                  ? [value, decodeURIComponent(new URL(value).password)]
+                  : ref.name === "CLUSTER_SECRET_ENV"
+                    ? Object.values(JSON.parse(value) as Record<string, string>).map(
+                        (packed) => (JSON.parse(packed) as { value: string }).value,
+                      )
+                    : [value];
+              if (ref.name === "CLUSTER_SECRET_ENV") {
+                for (const key of Object.keys(JSON.parse(value))) secretKeys.add(key);
+              }
+              for (const piece of pieces) {
+                expect(piece.length).toBeGreaterThan(8);
+                expect(environment.some((variable) => variable.value?.includes(piece))).toBe(false);
+                expect(config).not.toContain(piece);
+              }
+            }
+          }
+          // Runners call Counter and Journal, whose gateway tokens they hold.
+          expect([...secretKeys].sort()).toEqual(
+            expect.arrayContaining([
+              "CLUSTER_Counter_TOKEN",
+              "CLUSTER_Journal_TOKEN",
+              "TEST_TOKEN",
+            ]),
+          );
+        }),
+      ),
+      { timeout: 120_000 },
+    );
+
+    test(
+      "a pool's stopTimeout and deploymentConfiguration reach its ECS service",
+      aws(
+        Effect.gen(function* () {
+          const services = yield* runnerServices;
+          const pool = (name: string) => {
+            const service = services.find((s) => s.fqn.includes(`${name}Pool`));
+            expect(service).toBeDefined();
+            return service!;
+          };
+          const observe = Effect.fn(function* (service: RunnerService) {
+            const { services: [described] = [] } = yield* ecs.describeServices({
+              cluster: service.clusterArn,
+              services: [service.serviceName],
+            });
+            const { taskDefinition } = yield* ecs.describeTaskDefinition({
+              taskDefinition: service.taskDefinitionArn,
+            });
+            return {
+              deploymentConfiguration: described?.deploymentConfiguration,
+              stopTimeout: taskDefinition?.containerDefinitions?.find((c) => c.name === "runner")
+                ?.stopTimeout,
+            };
+          });
+
+          // Legacy sets both.
+          const legacy = yield* observe(pool("Legacy"));
+          expect(legacy.stopTimeout).toBe(90);
+          expect(legacy.deploymentConfiguration?.maximumPercent).toBe(300);
+          expect(legacy.deploymentConfiguration?.deploymentCircuitBreaker).toMatchObject({
+            enable: true,
+            rollback: true,
+          });
+
+          // Default leaves both to ECS: no stop timeout (30 seconds) and the
+          // service's defaults, without a circuit breaker.
+          const fallback = yield* observe(pool("Default"));
+          expect(fallback.stopTimeout).toBeUndefined();
+          expect(fallback.deploymentConfiguration?.maximumPercent).toBe(200);
+          expect(fallback.deploymentConfiguration?.deploymentCircuitBreaker?.enable).toBe(false);
+        }),
+      ),
+      { timeout: 120_000 },
+    );
+
+    conformanceTests(test as never, { stack: sharedStack, baseUrl: () => baseUrl, kind: "live" });
     workflowConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
     scheduledConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
   },

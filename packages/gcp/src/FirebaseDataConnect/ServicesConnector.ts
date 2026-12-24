@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   MAX_CONNECTOR_ID_LENGTH,
@@ -59,7 +59,7 @@ export type ServicesConnectorProps = {
   service: string;
   /**
    * Region used when `service` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -408,11 +408,7 @@ export const ServicesConnectorProvider = () =>
 
       if (current === undefined) {
         const created = yield* firebasedataconnect
-          .createProjectsLocationsServicesConnectors({
-            parent: service,
-            connectorId,
-            body,
-          })
+          .createProjectsLocationsServicesConnectors({ ...body, parent: service, connectorId })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
           yield* waitForOperation(created);
@@ -428,12 +424,12 @@ export const ServicesConnectorProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         !sameText(current.displayName, news.displayName) && "displayName",
-        fingerprint(toSource(current.source)) !== fingerprint(news.source) && "source",
-        fingerprint(toClientCache(current.clientCache)) !== fingerprint(news.clientCache) &&
-          "clientCache",
+        stablePrunedJson(toSource(current.source)) !== stablePrunedJson(news.source) && "source",
+        stablePrunedJson(toClientCache(current.clientCache)) !==
+          stablePrunedJson(news.clientCache) && "clientCache",
       ]);
 
       if (mask.length > 0) {
@@ -441,9 +437,9 @@ export const ServicesConnectorProvider = () =>
         yield* retryStaleEtag(
           firebasedataconnect
             .patchProjectsLocationsServicesConnectors({
+              ...body,
               name: patchName,
               updateMask: mask,
-              body,
             })
             .pipe(Effect.flatMap((operation) => waitForOperation(operation))),
         );

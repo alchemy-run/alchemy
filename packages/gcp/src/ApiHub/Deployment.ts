@@ -44,7 +44,7 @@ export type DeploymentProps = {
    * Location of the API Hub instance (`us-central1`, …). Immutable —
    * changing it replaces the deployment. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -381,9 +381,9 @@ export const DeploymentProvider = () =>
       if (current === undefined) {
         const created = yield* apihub
           .createProjectsLocationsDeployments({
+            ...toBody(news, description, displayName),
             parent,
             deploymentId,
-            body: toBody(news, description, displayName),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? (yield* getByName(name));
@@ -430,12 +430,9 @@ export const DeploymentProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* apihub.patchProjectsLocationsDeployments({
+          ...toBody(news, description, displayName),
           name: currentName,
           updateMask,
-          body: {
-            name: currentName,
-            ...toBody(news, description, displayName),
-          },
         });
       }
 

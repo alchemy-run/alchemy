@@ -1,7 +1,9 @@
 import { describe, expect, test } from "@alchemy.run/test";
+import * as ByteSize from "effect/ByteSize";
 import * as Duration from "effect/Duration";
 import { deepEqual } from "@/Diff";
 import {
+  BIGINT_MARKER,
   BYTES_MARKER,
   DATE_MARKER,
   decodeDuration,
@@ -136,5 +138,36 @@ describe("StateEncoding bytes round-trip", { tags: ["unit", "local"] }, () => {
 
   test("the persisted envelope is the base64 marker", () => {
     expect(encodeState(new Uint8Array([1, 2, 3]))).toEqual({ [BYTES_MARKER]: "AQID" });
+  });
+});
+
+describe("StateEncoding bigint round-trip", { tags: ["unit", "local"] }, () => {
+  const value = {
+    size: ByteSize.gigabytes(5),
+    nested: [{ offset: -12345678901234567890n }],
+  };
+
+  test("encode → JSON → reviveState rebuilds bigint values (local store path)", () => {
+    const revived = JSON.parse(JSON.stringify(encodeState(value)), reviveState) as typeof value;
+    expect(revived.size).toBe(ByteSize.gigabytes(5));
+    expect(revived.nested[0]!.offset).toBe(-12345678901234567890n);
+  });
+
+  test("encode → transport JSON → reviveStateRecursive rebuilds bigint values (HTTP store path)", () => {
+    const revived = reviveStateRecursive(
+      JSON.parse(JSON.stringify(encodeState(value))),
+    ) as typeof value;
+    expect(revived.size).toBe(ByteSize.gigabytes(5));
+    expect(revived.nested[0]!.offset).toBe(-12345678901234567890n);
+  });
+
+  test("the persisted envelope is the decimal string marker", () => {
+    expect(encodeState(ByteSize.kilobytes(1))).toEqual({ [BIGINT_MARKER]: "1000" });
+  });
+
+  test("a marker that is not an integer string stays a plain object", () => {
+    const suspicious = { [BIGINT_MARKER]: "5 GB" };
+    expect(JSON.parse(JSON.stringify(suspicious), reviveState)).toEqual(suspicious);
+    expect(reviveStateRecursive(suspicious)).toEqual(suspicious);
   });
 });

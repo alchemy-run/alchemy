@@ -44,7 +44,7 @@ export type SchemaRegistriesSubjectsVersionProps = {
   schemaRegistry: string;
   /**
    * Region used when `schemaRegistry` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -401,35 +401,30 @@ export const SchemaRegistriesSubjectsVersionProvider = () =>
       let current = yield* getSchemaVersion(name);
 
       if (current === undefined) {
-        const created = yield* retryTransient(
+        yield* retryTransient(
           kafka
             .createProjectsLocationsSchemaRegistriesSubjectsVersions({
+              schemaType: news.schemaType,
+              version: news.version,
+              normalize: news.normalize,
+              id: news.id,
+              schema: news.schema,
+              references: news.references,
               parent,
-              body: {
-                schemaType: news.schemaType,
-                version: news.version,
-                normalize: news.normalize,
-                id: news.id,
-                schema: news.schema,
-                references: news.references,
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined)),
         );
         const lookedUp = yield* kafka
           .lookupVersionProjectsLocationsSchemaRegistriesSubjects({
+            schema: news.schema,
+            schemaType: news.schemaType,
+            normalize: news.normalize,
+            references: news.references,
             parent,
-            body: {
-              schema: news.schema,
-              schemaType: news.schemaType,
-              normalize: news.normalize,
-              references: news.references,
-            },
           })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         current =
           lookedUp ?? (yield* getSchemaVersion(versionName(parent, news.version ?? "latest")));
-        void created;
       }
 
       if (current === undefined) {

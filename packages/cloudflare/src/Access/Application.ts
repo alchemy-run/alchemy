@@ -1,3 +1,4 @@
+import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_trust";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -7,6 +8,7 @@ import { arrayEquals, subsetDiffers } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
@@ -45,7 +47,9 @@ export type ApplicationType =
   | "infrastructure"
   | "app_launcher"
   | "biso"
-  | "dash_sso";
+  | "dash_sso"
+  | "mcp"
+  | "mcp_portal";
 
 /**
  * A destination that this Access application protects.
@@ -121,10 +125,10 @@ export class DeclaredApplicationNotFound extends Data.TaggedError("DeclaredAppli
 }> {}
 
 /** SAML or OIDC configuration of a `saas` application. */
-export type SaasApp = zeroTrust.AccessApplicationsCreateRequestSaasApp;
+export type SaasApp = zeroTrustUnstable.SaasApp;
 
 /** CORS settings Access applies to requests to a self-hosted application. */
-export type CorsHeaders = zeroTrust.AccessApplicationsCreateRequestCorsHeaders;
+export type CorsHeaders = zeroTrustUnstable.CorsHeaders;
 
 /**
  * An Access policy defined inline on (and owned by) an application: created
@@ -262,6 +266,13 @@ export interface ApplicationProps {
    * Wildcard hostnames cannot receive preemptive cookies.
    */
   eagerRedirectCookieSetting?: boolean;
+  /**
+   * UUIDs of `Cloudflare.Access.CustomPage`s shown for this application,
+   * at most one per page type (`login`, `identity_denied`, `forbidden`,
+   * `interstitial`). An assigned page overrides the account default for
+   * its type. Pass `[]` to revert to the defaults.
+   */
+  customPages?: string[];
   /**
    * Token TTL for sessions issued by this application. Accepts Go-style
    * duration strings, e.g. `"24h"`, `"720h"`, `"2h45m"`.
@@ -471,6 +482,45 @@ export type ApplicationLookup =
  *       allowAnyOnLoopback: true,
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### MCP server portals
+ * Gate an MCP server portal with a `mcp_portal` app, and each server behind
+ * it with a `mcp` app. Adding a server to the portal itself is configured
+ * outside Alchemy.
+ *
+ * **Example:** Gate an MCP portal and a server behind it
+ * ```typescript
+ * const allowTeam = yield* Cloudflare.Access.Policy("AllowTeam", {
+ *   name: "Allow example.com",
+ *   decision: "allow",
+ *   include: [{ emailDomain: { domain: "example.com" } }],
+ * });
+ *
+ * const portal = yield* Cloudflare.Access.McpPortal("Portal", {
+ *   portalId: "team",
+ *   hostname: "mcp.example.com",
+ * });
+ * yield* Cloudflare.Access.Application("PortalAccess", {
+ *   type: "mcp_portal",
+ *   destinations: [{ type: "public", uri: portal.hostname }],
+ *   policies: [allowTeam],
+ *   oauthConfiguration: {
+ *     enabled: true,
+ *     dynamicClientRegistration: { enabled: true, allowAnyOnLocalhost: true },
+ *   },
+ * });
+ *
+ * const server = yield* Cloudflare.Access.McpServer("Docs", {
+ *   serverId: "docs",
+ *   hostname: "https://docs.example.com/mcp",
+ *   authType: "unauthenticated",
+ * });
+ * yield* Cloudflare.Access.Application("DocsAccess", {
+ *   type: "mcp",
+ *   destinations: [{ type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+ *   policies: [allowTeam],
  * });
  * ```
  *
@@ -767,7 +817,7 @@ export const ApplicationProvider = () =>
 
       // 2. Ensure
       if (!observed) {
-        const created = yield* zeroTrust
+        const created = yield* zeroTrustUnstable
           .createAccessApplicationForAccount({
             accountId,
             domain: body.domain,
@@ -819,35 +869,37 @@ export const ApplicationProvider = () =>
           (body.domain === undefined || body.domain === observed.domain
             ? observed.destinations
             : undefined);
-        const updated = yield* zeroTrust
-          .updateAccessApplicationForAccount({
-            ...preservedSettings(observed),
-            accountId,
-            appId: observed.id,
-            domain: body.domain ?? observed.domain,
-            type: news.type,
-            name: resolvedName,
-            ...definedOnly({
-              sessionDuration: body.sessionDuration,
-              allowedIdps:
-                body.allowedIdps === undefined ? undefined : Array.from(body.allowedIdps),
-              autoRedirectToIdentity: body.autoRedirectToIdentity,
-              appLauncherVisible: body.appLauncherVisible,
-              tags: body.tags === undefined ? undefined : Array.from(body.tags),
-              policies: toRequestPolicies(
-                attachObservedPolicyIds(body.policies, observed.policies),
-              ),
-              destinations: destinations === undefined ? undefined : Array.from(destinations),
-              // Merge a partial managed OAuth configuration over the live one.
-              oauthConfiguration: toRequestOAuthConfiguration(
-                mergeOAuthConfiguration(observed.oauthConfiguration, body.oauthConfiguration),
-              ),
-            }),
-            ...mergeSettings(observed, settingsOf(body)),
-          })
-          // A just-added policy reference may still be propagating, or the
-          // call may be throttled (403) — ride out both.
-          .pipe(retryTransientAccessError);
+        const updated = yield* (
+          zeroTrustUnstable
+            .updateAccessApplicationForAccount({
+              ...preservedSettings(observed),
+              accountId,
+              appId: observed.id,
+              domain: body.domain ?? observed.domain,
+              type: news.type,
+              name: resolvedName,
+              ...definedOnly({
+                sessionDuration: body.sessionDuration,
+                allowedIdps:
+                  body.allowedIdps === undefined ? undefined : Array.from(body.allowedIdps),
+                autoRedirectToIdentity: body.autoRedirectToIdentity,
+                appLauncherVisible: body.appLauncherVisible,
+                tags: body.tags === undefined ? undefined : Array.from(body.tags),
+                policies: toRequestPolicies(
+                  attachObservedPolicyIds(body.policies, observed.policies),
+                ),
+                destinations: destinations === undefined ? undefined : Array.from(destinations),
+                // Merge a partial managed OAuth configuration over the live one.
+                oauthConfiguration: toRequestOAuthConfiguration(
+                  mergeOAuthConfiguration(observed.oauthConfiguration, body.oauthConfiguration),
+                ),
+              }),
+              ...mergeSettings(observed, settingsOf(body)),
+            })
+            // A just-added policy reference may still be propagating, or the
+            // call may be throttled (403) — ride out both.
+            .pipe(retryTransientAccessError)
+        );
         observed = narrowApp(updated as Parameters<typeof narrowApp>[0]);
       }
 
@@ -872,7 +924,7 @@ export const ApplicationProvider = () =>
     // the mandatory id/aud/type triplet are skipped (typed per-item drop).
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* zeroTrust.listAccessApplicationsForAccount.pages({ accountId }).pipe(
+      return yield* zeroTrustUnstable.listAccessApplicationsForAccount.pages({ accountId }).pipe(
         Stream.runCollect,
         // The list hydrates each app's `policies`; Cloudflare rejects the
         // whole enumeration with the typed `AccessReferenceNotFound` (400
@@ -921,7 +973,7 @@ const resolveAllowedIdps = (
 // (Credentials | HttpClient) are inferred and provided by the Provider
 // runtime — matches the un-annotated Tunnel.findTunnelByName pattern.
 const findWarpApp = (accountId: string) =>
-  zeroTrust.listAccessApplicationsForAccount.items({ accountId }).pipe(
+  zeroTrustUnstable.listAccessApplicationsForAccount.items({ accountId }).pipe(
     Stream.runCollect,
     // A sibling app mid-teardown can transiently reject the whole
     // enumeration (AccessReferenceNotFound), and Cloudflare 403s when
@@ -939,7 +991,7 @@ const findWarpApp = (accountId: string) =>
 // match an existing application by its domain (unique per account for
 // non-warp app types).
 const findByDomain = (accountId: string, domain: string) =>
-  zeroTrust.listAccessApplicationsForAccount.items({ accountId }).pipe(
+  zeroTrustUnstable.listAccessApplicationsForAccount.items({ accountId }).pipe(
     Stream.runCollect,
     // A sibling app mid-teardown can transiently reject the whole
     // enumeration (AccessReferenceNotFound), and Cloudflare 403s when
@@ -957,7 +1009,7 @@ const findByDomain = (accountId: string, domain: string) =>
 
 // Lookup by name: names are not unique, so the first match wins.
 const findByName = (accountId: string, name: string) =>
-  zeroTrust.listAccessApplicationsForAccount.items({ accountId }).pipe(
+  zeroTrustUnstable.listAccessApplicationsForAccount.items({ accountId }).pipe(
     Stream.filter((a) => (a as { name?: string | null }).name === name),
     Stream.runHead,
     retryTransientAccessError,
@@ -969,7 +1021,7 @@ const findByName = (accountId: string, name: string) =>
 
 const observeById = (accountId: string, appId: string) =>
   Effect.gen(function* () {
-    const r = yield* zeroTrust.getAccessApplicationForAccount({ accountId, appId }).pipe(
+    const r = yield* zeroTrustUnstable.getAccessApplicationForAccount({ accountId, appId }).pipe(
       // A missing application is typed (404 → AccessApplicationNotFound):
       // observe falls through to recreate. Transient 403 back-pressure is
       // retried; anything else is a real failure and propagates.
@@ -1054,9 +1106,7 @@ const toAttributes = (
 
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 
-const undefArr = <T>(
-  v: ReadonlyArray<T | null> | null | undefined,
-): ReadonlyArray<T> | undefined =>
+const undefArr = <T>(v: ReadonlyArray<T | null> | null | undefined): ReadonlyArray<T> | undefined =>
   v == null ? undefined : (v.filter((x) => x != null) as ReadonlyArray<T>);
 
 interface RawOAuthConfiguration {
@@ -1188,8 +1238,7 @@ type ResolvedPolicy =
 // (`InlineAccessPolicy`, added to distilled's model — the API docs only
 // carry the inline arm for infrastructure apps, but the live API accepts
 // it for self_hosted).
-type RequestPolicy =
-  zeroTrust.AccessApplicationsCreateForAccountRequestPoliciesSelfHostedApplicationItem;
+type RequestPolicy = zeroTrustUnstable.AccessApplicationPolicy;
 
 // Settings sent verbatim when set and diffed against the live application.
 const SETTINGS = [
@@ -1201,6 +1250,7 @@ const SETTINGS = [
   "enableBindingCookie",
   "pathCookieAttribute",
   "eagerRedirectCookieSetting",
+  "customPages",
 ] as const satisfies ReadonlyArray<keyof ApplicationProps>;
 
 type Settings = Pick<ApplicationProps, (typeof SETTINGS)[number]>;
@@ -1216,7 +1266,10 @@ const mergeSettings = (observed: ObservedApp, desired: Settings): Settings =>
   Object.fromEntries(
     Object.entries(desired).map(([key, value]) => {
       const live = key === "saasApp" ? observed.saasApp : withoutNulls(observed.raw[key]);
-      return [key, isRecord(value) && isRecord(live) ? { ...live, ...value } : value];
+      return [
+        key,
+        Predicate.isObject(value) && Predicate.isObject(live) ? { ...live, ...value } : value,
+      ];
     }),
   );
 
@@ -1240,12 +1293,9 @@ const preservedSettings = (observed: ObservedApp) => ({
       "scimConfig",
       "saasApp",
     ]),
-  ) as Omit<zeroTrust.UpdateAccessApplicationForAccountRequest, "accountId" | "appId">),
+  ) as Omit<zeroTrustUnstable.UpdateAccessApplicationForAccountRequest, "accountId" | "appId">),
   ...(observed.saasApp === undefined ? {} : { saasApp: observed.saasApp }),
 });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const omit = (value: object, keys: ReadonlyArray<string>) =>
   Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
@@ -1256,7 +1306,7 @@ const definedOnly = <T extends object>(value: T): Partial<T> =>
 const withoutNulls = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.filter((v) => v != null).map(withoutNulls)
-    : isRecord(value)
+    : Predicate.isObject(value)
       ? Object.fromEntries(
           Object.entries(value)
             .filter(([, v]) => v != null)
@@ -1288,9 +1338,9 @@ const toRequestPolicy = (p: ResolvedPolicy): RequestPolicy => {
       // application-owned policy in place (attachObservedPolicyIds).
       id: p.id,
       decision: p.decision,
-      include: normalizePolicyRules(p.include) as zeroTrust.InlineAccessPolicy["include"],
-      exclude: normalizePolicyRules(p.exclude) as zeroTrust.InlineAccessPolicy["exclude"],
-      require: normalizePolicyRules(p.require) as zeroTrust.InlineAccessPolicy["require"],
+      include: normalizePolicyRules(p.include) as zeroTrustUnstable.AccessInclude,
+      exclude: normalizePolicyRules(p.exclude) as zeroTrustUnstable.AccessExclude,
+      require: normalizePolicyRules(p.require) as zeroTrustUnstable.AccessRequire,
       name: p.name,
       precedence: p.precedence,
       sessionDuration: p.sessionDuration,
@@ -1307,7 +1357,7 @@ const toRequestPolicy = (p: ResolvedPolicy): RequestPolicy => {
       isolationRequired: p.isolationRequired,
       purposeJustificationRequired: p.purposeJustificationRequired,
       purposeJustificationPrompt: p.purposeJustificationPrompt,
-    } satisfies zeroTrust.InlineAccessPolicy;
+    } satisfies zeroTrustUnstable.InlineAccessPolicy;
   }
   // The simple `{ id, precedence? }` form lacks the per-app override fields;
   // narrow once to a permissive view so we can copy them through uniformly.
@@ -1387,7 +1437,7 @@ const mergeOAuthConfiguration = (
 
 const toRequestOAuthConfiguration = (
   config: OAuthConfiguration | undefined,
-): zeroTrust.CreateAccessApplicationForAccountRequest["oauthConfiguration"] =>
+): zeroTrustUnstable.EndUserOauthConfiguration | undefined =>
   config === undefined
     ? undefined
     : {

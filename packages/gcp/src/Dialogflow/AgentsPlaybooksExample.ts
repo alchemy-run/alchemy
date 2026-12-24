@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -12,7 +13,6 @@ import {
   collectionParent,
   encodeOwnership,
   encodeOwnershipLine,
-  fingerprint,
   hasOwnershipMarker,
   internalLabels,
   lastSegment,
@@ -355,10 +355,7 @@ export const AgentsPlaybooksExampleProvider = () =>
 
       if (current === undefined) {
         const created = yield* dialogflow
-          .createProjectsLocationsAgentsPlaybooksExamples({
-            parent: playbook,
-            body,
-          })
+          .createProjectsLocationsAgentsPlaybooksExamples({ ...body, parent: playbook })
           .pipe(Effect.catchTag("Conflict", () => findByDisplayName(playbook, displayName)));
         current = created ?? undefined;
       }
@@ -371,11 +368,13 @@ export const AgentsPlaybooksExampleProvider = () =>
       const displayChanged = (current.displayName ?? "") !== displayName;
       const descriptionChanged = (current.description ?? "") !== description;
       const stateChanged = (current.conversationState ?? DEFAULT_STATE) !== conversationState;
-      const actionsChanged = fingerprint(actionsOf(current.actions)) !== fingerprint(actions);
+      const actionsChanged =
+        stablePrunedJson(actionsOf(current.actions)) !== stablePrunedJson(actions);
       const languageChanged = !sameText(current.languageCode, news.languageCode);
-      const inputChanged = fingerprint(current.playbookInput) !== fingerprint(news.playbookInput);
+      const inputChanged =
+        stablePrunedJson(current.playbookInput) !== stablePrunedJson(news.playbookInput);
       const outputChanged =
-        fingerprint(current.playbookOutput) !== fingerprint(news.playbookOutput);
+        stablePrunedJson(current.playbookOutput) !== stablePrunedJson(news.playbookOutput);
 
       if (
         displayChanged ||
@@ -387,10 +386,8 @@ export const AgentsPlaybooksExampleProvider = () =>
         outputChanged
       ) {
         current = yield* dialogflow.patchProjectsLocationsAgentsPlaybooksExamples({
-          // Repeated fields named in an update mask (`actions`) are
-          // silently ignored; the body is complete, so replace it whole.
+          ...body,
           name: currentName,
-          body: { ...body, name: currentName },
         });
       }
 

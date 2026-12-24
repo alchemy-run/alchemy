@@ -166,7 +166,10 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
         // The host talks to the deployer's Modal control plane.
         const resolve = Option.isSome(ambient)
           ? ambient.value
-          : yield* Credentials.pipe(Effect.provide(CredentialsFromEnv));
+          : yield* Credentials.pipe(
+              Effect.provide(CredentialsFromEnv),
+              orDieCredentialsUnavailable("Modal"),
+            );
         // Binding initialization can't fail; the engine reports this defect as
         // `CredentialsRequired`.
         const creds = yield* resolve.pipe(orDieCredentialsUnavailable("Modal"));
@@ -209,7 +212,7 @@ const operationContext = Effect.gen(function* () {
   const runtime = yield* CurrentRuntimeContext;
   if (globalThis.__ALCHEMY_RUNTIME__ && runtime !== undefined) {
     const tokenId = yield* runtime.get<string>(TOKEN_ENV.id);
-    const tokenSecret = yield* runtime.get<string | Redacted.Redacted<string>>(TOKEN_ENV.secret);
+    const tokenSecret = yield* runtime.get<Redacted.Redacted<string>>(TOKEN_ENV.secret);
     if (tokenId !== undefined && tokenSecret !== undefined) {
       const serverUrl = yield* runtime.get<string>(TOKEN_ENV.serverUrl);
       return yield* Layer.build(
@@ -217,9 +220,7 @@ const operationContext = Effect.gen(function* () {
           withAuthTokens(
             credentials({
               tokenId: Redacted.make(tokenId),
-              tokenSecret: Redacted.isRedacted(tokenSecret)
-                ? tokenSecret
-                : Redacted.make(tokenSecret),
+              tokenSecret,
               apiBaseUrl: serverUrl,
             }),
           ),
@@ -243,12 +244,22 @@ const operationContext = Effect.gen(function* () {
   // credentials, falling back to `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET`.
   const ambientCredentials = yield* Effect.serviceOption(Credentials);
   const ambientHttp = yield* Effect.serviceOption(HttpClient.HttpClient);
-  const transport = yield* Effect.provide(Effect.service(GrpcTransport), ModalTransport);
+  const transport = yield* GrpcTransport.pipe(Effect.service, Effect.provide(ModalTransport));
   return Context.make(
     Credentials,
     Option.isSome(ambientCredentials)
       ? ambientCredentials.value
-      : yield* Credentials.pipe(Effect.provide(withAuthTokens(CredentialsFromEnv))),
+      : globalThis.__ALCHEMY_GATEWAY__
+        ? // A sandbox gateway builds its host's whole program, and holds the
+          // token only of the bindings it serves: one it does not serve is
+          // built here without a token, and never called.
+          Effect.die(new Error("This Modal binding runs on its host, not in the host's gateway."))
+        : yield* Credentials.pipe(
+            Effect.provide(withAuthTokens(CredentialsFromEnv)),
+            // Without the token pair the env layer fails when it is built; this
+            // context is typed as never failing, so that dies.
+            orDieCredentialsUnavailable("Modal"),
+          ),
   ).pipe(
     Context.add(
       HttpClient.HttpClient,
@@ -295,16 +306,16 @@ export const withRouter =
     Effect.succeed((input: I) => operation(input).pipe(withTaskCommandRouter(access)));
 
 /**
- * {@link withRouter} for a server-streaming router operation: its `.stream`,
- * which emits each message as the router sends it.
+ * {@link withRouter} for a server-streaming router operation: its call is a
+ * stream, which emits each message as the router sends it.
  */
 export const streamRouter =
-  <I, A, E>(operation: { readonly stream: (input: I) => Stream.Stream<A, E, OperationServices> }) =>
+  <I, A, E>(operation: (input: I) => Stream.Stream<A, E, OperationServices>) =>
   (access: RouterAccess): Effect.Effect<(input: I) => Stream.Stream<A, E>> =>
-    Effect.succeed((input: I) => operation.stream(input).pipe(streamTaskCommandRouter(access)));
+    Effect.succeed((input: I) => operation(input).pipe(streamTaskCommandRouter(access)));
 
 /** A task's command router: its URL and JWT, from `sandboxGetCommandRouterAccess`. */
 export interface RouterAccess {
   readonly url: string;
-  readonly jwt: string;
+  readonly jwt: Redacted.Redacted<string>;
 }

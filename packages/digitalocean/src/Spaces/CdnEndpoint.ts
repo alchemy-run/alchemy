@@ -111,7 +111,7 @@ export const CdnEndpointProvider = () =>
     nuke: { skip: true },
     read: Effect.fn(function* ({ olds, output }) {
       const observed = yield* observe(olds.origin, output);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;
@@ -135,15 +135,35 @@ export const CdnEndpointProvider = () =>
         (cdn.custom_domain || undefined) === news.customDomain &&
         (cdn.certificate_id || undefined) === news.certificateId;
       if (inSync) return toAttrs(cdn);
-      const updated = yield* DO.updateCdnEndpoints({
+      yield* DO.updateCdnEndpoints({
         cdn_id: cdn.id,
         ttl,
         custom_domain: news.customDomain ?? "",
         certificate_id: news.certificateId ?? "",
       });
-      return toAttrs(updated.endpoint);
+      // The update's response can come back without the endpoint's id, so
+      // read the endpoint back by the id we already know.
+      const fresh = yield* observeById(cdn.id);
+      return fresh.pipe(
+        Option.getOrElse(() => ({
+          ...cdn,
+          ttl,
+          custom_domain: news.customDomain ?? "",
+          certificate_id: news.certificateId ?? "",
+        })),
+        toAttrs,
+      );
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* ignoreNotFound(DO.deleteCdnEndpoint({ cdn_id: output.cdnEndpointId }));
+      // State written after a TTL update could hold an empty id (the update's
+      // response omitted it); the origin still identifies the endpoint.
+      const cdnEndpointId =
+        output.cdnEndpointId ||
+        (yield* observeByOrigin(output.origin)).pipe(
+          Option.map((cdn) => cdn.id),
+          Option.getOrUndefined,
+        );
+      if (!cdnEndpointId) return;
+      yield* ignoreNotFound(DO.deleteCdnEndpoint({ cdn_id: cdnEndpointId }));
     }),
   });

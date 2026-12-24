@@ -10,7 +10,9 @@ Put the bank on Cloudflare. Every account, customer, view and policy becomes a D
 
 ## Install the Cloudflare provider
 
-<PackageManagers add="@alchemy.run/cloudflare" />
+<PackageManagers add="@alchemy.run/cloudflare @effect/platform-bun" />
+
+The `alchemy` CLI runs on Bun with `@effect/platform-bun`, and on Node.js with `@effect/platform-node`, which Part 1 installed.
 
 ## Serve the Api from a Worker
 

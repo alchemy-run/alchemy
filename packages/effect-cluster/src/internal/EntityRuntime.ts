@@ -10,7 +10,10 @@
  *   primary key runs once, a duplicate waits for the first run's reply, and
  *   a message cut short by a restart runs again when the object next wakes.
  * - A message with `DeliverAt` waits in storage until its time, which the
- *   object's alarm wakes it for.
+ *   object's alarm wakes it for. One already due runs from the alarm too, as
+ *   an event of its own: run inside the call that sent it, a chain of such
+ *   messages would nest one call deeper each time, until the host refuses
+ *   the call (Cloudflare limits how deep a chain of calls may go).
  * - An instance holds `mailboxCapacity` messages. A volatile message past
  *   that fails with `MailboxFull`; a persisted one waits in storage and runs
  *   as the instance finishes others, in the order they were stored.
@@ -495,19 +498,20 @@ export const makeEntityRuntime = Effect.fn(function* (options: EntityRuntimeOpti
     const ready = Deferred.makeUnsafe<Instance>();
     building = ready;
     // Built apart from the caller, which may stop waiting.
-    return Effect.forkDetach(
-      Effect.flatMap(buildInstance, (built) =>
+    return buildInstance.pipe(
+      Effect.flatMap((built) =>
         Effect.sync(() => {
           instance = built;
           building = undefined;
           Deferred.doneUnsafe(ready, Exit.succeed(built));
         }),
-      ).pipe(
-        // Messages stored before this object last stopped run once the
-        // instance is back.
-        Effect.andThen(Effect.suspend(() => (replayed ? Effect.void : replayStored))),
       ),
-    ).pipe(Effect.andThen(Deferred.await(ready)));
+      // Messages stored before this object last stopped run once the
+      // instance is back.
+      Effect.andThen(Effect.suspend(() => (replayed ? Effect.void : replayStored))),
+      Effect.forkDetach,
+      Effect.andThen(Deferred.await(ready)),
+    );
   });
 
   /** Write `active` to the instance's server, which runs its handler. */
@@ -733,9 +737,9 @@ export const makeEntityRuntime = Effect.fn(function* (options: EntityRuntimeOpti
           if (Exit.isFailure(stored))
             return rejected("PersistenceError", Cause.pretty(stored.cause));
           pending++;
-          if (deliverAt !== null && deliverAt > at) {
-            // Its time is the alarm's to keep.
-            yield* arm(deliverAt);
+          if (deliverAt !== null) {
+            // Its time is the alarm's to keep, even once it is due.
+            yield* arm(Math.max(deliverAt, at));
             return mode === "tell" ? accepted : waitFor(key);
           }
           // A full instance doesn't turn a stored message away: it runs once
@@ -901,7 +905,7 @@ export const makeEntityRuntime = Effect.fn(function* (options: EntityRuntimeOpti
       // Chunks sent while this caller is still reading the stored ones wait
       // behind them.
       const caughtUp = Deferred.makeUnsafe<void>();
-      const listen = (chunk: string) => Effect.andThen(Deferred.await(caughtUp), emit(chunk));
+      const listen = (chunk: string) => caughtUp.pipe(Deferred.await, Effect.andThen(emit(chunk)));
       // The run this caller is listening to, which it stops hearing when it leaves.
       let heard: Active | undefined;
       return Effect.gen(function* () {

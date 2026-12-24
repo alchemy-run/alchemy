@@ -157,14 +157,15 @@ const getOwnershipEntry = (mapName: string) =>
 const upsertOwnershipEntry = (mapName: string, marker: string) =>
   apigee
     .createOrganizationsKeyvaluemapsEntries({
+      name: OWNERSHIP_ENTRY,
+      value: marker,
       parent: mapName,
-      body: { name: OWNERSHIP_ENTRY, value: marker },
     })
     .pipe(
       Effect.catchTag("Conflict", () =>
         apigee.updateOrganizationsKeyvaluemapsEntries({
+          value: marker,
           name: `${mapName}/entries/${OWNERSHIP_ENTRY}`,
-          body: { name: OWNERSHIP_ENTRY, value: marker },
         }),
       ),
     );
@@ -215,13 +216,11 @@ export const KeyvaluemapProvider = () =>
 
     list: () =>
       Effect.gen(function* () {
-        const env = yield* GcpEnvironment.current;
         // Org-level KVMs have no list API. Enumerate entries of the
         // reserved `__alchemy` key on maps we can GET by walking a
         // page of instance-adjacent state is impossible; return [].
         // Nuke still deletes maps tracked in Alchemy state. Catch
         // entitlement errors so `pnpm nuke:gcp` stays green.
-        void env;
         return [] as Keyvaluemap["Attributes"][];
       }),
 
@@ -239,12 +238,10 @@ export const KeyvaluemapProvider = () =>
       if (current === undefined) {
         const created = yield* apigee
           .createOrganizationsKeyvaluemaps({
+            name: mapId,
+            encrypted: true,
+            maskedValues: desiredMasked ? true : undefined,
             parent: orgParent(organization),
-            body: {
-              name: mapId,
-              encrypted: true,
-              maskedValues: desiredMasked ? true : undefined,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -257,12 +254,9 @@ export const KeyvaluemapProvider = () =>
       const currentName = current.name?.includes("/") ? current.name : name;
       if ((current.maskedValues === true) !== desiredMasked) {
         current = yield* apigee.updateOrganizationsKeyvaluemaps({
+          encrypted: true,
+          maskedValues: desiredMasked,
           name: currentName,
-          body: {
-            name: mapId,
-            encrypted: true,
-            maskedValues: desiredMasked,
-          },
         });
       }
 

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -87,7 +87,7 @@ export type EvaluationProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the evaluation. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -269,9 +269,7 @@ const expandScope = (value: string, project: string) => {
   return `projects/${trimmed.length > 0 ? trimmed : project}`;
 };
 
-const toFilter = (
-  filter: workloadmanager.ResourceFilter | undefined,
-): ResourceFilter | undefined =>
+const toFilter = (filter: workloadmanager.ResourceFilter | undefined): ResourceFilter | undefined =>
   filter === undefined
     ? undefined
     : {
@@ -431,9 +429,9 @@ export const EvaluationProvider = () =>
       if (current === undefined) {
         const created = yield* workloadmanager
           .createProjectsLocationsEvaluations({
+            ...body,
             parent: parentOf(env.project, location),
             evaluationId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -462,11 +460,11 @@ export const EvaluationProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.description, news.description) && "description",
-        fingerprint(toFilter(current.resourceFilter)) !== fingerprint(toFilter(resourceFilter)) &&
-          "resourceFilter",
+        stablePrunedJson(toFilter(current.resourceFilter)) !==
+          stablePrunedJson(toFilter(resourceFilter)) && "resourceFilter",
         !sameStringList(current.ruleNames, ruleNames) && "ruleNames",
-        fingerprint(toBigQuery(current.bigQueryDestination)) !==
-          fingerprint(news.bigQueryDestination) && "bigQueryDestination",
+        stablePrunedJson(toBigQuery(current.bigQueryDestination)) !==
+          stablePrunedJson(news.bigQueryDestination) && "bigQueryDestination",
         !sameText(current.evaluationType, news.evaluationType) && "evaluationType",
         !sameText(current.schedule, news.schedule) && "schedule",
         !sameText(current.customRulesBucket, news.customRulesBucket) && "customRulesBucket",
@@ -474,9 +472,9 @@ export const EvaluationProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* workloadmanager.patchProjectsLocationsEvaluations({
+          ...body,
           name: current.name ?? name,
           updateMask: mask,
-          body,
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

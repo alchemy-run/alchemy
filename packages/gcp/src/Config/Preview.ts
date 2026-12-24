@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   expandNamed,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -41,7 +41,7 @@ export type PreviewProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the preview. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -313,7 +313,7 @@ export const PreviewProvider = () =>
       const extra =
         olds === undefined
           ? false
-          : fingerprint(
+          : stablePrunedJson(
               snapshotOf({
                 terraformBlueprint: olds.terraformBlueprint,
                 deployment:
@@ -330,7 +330,7 @@ export const PreviewProvider = () =>
                 labels: olds.labels,
               }),
             ) !==
-            fingerprint(
+            stablePrunedJson(
               snapshotOf({
                 terraformBlueprint: news.terraformBlueprint,
                 deployment:
@@ -404,20 +404,18 @@ export const PreviewProvider = () =>
       if (current === undefined) {
         const created = yield* config
           .createProjectsLocationsPreviews({
+            terraformBlueprint: news.terraformBlueprint,
+            deployment,
+            previewMode: news.previewMode,
+            serviceAccount,
+            artifactsGcsBucket: news.artifactsGcsBucket,
+            workerPool: news.workerPool,
+            tfVersionConstraint: news.tfVersionConstraint,
+            providerConfig: news.providerConfig,
+            annotations: desiredAnnotations,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             previewId,
-            body: {
-              terraformBlueprint: news.terraformBlueprint,
-              deployment,
-              previewMode: news.previewMode,
-              serviceAccount,
-              artifactsGcsBucket: news.artifactsGcsBucket,
-              workerPool: news.workerPool,
-              tfVersionConstraint: news.tfVersionConstraint,
-              providerConfig: news.providerConfig,
-              annotations: desiredAnnotations,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

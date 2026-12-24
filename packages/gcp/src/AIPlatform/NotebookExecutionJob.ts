@@ -66,7 +66,7 @@ export type NotebookExecutionJobProps = {
   notebookExecutionJobId?: string;
   /**
    * Vertex AI location. Immutable — changing it replaces the job.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -375,23 +375,21 @@ export const NotebookExecutionJobProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsNotebookExecutionJobs({
+            displayName: news.displayName ?? jobId,
+            labels: desiredLabels,
+            notebookRuntimeTemplateResourceName: news.notebookRuntimeTemplateResourceName,
+            customEnvironmentSpec: news.customEnvironmentSpec,
+            directNotebookSource: news.directNotebookSource,
+            gcsNotebookSource: news.gcsNotebookSource,
+            dataformRepositorySource: news.dataformRepositorySource,
+            gcsOutputUri: news.gcsOutputUri,
+            serviceAccount: news.serviceAccount,
+            executionUser: news.executionUser,
+            kernelName: news.kernelName,
+            executionTimeout: news.executionTimeout,
+            encryptionSpec: news.encryptionSpec,
             parent: locationParent(env.project, location),
             notebookExecutionJobId: jobId,
-            body: {
-              displayName: news.displayName ?? jobId,
-              labels: desiredLabels,
-              notebookRuntimeTemplateResourceName: news.notebookRuntimeTemplateResourceName,
-              customEnvironmentSpec: news.customEnvironmentSpec,
-              directNotebookSource: news.directNotebookSource,
-              gcsNotebookSource: news.gcsNotebookSource,
-              dataformRepositorySource: news.dataformRepositorySource,
-              gcsOutputUri: news.gcsOutputUri,
-              serviceAccount: news.serviceAccount,
-              executionUser: news.executionUser,
-              kernelName: news.kernelName,
-              executionTimeout: news.executionTimeout,
-              encryptionSpec: news.encryptionSpec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

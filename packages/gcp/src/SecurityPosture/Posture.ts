@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -16,7 +17,6 @@ import {
   DEFAULT_STATE,
   desiredPolicySets,
   fieldMask,
-  fingerprint,
   hasAlchemyAnnotationMap,
   lastSegment,
   locationParent,
@@ -374,11 +374,7 @@ export const PostureProvider = () =>
 
       if (current === undefined) {
         const created = yield* securityposture
-          .createOrganizationsLocationsPostures({
-            parent,
-            postureId,
-            body: desired,
-          })
+          .createOrganizationsLocationsPostures({ ...desired, parent, postureId })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
           yield* waitPostureOperation(created);
@@ -401,7 +397,8 @@ export const PostureProvider = () =>
       }
 
       const descriptionChanged = !sameText(current.description, desired.description);
-      const policySetsChanged = fingerprint(current.policySets) !== fingerprint(desired.policySets);
+      const policySetsChanged =
+        stablePrunedJson(current.policySets) !== stablePrunedJson(desired.policySets);
       const stateChanged = !sameText(current.state ?? DEFAULT_STATE, desired.state);
       const contentMask = fieldMask([
         descriptionChanged && "description",
@@ -410,15 +407,12 @@ export const PostureProvider = () =>
 
       if (contentMask.length > 0) {
         const operation = yield* securityposture.patchOrganizationsLocationsPostures({
+          description: desired.description,
+          policySets: desired.policySets,
+          etag: current.etag,
           name: current.name ?? name,
           revisionId: current.revisionId,
           updateMask: contentMask,
-          body: {
-            name: current.name ?? name,
-            description: desired.description,
-            policySets: desired.policySets,
-            etag: current.etag,
-          },
         });
         yield* waitPostureOperation(operation);
         current = yield* waitUntilExists(
@@ -431,14 +425,11 @@ export const PostureProvider = () =>
 
       if (stateChanged) {
         const operation = yield* securityposture.patchOrganizationsLocationsPostures({
+          state: desired.state,
+          etag: current.etag,
           name: current.name ?? name,
           revisionId: current.revisionId,
           updateMask: "state",
-          body: {
-            name: current.name ?? name,
-            state: desired.state,
-            etag: current.etag,
-          },
         });
         yield* waitPostureOperation(operation);
         current = yield* waitUntilExists(

@@ -1,14 +1,16 @@
 import { Retry } from "@distilled.cloud/prisma";
 import {
-  type GetProjectBranchesResponse,
   type GetProjectsResponse,
+  getProjects,
+  type GetProjectBranchesResponse,
+  getProjectBranches,
+} from "@distilled.cloud/prisma/management";
+import {
   deleteBranch,
   getBranch,
-  getProjects,
-  getProjectBranches,
   updateBranch,
   createProjectBranch,
-} from "@distilled.cloud/prisma/management";
+} from "@distilled.cloud/prisma/unstable/management";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";

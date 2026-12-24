@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import {
   DEFAULT_LOCATION,
   DlpNotResolved,
   encodeDescription,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationParentsOf,
@@ -336,17 +336,15 @@ export const OrganizationsLocationsJobTriggerProvider = () =>
       if (current === undefined) {
         const created = yield* dlp
           .createOrganizationsLocationsJobTriggers({
-            parent,
-            body: {
-              triggerId,
-              jobTrigger: {
-                displayName,
-                description,
-                status,
-                triggers,
-                inspectJob,
-              },
+            triggerId,
+            jobTrigger: {
+              displayName,
+              description,
+              status,
+              triggers,
+              inspectJob,
             },
+            parent,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -360,8 +358,8 @@ export const OrganizationsLocationsJobTriggerProvider = () =>
       const displayChanged = !sameText(current.displayName, displayName);
       const descriptionChanged = !sameText(current.description, description);
       const statusChanged = !sameText(current.status, status);
-      const triggersChanged = fingerprint(current.triggers) !== fingerprint(triggers);
-      const jobChanged = fingerprint(current.inspectJob) !== fingerprint(inspectJob);
+      const triggersChanged = stablePrunedJson(current.triggers) !== stablePrunedJson(triggers);
+      const jobChanged = stablePrunedJson(current.inspectJob) !== stablePrunedJson(inspectJob);
       const updateMask = updateMaskOf(
         displayChanged ? "displayName" : undefined,
         descriptionChanged ? "description" : undefined,
@@ -372,17 +370,15 @@ export const OrganizationsLocationsJobTriggerProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* dlp.patchOrganizationsLocationsJobTriggers({
-          name: currentName,
-          body: {
-            updateMask,
-            jobTrigger: {
-              displayName,
-              description,
-              status,
-              triggers,
-              inspectJob,
-            },
+          updateMask,
+          jobTrigger: {
+            displayName,
+            description,
+            status,
+            triggers,
+            inspectJob,
           },
+          name: currentName,
         });
       }
 

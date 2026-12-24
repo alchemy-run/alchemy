@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DlpNotResolved,
   encodeDescription,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   organizationIdOf,
@@ -281,15 +281,13 @@ export const OrganizationsDeidentifyTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* dlp
           .createOrganizationsDeidentifyTemplates({
-            parent: organization,
-            body: {
-              templateId,
-              deidentifyTemplate: {
-                displayName,
-                description,
-                deidentifyConfig,
-              },
+            templateId,
+            deidentifyTemplate: {
+              displayName,
+              description,
+              deidentifyConfig,
             },
+            parent: organization,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -302,7 +300,8 @@ export const OrganizationsDeidentifyTemplateProvider = () =>
       const currentName = current.name ?? name;
       const displayChanged = !sameText(current.displayName, displayName);
       const descriptionChanged = !sameText(current.description, description);
-      const configChanged = fingerprint(current.deidentifyConfig) !== fingerprint(deidentifyConfig);
+      const configChanged =
+        stablePrunedJson(current.deidentifyConfig) !== stablePrunedJson(deidentifyConfig);
       const updateMask = updateMaskOf(
         displayChanged ? "displayName" : undefined,
         descriptionChanged ? "description" : undefined,
@@ -311,15 +310,13 @@ export const OrganizationsDeidentifyTemplateProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* dlp.patchOrganizationsDeidentifyTemplates({
-          name: currentName,
-          body: {
-            updateMask,
-            deidentifyTemplate: {
-              displayName,
-              description,
-              deidentifyConfig,
-            },
+          updateMask,
+          deidentifyTemplate: {
+            displayName,
+            description,
+            deidentifyConfig,
           },
+          name: currentName,
         });
       }
 

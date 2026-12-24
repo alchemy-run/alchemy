@@ -33,7 +33,7 @@ export type ResourcePolicyProps = {
    * Region the policy lives in (e.g. `us-central1`). Immutable — changing
    * it replaces the policy. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -614,11 +614,7 @@ export const ResourcePolicyProvider = () =>
 
       if (current === undefined) {
         const inserted = yield* compute
-          .insertResourcePolicies({
-            project: env.project,
-            region,
-            body: desired,
-          })
+          .insertResourcePolicies({ ...desired, project: env.project, region })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (inserted !== undefined) {
           yield* waitRegionOperation(env.project, region, inserted, {
@@ -658,10 +654,10 @@ export const ResourcePolicyProvider = () =>
 
       if (descriptionChanged || snapshotNeedsPatch || instanceNeedsPatch) {
         const patched = yield* compute.patchResourcePolicies({
+          ...desired,
           project: env.project,
           region,
           resourcePolicy: resourcePolicyName,
-          body: desired,
         });
         yield* waitRegionOperation(env.project, region, patched);
         current =

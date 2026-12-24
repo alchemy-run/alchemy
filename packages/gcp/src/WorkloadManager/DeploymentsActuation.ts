@@ -64,7 +64,7 @@ export type DeploymentsActuationProps = {
   deployment: string;
   /**
    * Region used when `deployment` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -323,10 +323,7 @@ export const DeploymentsActuationProvider = () =>
 
       if (current === undefined) {
         const created = yield* workloadmanager
-          .createProjectsLocationsDeploymentsActuations({
-            parent: deployment,
-            body: { name },
-          })
+          .createProjectsLocationsDeploymentsActuations({ name, parent: deployment })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
           // ALREADY_EXISTS (6): a concurrent create won the race.

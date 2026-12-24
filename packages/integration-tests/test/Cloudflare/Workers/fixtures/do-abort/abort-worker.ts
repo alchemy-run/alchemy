@@ -1,8 +1,13 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { placeholderResetReason } from "@alchemy.run/cloudflare/Workers/Placeholder";
+import { makeDurableObjectEngine } from "alchemy/Workers/DurableObjectEngine";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Schema from "effect/Schema";
+import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
 /**
  * Durable Object for `DurableObjectAbort.test.ts`.
@@ -21,6 +26,14 @@ export class Task extends Cloudflare.DurableObject<Task>()(
       yield* state.storage.put("boots", boots);
       yield* Effect.logInfo("abort fixture: constructor completed", { boots });
       let failedPings = 0;
+      const resetOnce = Effect.fn(function* <A>(method: string, answer: A) {
+        if (yield* state.storage.get<boolean>(`reset:${method}`)) return answer;
+        yield* state.storage.put(`reset:${method}`, true);
+        // An abort drops writes not yet on disk.
+        yield* Effect.promise(() => state.raw.storage.sync());
+        yield* state.abort("simulated reset", { retryAlarm: false });
+        return answer;
+      });
       return {
         ping: (fail = false) =>
           Effect.gen(function* () {
@@ -37,10 +50,37 @@ export class Task extends Cloudflare.DurableObject<Task>()(
           Effect.gen(function* () {
             yield* state.abort("test abort", { retryAlarm: false });
           }),
+        // Answers its first call as a pre-create placeholder object does (it
+        // aborts with the placeholder's reason), and every later one as the
+        // deployed code.
+        deployedAfterPlaceholder: () =>
+          Effect.gen(function* () {
+            if (yield* state.storage.get<boolean>("placeholderAnswered")) return "deployed";
+            yield* state.storage.put("placeholderAnswered", true);
+            // An abort drops writes not yet on disk.
+            yield* Effect.promise(() => state.raw.storage.sync());
+            yield* state.abort(placeholderResetReason, { retryAlarm: false });
+            return "unreachable";
+          }),
+        // The workflow engine's calls to an execution, each answered on its
+        // first call by an object that resets (as one does when its code is
+        // updated).
+        start: () => resetOnce("start", null),
+        poll: () => resetOnce("poll", { started: true, result: null }),
+        resume: () => resetOnce("resume", undefined),
+        interrupt: () => resetOnce("interrupt", undefined),
+        interruptUnsafe: () => resetOnce("interruptUnsafe", undefined),
+        deferredDone: () => resetOnce("deferredDone", undefined),
       };
     });
   }),
 ) {}
+
+/** A workflow whose executions the engine reaches as `Task` objects. */
+const Resumed = Workflow.make("Resumed", {
+  payload: { id: Schema.String },
+  idempotencyKey: ({ id }) => id,
+});
 
 /**
  * Fixture worker for `DurableObjectAbort.test.ts`.
@@ -52,7 +92,9 @@ export class Task extends Cloudflare.DurableObject<Task>()(
  * `GET /ping` reports constructor-run count. `GET /fail-ping` throws an
  * application error over native RPC without resetting the object. `GET /abort` invokes
  * `state.abort` on the DO (the RPC fails because the isolate is reset)
- * and returns `"aborted"`.
+ * and returns `"aborted"`. `GET /engine/<method>` makes one of the Durable
+ * Object workflow engine's calls to an execution, on an object that resets on
+ * its first call.
  */
 export default class AbortWorker extends Cloudflare.Worker<AbortWorker>()(
   "AbortWorker",
@@ -61,6 +103,18 @@ export default class AbortWorker extends Cloudflare.Worker<AbortWorker>()(
   },
   Effect.gen(function* () {
     const tasks = yield* Task;
+    // The Durable Object workflow engine, reaching each execution as a `Task`.
+    const engine = yield* WorkflowEngine.WorkflowEngine.pipe(
+      Effect.provide(
+        makeDurableObjectEngine({
+          // Stub methods need the RuntimeContext every request has, which the
+          // engine's untyped namespace leaves out, as the Cloudflare host does.
+          declare: () => Effect.succeed(tasks as never),
+          state: Cloudflare.DurableObjectState,
+        }),
+      ),
+    );
+    yield* engine.register(Resumed, () => Effect.void);
     const describeError = (error: unknown) =>
       error instanceof Error
         ? {
@@ -108,6 +162,44 @@ export default class AbortWorker extends Cloudflare.Worker<AbortWorker>()(
                   },
                 },
               );
+            }),
+          );
+        }
+
+        if (url.pathname === "/placeholder") {
+          return yield* task.deployedAfterPlaceholder().pipe(
+            Effect.matchCause({
+              onFailure: (cause) => HttpServerResponse.text(Cause.pretty(cause), { status: 500 }),
+              onSuccess: (answer) => HttpServerResponse.text(answer),
+            }),
+          );
+        }
+
+        if (url.pathname.startsWith("/engine/")) {
+          const executionId = url.searchParams.get("name") ?? "default";
+          const calls = {
+            start: engine.execute(Resumed, {
+              executionId,
+              payload: { id: executionId },
+              discard: true,
+            }),
+            poll: engine.poll(Resumed, executionId),
+            resume: engine.resume(Resumed, executionId),
+            interrupt: engine.interrupt(Resumed, executionId),
+            interruptUnsafe: engine.interruptUnsafe(Resumed, executionId),
+            deferredDone: engine.deferredDone(DurableDeferred.make("Signal"), {
+              workflowName: Resumed._tag,
+              executionId,
+              deferredName: "Signal",
+              exit: Exit.void,
+            }),
+          };
+          const method = url.pathname.slice("/engine/".length) as keyof typeof calls;
+          if (!(method in calls)) return HttpServerResponse.text("Not Found", { status: 404 });
+          return yield* (calls[method] as Effect.Effect<unknown>).pipe(
+            Effect.matchCause({
+              onFailure: (cause) => HttpServerResponse.text(Cause.pretty(cause), { status: 500 }),
+              onSuccess: () => HttpServerResponse.text("answered"),
             }),
           );
         }

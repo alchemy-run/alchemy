@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -13,7 +14,6 @@ import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   normalizeLocation,
@@ -70,7 +70,7 @@ export type EndpointProps = {
   /**
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the endpoint.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -554,9 +554,9 @@ export const EndpointProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsEndpoints({
+            ...toCreateBody(news, endpointId, desiredLabels),
             parent: `projects/${env.project}/locations/${location}`,
             endpointId,
-            body: toCreateBody(news, endpointId, desiredLabels),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -578,7 +578,8 @@ export const EndpointProvider = () =>
         (current.dedicatedEndpointEnabled === true) !== (news.dedicatedEndpointEnabled === true);
       const trafficChanged =
         news.trafficSplit !== undefined &&
-        fingerprint(trafficSplitOf(current.trafficSplit)) !== fingerprint(news.trafficSplit);
+        stablePrunedJson(trafficSplitOf(current.trafficSplit)) !==
+          stablePrunedJson(news.trafficSplit);
       const clientChanged =
         news.clientConnectionConfig !== undefined &&
         !specifiedEquals(
@@ -629,20 +630,17 @@ export const EndpointProvider = () =>
 
         current = yield* aiplatform
           .patchProjectsLocationsEndpoints({
+            labels: desiredLabels,
+            displayName,
+            description: news.description,
+            dedicatedEndpointEnabled: news.dedicatedEndpointEnabled === true,
+            trafficSplit: news.trafficSplit,
+            clientConnectionConfig: news.clientConnectionConfig,
+            predictRequestResponseLoggingConfig: news.predictRequestResponseLoggingConfig,
+            privateServiceConnectConfig: news.privateServiceConnectConfig,
+            genAiAdvancedFeaturesConfig: news.genAiAdvancedFeaturesConfig,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              displayName,
-              description: news.description,
-              dedicatedEndpointEnabled: news.dedicatedEndpointEnabled === true,
-              trafficSplit: news.trafficSplit,
-              clientConnectionConfig: news.clientConnectionConfig,
-              predictRequestResponseLoggingConfig: news.predictRequestResponseLoggingConfig,
-              privateServiceConnectConfig: news.privateServiceConnectConfig,
-              genAiAdvancedFeaturesConfig: news.genAiAdvancedFeaturesConfig,
-            },
           })
           .pipe(
             Effect.retry({

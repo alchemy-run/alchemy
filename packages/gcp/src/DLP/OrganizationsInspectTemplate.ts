@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DlpNotResolved,
   encodeDescription,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   organizationIdOf,
@@ -272,16 +272,14 @@ export const OrganizationsInspectTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* dlp
           .createOrganizationsInspectTemplates({
-            parent: organization,
-            body: {
-              templateId,
-              inspectTemplate: {
-                displayName,
-                description,
-                inspectConfig,
-                allowLimitedAvailabilityInfoTypes,
-              },
+            templateId,
+            inspectTemplate: {
+              displayName,
+              description,
+              inspectConfig,
+              allowLimitedAvailabilityInfoTypes,
             },
+            parent: organization,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -294,7 +292,8 @@ export const OrganizationsInspectTemplateProvider = () =>
       const currentName = current.name ?? name;
       const displayChanged = !sameText(current.displayName, displayName);
       const descriptionChanged = !sameText(current.description, description);
-      const configChanged = fingerprint(current.inspectConfig) !== fingerprint(inspectConfig);
+      const configChanged =
+        stablePrunedJson(current.inspectConfig) !== stablePrunedJson(inspectConfig);
       const limitedChanged =
         (current.allowLimitedAvailabilityInfoTypes === true) !== allowLimitedAvailabilityInfoTypes;
       const updateMask = updateMaskOf(
@@ -306,16 +305,14 @@ export const OrganizationsInspectTemplateProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* dlp.patchOrganizationsInspectTemplates({
-          name: currentName,
-          body: {
-            updateMask,
-            inspectTemplate: {
-              displayName,
-              description,
-              inspectConfig,
-              allowLimitedAvailabilityInfoTypes,
-            },
+          updateMask,
+          inspectTemplate: {
+            displayName,
+            description,
+            inspectConfig,
+            allowLimitedAvailabilityInfoTypes,
           },
+          name: currentName,
         });
       }
 

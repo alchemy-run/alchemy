@@ -16,6 +16,7 @@ import {
   stringifyPolicyDocument,
 } from "../IAM/Policy.ts";
 import { single } from "../internal/Lookup.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -300,8 +301,8 @@ const efsTagsToRecord = (tags: readonly efs.Tag[] | undefined): Record<string, s
 const retryUntilFileSystemAvailable = <E extends { _tag: string }, R>(
   self: Effect.Effect<efs.FileSystemDescription, E, R>,
 ): Effect.Effect<efs.FileSystemDescription, E | FileSystemNotAvailable, R> =>
-  Effect.retry(
-    Effect.flatMap(self, (fs) =>
+  self.pipe(
+    Effect.flatMap((fs) =>
       fs.LifeCycleState === "available"
         ? Effect.succeed(fs)
         : Effect.fail(
@@ -311,10 +312,10 @@ const retryUntilFileSystemAvailable = <E extends { _tag: string }, R>(
             }),
           ),
     ),
-    {
+    Effect.retry({
       while: (e) => e._tag === "FileSystemNotAvailable",
       schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(30)]),
-    },
+    }),
   );
 
 /**
@@ -384,7 +385,7 @@ export const FileSystemProvider = () =>
 
       const fileSystemArnOf = Effect.fn(function* (fileSystemId: string) {
         const { accountId, region } = yield* AWSEnvironment.current;
-        return `arn:aws:elasticfilesystem:${region}:${accountId}:file-system/${fileSystemId}`;
+        return `arn:${partitionOf(region)}:elasticfilesystem:${region}:${accountId}:file-system/${fileSystemId}`;
       });
 
       const findByToken = Effect.fn(function* (token: string) {

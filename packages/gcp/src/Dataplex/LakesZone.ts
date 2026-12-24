@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -15,7 +16,6 @@ import { waitForOperation } from "./operations.ts";
 import {
   DataplexNotResolved,
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   isPendingState,
   listChildResources,
@@ -76,7 +76,7 @@ export type LakesZoneProps = {
   lake: string;
   /**
    * Region used when `lake` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -423,16 +423,14 @@ export const LakesZoneProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsLakesZones({
+            type,
+            resourceSpec: { locationType },
+            displayName: news.displayName,
+            description: news.description,
+            labels: desiredLabels,
+            discoverySpec: desiredDiscovery,
             parent: lake,
             zoneId,
-            body: {
-              type,
-              resourceSpec: { locationType },
-              displayName: news.displayName,
-              description: news.description,
-              labels: desiredLabels,
-              discoverySpec: desiredDiscovery,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -450,7 +448,8 @@ export const LakesZoneProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
-      const discoveryChanged = fingerprint(current.discoverySpec) !== fingerprint(desiredDiscovery);
+      const discoveryChanged =
+        stablePrunedJson(current.discoverySpec) !== stablePrunedJson(desiredDiscovery);
 
       if (labelsChanged || displayNameChanged || descriptionChanged || discoveryChanged) {
         const updateMask = [
@@ -460,14 +459,12 @@ export const LakesZoneProvider = () =>
           discoveryChanged ? "discovery_spec" : undefined,
         ].filter((field): field is string => field !== undefined);
         const operation = yield* dataplex.patchProjectsLocationsLakesZones({
+          displayName: news.displayName,
+          description: news.description,
+          labels: desiredLabels,
+          discoverySpec: desiredDiscovery,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            displayName: news.displayName,
-            description: news.description,
-            labels: desiredLabels,
-            discoverySpec: desiredDiscovery,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(current.name ?? name);

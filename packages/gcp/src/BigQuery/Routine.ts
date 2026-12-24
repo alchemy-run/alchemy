@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -324,21 +325,7 @@ const toId = (id: string, routineId: string | undefined, existing?: string) =>
     return generated.replaceAll("-", "_");
   });
 
-const stable = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(stable);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, nested]) => nested !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, nested]) => [key, stable(nested)]),
-    );
-  }
-  return value;
-};
-
-const jsonEqual = (left: unknown, right: unknown) =>
-  JSON.stringify(stable(left ?? null)) === JSON.stringify(stable(right ?? null));
+const jsonEqual = (left: unknown, right: unknown) => stableJson(left) === stableJson(right);
 
 const canonType = (type: RoutineDataType | undefined): RoutineDataType | undefined => {
   if (type === undefined) return undefined;
@@ -658,11 +645,7 @@ export const RoutineProvider = () =>
 
       if (current === undefined) {
         const created = yield* bigquery
-          .insertRoutines({
-            projectId: env.project,
-            datasetId,
-            body: bodyOf(),
-          })
+          .insertRoutines({ ...bodyOf(), projectId: env.project, datasetId })
           .pipe(Effect.catchTag("Conflict", () => getByRef(env.project, datasetId, routineId)));
         current = created ?? undefined;
       }
@@ -676,20 +659,11 @@ export const RoutineProvider = () =>
 
       if (metadataChanged) {
         current = yield* bigquery
-          .updateRoutines({
-            projectId: env.project,
-            datasetId,
-            routineId,
-            body: desired,
-          })
+          .updateRoutines({ ...desired, projectId: env.project, datasetId, routineId })
           .pipe(
             Effect.catchTag("NotFound", () =>
               bigquery
-                .insertRoutines({
-                  projectId: env.project,
-                  datasetId,
-                  body: bodyOf(),
-                })
+                .insertRoutines({ ...bodyOf(), projectId: env.project, datasetId })
                 .pipe(
                   Effect.catchTag("Conflict", () => getByRef(env.project, datasetId, routineId)),
                 ),

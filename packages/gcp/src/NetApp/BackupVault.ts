@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -65,7 +65,7 @@ export type BackupVaultProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the vault. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -364,16 +364,14 @@ export const BackupVaultProvider = () =>
       if (current === undefined) {
         const created = yield* netapp
           .createProjectsLocationsBackupVaults({
+            backupVaultType: news.backupVaultType,
+            backupRegion,
+            kmsConfig,
+            backupRetentionPolicy: news.backupRetentionPolicy,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             backupVaultId,
-            body: {
-              backupVaultType: news.backupVaultType,
-              backupRegion,
-              kmsConfig,
-              backupRetentionPolicy: news.backupRetentionPolicy,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -397,20 +395,17 @@ export const BackupVaultProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         (current.description ?? "") !== (news.description ?? "") && "description",
-        fingerprint(toRetention(current.backupRetentionPolicy)) !==
-          fingerprint(news.backupRetentionPolicy) && "backupRetentionPolicy",
+        stablePrunedJson(toRetention(current.backupRetentionPolicy)) !==
+          stablePrunedJson(news.backupRetentionPolicy) && "backupRetentionPolicy",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* netapp.patchProjectsLocationsBackupVaults({
+          labels: desiredLabels,
+          description: news.description,
+          backupRetentionPolicy: news.backupRetentionPolicy,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            backupRetentionPolicy: news.backupRetentionPolicy,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

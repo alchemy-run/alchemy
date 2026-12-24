@@ -1,8 +1,10 @@
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
+import { reveal } from "alchemy/Util/Redaction";
 import { WebhookHost } from "alchemy/WebhookHost";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import {
@@ -41,16 +43,11 @@ export const SandboxEventsLive = Layer.effect(
         (yield* Namespace.push(host.LogicalId, Random(`E2BEventsSecret${path}`))).text;
 
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        yield* Namespace.push(
-          host.LogicalId,
-          Effect.asVoid(
-            createWebhook(`E2BEvents${path}`, {
-              url: Output.interpolate`${host.url}${path}`,
-              events: [...(props.events ?? ALL_SANDBOX_EVENTS)],
-              signatureSecret: secret,
-            }),
-          ),
-        );
+        yield* createWebhook(`E2BEvents${path}`, {
+          url: Output.interpolate`${host.url}${path}`,
+          events: [...(props.events ?? ALL_SANDBOX_EVENTS)],
+          signatureSecret: secret,
+        }).pipe(Effect.asVoid, Namespace.push(host.LogicalId));
       }
 
       // Registers the secret on the host at deploy, reads it back at runtime.
@@ -75,7 +72,7 @@ const handleDelivery = <Req>(
     if (body._tag === "None") return new Response("unreadable body", { status: 400 });
     const resolved = yield* secret;
     const valid = yield* verifySignature(
-      resolved === undefined ? undefined : Redacted.value(resolved),
+      reveal(resolved),
       body.value,
       request.headers.get("e2b-signature") ?? undefined,
     );
@@ -103,9 +100,7 @@ const verifySignature = (
       crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret + body)),
     ).pipe(Effect.option);
     if (digest._tag === "None") return false;
-    let binary = "";
-    for (const byte of new Uint8Array(digest.value)) binary += String.fromCharCode(byte);
-    const expected = btoa(binary).replace(/=+$/, "");
+    const expected = Base64.encodeUnpadded(new Uint8Array(digest.value));
     return timingSafeEqual(expected, signature);
   });
 

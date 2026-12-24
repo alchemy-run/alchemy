@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   compact,
   expandParent,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -68,7 +68,7 @@ export type InsightsConfigProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the config. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -325,8 +325,8 @@ export const InsightsConfigProvider = () =>
         extra:
           olds !== undefined &&
           ((olds.appHubApplication ?? "") !== (news.appHubApplication ?? "") ||
-            fingerprint(olds.projects?.projectIds ?? []) !==
-              fingerprint(news.projects?.projectIds ?? [])),
+            stablePrunedJson(olds.projects?.projectIds ?? []) !==
+              stablePrunedJson(news.projects?.projectIds ?? [])),
       });
     }),
 
@@ -394,9 +394,9 @@ export const InsightsConfigProvider = () =>
       if (current === undefined) {
         const created = yield* developerconnect
           .createProjectsLocationsInsightsConfigs({
+            ...body,
             parent: parentOf(env.project, location),
             insightsConfigId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -414,28 +414,28 @@ export const InsightsConfigProvider = () =>
       const changed =
         upsert.length > 0 ||
         removed.length > 0 ||
-        fingerprint(userAnnotations(current.annotations)) !==
-          fingerprint(userAnnotations(annotations)) ||
-        fingerprint(fromArtifactConfigs(current.artifactConfigs)) !==
-          fingerprint(news.artifactConfigs ?? []);
+        stablePrunedJson(userAnnotations(current.annotations)) !==
+          stablePrunedJson(userAnnotations(annotations)) ||
+        stablePrunedJson(fromArtifactConfigs(current.artifactConfigs)) !==
+          stablePrunedJson(news.artifactConfigs ?? []);
 
       if (changed) {
         const operation = yield* developerconnect
           .patchProjectsLocationsInsightsConfigs({
-            name: current.name ?? name,
-            body: compact({
+            ...compact({
               ...body,
               appHubApplication: undefined,
               projects: undefined,
             }),
+            name: current.name ?? name,
           })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (operation === undefined) {
           const created = yield* developerconnect
             .createProjectsLocationsInsightsConfigs({
+              ...body,
               parent: parentOf(env.project, location),
               insightsConfigId,
-              body,
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {

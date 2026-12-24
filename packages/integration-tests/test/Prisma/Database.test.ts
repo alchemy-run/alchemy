@@ -3,12 +3,12 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Credentials, Retry } from "@distilled.cloud/prisma";
 import {
-  getBranch,
   getDatabase,
   getProject,
-  getProjectBranches,
   updateDatabase,
+  getProjectBranches,
 } from "@distilled.cloud/prisma/management";
+import { getBranch } from "@distilled.cloud/prisma/unstable/management";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";

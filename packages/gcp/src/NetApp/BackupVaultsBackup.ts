@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -48,7 +48,7 @@ export type BackupVaultsBackupProps = {
   backupVault: string;
   /**
    * Region used when `backupVault` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -293,7 +293,7 @@ export const BackupVaultsBackupProvider = () =>
             news.sourceSnapshot !== previousSnapshot) ||
           (previousOntap !== undefined &&
             news.ontapSource !== undefined &&
-            fingerprint(previousOntap) !== fingerprint(news.ontapSource)),
+            stablePrunedJson(previousOntap) !== stablePrunedJson(news.ontapSource)),
       });
     }),
 
@@ -351,15 +351,13 @@ export const BackupVaultsBackupProvider = () =>
       if (current === undefined) {
         const created = yield* netapp
           .createProjectsLocationsBackupVaultsBackups({
+            sourceVolume,
+            sourceSnapshot: news.sourceSnapshot,
+            ontapSource: news.ontapSource,
+            description: news.description,
+            labels: desiredLabels,
             parent: vault,
             backupId,
-            body: {
-              sourceVolume,
-              sourceSnapshot: news.sourceSnapshot,
-              ontapSource: news.ontapSource,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -387,13 +385,10 @@ export const BackupVaultsBackupProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* netapp.patchProjectsLocationsBackupVaultsBackups({
+          labels: desiredLabels,
+          description: news.description,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

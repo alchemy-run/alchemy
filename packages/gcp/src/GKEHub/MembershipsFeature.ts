@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   listLabeledPages,
   membershipName,
   normalizeLocation,
@@ -335,12 +335,10 @@ export const MembershipsFeatureProvider = () =>
       if (current === undefined) {
         const created = yield* gkehub
           .createProjectsLocationsMembershipsFeatures({
+            labels: desiredLabels,
+            spec: news.spec,
             parent: membership,
             featureId,
-            body: {
-              labels: desiredLabels,
-              spec: news.spec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -361,7 +359,7 @@ export const MembershipsFeatureProvider = () =>
       const observedLabels = tagRecord(current.labels);
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const specChanged =
-        news.spec !== undefined && fingerprint(current.spec) !== fingerprint(news.spec);
+        news.spec !== undefined && stablePrunedJson(current.spec) !== stablePrunedJson(news.spec);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         specChanged && "spec",
@@ -369,12 +367,10 @@ export const MembershipsFeatureProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* gkehub.patchProjectsLocationsMembershipsFeatures({
+          labels: desiredLabels,
+          spec: news.spec,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            labels: desiredLabels,
-            spec: news.spec,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

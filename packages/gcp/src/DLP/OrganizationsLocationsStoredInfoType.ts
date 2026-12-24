@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import {
   DEFAULT_LOCATION,
   DlpNotResolved,
   encodeDescription,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationParentsOf,
@@ -317,13 +317,7 @@ export const OrganizationsLocationsStoredInfoTypeProvider = () =>
 
       if (current === undefined) {
         const created = yield* dlp
-          .createOrganizationsLocationsStoredInfoTypes({
-            parent,
-            body: {
-              storedInfoTypeId,
-              config,
-            },
-          })
+          .createOrganizationsLocationsStoredInfoTypes({ storedInfoTypeId, config, parent })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
@@ -337,7 +331,7 @@ export const OrganizationsLocationsStoredInfoTypeProvider = () =>
       const displayChanged = !sameText(observed?.displayName, config.displayName);
       const descriptionChanged = !sameText(observed?.description, config.description);
       const bodyChanged =
-        fingerprint(configForCompare(observed)) !== fingerprint(configForCompare(config));
+        stablePrunedJson(configForCompare(observed)) !== stablePrunedJson(configForCompare(config));
       const updateMask = updateMaskOf(
         displayChanged ? "displayName" : undefined,
         descriptionChanged ? "description" : undefined,
@@ -346,11 +340,9 @@ export const OrganizationsLocationsStoredInfoTypeProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* dlp.patchOrganizationsLocationsStoredInfoTypes({
+          updateMask,
+          config,
           name: currentName,
-          body: {
-            updateMask,
-            config,
-          },
         });
       }
 

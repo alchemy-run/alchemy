@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   conversionWorkspaceOf,
   encodeOwnershipLine,
-  fingerprint,
   hasOwnershipMarker,
   listConversionWorkspaces,
   normalizeLocation,
@@ -52,7 +52,7 @@ export type ConversionWorkspacesMappingRuleProps = {
   conversionWorkspace: string;
   /**
    * Region used when `conversionWorkspace` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -296,7 +296,7 @@ const ruleBody = (item: {
   singleColumnChange?: SingleColumnChange;
   conditionalColumnSetValue?: ConditionalColumnSetValue;
 }) =>
-  fingerprint({
+  stablePrunedJson({
     ruleScope: item.ruleScope,
     filter: item.filter ?? {},
     ruleOrder: item.ruleOrder ?? DEFAULT_ORDER,
@@ -463,26 +463,24 @@ export const ConversionWorkspacesMappingRuleProvider = () =>
       if (current === undefined) {
         const created = yield* dm
           .createProjectsLocationsConversionWorkspacesMappingRules({
+            displayName,
+            ruleScope: news.ruleScope,
+            filter,
+            ruleOrder,
+            state: news.state ?? "ENABLED",
+            singleEntityRename: news.singleEntityRename,
+            multiEntityRename: news.multiEntityRename,
+            entityMove: news.entityMove,
+            sourceSqlChange: news.sourceSqlChange,
+            singlePackageChange: news.singlePackageChange,
+            setTablePrimaryKey: news.setTablePrimaryKey,
+            filterTableColumns: news.filterTableColumns,
+            multiColumnDataTypeChange: news.multiColumnDataTypeChange,
+            convertRowidColumn: news.convertRowidColumn,
+            singleColumnChange: news.singleColumnChange,
+            conditionalColumnSetValue: news.conditionalColumnSetValue,
             parent: conversionWorkspace,
             mappingRuleId,
-            body: {
-              displayName,
-              ruleScope: news.ruleScope,
-              filter,
-              ruleOrder,
-              state: news.state ?? "ENABLED",
-              singleEntityRename: news.singleEntityRename,
-              multiEntityRename: news.multiEntityRename,
-              entityMove: news.entityMove,
-              sourceSqlChange: news.sourceSqlChange,
-              singlePackageChange: news.singlePackageChange,
-              setTablePrimaryKey: news.setTablePrimaryKey,
-              filterTableColumns: news.filterTableColumns,
-              multiColumnDataTypeChange: news.multiColumnDataTypeChange,
-              convertRowidColumn: news.convertRowidColumn,
-              singleColumnChange: news.singleColumnChange,
-              conditionalColumnSetValue: news.conditionalColumnSetValue,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

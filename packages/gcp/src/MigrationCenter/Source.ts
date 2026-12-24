@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -14,7 +15,6 @@ import {
   encodeOwnership,
   expandParent,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationParent,
@@ -44,7 +44,7 @@ export type SourceProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * source. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -294,14 +294,12 @@ export const SourceProvider = () =>
       if (current === undefined) {
         const created = yield* mc
           .createProjectsLocationsSources({
+            type,
+            displayName,
+            description,
+            priority: news.priority,
             parent: locationParent(env.project, location),
             sourceId,
-            body: {
-              type,
-              displayName,
-              description,
-              priority: news.priority,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -316,7 +314,8 @@ export const SourceProvider = () =>
 
       const descriptionChanged = (current.description ?? "") !== description;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
-      const priorityChanged = fingerprint(current.priority) !== fingerprint(news.priority);
+      const priorityChanged =
+        stablePrunedJson(current.priority) !== stablePrunedJson(news.priority);
       const mask = fieldMask([
         descriptionChanged && "description",
         displayNameChanged && "displayName",
@@ -325,14 +324,11 @@ export const SourceProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* mc.patchProjectsLocationsSources({
+          displayName,
+          description,
+          priority: news.priority,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            displayName,
-            description,
-            priority: news.priority,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

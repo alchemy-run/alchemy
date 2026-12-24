@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -12,7 +13,6 @@ import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   networkOf,
@@ -43,7 +43,7 @@ export type PrivateConnectionProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * connection. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -264,14 +264,14 @@ export const PrivateConnectionProvider = () =>
         pscInterfaceConfig: olds?.pscInterfaceConfig ?? output?.pscInterfaceConfig,
       });
       const nextKind = kindOf(news) || previousKind;
-      const previousPeering = fingerprint(olds?.vpcPeeringConfig ?? output?.vpcPeeringConfig);
-      const nextPeering = fingerprint(news.vpcPeeringConfig);
-      const previousPsc = fingerprint(olds?.pscInterfaceConfig ?? output?.pscInterfaceConfig);
-      const nextPsc = fingerprint(news.pscInterfaceConfig);
+      const previousPeering = stablePrunedJson(olds?.vpcPeeringConfig ?? output?.vpcPeeringConfig);
+      const nextPeering = stablePrunedJson(news.vpcPeeringConfig);
+      const previousPsc = stablePrunedJson(olds?.pscInterfaceConfig ?? output?.pscInterfaceConfig);
+      const nextPsc = stablePrunedJson(news.pscInterfaceConfig);
       const previousDisplay = olds?.displayName ?? output?.displayName;
       const nextDisplay = news.displayName ?? previousDisplay;
-      const previousLabels = fingerprint(olds?.labels ?? output?.labels);
-      const nextLabels = fingerprint(news.labels ?? olds?.labels ?? output?.labels);
+      const previousLabels = stablePrunedJson(olds?.labels ?? output?.labels);
+      const nextLabels = stablePrunedJson(news.labels ?? olds?.labels ?? output?.labels);
       return replaceOnIdentity({
         previousId: olds?.privateConnectionId ?? output?.privateConnectionId,
         nextId:
@@ -345,16 +345,14 @@ export const PrivateConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* dm
           .createProjectsLocationsPrivateConnections({
+            displayName,
+            labels: desiredLabels,
+            vpcPeeringConfig,
+            pscInterfaceConfig: news.pscInterfaceConfig,
             parent: locationParent(env.project, location),
             privateConnectionId,
             skipValidation: news.skipValidation,
             validateOnly: news.validateOnly,
-            body: {
-              displayName,
-              labels: desiredLabels,
-              vpcPeeringConfig,
-              pscInterfaceConfig: news.pscInterfaceConfig,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

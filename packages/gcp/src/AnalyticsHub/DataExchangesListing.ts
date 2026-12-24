@@ -58,7 +58,7 @@ export type DataExchangesListingProps = {
   listingId?: string;
   /**
    * Location used when `dataExchange` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -512,9 +512,9 @@ export const DataExchangesListingProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           analyticshub.createProjectsLocationsDataExchangesListings({
+            ...body,
             parent: dataExchange,
             listingId,
-            body,
           }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -598,6 +598,7 @@ export const DataExchangesListingProvider = () =>
       ) {
         current = yield* retryTransient(
           analyticshub.patchProjectsLocationsDataExchangesListings({
+            ...body,
             name: currentName,
             updateMask: updateMaskOf(
               displayChanged ? "displayName" : undefined,
@@ -619,7 +620,6 @@ export const DataExchangesListingProvider = () =>
               restrictedPolicyChanged ? "bigqueryDataset.restrictedExportPolicy" : undefined,
               affinityChanged ? "pubsubTopic.dataAffinityRegions" : undefined,
             ),
-            body: { name: currentName, ...body },
           }),
         );
       }

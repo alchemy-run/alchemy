@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DataplexNotResolved,
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   normalizeLocation,
@@ -55,7 +55,7 @@ export type EntryTypeProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the entry type. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -337,18 +337,16 @@ export const EntryTypeProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsEntryTypes({
+            description: news.description,
+            displayName: news.displayName,
+            labels: desiredLabels,
+            typeAliases: desiredAliases,
+            platform: news.platform,
+            system: news.system,
+            requiredAspects: desiredAspects,
+            authorization: news.authorization,
             parent: parentOf(env.project, location),
             entryTypeId,
-            body: {
-              description: news.description,
-              displayName: news.displayName,
-              labels: desiredLabels,
-              typeAliases: desiredAliases,
-              platform: news.platform,
-              system: news.system,
-              requiredAspects: desiredAspects,
-              authorization: news.authorization,
-            },
           })
           .pipe(
             retryQuota,
@@ -371,13 +369,13 @@ export const EntryTypeProvider = () =>
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
       const aliasesChanged =
         desiredAliases !== undefined &&
-        fingerprint(desiredAliases) !== fingerprint(current.typeAliases);
+        stablePrunedJson(desiredAliases) !== stablePrunedJson(current.typeAliases);
       const platformChanged =
         news.platform !== undefined && (current.platform ?? "") !== news.platform;
       const systemChanged = news.system !== undefined && (current.system ?? "") !== news.system;
       const aspectsChanged =
         desiredAspects !== undefined &&
-        fingerprint(desiredAspects) !== fingerprint(current.requiredAspects);
+        stablePrunedJson(desiredAspects) !== stablePrunedJson(current.requiredAspects);
 
       if (
         labelsChanged ||
@@ -390,6 +388,14 @@ export const EntryTypeProvider = () =>
       ) {
         const operation = yield* retryQuota(
           dataplex.patchProjectsLocationsEntryTypes({
+            etag: current.etag,
+            labels: desiredLabels,
+            description: news.description,
+            displayName: news.displayName,
+            typeAliases: desiredAliases ?? current.typeAliases,
+            platform: news.platform ?? current.platform,
+            system: news.system ?? current.system,
+            requiredAspects: desiredAspects ?? current.requiredAspects,
             name: current.name ?? name,
             updateMask: [
               labelsChanged ? "labels" : undefined,
@@ -402,17 +408,6 @@ export const EntryTypeProvider = () =>
             ]
               .filter((field): field is string => field !== undefined)
               .join(","),
-            body: {
-              name: current.name ?? name,
-              etag: current.etag,
-              labels: desiredLabels,
-              description: news.description,
-              displayName: news.displayName,
-              typeAliases: desiredAliases ?? current.typeAliases,
-              platform: news.platform ?? current.platform,
-              system: news.system ?? current.system,
-              requiredAspects: desiredAspects ?? current.requiredAspects,
-            },
           }),
         );
         yield* waitForOperation(operation);
