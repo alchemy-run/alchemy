@@ -253,7 +253,8 @@ const transcript = Effect.fnUntraced(function* (
 export const harness = (options: HarnessOptions = {}) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const pool: Pool = { scope: yield* Effect.scope, closed: false };
+      // Closed after the finalizer below, so no drain reopens a session on a closing host.
+      const pool: Pool = { scope: yield* Scope.fork(yield* Effect.scope), closed: false };
       yield* Effect.addFinalizer(() =>
         Effect.suspend(() => {
           pool.closed = true;
@@ -864,14 +865,15 @@ function makeEngine(
             : Effect.gen(function* () {
                 driving = false;
                 inFlight = undefined;
-                rejectAll(error);
                 const message = String(error);
-                update({ ...idle, stopReason: "error", error: message });
-                if (current && (waitUntil || !pool.closed)) {
+                // A caller hears of the failure once it is stored, or can't be.
+                yield* Effect.gen(function* () {
+                  if (!current || (!waitUntil && pool.closed)) return;
                   current.error = message;
                   current.paused = true;
                   yield* save(current);
-                }
+                }).pipe(Effect.ensuring(Effect.sync(() => rejectAll(error))));
+                update({ ...idle, stopReason: "error", error: message });
                 if (alarm) yield* alarm.cancel(name);
               }).pipe(task),
         ).pipe(
@@ -1052,7 +1054,6 @@ function makeEngine(
             }
             // The running turn is to read it, and answers it.
             const steering = !existing && session.steers.has(id);
-            if (steering && delivery !== "prompt") return accepted;
             const known = existing || steering;
             if (!known) {
               // Nanocode keeps some IDs for turns of its own. The provider can't have changed here.

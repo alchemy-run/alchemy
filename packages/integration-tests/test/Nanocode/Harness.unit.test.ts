@@ -288,6 +288,38 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 15000 },
   );
   test.live(
+    "a closing host opens no session again",
+    () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        let opens = 0;
+        yield* Effect.gen(function* () {
+          yield* (yield* Notes).get("closing").prompt("first-marker");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  cannedLive(Effect.void),
+                  Layer.succeed(Storage, {
+                    ...storage,
+                    module: () => {
+                      opens++;
+                      return storage.module();
+                    },
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+        // Its drain looks for the next turn once more after the answer.
+        yield* Effect.sleep("100 millis");
+        expect(opens).toBe(1);
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    { timeout: 10_000 },
+  );
+  test.live(
     "idle pages need no WASM, and only the active model call is metered",
     () =>
       Effect.gen(function* () {
@@ -954,6 +986,16 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           yield* session.steer("second-marker", { requestId: "correction" });
           yield* session.steer("second-marker", { requestId: "correction" });
         }).pipe(Effect.provide(layer(path, cut)));
+        // Retried first thing after a restart, it resumes the turn it was sent to.
+        const resumed = yield* Deferred.make<void>();
+        yield* Effect.gen(function* () {
+          yield* (yield* Notes).get("steer").steer("second-marker", { requestId: "correction" });
+          yield* Deferred.await(resumed);
+        }).pipe(
+          Effect.provide(
+            layer(path, Effect.andThen(Deferred.succeed(resumed, undefined), Effect.never)),
+          ),
+        );
         const said = Effect.gen(function* () {
           const session = (yield* Notes).get("steer");
           yield* session.events().pipe(

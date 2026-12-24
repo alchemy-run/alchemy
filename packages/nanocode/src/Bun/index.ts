@@ -58,8 +58,9 @@ export const SqliteStorage = (path: string) =>
         sole_writer: true,
         transaction: (_kind, _op, statements) => transaction(statements),
       };
-      // Reusing the compiled module on Bun changes the GateLog key on reopen.
-      // The checkpoint recovery and interrupted eviction tests exercise this path.
-      return { module: () => WebAssembly.compile(bytes), sql };
+      // Each runtime compiles its own module: on Bun a module that several share can compute
+      // another GateLog key for the same session, which then reads as empty. It compiles
+      // synchronously, since Bun can leave `WebAssembly.compile` pending for many seconds.
+      return { module: () => new WebAssembly.Module(bytes), sql };
     }),
   );
