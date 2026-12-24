@@ -385,6 +385,27 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           }),
         );
 
+      // The runner gives a turn up when its session keeps crashing, and says so in the
+      // turn's report alone. The log then still shows it as running, or as queued.
+      const givenUp = (key: string, log: SplitLog) =>
+        Effect.gen(function* () {
+          const updates: SessionEvent[] = [];
+          const check = (request_id: string) =>
+            remote(Remote.getTurn({ session: nameOf(key), request_id })).pipe(
+              Effect.map(({ status, ok, error }) => {
+                const lost = status === "failed" && ok === false;
+                if (lost) updates.push(...log.giveUp(request_id, error));
+                return lost;
+              }),
+              // Without a report the log is all there is to go by.
+              Effect.orElseSucceed(() => false),
+            );
+          if (log.active) yield* check(log.active);
+          // They run in order, so the ones after a message that still waits do too.
+          for (const { id } of log.state().queued) if (!(yield* check(id))) break;
+          return updates;
+        });
+
       const unstarted = refused(412, "the session was never started");
 
       const snapshot = (key: string, history: HistoryOptions = { take: 0 }, follows = false) =>
@@ -702,7 +723,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             yield* remote(Remote.cancelTurn(turn));
           }).pipe(Effect.mapError(remoteFailure), Effect.provideService(Generation, generation));
         }),
-        status: snapshot(key).pipe(Effect.map(({ log }) => log.state())),
+        status: Effect.gen(function* () {
+          const { log, generation } = yield* snapshot(key);
+          yield* Effect.provideService(givenUp(key, log), Generation, generation);
+          return log.state();
+        }),
         state: (declared) => {
           // One store per operation: an update reads and then writes, and must not
           // write to a session that has since taken the key.
@@ -748,6 +773,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 entries.push(...page.entries);
               }
               const log = page.log;
+              yield* Effect.provideService(givenUp(key, log), Generation, generation);
               const initial: SessionEvent[] = [log.status()];
               for (const entry of entries)
                 if (entry.seq > after) initial.push({ type: "item", ...entry });
@@ -755,6 +781,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               // After eviction the live hub may have lost its recent events.
               // Catch up from the persisted log before reopening the stream.
               let first = true;
+              const lost = Stream.fromIterableEffect(Effect.suspend(() => givenUp(key, log)));
               const updates = Stream.suspend(() => {
                 const live = Stream.suspend(() => follow(key, log));
                 const behind = Deferred.makeUnsafe<void>();
@@ -777,8 +804,15 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                   Stream.interruptWhen(Deferred.await(behind)),
                   Stream.concat(live),
                   Stream.merge(catchUp),
+                  Stream.merge(
+                    Stream.fromEffect(Effect.sleep("30 seconds")).pipe(
+                      Stream.flatMap(() => lost),
+                      Stream.forever,
+                    ),
+                  ),
                 );
-                if (!first) return Stream.concat(replay(key, log), following);
+                if (!first)
+                  return replay(key, log).pipe(Stream.concat(lost), Stream.concat(following));
                 first = false;
                 return following;
               });

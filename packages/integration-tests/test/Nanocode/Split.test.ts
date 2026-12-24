@@ -367,7 +367,7 @@ test.provider(
       yield* write("release");
       yield* write("hold");
       yield* turn(session, "one");
-      yield* until((seen) => seen.includes("command"));
+      expect(yield* until((seen) => seen.includes("command"))).toContain("command");
       const slow = yield* Effect.forkChild(remove(session));
       expect(removals(yield* until((seen) => removals(seen) === 1))).toBe(1);
       expect((yield* remove(session)).status).toBe(204);

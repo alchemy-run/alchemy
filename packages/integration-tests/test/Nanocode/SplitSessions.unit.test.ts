@@ -441,7 +441,8 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
     }).pipe(
       Effect.provide(
         client(async (request) => {
-          const params = new URL(request.url).searchParams;
+          const { pathname, searchParams: params } = new URL(request.url);
+          if (pathname.includes("/turns/")) return Response.json({ status: "running" });
           if (params.has("live")) return sse("");
           reads.push(params.get("after") ?? "0");
           return Response.json({
@@ -1282,6 +1283,103 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         Effect.provide(TestClock.layer()),
       );
     });
+  test.effect("a session whose turn the runner gave up is not working, read or followed", () => {
+    const report = {
+      status: "failed",
+      ok: false,
+      error: { code: "crash_loop", message: "gave up" },
+    };
+    const error = JSON.stringify(report.error);
+    const waiting = {
+      ...logged(150, "input.accepted", { kind: "prompt", input: "next" }),
+      request_id: "turn/b",
+    };
+    const later = [
+      logged(160, "input.accepted", { kind: "prompt", input: "later" }),
+      logged(170, "run.started"),
+      logged(180, "run.completed"),
+    ].map((event) => ({ ...event, request_id: "turn/c" }));
+    let events: unknown[] = [];
+    let lost: string[] = [];
+    let streams = 0;
+    let asked: string[] = [];
+    const statuses = (count: number) =>
+      Effect.flatMap(Notes, (notes) =>
+        notes
+          .get("one")
+          .events({ after: 9 })
+          .pipe(
+            Stream.filter((event) => event.type === "status"),
+            Stream.take(count),
+            Stream.runCollect,
+            Effect.timeout("60 seconds"),
+          ),
+      );
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      const ended = { status: "idle", stopReason: "error", error, queued: [] };
+      events = [...running, waiting];
+      expect(yield* session.status).toMatchObject({
+        status: "working",
+        queued: [{ id: "turn/b" }],
+      });
+      // The turn that ran, and the message behind it.
+      lost = ["turn/a", "turn/b"];
+      expect(yield* session.status).toEqual(ended);
+      expect(yield* statuses(1)).toMatchObject([ended]);
+      // Only a message was waiting.
+      events = [waiting];
+      expect(yield* session.status).toEqual(ended);
+      // A turn that ran afterwards decides how the session ended.
+      events = [waiting, ...later];
+      expect(yield* session.status).toEqual({ status: "idle", stopReason: "end_turn", queued: [] });
+      // One given up while it is followed. The stream stays open, or closes with the runner.
+      events = running;
+      for (const closes of [false, true]) {
+        lost = [];
+        streams = closes ? 1 : 2;
+        const seen = yield* Effect.forkChild(statuses(2));
+        yield* TestClock.adjust("5 seconds");
+        lost = ["turn/a"];
+        yield* TestClock.adjust("31 seconds");
+        expect(yield* Fiber.join(seen)).toMatchObject([{ status: "working" }, ended]);
+      }
+      // A finished session has nothing to ask for.
+      events = later;
+      asked = [];
+      expect((yield* session.status).status).toBe("idle");
+      expect(asked).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const url = new URL(request.url);
+          const turn = /\/turns\/(.+)$/.exec(url.pathname)?.[1];
+          if (turn) {
+            const request_id = decodeURIComponent(turn);
+            asked.push(request_id);
+            return Response.json(
+              lost.includes(request_id)
+                ? { request_id, ...report }
+                : { request_id, status: "running" },
+            );
+          }
+          if (url.searchParams.has("live"))
+            return streams++ === 1
+              ? sse(": closing\n\n")
+              : new Response(new ReadableStream(), {
+                  headers: { "content-type": "text/event-stream" },
+                });
+          const after = Number(url.searchParams.get("after") ?? 0);
+          return Response.json({
+            events: (events as { seq: number }[]).filter(({ seq }) => seq > after),
+            next_cursor: 200,
+            has_more: false,
+          });
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
   test.effect("a streamed prompt takes its answer from the stream without reading it again", () => {
     const methods: string[] = [];
     const frame = (event: { request_id: string }, name?: string) =>

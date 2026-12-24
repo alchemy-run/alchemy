@@ -102,8 +102,8 @@ export interface ReadWriteSessionsClient
  * const report = yield* sessions.getTurn({ session: "demo", request_id: "first" }).pipe(
  *   Effect.repeat({
  *     while: ({ status }) => ["queued", "running", "waiting"].includes(status),
- *     schedule: Schedule.spaced("1 second"),
- *     times: 30,
+ *     schedule: Schedule.spaced("3 seconds"),
+ *     times: 10,
  *   }),
  * );
  * ```

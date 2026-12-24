@@ -61,9 +61,12 @@ const HeldSandboxes = Layer.effect(
       count(event).pipe(
         Effect.repeat({
           until: (seen) => seen === 1,
-          schedule: Schedule.spaced("2 seconds"),
-          times: 15,
+          schedule: Schedule.spaced("3 seconds"),
+          times: 10,
         }),
+        Effect.flatMap((seen) =>
+          seen === 1 ? Effect.void : Effect.die(`The test never wrote "${event}"`),
+        ),
       );
     return {
       open: Effect.fn(function* () {

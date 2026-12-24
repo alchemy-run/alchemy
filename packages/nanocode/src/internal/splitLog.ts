@@ -13,6 +13,13 @@ export const childSequence = 4_398_046_511_104;
 
 export type Checkpoint = ReturnType<SplitLog["checkpoint"]>;
 
+type Outcome = Pick<SessionState, "stopReason" | "error">;
+
+const failed = (detail: unknown): Outcome => ({
+  stopReason: "error",
+  error: typeof detail === "string" ? detail : JSON.stringify(detail),
+});
+
 export class SplitLog {
   constructor(
     private readonly contextWindow = 128_000,
@@ -27,6 +34,7 @@ export class SplitLog {
     this.cursor = saved.cursor;
     this.ordinal = saved.ordinal;
     this.active = saved.active;
+    this.latest = saved.latest;
     this.live = saved.live;
     this.outcome = saved.outcome;
     if (saved.used !== undefined) this.usage = { used: saved.used, size: contextWindow };
@@ -39,6 +47,7 @@ export class SplitLog {
       cursor: this.cursor,
       ordinal: this.ordinal,
       active: this.active,
+      latest: this.latest,
       live: this.live,
       outcome: this.outcome,
       used: this.usage?.used,
@@ -47,10 +56,12 @@ export class SplitLog {
     };
   }
   private readonly progress = new Progress();
-  private outcome: Pick<SessionState, "stopReason" | "error"> = {};
+  private outcome: Outcome = {};
   private usage?: SessionState["usage"];
   cursor = 0;
   active?: string;
+  /** The prompt that was accepted last. */
+  private latest?: string;
   private ordinal = 0;
   private live: SessionLive = { text: "", tools: [] };
   private readonly steers = new Set<string>();
@@ -82,6 +93,29 @@ export class SplitLog {
     return { type: "live", ...this.live };
   }
 
+  /** End a request the runner gave up without logging it. Its report has the `error`. */
+  giveUp(id: string, error: unknown): SessionEvent[] {
+    if (this.completed.has(id)) return [];
+    const outcome = failed(error ?? "failed");
+    // One left behind by turns that came after it says nothing of how the session ended.
+    if (!this.active && this.latest === id) this.outcome = outcome;
+    return this.end(id, outcome);
+  }
+
+  private end(id: string, outcome: Outcome): SessionEvent[] {
+    const updates: SessionEvent[] = [];
+    this.completed.add(id);
+    this.pending.delete(id);
+    if (this.active === id) {
+      this.outcome = outcome;
+      this.active = undefined;
+      this.live = this.progress.reset();
+      updates.push(this.draft());
+    }
+    updates.push(this.status());
+    return updates;
+  }
+
   accept(event: Contracts.LoggedEvent, transient = false): SessionEvent[] {
     const updates: SessionEvent[] = [];
     if (!transient) {
@@ -95,6 +129,7 @@ export class SplitLog {
       if (id && prompt && (id === this.active || this.pending.has(id))) return updates;
       const item = itemOf(event, this.steers);
       if (id && prompt && item?.type === "user") {
+        this.latest = id;
         this.pending.set(id, { id, text: item.text, delivery: "queue" });
         updates.push(this.status());
       }
@@ -110,25 +145,14 @@ export class SplitLog {
       }
       if (item) updates.push({ type: "item", item, seq: ++this.ordinal });
       if (id && (agent?.type === "run.completed" || agent?.type === "run.failed")) {
-        this.completed.add(id);
-        this.pending.delete(id);
-        if (this.active === id) {
-          const status = agent.payload.status;
-          const detail = agent.payload.error ?? status ?? "failed";
-          this.outcome =
-            status === "cancelled"
-              ? { stopReason: "cancelled" }
-              : agent.type === "run.failed" || status === "failed" || agent.payload.error != null
-                ? {
-                    stopReason: "error",
-                    error: typeof detail === "string" ? detail : JSON.stringify(detail),
-                  }
-                : { stopReason: "end_turn" };
-          this.active = undefined;
-          this.live = this.progress.reset();
-          updates.push(this.draft());
-        }
-        updates.push(this.status());
+        const { status, error } = agent.payload;
+        const outcome: Outcome =
+          status === "cancelled"
+            ? { stopReason: "cancelled" }
+            : agent.type === "run.failed" || status === "failed" || error != null
+              ? failed(error ?? status ?? "failed")
+              : { stopReason: "end_turn" };
+        updates.push(...this.end(id, outcome));
       }
     }
     if (this.active && event.request_id === this.active) {

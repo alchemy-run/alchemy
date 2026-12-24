@@ -61,7 +61,7 @@ const answer = (url: string, session: string) =>
     Effect.map(({ ok }) => (ok as { message?: string } | undefined)?.message),
   );
 // The previous revision keeps answering until the next is on every edge host.
-const poll = { schedule: Schedule.spaced("2 seconds"), times: 15 };
+const poll = { schedule: Schedule.spaced("3 seconds"), times: 10 };
 const settled = (expected: number) => ({ ...poll, until: (seen: number) => seen === expected });
 
 /** `session` is from an older revision: refused everywhere, until it is deleted and started again. */
