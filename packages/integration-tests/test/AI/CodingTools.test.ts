@@ -23,7 +23,7 @@ class Searcher extends (AI.Process<Searcher>()("Searcher", { description: "Searc
 /** `glob` needs bash 4 (`globstar`), which a sandbox has and macOS's own bash does not. */
 const globstar = Bun.spawnSync(["bash", "-O", "globstar", "-c", "true"]).exitCode === 0;
 
-/** A sandbox that is this machine, with `home` as its home directory. */
+/** A sandbox that is this machine, with `home` as its home directory and a CDPATH that has its own `repo`. */
 const machine = (home: string): AI.Sandbox["Service"] => {
   const exec: AI.Sandbox["Service"]["exec"] = (command, options) =>
     Effect.promise(async () => {
@@ -31,7 +31,7 @@ const machine = (home: string): AI.Sandbox["Service"] => {
         typeof command === "string" ? ["bash", "-c", command] : [...command],
         {
           cwd: options?.cwd ?? home,
-          env: { ...process.env, ...options?.env, HOME: home },
+          env: { ...process.env, ...options?.env, HOME: home, CDPATH: `${home}/elsewhere` },
           stdout: "pipe",
           stderr: "pipe",
         },
@@ -57,6 +57,8 @@ const home = Effect.gen(function* () {
     "export const needle = 7391;\n",
   );
   yield* fs.writeFileString(path.join(dir, "repo", "README.md"), "nothing here\n");
+  yield* fs.makeDirectory(path.join(dir, "elsewhere", "repo"), { recursive: true });
+  yield* fs.writeFileString(path.join(dir, "elsewhere", "repo", "stray.ts"), "");
   return dir;
 });
 
@@ -166,6 +168,15 @@ for (const [name, tools] of [
       run((call) =>
         Effect.gen(function* () {
           const found = yield* call("glob", { pattern: "**/*.ts", path: "~/repo" });
+          expect(JSON.parse(found.text)).toEqual({ matches: ["src/export.ts"], truncated: false });
+        }),
+      ),
+    );
+
+    it.live.skipIf(!globstar)("glob takes a relative path from where it runs, not CDPATH", () =>
+      run((call) =>
+        Effect.gen(function* () {
+          const found = yield* call("glob", { pattern: "**/*.ts", path: "repo" });
           expect(JSON.parse(found.text)).toEqual({ matches: ["src/export.ts"], truncated: false });
         }),
       ),

@@ -265,9 +265,10 @@ export const Glob = AI.Glob.make(
         "-O",
         "nullglob",
         "-c",
+        // With a CDPATH, `cd` could take a directory elsewhere, and print it.
         // An empty IFS keeps a pattern with spaces whole while it still expands.
         // A pattern with nothing to expand stays as it is, so each path is checked.
-        `${HOME_PATH}; cd -- "$p" && IFS= && for f in $2; do if [ -e "$f" ] || [ -L "$f" ]; then printf "%s\\n" "$f"; fi; done`,
+        `${HOME_PATH}; CDPATH= cd -- "$p" && IFS= && for f in $2; do if [ -e "$f" ] || [ -L "$f" ]; then printf "%s\\n" "$f"; fi; done`,
         "glob",
         path ?? ".",
         pattern,
