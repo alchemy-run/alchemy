@@ -1,6 +1,6 @@
 import { Sandboxes, type SandboxHandle } from "@alchemy.run/ai/Sandbox";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import type { Connection } from "@earendil-works/pi-env";
+import { type Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { messageOf } from "alchemy/Util/error";
 import * as Effect from "effect/Effect";
@@ -10,12 +10,12 @@ import { openDaemon } from "./internal/daemon.ts";
 import { StreamConnection } from "./internal/pienv.ts";
 
 /** pi-env, the daemon that serves Pi's file and shell operations inside the sandbox. */
+const PI_ENV_VERSION = "1.11.0";
 const PI_ENV = {
-  version: "1.5.0",
-  tarball: "https://registry.npmjs.org/@earendil-works/pi-env/-/pi-env-1.5.0.tgz",
+  tarball: `https://registry.npmjs.org/@earendil-works/pi-env/-/pi-env-${PI_ENV_VERSION}.tgz`,
   sha512:
-    "8bc39ca5361b6f2e7976b6096271489cde8e122b3050f0804928ec693d0a68b39e691509777858ab27e68cf32e61d97c7753bb7330f5991fdc0bf7389cfbf856",
-  dir: "/tmp/alchemy-pi-env-1.5.0",
+    "b62d00dd3045d4886e6b2efa2f3d515eef6bd02c7f0fe857525337f55420ec9abf4d76e3428ee67ff3eb54872c2ada9318105c1a1320d08daadcbfab529a1f47",
+  dir: `/tmp/alchemy-pi-env-${PI_ENV_VERSION}`,
 };
 const DAEMON = `${PI_ENV.dir}/pi-env`;
 
@@ -120,13 +120,12 @@ export const makeEnvFor = (sandboxes: Sandboxes["Service"]) => {
       // The daemon reports its user's home, which differs between sandbox platforms.
       const cwd =
         target.cwd ?? (yield* Effect.tryPromise(async () => (await connection.info()).home));
-      const { RemoteExecutionEnv } = yield* Effect.promise(() => import("@earendil-works/pi-env"));
       return new RemoteExecutionEnv({
         connection: connection as unknown as Connection,
         id: `alchemy-sandbox:${target.conversationId}`,
         cwd,
         ...(shellEnv === undefined ? {} : { shellEnv: { ...shellEnv } }),
-      }) as unknown as ExecutionEnv;
+      });
     }).pipe(
       Effect.mapError(
         (cause) =>

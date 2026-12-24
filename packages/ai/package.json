@@ -141,7 +141,7 @@
     "build:package": "node scripts/build.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-codemode": "1.5.0",
+    "@earendil-works/pi-codemode": "1.11.0",
     "acorn": "8.18.0"
   },
   "devDependencies": {

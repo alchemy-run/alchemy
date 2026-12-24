@@ -137,7 +137,7 @@ export const SmartLive = AIAnthropic.Model(Smart, {
 });
 ```
 
-`contextWindow` is 128,000 tokens unless you say otherwise, `maxTokens` for one answer is 8,192, and `images` is off. `AIOpenAI.Model`, `AICloudflare.Model` and `Fast.layer`, as its second argument, take the same three.
+`contextWindow` is 128,000 tokens unless you say otherwise, `maxTokens` for one answer is 8,192, and `images` is off. `AIOpenAI.Model`, `AICloudflare.Model` and `Fast.layer`, as its second argument, take the same three. With `images` on, a model on [Pi](/ai/pi) also sees the images its tools return, such as a file `AI.Read` opened.
 
 ## Use another provider
 

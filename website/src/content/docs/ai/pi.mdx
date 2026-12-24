@@ -119,7 +119,7 @@ const conversation = yield* harness.createConversation({
 });
 ```
 
-`model`, `tools`, `extensions`, `instructions`, `cwd` and `maxTurns` each fall back to the harness's default when left out. A run takes at most 100 tool rounds, then ends unanswered; set `maxTurns` to change the limit, or to `null` for none.
+`model`, `thinkingLevel`, `compaction`, `tools`, `extensions`, `instructions`, `cwd` and `maxTurns` each fall back to the harness's default when left out. A run takes at most 100 tool rounds, then ends unanswered; set `maxTurns` to change the limit, or to `null` for none.
 
 ### Submit an input
 
@@ -159,6 +159,14 @@ Pi's own storage only appends, so the removal is done by the `Pi.Storage` under 
 yield* harness.configure("pr-142", { tools: { remove: [AI.Bash] } });
 yield* harness.configure("pr-142", { model: Smart, instructions: "Review only. Never edit files." });
 ```
+
+`compaction` says when Pi summarizes a conversation's older entries. Pi compacts when less than `reserveTokens` of the model's context is free, so a larger reserve keeps one conversation shorter than the rest:
+
+```typescript
+yield* harness.configure("pr-142", { compaction: { reserveTokens: 150_000 } });
+```
+
+`thinkingLevel` reaches the model's Layer as `AI.ThinkingLevel`, and the Layer maps it to its provider's own parameter. A Layer that doesn't read it ignores the level.
 
 ### Read, reset and branch
 
@@ -259,7 +267,32 @@ export class Guard extends Pi.Extension<Guard>()(
 ) {}
 ```
 
-Returning `{ arguments }` runs the call with those arguments instead. `afterTool` replaces a call's result, `beforeRequest` replaces the messages of one model request, `afterResponse` sees each answer, and `onYield` can keep a run going with another message when the model stops. A section can also be an Effect, computed before each model request.
+Returning `{ arguments }` runs the call with those arguments instead. `afterTool` replaces a call's result, `beforeRequest` replaces the messages of one model request, `afterResponse` sees each answer, and `onYield` can keep a run going with another message when the model stops. `beforeCompact` declines a summary of older entries or writes it, and `onRunEnd` sees how each run ended.
+
+A section can also be an Effect, computed before each model request. Pi puts a section's text between tags named by its key; `{ text, tag: false }`, or `{ render, tag: false }` for an Effect, leaves them out.
+
+### Stop a run before it asks the model
+
+`Pi.stop` ends the run from `beforeRequest`, and its request is never sent. The run's submissions settle `unanswered`, and the reason is logged:
+
+```typescript
+hooks: {
+  beforeRequest: Effect.fn(function* () {
+    const { left } = yield* Budget;
+    return left > 0 ? undefined : Pi.stop("The budget is spent.");
+  }),
+},
+```
+
+A hook that dies doesn't stop anything: Pi reports it and carries on without its answer. `onReport` on the harness receives what Pi reports:
+
+```typescript
+const harness = yield* Pi.Harness({
+  models: [Fast],
+  extensions: [Guard],
+  onReport: ({ kind, error }) => Effect.logError("Pi", { kind, error }),
+});
+```
 
 ### Read a conversation's state
 
@@ -285,6 +318,15 @@ export class Progress extends Pi.Extension<Progress>()(
 ) {}
 ```
 
+`Pi.CurrentConversation` is the conversation itself: its `id`, and the `name` it was created with. Tools and the model's Layer and middleware can yield it too, to route or meter by conversation:
+
+```typescript
+const conversation = yield* Pi.CurrentConversation;
+yield* Effect.logInfo("Asking the model", { conversation: conversation?.name });
+```
+
+A model's Layer and middleware can also yield `Pi.ModelRequest`, the request as Pi has it. Its `sessionId` is the same for every request of a conversation, so use it as the provider's prompt-cache key.
+
 A section is sent again only when its text changes, so this one costs a prompt-cache miss per source found, not per request.
 
 Extensions listed on the harness are selected by every conversation unless it says otherwise:
@@ -295,9 +337,33 @@ yield* harness.createConversation({ name: "review", extensions: [Guard] });
 yield* harness.configure("review", { extensions: { remove: [House] } });
 ```
 
+### Add tools at runtime
+
+Tools a user connects aren't known when the harness is built. Give them to an extension, beside the ones it declares, before you submit:
+
+```typescript
+yield* harness.replaceExtensionTools(Connections, [
+  AI.Tool(
+    "search_calendar",
+    { description: "Search the user's calendar.", parameters: Query, success: Events },
+    searchCalendar,
+  ),
+]);
+```
+
+Each call replaces the tools of the one before, and every conversation that selects the extension has them from its next model request. They last as long as the object stays in memory, so give them again when a new instance starts.
+
 ## Surviving a crash
 
 Cloudflare can evict a Durable Object at any moment: after a deploy, on a hardware fault, or when it has been idle. A Pi harness keeps the object's alarm set for as long as there is work, and the alarm wakes a fresh instance that continues every unfinished run from its last stored step. You write no alarm handler.
+
+The alarm is set before a submission is stored. `submit` fails when it can't be, and the input is not taken, so an input `submit` accepted always runs.
+
+One alarm works for up to ten minutes and hands off to the next. The object's other [callbacks](/cloudflare/compute/durable-objects/#register-a-durable-callback) run between alarms, so set `alarmSlice` when they can't wait that long for a turn to end:
+
+```typescript
+const harness = yield* Pi.Harness({ models: [Fast], alarmSlice: "30 seconds" });
+```
 
 <Timeline
   end={10}

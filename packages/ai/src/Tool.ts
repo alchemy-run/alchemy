@@ -14,15 +14,74 @@ import type { ThreadStateStore } from "./ThreadState.ts";
 
 const ToolTypeId = "~alchemy/AI/Tool" as const;
 
+/**
+ * What a handler asks of its harness beside its value, with {@link endRun}
+ * and {@link toolDetails}.
+ *
+ * @internal
+ */
+export interface ToolCallOutcome {
+  terminate?: boolean;
+  details?: Schema.Json;
+}
+
 /** The call a tool handler is answering. */
 export class ToolCall extends Context.Service<
   ToolCall,
   {
     /** The conversation the call belongs to, as its harness identifies it. */
     readonly conversationId: string;
+    /** The model's id for the call. Some models give the same one again in a later turn. */
     readonly callId: string;
+    /**
+     * The task running the call, on a harness that runs calls as tasks (Pi).
+     * With `conversationId`, it is the same when the call is replayed and no
+     * other call has it, so a tool can key an effect it must make once by it.
+     */
+    readonly taskId?: string;
+    /**
+     * Where a harness that can end a run or keep details reads them from.
+     * @internal
+     */
+    readonly outcome?: ToolCallOutcome;
   }
 >()("AI.ToolCall") {}
+
+/**
+ * End the conversation's run once this call's result is stored: the model is
+ * not asked to answer it. When a round makes several calls, the run ends if
+ * each of them asks. A harness that cannot end a run from a tool ignores it.
+ *
+ * **Example:** A tool whose call is the answer
+ * ```typescript
+ * Effect.fn(function* ({ message }) {
+ *   yield* outbox.send(message);
+ *   yield* AI.endRun;
+ *   return "Sent";
+ * });
+ * ```
+ */
+export const endRun: Effect.Effect<void, never, ToolCall> = Effect.map(ToolCall, ({ outcome }) => {
+  if (outcome !== undefined) outcome.terminate = true;
+});
+
+/**
+ * Keep `details` with this call's result, for the people and programs that
+ * read the transcript. The model is not shown them. A harness that keeps none
+ * ignores it.
+ */
+export const toolDetails = (details: Schema.Json): Effect.Effect<void, never, ToolCall> =>
+  Effect.map(ToolCall, ({ outcome }) => {
+    if (outcome !== undefined) outcome.details = details;
+  });
+
+/** How much of a tool's output the model reads. */
+export interface ToolOutputLimits {
+  readonly maxBytes?: number;
+  readonly maxLines?: number;
+  /** Which end of an output over the limits is kept. */
+  readonly retain?: "head" | "tail";
+}
 
 /** What a tool says it takes and returns. */
 export interface ToolSpec {
@@ -49,6 +108,11 @@ export interface ToolSpec {
    * @default "unsafe"
    */
   readonly replay?: "safe" | "unsafe";
+  /**
+   * How much of the tool's output the model reads. Left out, the harness
+   * decides. A harness that does not cut output ignores it.
+   */
+  readonly outputLimits?: ToolOutputLimits;
   /**
    * Effect RPC middleware every call of the tool runs through, in list
    * order: the first entry runs first, and what it provides (a
