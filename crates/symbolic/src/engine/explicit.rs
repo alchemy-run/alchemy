@@ -2227,6 +2227,7 @@ impl<'m> Search<'m> {
                 unproved: None,
                 why: None,
                 inferred: Vec::new(),
+                given: None,
             })
             .chain(
                 self.model
@@ -2252,6 +2253,7 @@ impl<'m> Search<'m> {
                         unproved: None,
                         why: None,
                         inferred: Vec::new(),
+                        given: None,
                     }),
             )
             .collect()

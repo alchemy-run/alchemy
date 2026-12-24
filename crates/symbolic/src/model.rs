@@ -89,9 +89,14 @@ pub struct Request {
     pub leans: Option<String>,
     /// Take whole numbers to stay ones JavaScript holds exactly where no step is shown to
     /// keep them so. Left out, a rule of an aggregate whose numbers are not shown to stay
-    /// exact is not proved: the proof would be of numbers the real code does not have.
+    /// exact says so of its proof, or with `strict` is not proved.
     #[serde(default)]
     pub exact: bool,
+    /// Prove nothing that leans on that: a rule that holds only of whole numbers that are
+    /// exact is not proved, and is searched for with the most that is. Left out, such a rule
+    /// is proved, and says so.
+    #[serde(default)]
+    pub strict: bool,
     /// The solver's program. Left out, it is the one this program carries, then `z3` on
     /// the path, then `fallback`.
     pub solver: Option<String>,
@@ -571,6 +576,10 @@ pub struct RuleReport {
     /// declared, that the engine tried or the solver found. Each is one a proof needs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inferred: Vec<Suggested>,
+    /// It is `proved` of whole numbers that stay ones JavaScript holds exactly, and a
+    /// command can take one past them: what the proof takes for granted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given: Option<&'static str>,
 }
 
 /// Code the engine did not run.

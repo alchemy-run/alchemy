@@ -301,8 +301,8 @@ const efsTagsToRecord = (tags: readonly efs.Tag[] | undefined): Record<string, s
 const retryUntilFileSystemAvailable = <E extends { _tag: string }, R>(
   self: Effect.Effect<efs.FileSystemDescription, E, R>,
 ): Effect.Effect<efs.FileSystemDescription, E | FileSystemNotAvailable, R> =>
-  Effect.retry(
-    Effect.flatMap(self, (fs) =>
+  self.pipe(
+    Effect.flatMap((fs) =>
       fs.LifeCycleState === "available"
         ? Effect.succeed(fs)
         : Effect.fail(
@@ -312,10 +312,10 @@ const retryUntilFileSystemAvailable = <E extends { _tag: string }, R>(
             }),
           ),
     ),
-    {
+    Effect.retry({
       while: (e) => e._tag === "FileSystemNotAvailable",
       schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(30)]),
-    },
+    }),
   );
 
 /**
