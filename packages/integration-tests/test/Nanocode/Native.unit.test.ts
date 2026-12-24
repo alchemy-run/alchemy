@@ -21,6 +21,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { report } from "./fixtures/Pdf.ts";
 
@@ -618,6 +619,54 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       { timeout: 10000 },
     );
   }
+  for (const failing of [false, true])
+    test.live(
+      `a Pi transcript keeps the ${failing ? "error" : "output"} of a tool`,
+      () => {
+        const lookup = AI.Tool(
+          "lookup",
+          {
+            description: "Look up a record.",
+            parameters: Schema.Struct({}),
+            success: Schema.String,
+            failure: Schema.String,
+          },
+          () => (failing ? Effect.fail("no such record") : Effect.succeed("found-record")),
+        );
+        class Clerk extends AI.Process<Clerk>()("Clerk", {}) {}
+        let asked = 0;
+        const live = nativeModel(Direct, {
+          provider: "pi",
+          model: "claude-haiku-5-5",
+          egress: { type: "direct", apiKey: Redacted.make("test-key") },
+          fetch: async () => stream(asked++ === 0 ? messages("lookup") : claude),
+        });
+        return Effect.gen(function* () {
+          const session = (yield* Clerk).get("one");
+          expect((yield* session.prompt("Look it up.")).text).toBe("Hello");
+          const { items } = yield* session.history();
+          expect(items.flatMap(({ item }) => (item.type === "tool" ? [item] : []))).toEqual([
+            {
+              type: "tool",
+              callId: "toolu_lookup",
+              name: "lookup",
+              isError: failing,
+              output: expect.stringContaining(failing ? "no such record" : "found-record"),
+            },
+          ]);
+        }).pipe(
+          Effect.provide(
+            Clerk.toLayer({ description: "Look things up." })`Use ${lookup}.`.pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom),
+              ),
+              Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:"))),
+            ),
+          ),
+        );
+      },
+      { timeout: 10000 },
+    );
   test.live(
     "native MCP discovery and execution keep the server and model credentials separate",
     () => {

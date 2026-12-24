@@ -10,19 +10,26 @@ export function agentEvent(event: Contracts.LoggedEvent) {
   if (envelope?.source === "agent" && envelope.event?.payload) return envelope.event;
 }
 
+/** What stands for a block without text. The backends name an image or a PDF differently. */
+const placeholders: Record<string, string> = { input_image: "image", input_file: "document" };
+
 function toolResult(p: Record<string, unknown>) {
   type Block = { type: string; text?: string };
   const result = p.result as {
     output?: string | Block[];
     content_blocks?: Block[];
+    /** Where the Pi backend keeps its blocks. */
+    content?: Block[];
     text?: string;
     success?: boolean;
   } | null;
-  const output = result?.output ?? result?.content_blocks ?? result?.text;
+  const output = result?.output ?? result?.content_blocks ?? result?.content ?? result?.text;
   return {
     isError: result?.success === undefined ? p.status !== "completed" : !result.success,
     output: Array.isArray(output)
-      ? output.map((block) => block.text ?? "[image]").join("\n")
+      ? output
+          .map((block) => block.text ?? `[${placeholders[block.type] ?? block.type}]`)
+          .join("\n")
       : (output ?? (p.structured_result == null ? "" : JSON.stringify(p.structured_result))),
   };
 }

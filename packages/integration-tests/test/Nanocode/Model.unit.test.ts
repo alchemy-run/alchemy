@@ -113,7 +113,12 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
           { images: true, pdfs },
         );
         return Effect.gen(function* () {
-          yield* (yield* Viewer).get("report").prompt("Read the report.");
+          const session = (yield* Viewer).get("report");
+          yield* session.prompt("Read the report.");
+          const { items } = yield* session.history();
+          const outputs = items.flatMap(({ item }) => (item.type === "tool" ? [item.output] : []));
+          expect(outputs).toEqual([expect.stringContaining("[document]")]);
+          expect(outputs[0]).not.toContain("[image]");
           expect(rounds).toHaveLength(2);
           const sent = rounds[1]!.content.flatMap((message) =>
             message.role === "user" ? message.content : [],
