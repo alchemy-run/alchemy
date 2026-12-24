@@ -65,9 +65,10 @@ export interface AgentRuntime {
    */
   isolateMemoryBudgetBytes?: RunnerOptions["isolateMemoryBudgetBytes"];
   /**
-   * How many completed turns back the runner recognizes a request sent again
-   * with its ID and answers it without running it twice. This does not limit
-   * the stored history or what the model reads.
+   * How many completed turns the runner keeps a full record of, to compare a
+   * request sent again with its ID against. It recognizes an older prompt by its
+   * ID alone, and doesn't run that twice either. This does not limit the stored
+   * history or what the model reads.
    * @default the Nanocode runtime's own number
    */
   retainedTurns?: RunnerOptions["retainedTurns"];

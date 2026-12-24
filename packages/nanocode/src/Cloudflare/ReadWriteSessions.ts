@@ -60,8 +60,7 @@ export interface ReadWriteSessionsClient
  * token's writes. Reads are sent again while the runner is busy, after its
  * `retry-after`; writes are never resent.
  *
- * Retry a submission with the same `request_id`: the runner runs it once while
- * it remembers the request, which is for at least the Agent's `retainedTurns`. A
+ * Retry a prompt with the same `request_id`: the runner runs it once. A
  * `RunnerLeaseMoved` failure allows that retry, and `SteeringUnavailable` means
  * no running turn takes a `steer: true` message, so submit it as a new turn.
  *
@@ -71,7 +70,7 @@ export interface ReadWriteSessionsClient
  * Agent.
  *
  * ### Submitting a Turn
- * **Example:** Submit a turn from a Worker and wait for its report
+ * **Example:** Submit a turn from a Worker
  * ```typescript
  * import * as Nanocode from "@alchemy.run/nanocode/Cloudflare";
  * import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -84,17 +83,29 @@ export interface ReadWriteSessionsClient
  *   );
  *   return {
  *     fetch: Effect.gen(function* () {
- *       const report = yield* sessions.createTurn({
+ *       // Answers once the turn is accepted, before it has run.
+ *       const { status } = yield* sessions.createTurn({
  *         session: "demo",
  *         request_id: "first",
  *         prompt: "Summarize the README",
  *         provider: "claude",
  *         model: "claude-haiku-5-5",
  *       });
- *       return yield* HttpServerResponse.json(report);
+ *       return yield* HttpServerResponse.json({ status });
  *     }),
  *   };
  * }).pipe(Effect.provide(Nanocode.ReadWriteSessionsBinding));
+ * ```
+ *
+ * **Example:** Wait for the turn's report
+ * ```typescript
+ * const report = yield* sessions.getTurn({ session: "demo", request_id: "first" }).pipe(
+ *   Effect.repeat({
+ *     while: ({ status }) => ["queued", "running", "waiting"].includes(status),
+ *     schedule: Schedule.spaced("1 second"),
+ *     times: 30,
+ *   }),
+ * );
  * ```
  *
  * **Example:** Stream a turn's events as it runs

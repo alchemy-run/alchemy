@@ -1245,9 +1245,16 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(TestClock.layer()),
     );
   });
-  test.effect(
-    "a cancelled turn completes the prompt while its response stream is still open",
-    () => {
+  // The second is what the runner stores when a session keeps crashing.
+  for (const [ended, stored, reason] of [
+    ["cancelled", { status: "cancelled" }, "cancelled"],
+    [
+      "crashed",
+      { status: "failed", ok: false, error: { code: "crash_loop", message: "gave up" } },
+      'Turn turn/a failed: {"code":"crash_loop","message":"gave up"}',
+    ],
+  ] as const)
+    test.effect(`a ${ended} turn ends the prompt while its response stream is still open`, () => {
       const methods: string[] = [];
       return Effect.gen(function* () {
         const session = (yield* Notes).get("one");
@@ -1256,7 +1263,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           .pipe(Effect.flip, Effect.timeout("12 seconds"), Effect.forkChild);
         yield* TestClock.adjust("13 seconds");
         const failure = yield* Fiber.join(reply);
-        expect(failure.message).toContain("cancelled");
+        expect(failure.message).toContain(reason);
         expect(methods).toEqual(["POST", "GET"]);
       }).pipe(
         Effect.provide(
@@ -1269,13 +1276,12 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             expect(new URL(request.url).pathname).toBe(
               "/sessions/team-notes.v1%2Fone/turns/turn%2Fa",
             );
-            return Response.json({ request_id: "turn/a", status: "cancelled" });
+            return Response.json({ request_id: "turn/a", ...stored });
           }),
         ),
         Effect.provide(TestClock.layer()),
       );
-    },
-  );
+    });
   test.effect("a streamed prompt takes its answer from the stream without reading it again", () => {
     const methods: string[] = [];
     const frame = (event: { request_id: string }, name?: string) =>

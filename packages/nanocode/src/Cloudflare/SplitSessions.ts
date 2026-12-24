@@ -131,14 +131,17 @@ const TurnReport = Schema.StructWithRest(
   Schema.Struct({
     request_id: Schema.String,
     status: Schema.String,
-    ok: Schema.StructWithRest(Schema.Struct({ message: Schema.optional(Schema.String) }), [
-      Extra,
+    // False when the runner gave the turn up, for example after its session kept crashing.
+    ok: Schema.Union([
+      Schema.StructWithRest(Schema.Struct({ message: Schema.optional(Schema.String) }), [Extra]),
+      Schema.Literal(false),
     ]).pipe(Schema.NullOr, Schema.optional),
   }),
   [Extra],
 );
 type TurnReport = typeof TurnReport.Type;
 const decodeReport = Schema.decodeUnknownEffect(TurnReport);
+const answerOf = ({ ok }: TurnReport) => (ok ? ok.message : undefined);
 type TurnInput = Omit<Remote.CreateTurnRequest, "session">;
 
 /** What another session's tool sends with: also what the session must act as. */
@@ -488,7 +491,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const report = yield* Effect.raceFirst(streamed, backgroundPoll);
           if (
             unfinished.has(report.status) ||
-            (report.status === "completed" && report.ok?.message === undefined)
+            (report.status === "completed" && answerOf(report) === undefined)
           )
             return yield* persisted;
           return report;
@@ -668,8 +671,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         });
 
       const replyOf = (report: TurnReport): Effect.Effect<Reply, HarnessError> => {
-        if (report.status === "completed")
-          return Effect.succeed({ text: report.ok?.message ?? "" });
+        if (report.status === "completed") return Effect.succeed({ text: answerOf(report) ?? "" });
         const detail =
           typeof report.error === "string" ? report.error : JSON.stringify(report.error ?? null);
         return Effect.fail(
