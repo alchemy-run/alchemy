@@ -60,6 +60,16 @@ export const convertsReport = (stack: Test.ScratchStack, url: RegExp) =>
     expect(broken.status).toBe(400);
     expect(broken.json).toMatchObject({ error: expect.stringContaining("unreadable PDF") });
 
+    // Opens and counts one page, which its page tree points to and the file doesn't have.
+    const missingPage = yield* post(
+      deployed.url,
+      new TextEncoder().encode(
+        "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\ntrailer\n<< /Root 1 0 R /Size 3 >>\n%%EOF\n",
+      ),
+    );
+    expect(missingPage.status).toBe(400);
+    expect(missingPage.json).toEqual({ error: "unreadable PDF: Failed to load text page" });
+
     const oversized = yield* post(
       deployed.url + "/?bytes=" + (10 * 1024 * 1024 + 1),
       new Uint8Array(),

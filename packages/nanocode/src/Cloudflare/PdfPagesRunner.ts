@@ -1,3 +1,4 @@
+import { Crc32 } from "@distilled.cloud/s3/hash/crc32-portable";
 import { PDFiumLibrary } from "@hyzyla/pdfium";
 import module from "@hyzyla/pdfium/pdfium.wasm";
 import { bytesToBase64 } from "alchemy/Util/base64";
@@ -8,23 +9,14 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import { limits, PdfConversionError, type PdfPages } from "../internal/pdfPages.ts";
 
-const crcTable = Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-const crc32 = (bytes: Uint8Array) => {
-  let c = 0xffffffff;
-  for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-};
 const chunk = (type: string, data: Uint8Array) => {
   const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length);
+  new DataView(out.buffer).setUint32(0, data.length);
   out.set(new TextEncoder().encode(type), 4);
   out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+  const crc = new Crc32();
+  crc.update(out.subarray(4, 8 + data.length));
+  out.set(crc.digest(), 8 + data.length);
   return out;
 };
 
@@ -80,7 +72,7 @@ const convert = (bytes: Uint8Array, images: boolean) =>
     const pages: PdfPages["pages"][number][] = [];
     for (let index = 0; index < Math.min(pageCount, limits.textPages); index++) {
       const page = document.getPage(index);
-      const text = page.getText();
+      const text = yield* Effect.try({ try: () => page.getText(), catch: unreadable });
       if (images && index < limits.imagePages) {
         const { originalWidth, originalHeight } = page.getOriginalSize();
         const bitmap = yield* Effect.tryPromise({
