@@ -44,11 +44,17 @@ type ModelSettings = Omit<
  * host's AWS identity (see {@link bedrock}). Provide
  * `AWS.Bedrock.AnthropicMessagesHttp`.
  *
+ * ### Choosing a model
+ * **Example:** Claude on Bedrock
  * ```ts
  * const ClaudeLive = NanocodeAWS.bedrockModel(Claude, {
  *   model: "us.anthropic.claude-sonnet-5-5",
  * }).pipe(Layer.provide(AWS.Bedrock.AnthropicMessagesHttp));
  * ```
+ *
+ * @layer
+ * @provides AI.Model
+ * @peer @alchemy.run/aws
  */
 export const bedrockModel = <Self, Name extends string, Ms extends List>(
   tag: ModelClass<Self, Name, Ms>,

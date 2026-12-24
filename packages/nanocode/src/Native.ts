@@ -239,7 +239,22 @@ export class Native implements ModelOptions {
   }
 }
 
-/** Back an AI.Model with Nanocode's native protocol and the model's usual middleware. */
+/**
+ * Back an `AI.Model` with Nanocode's native protocol and the model's usual middleware.
+ *
+ * ### Choosing a model
+ * **Example:** A model with a key of your own
+ * ```ts
+ * const ClaudeLive = Nanocode.nativeModel(Claude, {
+ *   provider: "claude",
+ *   model: "claude-sonnet-5-5",
+ *   egress: { type: "direct", apiKey },
+ * });
+ * ```
+ *
+ * @layer
+ * @provides AI.Model
+ */
 export const nativeModel = <Self, Name extends string, Ms extends List>(
   tag: ModelClass<Self, Name, Ms>,
   options: NativeOptions,
@@ -263,7 +278,21 @@ export type ConfiguredModelOptions = Omit<
   readonly egress?: Egress;
 };
 
-/** Build a native model whose key, when its egress names none, is read through Effect Config. */
+/**
+ * Build a native model whose key, when its egress names none, is read through Effect Config.
+ *
+ * ### Choosing a model
+ * **Example:** Read the key from `ANTHROPIC_API_KEY`
+ * ```ts
+ * const ClaudeLive = Nanocode.configuredModel(Claude, {
+ *   provider: "claude",
+ *   model: "claude-sonnet-5-5",
+ * });
+ * ```
+ *
+ * @layer
+ * @provides AI.Model
+ */
 export const configuredModel = <Self, Name extends string, Ms extends List>(
   tag: ModelClass<Self, Name, Ms>,
   options: ConfiguredModelOptions,

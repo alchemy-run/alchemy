@@ -531,9 +531,14 @@ const ofComposite = (output: unknown): boolean => {
   return false;
 };
 
-const anonymousInput = (value: unknown): boolean => {
+/** Like {@link evaluate}, this reads an object inside itself as `undefined`. */
+const anonymousInput = (value: unknown, ancestors: ReadonlySet<object> = new Set()): boolean => {
   if (isExpr(value)) return isAnonymous(value);
-  if (isPlainData(value)) return Object.values(value).some(anonymousInput);
+  if (isPlainData(value)) {
+    if (ancestors.has(value)) return false;
+    const nested = new Set(ancestors).add(value);
+    return Object.values(value).some((child) => anonymousInput(child, nested));
+  }
   return !isPrimitive(value);
 };
 
@@ -565,15 +570,19 @@ const identityOf = (output: Output | Expr): unknown => {
   return text;
 };
 
-const identityOfInput = (value: unknown): unknown => {
+/** Like {@link evaluate}, this reads an object inside itself as `undefined`. */
+const identityOfInput = (value: unknown, ancestors: ReadonlySet<object> = new Set()): unknown => {
   if (isExpr(value)) return identityOf(value);
-  if (Array.isArray(value)) return value.map(identityOfInput);
-  if (isPlainData(value))
+  if (isPlainData(value)) {
+    if (ancestors.has(value)) return identityOfInput(undefined);
+    const nested = new Set(ancestors).add(value);
+    if (Array.isArray(value)) return value.map((child) => identityOfInput(child, nested));
     return {
       fields: Object.entries(value)
         .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([key, child]) => [key, identityOfInput(child)]),
+        .map(([key, child]) => [key, identityOfInput(child, nested)]),
     };
+  }
   return { [typeof value]: String(value) };
 };
 

@@ -33,13 +33,13 @@ import PdfWorkersAI from "./fixtures/PdfWorkersAI.ts";
 // read_file return a workspace PDF's bytes as text, and Codex view_image fails
 // to decode one (fixed in nanocode 0d6a8d14a). Pi gets no document either: its
 // model answers only when it manages to decompress the page streams by hand.
-const phase2 = !!process.env.NANOCODE_TEST_PDF_PHASE2;
+const phase2 = process.env.NANOCODE_TEST_PDF_PHASE2 === "1";
 // NANOCODE_TEST_CODEX_AGENT=1 runs Codex on a deployed Agent. The pinned
 // Nanocode (7bd9f4040) sends a Codex request with tools as Responses-Lite with
 // `parallel_tool_calls: true`, which the API rejects with HTTP 400 (fixed in
 // nanocode#1559). Codex does not mark that rejection final, so a durable
 // runner reopens the turn every 30 seconds and it stays "queued".
-const codexAgent = !!process.env.NANOCODE_TEST_CODEX_AGENT;
+const codexAgent = process.env.NANOCODE_TEST_CODEX_AGENT === "1";
 
 const env = process.env;
 const bedrock = env.AWS_BEARER_TOKEN_BEDROCK;

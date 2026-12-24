@@ -19,7 +19,7 @@ import { bedrockModel } from "./fixtures/LiveModels.ts";
 // may manage IAM roles and OpenID Connect providers and whose account can
 // invoke the model. The account's provider for Cloudflare's issuer is shared
 // by every stack and stays after the stack is destroyed.
-const gated = !process.env.NANOCODE_TEST_FEDERATION || !process.env.AWS_REGION;
+const gated = process.env.NANOCODE_TEST_FEDERATION !== "1" || !process.env.AWS_REGION;
 
 const token = Redacted.make(crypto.randomUUID());
 const providers = Layer.mergeAll(AWS.providers(), Cloudflare.providers());

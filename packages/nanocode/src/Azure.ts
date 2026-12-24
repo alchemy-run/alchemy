@@ -52,6 +52,8 @@ type ModelSettings = Omit<Extract<NativeOptions, { egress: IdentityEgress }>, "e
  * host's Entra ID identity (see {@link azure}). Provide
  * `Azure.CognitiveServices.OpenAICreateResponseHttp`.
  *
+ * ### Choosing a model
+ * **Example:** An Azure OpenAI deployment
  * ```ts
  * const GptLive = NanocodeAzure.azureModel(Gpt, {
  *   provider: "codex",
@@ -60,6 +62,10 @@ type ModelSettings = Omit<Extract<NativeOptions, { egress: IdentityEgress }>, "e
  *   deployment,
  * }).pipe(Layer.provide(Azure.CognitiveServices.OpenAICreateResponseHttp));
  * ```
+ *
+ * @layer
+ * @provides AI.Model
+ * @peer @alchemy.run/azure
  */
 export const azureModel = <Self, Name extends string, Ms extends List>(
   tag: ModelClass<Self, Name, Ms>,

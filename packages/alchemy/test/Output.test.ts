@@ -963,6 +963,25 @@ describe(
       expect(Object.keys(result)).toEqual(["DI-A"]);
     });
 
+    it("a lookup given a cyclic input has an identity, and shared children count each time", () => {
+      const input = (name: unknown) => {
+        const shared = { name };
+        const cyclic: any = { left: shared, right: shared, list: [] };
+        cyclic.self = cyclic;
+        cyclic.list.push(cyclic.list);
+        return LookupTarget.lookup(cyclic).value;
+      };
+      expect(Output.isAnonymous(input("a"))).toBe(false);
+      expect(Output.isAnonymous(input(Output.fromEffect(Effect.succeed("a"))))).toBe(true);
+      expect(Output.ownerOf(input("a"))).toBe(Output.ownerOf(input("a")));
+      expect(Output.ownerOf(input("a"))).not.toBe(Output.ownerOf(input("b")));
+      const target = (right?: object) => {
+        const left = { name: "a" };
+        return Output.ownerOf(LookupTarget.lookup({ left, right: right ?? left } as any).value);
+      };
+      expect(target()).toBe(target({ name: "a" }));
+    });
+
     it("treats Effect, Layer, and Context values as leaves", () => {
       const effect = Effect.succeed(1);
       const layer = Layer.succeed(Stage, "test");
@@ -1289,6 +1308,7 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
 
   it("tells an Output whose text names nothing from one with an identity", () => {
     const effect = Output.fromEffect(Effect.succeed({ arn: "a" }));
+    const nested: any = Output.literal([["east,west"]]);
     for (const anonymous of [
       effect,
       effect.arn,
@@ -1298,9 +1318,9 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       Output.literal(Redacted.make("secret")),
       Output.literal(Redacted.make("secret", { label: "key" })),
       Output.literal(["east,west"]),
-      Output.literal([["east,west"]])[0]!,
+      nested[0],
       Output.all(Output.literal(["east,west"])),
-      Output.interpolate`${Output.literal([["east,west"]])[0]!}/a`,
+      Output.interpolate`${nested[0]}/a`,
       LookupTarget.lookup({ name: effect.arn }).value,
       LookupTarget.lookup({ name: vpcOut.vpcId.pipe(Output.map((id) => id + "a")) }).value,
     ]) {
@@ -1345,31 +1365,31 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       yield* bind("Token-a", "a");
       const clash = yield* Effect.flip(Effect.sandbox(bind("Token_a", "b")));
       expect(String(clash)).toContain("bound to this host as Token_a");
-      expect(yield* Output.evaluate(env.Token_a as Output.Output<string>, {})).toBe("a");
+      expect(
+        yield* provideState(Output.evaluate(env.Token_a as Output.Output<string, never>, {})),
+      ).toBe("a");
+      // An Output of literals alone needs nothing, which its type can't say.
+      const plain = (text: Output.Output<string, any>) =>
+        (text as Output.Output<string, never>).asEffect();
       // What is bound for a mapped Output is what it maps, and these have one text.
-      const kind = <A>(value: A) =>
-        Output.literal(value)
-          .pipe(
-            Output.map((v) => typeof v),
-            Output.asOutput,
-          )
-          .asEffect();
+      const kind = (value: unknown) =>
+        plain(Output.asOutput(Output.map(Output.literal(value), (v) => typeof v)));
       yield* kind(true);
       yield* kind(true);
       const alike = yield* Effect.flip(Effect.sandbox(kind("true")));
       expect(String(alike)).toContain("bound to this host as true");
-      expect(yield* Output.evaluate(env.true as Output.Output<boolean>, {})).toBe(true);
+      expect(
+        yield* provideState(Output.evaluate(env.true as Output.Output<boolean, never>, {})),
+      ).toBe(true);
       const prod = Output.named(Output.literal("blue"), "prod");
       yield* Output.interpolate`chat-${prod}`.asEffect();
       yield* Output.interpolate`chat-${prod}`.asEffect();
-      const other = Output.interpolate`chat-${"prod"}`.asEffect();
+      const other = plain(Output.interpolate`chat-${"prod"}`);
       expect(String(yield* Effect.flip(Effect.sandbox(other)))).toContain("Output.named");
       // Nested, the difference is still there. A number and its text are one string.
       yield* Output.interpolate`${Output.interpolate`v-${prod}`}`.asEffect();
       const nested = Output.interpolate`${Output.interpolate`v-${"prod"}`}`;
-      expect(String(yield* Effect.flip(Effect.sandbox(nested.asEffect())))).toContain(
-        "Output.named",
-      );
+      expect(String(yield* Effect.flip(Effect.sandbox(plain(nested))))).toContain("Output.named");
       // The text of an effect isn't its own, so the id it is bound with tells it apart.
       const computed = (id: string, value: string): Effect.Effect<unknown> =>
         (Output.fromEffect(Effect.succeed(value)) as any).bind(id);
@@ -1379,8 +1399,10 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
         "bound to this host as Secret_a",
       );
       // Resources in two namespaces can have one logical ID.
-      const chat = (region: string): any =>
-        Output.of(fakeResource("Test.Deployment", `${region}/Chat`, "Chat"));
+      const chat = (region: string) =>
+        Output.of(fakeResource("Test.Deployment", `${region}/Chat`, "Chat")) as unknown as {
+          deploymentName: Output.Output<string, never>;
+        };
       yield* chat("East").deploymentName.asEffect();
       yield* chat("East").deploymentName.asEffect();
       yield* Output.named(chat("West").deploymentName, "West").asEffect();
@@ -1390,7 +1412,7 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
         chat("West").deploymentName.bind("Chat.deploymentName"),
         Output.named(Output.literal("mini"), "Chat.deploymentName").asEffect(),
       ])
-        expect(String(yield* Effect.flip(Effect.sandbox(west as Effect.Effect<void>)))).toContain(
+        expect(String(yield* Effect.flip(Effect.sandbox(west)))).toContain(
           "bound to this host as Chat_deploymentName",
         );
       // So can a name have the text of another stack's output.
@@ -1401,24 +1423,27 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       expect(String(yield* Effect.flip(Effect.sandbox(alias)))).toContain("bound to this host as");
       // A reference to a resource of this stack is that resource, and one to another stack's isn't.
       const ref = (options?: { stack?: string; stage?: string }) =>
-        (LookupTarget.ref("East/Chat", options) as Effect.Effect<any>).pipe(
-          Effect.flatMap((target) => target.deploymentName.bind("Chat.deploymentName")),
-        );
+        (
+          LookupTarget.ref("East/Chat", options) as unknown as Effect.Effect<
+            ReturnType<typeof chat>
+          >
+        ).pipe(Effect.flatMap((target) => target.deploymentName.bind("Chat.deploymentName")));
       yield* ref();
       for (const elsewhere of [ref({ stack: "Other" }), ref({ stage: "undefined" })])
         expect(String(yield* Effect.flip(Effect.sandbox(elsewhere)))).toContain("Output.named");
       // What a lookup is given can be known only at deploy, and is not in its text.
-      const found = (name: any): any => LookupTarget.lookup({ name }).value;
+      const found = (name: any) =>
+        LookupTarget.lookup({ name }).value as unknown as Output.Output<string, never>;
       const named = (region: string) => Output.named(Output.literal("runner"), region);
       yield* found(named("East")).asEffect();
       yield* found(named("East")).asEffect();
       yield* found("east").asEffect();
       expect(found(named("East")).toString()).toBe(found(named("West")).toString());
-      expect(
-        String(yield* Effect.flip(Effect.sandbox(found(named("West")).asEffect() as typeof other))),
-      ).toContain("Output.named");
-      yield* Output.interpolate`port-${80}`.asEffect();
-      yield* Output.interpolate`port-${"80"}`.asEffect();
+      expect(String(yield* Effect.flip(Effect.sandbox(found(named("West")).asEffect())))).toContain(
+        "Output.named",
+      );
+      yield* plain(Output.interpolate`port-${80}`);
+      yield* plain(Output.interpolate`port-${"80"}`);
     }).pipe(
       Effect.provideService(RuntimeContext, {
         Type: "Test.Host",
