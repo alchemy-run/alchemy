@@ -164,6 +164,17 @@ and nothing else. See [How bindings grant IAM](/gcp/security/iam).
 Values can be Outputs from other resources. For credentials, use
 [Secret Manager](/gcp/security/secrets-kms) instead.
 
+A revision's plain env values are readable by anyone who can view the
+service (`run.services.get`), so a `Redacted` value never goes there.
+The deploy puts each one, from `env` or from a binding, in a Secret
+Manager secret of the service's own, grants the service account
+`roles/secretmanager.secretAccessor` on it, and the container reads it
+through `secretKeyRef`. `process.env` and `Config.Redacted` read the
+same string as before. The same holds for worker pools, jobs, sidecar
+containers, the websites under [Frontend](/gcp/frontend), and
+[Cloud Functions](/gcp/compute/cloud-functions), which read them as
+secret environment variables.
+
 ## Choose the region
 
 A service deploys to the Stack's region (your profile's region, else
@@ -202,6 +213,42 @@ Set CPU, memory, timeout, and concurrency on the revision template:
 ```
 
 Every template change rolls out a new revision.
+
+## Build on your own base image
+
+The program runs on `node:26-slim` by default (`oven/bun:1` with
+`runtime: "bun"`). Set `image` to build it on another base, for system
+packages or native modules the bundle can't carry:
+
+```typescript
+{
+  main: import.meta.url,
+  runtime: "bun",
+  image: "us-docker.pkg.dev/my-project/images/bun-ffmpeg:1",
+}
+```
+
+The base needs the runtime's binary (`node` or `bun`) on its `PATH`.
+Changing it builds a new image and rolls out a revision.
+
+## Cache build layers
+
+Image builds reuse the local BuildKit cache of the machine they run on.
+A fresh CI runner has none and rebuilds every step. Keep the layers in
+Artifact Registry with `build.cache`:
+
+```typescript
+{
+  main: import.meta.url,
+  build: { cache: true },
+}
+```
+
+Builds then import and export every stage's layers at the repository's
+`:buildcache` tag. The cache is off by default and never changes the
+image, so turning it on doesn't roll out a revision. Other backends
+take BuildKit's cache backends, as in
+[Docker builds](/docker/build-caches).
 
 ## Check health
 
@@ -251,6 +298,47 @@ Containers after the first run next to `main` and reach it on
 [Sidecars](/gcp/compute/sidecars) covers start order, running your own
 program as a sidecar, and binding it for a typed client.
 
+## Mount volumes
+
+A mount binding attaches a volume to the service and returns its path.
+Read and write it with `FileSystem` like any directory:
+
+```typescript
+Effect.gen(function* () {
+  const uploads = yield* GCP.Storage.MountBucket(Uploads, { path: "/uploads", readOnly: true });
+  const scratch = yield* GCP.Run.MountInMemoryVolume({ path: "/scratch", sizeLimit: "512Mi" });
+  const fs = yield* FileSystem.FileSystem;
+
+  return {
+    fetch: Effect.gen(function* () {
+      const files = yield* fs.readDirectory(uploads.path);
+      yield* fs.writeFileString(`${scratch.path}/index.json`, JSON.stringify(files));
+      return yield* HttpServerResponse.json(files);
+    }).pipe(Effect.orDie),
+  };
+}).pipe(
+  Effect.provide(Layer.mergeAll(GCP.Storage.MountBucketLive, GCP.Run.MountInMemoryVolumeLive)),
+),
+```
+
+There is one binding per kind of Cloud Run volume. Each grants the
+service what its source needs:
+
+| Binding | Mounts |
+| --- | --- |
+| `GCP.Run.MountInMemoryVolume` | Scratch space in the instance's memory |
+| `GCP.Run.MountEphemeralDisk` | Scratch space on the instance's disk |
+| `GCP.Storage.MountBucket` | A bucket's objects as files (Cloud Storage FUSE) |
+| `GCP.SecretManager.MountSecret` | A secret's value as a file |
+| `GCP.Filestore.MountInstance` | A Filestore share over NFS |
+| `GCP.NetApp.MountVolume` | A NetApp volume over NFS |
+
+An NFS mount also gives the service
+[Direct VPC egress](/gcp/networking/vpc#direct-vpc-egress) on the share's
+network. Remove a mount from the program and the next deploy removes
+the volume. Mounts work the same in [jobs](/gcp/compute/jobs#mount-volumes)
+and [worker pools](/gcp/compute/worker-pools).
+
 ## Receive events
 
 Event sources make Google call your service. Each one creates the
@@ -276,13 +364,12 @@ Leave out `main` to deploy any container image:
 ```typescript
 const hello = yield* GCP.Run.Service("Hello", {
   invokerIamDisabled: true,
-  template: {
-    containers: [{ image: "us-docker.pkg.dev/cloudrun/container/hello" }],
-  },
+  image: "us-docker.pkg.dev/cloudrun/container/hello",
 });
 ```
 
-An image service can list sidecars too; see
+`image` is shorthand for `template.containers[0].image`. An image
+service can list sidecars too; see
 [Sidecars](/gcp/compute/sidecars).
 
 ## Destroy

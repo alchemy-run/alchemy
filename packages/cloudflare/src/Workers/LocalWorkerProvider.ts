@@ -12,6 +12,7 @@ import {
 } from "@alchemy.run/cloudflare-runtime/core";
 import type { ContainerImage as RuntimeContainerImage } from "@alchemy.run/cloudflare-runtime/core/Docker";
 import * as WorkerProxy from "@alchemy.run/cloudflare-runtime/core/proxy/WorkerProxy";
+import { hashDockerBuildInputs, selectDockerBuildContext } from "@alchemy.run/docker/BuildHash";
 import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
 import {
   Artifacts as AlchemyArtifacts,
@@ -24,8 +25,8 @@ import { Stack } from "alchemy/Stack";
 import { unwrapRedacted } from "alchemy/Util";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { LogAnnotation } from "alchemy/Util/LogAnnotation";
+import { initialCwd } from "alchemy/Util/Node";
 import { makeResourceLogger, makeResourceOutput } from "alchemy/Util/ResourceOutput";
-import { sha256 } from "alchemy/Util/sha256";
 import { terminalStyle } from "alchemy/Util/Terminal";
 import { theme } from "alchemy/Util/Theme";
 import * as Cause from "effect/Cause";
@@ -62,7 +63,9 @@ import type { WorkerAssetsConfig, WorkerProps } from "../Workers/Worker.ts";
 import { readAssetsConfigFiles } from "./Assets.ts";
 import { getCompatibility } from "./Compatibility.ts";
 import { isDurableObjectExport } from "./DurableObject.ts";
+import { retiringBindings } from "./DurableObjectRetirement.ts";
 import { LocalEdge } from "./LocalEdge.ts";
+import { prepareLocalWorker, removePrebuilt } from "./LocalWorkerPrebuild.ts";
 import { routePatternHost } from "./RoutePattern.ts";
 import { materializeRuntimeBindings, WorkerValidationError } from "./RuntimeBindings.ts";
 import { resolveSource, SourceProviderError, type DevContext } from "./Source.ts";
@@ -135,6 +138,7 @@ export const LocalWorkerProvider = () =>
       const runtime = yield* Runtime;
       const stack = yield* Stack;
       const storageDirectory = yield* localStorageDirectory;
+      const fs = yield* PlatformFileSystem.FileSystem;
       const path = yield* Path.Path;
       const localRuntimeState = yield* LocalRuntimeState;
       const workerProxy = yield* WorkerProxy.WorkerProxy;
@@ -317,6 +321,32 @@ export const LocalWorkerProvider = () =>
       });
 
       /**
+       * The namespace bindings of the retiring classes this local Worker
+       * hosted, as a deploy binds the retiring classes its script has.
+       * Locally, "hosted" means `workerd` stores objects of the class: a
+       * folder named for its namespace id under the storage directory. A
+       * retiring class with stored objects is bound so its objects move out;
+       * one the Worker never hosted is left out, so nothing moves out of an
+       * empty object of it.
+       */
+      const hostedRetiringBindings = Effect.fn(function* (
+        bindings: LocalProvider.LocalProviderInput<Worker>["bindings"],
+        name: string,
+      ) {
+        const retiring = bindings.flatMap(({ data }) => data.retiringClasses ?? []);
+        if (retiring.length === 0) return [];
+        const stored = new Set(
+          yield* fs.readDirectory(storageDirectory).pipe(Effect.orElseSucceed((): string[] => [])),
+        );
+        return retiringBindings(
+          retiring.filter(({ className }) =>
+            stored.has(encodeURIComponent(`${name}-${className}`)),
+          ),
+          bindings.flatMap(({ data }) => data.bindings ?? []),
+        );
+      });
+
+      /**
        * The restart-relevant, canonically-hashable view of a local Worker's
        * desired state — `LocalProvider`'s `resolveConfig`. Everything here
        * is plain data: binding *descriptors* (not `BindingHook` closures —
@@ -359,7 +389,10 @@ export const LocalWorkerProvider = () =>
         const containerHashes: Record<string, string> = {};
         const containerRows: NonNullable<Worker["Binding"]["containers"]> = [];
         const boundEnv: Record<string, any> = { ...props.env };
-        for (const { data } of bindings) {
+        const retiring = yield* hostedRetiringBindings(bindings, name);
+        const rows: ReadonlyArray<{ readonly data: Worker["Binding"] }> =
+          retiring.length === 0 ? bindings : [...bindings, { data: { bindings: [...retiring] } }];
+        for (const { data } of rows) {
           if (data.env) Object.assign(boundEnv, data.env);
           for (const binding of data.bindings ?? []) {
             if (
@@ -429,7 +462,9 @@ export const LocalWorkerProvider = () =>
                 env: unwrapRedacted(image.env),
                 buildSecrets: unwrapRedacted(image.buildSecrets),
               }
-            : { ...image, env: unwrapRedacted(image.env) };
+            : // `registry` keeps its Redacted password; the runtime unwraps it
+              // only to write the pull's docker config.
+              { ...image, env: unwrapRedacted(image.env) };
         const exportMap = (props.exports ?? {}) as Record<string, unknown>;
         yield* assertBindingContainersOnAsyncClasses(
           containerRows,
@@ -529,6 +564,7 @@ export const LocalWorkerProvider = () =>
               )
             : undefined,
           viteEnvironments: props.vite?.viteEnvironments,
+          viteMode: props.vite?.mode,
           viteRootDir: props.vite?.rootDir,
           bundleOptions: workerBundleOptions({
             id,
@@ -657,6 +693,9 @@ export const LocalWorkerProvider = () =>
        * serve produced DUPLICATES whose simultaneous restarts storm the
        * instance until the DO's container link breaks.
        */
+      /** Directory names the container-context watcher never looks into. */
+      const WATCH_SKIPPED_NAMES = [".git", "node_modules"];
+
       const containerWatchers = new Map<string, { key: string; fiber: Fiber.Fiber<void> }>();
 
       const stopContainerWatcher = (id: string) =>
@@ -680,9 +719,10 @@ export const LocalWorkerProvider = () =>
        * rewrites its bundle there on every plan, which would loop; that
        * variant reloads through the config's `containerHashes` instead.
        *
-       * Events are debounced and gated on a content fingerprint
-       * (`node_modules`/`.git` skipped), so editor double-saves and
-       * metadata-only churn don't bounce the instance.
+       * Events are debounced and gated on the Docker build hash
+       * (`.dockerignore` applied; `.alchemy`, `.git` and `node_modules`
+       * skipped), so editor double-saves, ignored files, git, installs and
+       * Alchemy's own state/log writes don't bounce the instance.
        */
       const ensureContainerWatcher = (
         worker: RunnableWorkerConfig,
@@ -721,37 +761,70 @@ export const LocalWorkerProvider = () =>
           }
           if (watched.size === 0) return;
 
-          const fingerprint = Effect.gen(function* () {
-            const hashes: string[] = [];
-            const walk = (dir: string): Effect.Effect<void, any> =>
-              Effect.gen(function* () {
-                const entries = yield* fs.readDirectory(dir);
-                for (const entry of entries.sort()) {
-                  if (entry === "node_modules" || entry === ".git") continue;
-                  const file = path.join(dir, entry);
-                  const stat = yield* fs.stat(file);
-                  if (stat.type === "Directory") {
-                    yield* walk(file);
-                  } else {
-                    hashes.push(`${file}:${yield* fs.readFile(file).pipe(Effect.flatMap(sha256))}`);
-                  }
-                }
-              });
-            for (const [context, { dockerfile }] of watched) {
-              yield* walk(context);
-              if (dockerfile !== undefined && !dockerfile.startsWith(context)) {
-                hashes.push(
-                  `${dockerfile}:${yield* fs.readFile(dockerfile).pipe(Effect.flatMap(sha256))}`,
-                );
-              }
-            }
-            return yield* sha256(hashes.join("\n"));
-          }).pipe(Effect.orElseSucceed(() => undefined));
+          // Fingerprint what Docker receives — the same hash the container
+          // provider tags the image with — so `.dockerignore`d paths and
+          // Alchemy's own `.alchemy` writes (logs, local state) inside a
+          // `context: "."` never restart the instance. `.git` and
+          // `node_modules` (at any depth) are left out too, as the watcher
+          // always did: git rewrites its index on every `git status` an
+          // editor runs, and re-hashing installed dependencies on every edit
+          // costs far more than it catches — a dependency change also
+          // changes a manifest or lockfile, and the next plan's image hash
+          // (which keeps Docker's semantics) still sees it.
+          const fingerprint = Effect.forEach([...watched.entries()], ([context, { dockerfile }]) =>
+            hashDockerBuildInputs(
+              {
+                context,
+                dockerfile: dockerfile ?? path.join(context, "Dockerfile"),
+                platform: "local",
+              },
+              "effective",
+              { excludeNames: WATCH_SKIPPED_NAMES },
+            ),
+          ).pipe(
+            Effect.map((hashes) => hashes.join("\n")),
+            Effect.orElseSucceed(() => undefined),
+          );
 
+          // Drop events for paths the fingerprint skips before they reach
+          // the debounce, so a stream of `.alchemy` log writes never
+          // re-hashes the context.
+          const contextEvents = (context: string, dockerfile: string | undefined) =>
+            fs.watch(context, { recursive: true }).pipe(
+              Stream.filterEffect((event) => {
+                const changed = path.resolve(context, event.path);
+                if (
+                  isPathWithin(dotAlchemy, changed, runtimeBase) ||
+                  path
+                    .relative(context, changed)
+                    .split(path.sep)
+                    .some((segment) => WATCH_SKIPPED_NAMES.includes(segment))
+                ) {
+                  return Effect.succeed(false);
+                }
+                return selectDockerBuildContext({
+                  context,
+                  dockerfile: dockerfile ?? path.join(context, "Dockerfile"),
+                }).pipe(
+                  Effect.map((selection) => selection.includes(path.relative(context, changed))),
+                  Effect.orElseSucceed(() => true),
+                );
+              }),
+            );
+          const dockerfileEvents = (dockerfile: string) =>
+            fs
+              .watch(path.dirname(dockerfile))
+              .pipe(
+                Stream.filter((event) =>
+                  [dockerfile, `${dockerfile}.dockerignore`].includes(
+                    path.resolve(path.dirname(dockerfile), event.path),
+                  ),
+                ),
+              );
           const streams = [...watched.entries()].flatMap(([context, { dockerfile }]) => [
-            fs.watch(context, { recursive: true }),
-            ...(dockerfile !== undefined && !dockerfile.startsWith(context)
-              ? [fs.watch(path.dirname(dockerfile))]
+            contextEvents(context, dockerfile),
+            ...(dockerfile !== undefined && !isPathWithin(context, dockerfile, runtimeBase)
+              ? [dockerfileEvents(dockerfile)]
               : []),
           ]);
           const watchLoop = Effect.gen(function* () {
@@ -910,6 +983,9 @@ export const LocalWorkerProvider = () =>
                       },
                       compatibilityDate: worker.compatibility.date,
                       compatibilityFlags: worker.compatibility.flags,
+                      // A prebuilt Worker's flags are already exactly what deploy
+                      // uploads; the runtime must not add its defaults again.
+                      bundle: !worker.prebuilt,
                       // `dev.access` populates the Worker's native `ctx.access`.
                       access: worker.dev.access,
                       // Stream preview and Images variant URLs use the stable URL
@@ -1234,7 +1310,7 @@ export const LocalWorkerProvider = () =>
               yield* proxy.unset();
               // The dev server and its workerd run in a child process rooted
               // at the app.
-              const root = path.resolve(rootDir ?? process.cwd());
+              const root = path.resolve(initialCwd, rootDir ?? ".");
               const accountId = yield* localAccountId;
               // Queue-consumer wiring can change while the child is starting
               // (a sibling `Consumer` reconcile), before the restart hook
@@ -1268,6 +1344,7 @@ export const LocalWorkerProvider = () =>
                         compatibility: worker.compatibility,
                         main: worker.viteMain,
                         viteEnvironments: worker.viteEnvironments,
+                        viteMode: worker.viteMode,
                         hasAssets: worker.hasAssets,
                         bindingDescriptors: worker.bindingDescriptors,
                         devRemote: worker.devRemote,
@@ -1610,6 +1687,12 @@ export const LocalWorkerProvider = () =>
           yield* releaseEdgeDomain(fqn);
           yield* closeWorkerd(fqn);
           yield* stopProxy(fqn);
+          // The calling stack's, where `prepareLocalWorker` wrote it.
+          const callingStack = Option.getOrElse(yield* Effect.serviceOption(Stack), () => stack);
+          yield* removePrebuilt(dotAlchemy, callingStack, fqn).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(PlatformFileSystem.FileSystem, fs),
+          );
         }),
       } satisfies LocalProvider.LocalProviderSpec<
         Worker,
@@ -1621,6 +1704,9 @@ export const LocalWorkerProvider = () =>
         ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
       >;
     }),
+    // Plugins and other functions in `build` never reach this provider as
+    // data; bundle those Workers in the calling process instead (#3362).
+    { prepare: prepareLocalWorker },
   );
 
 const toRuntimeAssets = Effect.fn(function* (assets: WorkerAssetsConfig | undefined) {

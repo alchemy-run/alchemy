@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import {
   DEFAULT_LOCATION,
   encodeOwnershipLine,
   expandAgent,
-  fingerprint,
   hasOwnershipMarker,
   internalLabels,
   lastSegment,
@@ -328,9 +328,9 @@ export const AgentsGeneratorProvider = () =>
       if (current === undefined) {
         const created = yield* dialogflow
           .createProjectsLocationsAgentsGenerators({
+            ...body,
             parent: agent,
             languageCode: news.languageCode,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => findByDisplayName(agent, displayName)));
         current = created ?? undefined;
@@ -344,14 +344,18 @@ export const AgentsGeneratorProvider = () =>
       const displayChanged = (current.displayName ?? "") !== displayName;
       const promptChanged = !sameText(current.promptText?.text, promptText);
       const modelChanged =
-        fingerprint(modelParameterOf(current.modelParameter)) !== fingerprint(news.modelParameter);
+        stablePrunedJson(modelParameterOf(current.modelParameter)) !==
+        stablePrunedJson(news.modelParameter);
       const placeholdersChanged =
-        fingerprint(placeholdersOf(current.placeholders)) !== fingerprint(news.placeholders);
+        stablePrunedJson(placeholdersOf(current.placeholders)) !==
+        stablePrunedJson(news.placeholders);
       const llmChanged =
-        fingerprint(llmSettingsOf(current.llmModelSettings)) !== fingerprint(news.llmModelSettings);
+        stablePrunedJson(llmSettingsOf(current.llmModelSettings)) !==
+        stablePrunedJson(news.llmModelSettings);
 
       if (displayChanged || promptChanged || modelChanged || placeholdersChanged || llmChanged) {
         current = yield* dialogflow.patchProjectsLocationsAgentsGenerators({
+          ...body,
           name: currentName,
           languageCode: news.languageCode,
           updateMask: updateMaskOf(
@@ -361,7 +365,6 @@ export const AgentsGeneratorProvider = () =>
             placeholdersChanged ? "placeholders" : undefined,
             llmChanged ? "llm_model_settings" : undefined,
           ),
-          body: { ...body, name: currentName },
         });
       }
 

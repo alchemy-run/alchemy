@@ -14,8 +14,9 @@ import { Counter, CounterLive } from "./object.ts";
 // the DO — every call is proxied to `counter.getByName(key).method({...})`.
 // Consumers can therefore hit the counter over a service binding via
 // `Cloudflare.RpcWorker.bind(WorkerA)` without knowing about DO routing.
-export class WorkerA extends Cloudflare.RpcWorker<WorkerA, Counter>()("WorkerA", {
+export class WorkerA extends Cloudflare.RpcWorker<WorkerA>()("WorkerA", {
   schema: CounterRpcs,
+  objects: [Counter],
 }) {}
 
 // Layer — yielding `Counter` resolves to WorkerA's local hosted
@@ -27,8 +28,7 @@ export default WorkerA.make(
   Effect.gen(function* () {
     const counter = yield* Counter;
 
-    // `counter.getByName(key)` returns a chainable Proxy (built via
-    // `proxyChain`) so each method call yields directly. `Effect.orDie`
+    // `counter.getByName(key)` is an Effect of the RPC client. `Effect.orDie`
     // drops the transport-level `RpcClientError`, which isn't part of
     // the declared `CounterRpcs` error channel.
     const handlers = CounterRpcs.toLayer({

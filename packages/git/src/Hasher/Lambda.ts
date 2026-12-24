@@ -11,10 +11,11 @@ import { InvokeFunction } from "@alchemy.run/aws/Lambda/InvokeFunction";
  * falls back to hashing that chunk inline, so a push never fails because
  * the hasher did.
  */
+import { yieldDeclared } from "alchemy/Util/effect";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { hashBounds, resolveDeltas, scanPart } from "../Protocol/PartialScan.ts";
+import { hashBounds, scanPart } from "../Protocol/PartialScan.ts";
 import { Hasher, HashError, type HasherShape } from "./Hasher.ts";
 import {
   decodeHashResponse,
@@ -31,7 +32,7 @@ export const HasherLambda = (
     Effect.gen(function* () {
       // A class-style declaration (`HasherFunction`) is yielded here — at
       // deploy that registers the function, at runtime it resolves it.
-      const func = Effect.isEffect(fn) ? yield* fn as Effect.Effect<LambdaFunction> : fn;
+      const func = yield* yieldDeclared(fn);
       const invoke = yield* InvokeFunction(func);
       const remote = (payload: Uint8Array, options: Parameters<HasherShape["hashPart"]>[1]) =>
         Effect.gen(function* () {
@@ -89,9 +90,6 @@ export const HasherLambda = (
               return scanPart(skip > 0 ? payload.subarray(skip) : payload, options);
             }),
           ),
-        // Delta batches stay on the receiver for now: a batch would need the
-        // same base64 event budget as a chunk.
-        resolveDeltas: (bases, jobs, options) => resolveDeltas(bases, jobs, options),
         hashBoundsPart: (payload, bounds, options) => hashBounds(payload, bounds, options),
       } satisfies HasherShape;
     }),

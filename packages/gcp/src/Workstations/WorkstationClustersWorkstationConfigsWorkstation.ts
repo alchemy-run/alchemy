@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -70,7 +70,7 @@ export type WorkstationClustersWorkstationConfigsWorkstationProps = {
   workstationId?: string;
   /**
    * Region used when parent names are bare ids.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -388,16 +388,14 @@ export const WorkstationClustersWorkstationConfigsWorkstationProvider = () =>
       if (current === undefined) {
         const created = yield* workstations
           .createProjectsLocationsWorkstationClustersWorkstationConfigsWorkstations({
+            displayName: news.displayName,
+            labels: desiredLabels,
+            annotations: desiredAnnotations,
+            env: desiredEnv,
+            persistentDirectories: news.persistentDirectories,
+            sourceWorkstation: news.sourceWorkstation,
             parent: config,
             workstationId,
-            body: {
-              displayName: news.displayName,
-              labels: desiredLabels,
-              annotations: desiredAnnotations,
-              env: desiredEnv,
-              persistentDirectories: news.persistentDirectories,
-              sourceWorkstation: news.sourceWorkstation,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -420,28 +418,26 @@ export const WorkstationClustersWorkstationConfigsWorkstationProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.displayName, news.displayName) && "displayName",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
-        fingerprint(stringMap(current.env)) !== fingerprint(desiredEnv) && "env",
+        stablePrunedJson(stringMap(current.env)) !== stablePrunedJson(desiredEnv) && "env",
         news.persistentDirectories !== undefined &&
-          fingerprint(current.persistentDirectories?.map(toPersistent)) !==
-            fingerprint(news.persistentDirectories.map(toPersistent)) &&
+          stablePrunedJson(current.persistentDirectories?.map(toPersistent)) !==
+            stablePrunedJson(news.persistentDirectories.map(toPersistent)) &&
           "persistentDirectories",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* workstations
           .patchProjectsLocationsWorkstationClustersWorkstationConfigsWorkstations({
+            etag: current.etag,
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: desiredAnnotations,
+            env: desiredEnv,
+            persistentDirectories: news.persistentDirectories,
             name: current.name ?? name,
             updateMask: mask,
-            body: {
-              etag: current.etag,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: desiredAnnotations,
-              env: desiredEnv,
-              persistentDirectories: news.persistentDirectories,
-            },
           })
           .pipe(
             Effect.retry({

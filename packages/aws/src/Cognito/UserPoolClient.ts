@@ -134,8 +134,8 @@ export interface UserPoolClient extends Resource<
   "AWS.Cognito.UserPoolClient",
   UserPoolClientProps,
   {
-    /** The generated app client ID. */
-    clientId: string;
+    /** The generated app client ID (Cognito marks it sensitive). */
+    clientId: Redacted.Redacted<string>;
     /** The client secret; defined only when `generateSecret` is true. */
     clientSecret: Redacted.Redacted<string> | undefined;
     /** The name of the app client. */
@@ -144,8 +144,27 @@ export interface UserPoolClient extends Resource<
     userPoolId: string;
   },
   never,
-  Providers
+  Providers,
+  UserPoolClientLookup
 > {}
+
+/**
+ * Props for {@link UserPoolClient.lookup}: find an app client this stack
+ * doesn't manage, in a user pool.
+ */
+export type UserPoolClientLookup =
+  | {
+      /** The user pool the client belongs to. */
+      userPoolId: string;
+      /** The client's id. */
+      clientId: Redacted.Redacted<string>;
+    }
+  | {
+      /** The user pool the client belongs to. */
+      userPoolId: string;
+      /** The client's name. */
+      clientName: string;
+    };
 
 /**
  * An app client of an Amazon Cognito user pool. Applications authenticate
@@ -201,12 +220,20 @@ export interface UserPoolClient extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing app client
+ * `UserPoolClient.lookup` references an app client Alchemy doesn't manage (created in the
+ * console or by another stack), found by `userPoolId` with `clientId` or
+`clientName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing app client
+ * ```typescript
+ * const web = AWS.Cognito.UserPoolClient.lookup({ userPoolId, clientName: "web" });
+ * ```
+ *
  * @resource
  */
 export const UserPoolClient = Resource<UserPoolClient>("AWS.Cognito.UserPoolClient");
-
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
 
 /** The mutable desired state, in wire shape — used both as the update body
  * and (against the observed client) for drift detection. */
@@ -292,7 +319,10 @@ export const UserPoolClientProvider = () =>
         return props.clientName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
       });
 
-      const describeClient = Effect.fn(function* (userPoolId: string, clientId: string) {
+      const describeClient = Effect.fn(function* (
+        userPoolId: string,
+        clientId: Redacted.Redacted<string>,
+      ) {
         return yield* cip
           .describeUserPoolClient({
             UserPoolId: userPoolId,
@@ -319,18 +349,15 @@ export const UserPoolClientProvider = () =>
           .flatMap((page) => page.UserPoolClients ?? [])
           .find((client) => client.ClientName === clientName);
         if (match?.ClientId === undefined) return undefined;
-        return yield* describeClient(userPoolId, plain(match.ClientId)!);
+        return yield* describeClient(userPoolId, match.ClientId);
       });
 
-      const attributesOf = (client: cip.UserPoolClientType) => {
-        const secret = plain(client.ClientSecret);
-        return {
-          clientId: plain(client.ClientId)!,
-          clientSecret: secret === undefined ? undefined : Redacted.make(secret),
-          clientName: client.ClientName!,
-          userPoolId: client.UserPoolId!,
-        };
-      };
+      const attributesOf = (client: cip.UserPoolClientType) => ({
+        clientId: client.ClientId!,
+        clientSecret: client.ClientSecret,
+        clientName: client.ClientName!,
+        userPoolId: client.UserPoolId!,
+      });
 
       return UserPoolClient.Provider.of({
         stables: ["clientId", "userPoolId"],
@@ -340,6 +367,14 @@ export const UserPoolClientProvider = () =>
         // parent pool's deletion, so enumeration returns empty per the
         // ProviderService doctrine.
         list: () => Effect.succeed([]),
+
+        lookup: Effect.fn(function* (props) {
+          const observed =
+            "clientId" in props
+              ? yield* describeClient(props.userPoolId, props.clientId)
+              : yield* findClientByName(props.userPoolId, props.clientName);
+          return observed === undefined ? undefined : attributesOf(observed);
+        }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
           const userPoolId = output?.userPoolId ?? olds?.userPoolId;
@@ -398,7 +433,7 @@ export const UserPoolClientProvider = () =>
             observed = yield* cip
               .updateUserPoolClient({
                 UserPoolId: userPoolId,
-                ClientId: plain(observed.ClientId)!,
+                ClientId: observed.ClientId!,
                 ClientName: clientName,
                 ...desiredConfig(news),
               })
@@ -406,7 +441,7 @@ export const UserPoolClientProvider = () =>
           }
 
           const attrs = attributesOf(observed);
-          yield* session.note(attrs.clientId);
+          yield* session.note(attrs.clientName);
           return attrs;
         }),
 

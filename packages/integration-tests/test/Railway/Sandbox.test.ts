@@ -9,9 +9,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { railwayApi } from "./limit.ts";
 import { suitePartition } from "./suiteProject.ts";
 
-const { test } = Test.make({ providers: Railway.providers() });
+const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -50,10 +51,12 @@ const readSandboxDomains = Query.fn((environmentId: string, id: string) =>
   ),
 );
 
-const createSandbox = Query.fn((input: { environmentId: string; idleTimeoutMinutes: number }) => {
-  const sandbox = RailwayApi.sandboxCreate({ input });
-  return { environmentId: sandbox.environmentId, id: sandbox.id };
-});
+const createSandbox = Query.fn(
+  (input: { environmentId: string; destroyAfterIdleMinutes: number }) => {
+    const sandbox = RailwayApi.sandboxCreate({ input });
+    return { environmentId: sandbox.environmentId, id: sandbox.id };
+  },
+);
 
 const destroySandbox = Query.fn((environmentId: string, id: string) =>
   RailwayApi.sandboxDestroy({ environmentId, id }).pipe(
@@ -92,7 +95,10 @@ test.provider(
       );
 
       const result = yield* Effect.result(
-        createSandbox({ environmentId: created.environment.environmentId, idleTimeoutMinutes: 5 }),
+        createSandbox({
+          environmentId: created.environment.environmentId,
+          destroyAfterIdleMinutes: 5,
+        }),
       );
 
       if (Result.isSuccess(result)) {

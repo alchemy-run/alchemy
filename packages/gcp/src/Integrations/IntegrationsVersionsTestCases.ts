@@ -38,7 +38,7 @@ export type IntegrationsVersionsTestCasesProps = {
   /**
    * Location used when `version` is a bare id. Immutable — changing it
    * replaces the test case.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -249,11 +249,9 @@ export const IntegrationsVersionsTestCasesProvider = () =>
           .createProjectsLocationsIntegrationsVersionsTestCases({
             parent: version,
             testCaseId,
-            body: {
-              displayName,
-              description,
-              triggerId: news.triggerId,
-            },
+            displayName,
+            description,
+            triggerId: news.triggerId,
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(version, id)));
         current = created ?? (yield* findOwned(version, id));
@@ -276,12 +274,9 @@ export const IntegrationsVersionsTestCasesProvider = () =>
             descriptionChanged ? "description" : undefined,
             triggerChanged ? "trigger_id" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            description,
-            triggerId: news.triggerId,
-          },
+          displayName,
+          description,
+          triggerId: news.triggerId,
         });
       }
 

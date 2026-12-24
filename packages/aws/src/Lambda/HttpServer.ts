@@ -13,7 +13,6 @@ import type {
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as HttpEffect from "effect/http/HttpEffect";
-import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
@@ -59,11 +58,13 @@ export const makeFunctionHttpHandler = <Req>(
     responseStream?: boolean;
   } = {},
 ) => {
-  // `HttpMiddleware.tracer` creates the `http.server` root span per request
-  // (continuing an incoming `traceparent`), matching the Worker bridge's
-  // fetch path. With the default no-op tracer this is free; with a telemetry
-  // exporter installed the span is exported when the invocation scope
-  // flushes.
+  // Each request is served as a request root, as Effect's Node and Bun
+  // servers serve it: the root runs the pre-response handlers middleware
+  // registers (`HttpRouter.cors` sets its headers through one), and opens
+  // the `http.server` span per request (continuing an incoming
+  // `traceparent`), matching the Worker bridge's fetch path. With the
+  // default no-op tracer the span is free; with a telemetry exporter
+  // installed it is exported when the invocation scope flushes.
   //
   // The invocation deadline sits INSIDE the span, so a request that runs
   // past the Function's `timeout` is interrupted within it: the `http.server`
@@ -76,7 +77,7 @@ export const makeFunctionHttpHandler = <Req>(
     Http.safeHttpEffect,
     withInvocationDeadline(),
     annotateRequestSpan,
-    HttpMiddleware.tracer,
+    Http.serveAsRequestRoot,
   );
   return (
     event: any,
@@ -259,7 +260,6 @@ const apiGatewayProxyEventToWebRequest = (event: APIGatewayProxyEvent): Request 
   const protocol = headers.get("x-forwarded-proto") ?? headers.get("X-Forwarded-Proto") ?? "https";
   const host =
     headers.get("host") ?? headers.get("Host") ?? event.requestContext.domainName ?? "lambda";
-  const stage = event.requestContext.stage;
   // API Gateway prefixes paths with the stage when invoked via the default
   // execute-api endpoint; `event.path` already contains that. Use it as-is.
   const path = event.path ?? "/";
@@ -292,7 +292,6 @@ const apiGatewayProxyEventToWebRequest = (event: APIGatewayProxyEvent): Request 
 
   // Reference `stage` so static analysis sees it as used; the variable is
   // useful when constructing fully-qualified URLs in downstream code.
-  void stage;
 
   return new Request(url, {
     method,

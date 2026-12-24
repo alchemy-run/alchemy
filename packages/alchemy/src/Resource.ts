@@ -4,6 +4,7 @@ import * as Effectable from "effect/Effectable";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type { Pipeable } from "effect/Pipeable";
+import type * as Redacted from "effect/Redacted";
 import { AdoptPolicy } from "./AdoptPolicy.ts";
 import { toFqn } from "./FQN.ts";
 import type { Input, InputProps, PropsInput } from "./Input.ts";
@@ -17,7 +18,7 @@ import {
 } from "./ProviderMode.ts";
 import { ref as makeRef } from "./Ref.ts";
 import { RemovalPolicy } from "./RemovalPolicy.ts";
-import { RenamePolicy } from "./Rename.ts";
+import { omitRenamePolicy, RenamePolicy } from "./Rename.ts";
 import { Self } from "./Self.ts";
 import { StackContext } from "./StackContext.ts";
 
@@ -244,14 +245,15 @@ export type Resource<
 /**
  * Accessor type for one attribute. Pure object attributes upgrade to
  * {@link Output.ObjectExpr} so nested access is typed —
- * `hyperpod.instanceGroups.workers` — while primitives, unions with
- * `undefined`, branded string unions (`"a" | (string & {})`), and arrays
+ * `hyperpod.instanceGroups.workers` — while primitives, `Redacted` values
+ * (a leaf at runtime), unions with `undefined`, branded string unions
+ * (`"a" | (string & {})`), and arrays
  * stay plain {@link Output.Output} (running them through `ToOutput` would
  * classify the `string & {}` branch as an object and explode into
  * String-method mapped types).
  */
 type AttrOutput<A> = [A] extends [
-  string | number | boolean | bigint | null | undefined | Date | any[],
+  string | number | boolean | bigint | null | undefined | Date | Redacted.Redacted<any> | any[],
 ]
   ? Output.Output<A, never>
   : [A] extends [Record<string, any>]
@@ -396,7 +398,7 @@ const lookupLogicalId = (type: string, props: unknown): string => {
 const lookup = <R extends ResourceLike>(type: string, props: PropsInput<R["Lookup"]>): R =>
   new Output.LookupExpr(
     type,
-    props,
+    Output.liftRedacted(props),
     lookupLogicalId(type, props),
     Effect.fn(function* (resolved: R["Lookup"]) {
       // The looked-up resource lives in the real cloud, so even an
@@ -535,7 +537,7 @@ export function Resource<R extends ResourceLike>(
               ];
               (stack.bindings[fqn] ??= []).push({
                 sid,
-                data,
+                data: Output.liftRedacted(data),
                 ...(options?.valueSource === undefined ? {} : { valueSource: options.valueSource }),
               });
               return undefined;
@@ -633,8 +635,20 @@ export function Resource<R extends ResourceLike>(
             Effect.provide(
               Layer.mergeAll(Layer.succeed(Self, Resource), Layer.succeed(Self(type), Resource)),
             ),
+            // `renamedFrom` names THIS resource's former ids. Resources the
+            // props declare (an API token a binding mints) must not inherit
+            // them, or they claim the same former FQN (#2219).
+            omitRenamePolicy,
           )
-        : props;
+        : // A plain resource declared without props (every prop optional)
+          // reaches its provider as `{}`. Only a platform tag keeps
+          // `undefined`: it marks a forward reference whose `.make` Layer
+          // supplies the props (see `Plan.make`'s missing-implementation
+          // check).
+          props === undefined && !options?.requiresImplementation
+          ? ({} as Props)
+          : props;
+      Resource.Props = Output.liftRedacted(Resource.Props);
       return Resource;
     });
 

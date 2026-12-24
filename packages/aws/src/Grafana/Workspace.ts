@@ -4,13 +4,17 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
-import { syncGrafanaTags, toTagRecord, unredact } from "./internal.ts";
+import { syncGrafanaTags, toTagRecord } from "./internal.ts";
 
 export class GrafanaWorkspaceNotReady extends Data.TaggedError("GrafanaWorkspaceNotReady")<{
   readonly message: string;
@@ -22,11 +26,11 @@ export interface WorkspaceProps {
    * A name for the workspace. If omitted, a deterministic physical name is
    * generated.
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description for the workspace.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Whether the workspace can access AWS resources in only the current
    * account (`CURRENT_ACCOUNT`) or throughout an organization
@@ -50,9 +54,10 @@ export interface WorkspaceProps {
   /**
    * ARN of an IAM role the workspace uses to access AWS data sources and
    * notification channels. Required when `permissionType` is
-   * `CUSTOMER_MANAGED`.
+   * `CUSTOMER_MANAGED`. An `IAM.Role`'s `roleArn`; a `Redacted` value is
+   * accepted too.
    */
-  workspaceRoleArn?: string;
+  workspaceRoleArn?: string | Redacted.Redacted<string>;
   /**
    * AWS services the workspace can query as data sources (e.g.
    * `PROMETHEUS`, `CLOUDWATCH`, `XRAY`).
@@ -85,8 +90,18 @@ export interface Workspace extends Resource<
     status: string;
   },
   never,
-  Providers
+  Providers,
+  WorkspaceLookup
 > {}
+
+/**
+ * Props for {@link Workspace.lookup}: find a workspace this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface WorkspaceLookup {
+  /** The id of the existing workspace. */
+  workspaceId: string;
+}
 
 /**
  * An Amazon Managed Grafana workspace — a fully-managed Grafana server for
@@ -107,6 +122,16 @@ export interface Workspace extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing workspace
+ * `Workspace.lookup` references a workspace Alchemy doesn't manage (created in the
+ * console or by another stack), found by `workspaceId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing workspace
+ * ```typescript
+ * const existing = AWS.Grafana.Workspace.lookup({ workspaceId: "..." });
+ * ```
+ *
  * @resource
  */
 export const Workspace = Resource<Workspace>("AWS.Grafana.Workspace");
@@ -116,7 +141,7 @@ export const WorkspaceProvider = () =>
     Workspace,
     Effect.gen(function* () {
       const arnFor = (accountId: string, region: string, id: string) =>
-        `arn:aws:grafana:${region}:${accountId}:/workspaces/${id}`;
+        `arn:${partitionOf(region)}:grafana:${region}:${accountId}:/workspaces/${id}`;
 
       const toAttrs = (accountId: string, region: string, ws: grafana.WorkspaceDescription) => ({
         workspaceId: ws.id,
@@ -170,6 +195,14 @@ export const WorkspaceProvider = () =>
           }
         }),
 
+        lookup: Effect.fn(function* ({ workspaceId }) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const ws = yield* describe(workspaceId);
+          if (ws === undefined) return undefined;
+          const attrs = toAttrs(accountId, region, ws);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, output }) {
           if (!output?.workspaceId) return undefined;
           const { accountId, region } = yield* AWSEnvironment.current;
@@ -197,7 +230,10 @@ export const WorkspaceProvider = () =>
               authenticationProviders: news!.authenticationProviders,
               workspaceName: news!.name,
               workspaceDescription: news!.description,
-              workspaceRoleArn: news!.workspaceRoleArn,
+              workspaceRoleArn:
+                news!.workspaceRoleArn === undefined
+                  ? undefined
+                  : toRedacted(news!.workspaceRoleArn),
               workspaceDataSources: news!.dataSources,
               grafanaVersion: news!.grafanaVersion,
               tags: desiredTags,
@@ -206,8 +242,8 @@ export const WorkspaceProvider = () =>
           } else {
             // 3. Sync mutable settings via updateWorkspace when drifted.
             const drifted =
-              (news!.name ?? undefined) !== unredact(ws.name) ||
-              (news!.description ?? undefined) !== unredact(ws.description) ||
+              !sameValue(news!.name, ws.name) ||
+              !sameValue(news!.description, ws.description) ||
               JSON.stringify([...(news!.dataSources ?? [])].sort()) !==
                 JSON.stringify([...(ws.dataSources ?? [])].sort());
             if (drifted) {
@@ -216,7 +252,10 @@ export const WorkspaceProvider = () =>
                 workspaceName: news!.name,
                 workspaceDescription: news!.description,
                 workspaceDataSources: news!.dataSources,
-                workspaceRoleArn: news!.workspaceRoleArn,
+                workspaceRoleArn:
+                  news!.workspaceRoleArn === undefined
+                    ? undefined
+                    : toRedacted(news!.workspaceRoleArn),
               });
               ws = yield* waitActive(ws.id);
             }

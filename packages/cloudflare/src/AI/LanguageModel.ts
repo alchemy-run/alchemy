@@ -10,6 +10,7 @@ import {
   Tool,
 } from "effect/ai";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Sse from "effect/encoding/Sse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -85,11 +86,21 @@ export const makeLanguageModel = ({
       method: "generateText" | "streamText",
     ): Effect.Effect<Response, AiError.AiError> =>
       Effect.tryPromise({
-        try: () =>
-          ai.run(model as keyof AiModels, body as unknown as AiModels[keyof AiModels]["inputs"], {
-            ...(gatewayId === undefined ? {} : { gateway: { id: gatewayId } }),
-            returnRawResponse: true,
-          }),
+        // A raw response carries Workers AI's errors (a deprecated model
+        // answers 410) as a non-2xx body instead of a rejection. Fail with
+        // its message, or the stream would end as an empty answer.
+        try: async () => {
+          const resp = await ai.run(
+            model as keyof AiModels,
+            body as unknown as AiModels[keyof AiModels]["inputs"],
+            {
+              ...(gatewayId === undefined ? {} : { gateway: { id: gatewayId } }),
+              returnRawResponse: true,
+            },
+          );
+          if (resp.ok) return resp;
+          return Promise.reject(new Error(errorMessageOf(resp.status, await resp.text())));
+        },
         catch: (cause) => toAiError(cause, method),
       });
 
@@ -174,25 +185,10 @@ interface WorkersAiInputs {
 // Prompt → Workers AI messages (pure, no .push mutation)
 // ---------------------------------------------------------------------------
 
-const uint8ArrayToBase64 = (bytes: Uint8Array): string => {
-  // Keep older Workers and no_nodejs_compat deployments working without a
-  // Node import. The native web API encodes only this view's byte range.
-  const toBase64 = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
-  if (typeof toBase64 === "function") return toBase64.call(bytes);
-
-  let binary = "";
-  const chunkSize = 8192;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-};
-
 const fileToImageUrl = (data: string | Uint8Array | URL, mediaType: string): string => {
   if (data instanceof URL) return data.toString();
   if (data instanceof Uint8Array) {
-    return `data:${mediaType};base64,${uint8ArrayToBase64(data)}`;
+    return `data:${mediaType};base64,${Base64.encode(data)}`;
   }
   if (data.startsWith("data:") || data.startsWith("http")) return data;
   return `data:${mediaType};base64,${data}`;
@@ -426,7 +422,10 @@ const finishMetadata = (
 export const finishNeurons = (part: {
   readonly metadata: Response.FinishPartMetadata;
 }): number | undefined =>
-  Option.getOrUndefined(Option.map(decodeNeurons(part.metadata), (m) => m.cloudflare.neurons));
+  decodeNeurons(part.metadata).pipe(
+    Option.map((m) => m.cloudflare.neurons),
+    Option.getOrUndefined,
+  );
 
 const decodeNeurons = Schema.decodeUnknownOption(
   Schema.Struct({ cloudflare: Schema.Struct({ neurons: Schema.Number }) }),
@@ -1197,6 +1196,22 @@ const parseStreamText = (
 // ---------------------------------------------------------------------------
 // Error mapping
 // ---------------------------------------------------------------------------
+
+/** The message of a Workers AI error body (`{ message }` or `{ errors: [{ message }] }`). */
+const errorMessageOf = (status: number, text: string): string => {
+  let message: string | undefined;
+  try {
+    const json = JSON.parse(text) as {
+      message?: unknown;
+      errors?: ReadonlyArray<{ message?: unknown }>;
+    };
+    const candidate = json.message ?? json.errors?.[0]?.message;
+    if (typeof candidate === "string") message = candidate;
+  } catch {
+    // not JSON: fall through to the raw text
+  }
+  return `Workers AI responded ${status}: ${message ?? text.slice(0, 500)}`;
+};
 
 const toAiError = (cause: unknown, method: "generateText" | "streamText"): AiError.AiError =>
   AiError.AiError.make({

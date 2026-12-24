@@ -5,20 +5,27 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as artifactregistry from "@distilled.cloud/gcp/artifactregistry_v1";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Path from "effect/Path";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
+import { expectFound } from "../lookup.ts";
 import { DataBucket, Tweets } from "./fixtures/bound-resources.ts";
 import Worker from "./fixtures/container-worker.ts";
 import EffectApiCaller from "./fixtures/effect-apis/caller.ts";
+import BaseImageService from "./fixtures/service-base-image.ts";
 import BoundContainerService from "./fixtures/service-bound-container.ts";
+import ExtraFilesService, { ExtraFilesServiceWithoutRoot } from "./fixtures/service-extra-files.ts";
 import PublishOnlyService from "./fixtures/service-publish-only.ts";
 import BoundRedisService from "./fixtures/service-redis.ts";
 import SidecarService from "./fixtures/service-sidecar.ts";
@@ -60,6 +67,10 @@ test.provider(
             },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.Run.Service.lookup({ serviceId: created.serviceId, location: created.location }),
+        created,
       );
 
       expect(created.name).toContain("/services/");
@@ -120,8 +131,90 @@ test.provider(
         ),
       ).toEqual(true);
 
+      // `image` is shorthand for the main container's image; the
+      // container's other settings stay. A tag other than the default's, so
+      // the shorthand is what applies.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.Service("Api", {
+            serviceId: created.serviceId,
+            location: "us-central1",
+            description: "prod run service",
+            labels: { env: "prod", role: "api" },
+            ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            image: `${HELLO_IMAGE}:latest`,
+            template: {
+              timeout: "60s",
+              containers: [{ env: [{ name: "ENV", value: "prod" }] }],
+            },
+          });
+        }),
+      );
+      const shorthand = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(shorthand.template?.containers?.[0]?.image).toEqual(`${HELLO_IMAGE}:latest`);
+      expect(
+        shorthand.template?.containers?.[0]?.env?.some(
+          (env) => env.name === "ENV" && env.value === "prod",
+        ),
+      ).toEqual(true);
+
       yield* stack.destroy();
 
+      const gone = yield* waitUntilGone(created.name);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "a redeploy does not patch a template that uses omitted protobuf defaults",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Cloud Run omits `false` / `0` from its responses, and returns object
+      // keys in its own order. Reordering `env` reaches reconcile without
+      // changing anything Cloud Run sees, so no PATCH should be sent.
+      const deploy = (env: { name: string; value: string }[]) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* GCP.Run.Service("Defaults", {
+              location: "us-central1",
+              template: {
+                scaling: { minInstanceCount: 0, maxInstanceCount: 2 },
+                volumes: [{ emptyDir: { sizeLimit: "64Mi", medium: "MEMORY" }, name: "scratch" }],
+                containers: [
+                  {
+                    image: HELLO_IMAGE,
+                    env,
+                    resources: {
+                      limits: { cpu: "1", memory: "512Mi" },
+                      cpuIdle: false,
+                      startupCpuBoost: false,
+                    },
+                  },
+                ],
+              },
+            });
+          }),
+        );
+
+      const created = yield* deploy([
+        { name: "A", value: "1" },
+        { name: "B", value: "2" },
+      ]);
+      const first = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(first.generation).toEqual(expect.any(String));
+
+      yield* deploy([
+        { name: "B", value: "2" },
+        { name: "A", value: "1" },
+      ]);
+      const second = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(second.generation).toEqual(first.generation);
+      expect(second.latestCreatedRevision).toEqual(first.latestCreatedRevision);
+
+      yield* stack.destroy();
       const gone = yield* waitUntilGone(created.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
@@ -686,4 +779,129 @@ test.provider(
       yield* stack.destroy();
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 180_000 },
+);
+
+// An Effect-native service carries its runtime `exports` as an unevaluated
+// Effect. The diff must still reach the code hash, so an edit to a module
+// the entrypoint imports plans an update even though no prop changed.
+test.provider.skipIf(process.env.ALCHEMY_TEST_DEV === "1")(
+  "Effect-native service updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* stack.destroy();
+
+      // Edit a temp copy under packages/integration-tests/.tmp, never the
+      // checked-in fixture; its imports resolve like the original's.
+      const fixtureDir = yield* cloneFixture(
+        yield* path.fromFileUrl(new URL("./fixtures/source-change", import.meta.url)),
+        {
+          prefix: "alchemy-gcp-run-source-change-",
+          tempRoot: yield* path.fromFileUrl(new URL("../../../.tmp", import.meta.url)),
+        },
+      );
+      const fixture = yield* Effect.promise(
+        () =>
+          import(path.join(fixtureDir, "service.ts")) as Promise<
+            typeof import("./fixtures/source-change/service.ts")
+          >,
+      );
+      const declaration = Effect.gen(function* () {
+        return yield* fixture.default;
+      });
+
+      yield* Effect.gen(function* () {
+        const created = yield* stack.deploy(declaration);
+        expect((yield* stack.plan(declaration)).resources.SourceChangeService?.action).toBe("noop");
+
+        yield* fs.writeFileString(
+          path.join(fixtureDir, "marker.ts"),
+          'export const sourceChangeMarker = "source-v2";\n',
+        );
+        expect((yield* stack.plan(declaration)).resources.SourceChangeService?.action).toBe(
+          "update",
+        );
+
+        const updated = yield* stack.deploy(declaration);
+        expect(updated.name).toBe(created.name);
+        expect(updated.codeHash).not.toBe(created.codeHash);
+      }).pipe(Effect.ensuring(fs.remove(fixtureDir, { recursive: true }).pipe(Effect.ignore)));
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
+);
+
+test.provider(
+  "effect-native Function serves files shipped beside its bundle",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const out = yield* stack.deploy(
+        Effect.gen(function* () {
+          const service = yield* ExtraFilesService;
+          return { uri: service.uri, name: service.name };
+        }),
+      );
+
+      const body = yield* fetchJson<{ public: string; root: string | null }>(out.uri!);
+      expect(body).toEqual({ public: "hello from public", root: "hello from root" });
+
+      // Dropping an entry rebuilds in the same build context: the dropped
+      // file must not ship with the new image.
+      const updated = yield* stack.deploy(
+        Effect.gen(function* () {
+          const service = yield* ExtraFilesServiceWithoutRoot;
+          return { uri: service.uri, name: service.name };
+        }),
+      );
+      expect(updated.name).toEqual(out.name);
+      const after = yield* fetchJson<{ public: string; root: string | null }>(updated.uri!);
+      expect(after).toEqual({ public: "hello from public", root: null });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(out.name)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
+);
+
+test.provider(
+  "Effect-native Container updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-container", import.meta.url),
+        resource: "SourceChangeContainer",
+      });
+      expect(updated.name).toBe(created.name);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
+);
+
+test.provider(
+  "effect-native Function builds on its image",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const out = yield* stack.deploy(
+        Effect.gen(function* () {
+          const service = yield* BaseImageService;
+          return { uri: service.uri, name: service.name };
+        }),
+      );
+
+      // The Node runtime's default image is node:26-slim.
+      const body = yield* fetchJson<{ node: string }>(out.uri!);
+      expect(body.node).toMatch(/^v24\./);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(out.name)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 420_000 },
 );

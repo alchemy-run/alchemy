@@ -5,11 +5,13 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableValue } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   hasAlchemyLabels,
@@ -75,7 +77,7 @@ export type RegionAutoscalerProps = {
    * Region of the managed instance group (e.g. `us-central1`). Immutable —
    * changing it replaces the autoscaler. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -133,8 +135,31 @@ export type RegionAutoscaler = Resource<
     creationTimestamp: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RegionAutoscalerLookup
 >;
+
+/**
+ * Props for {@link RegionAutoscaler.lookup}: find a region autoscaler this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface RegionAutoscalerLookup {
+  /**
+   * Autoscaler name (RFC1035, 1-63 characters).
+   */
+  autoscalerName: string;
+  /**
+   * Region of the managed instance group (e.g. `us-central1`).
+   * `US-CENTRAL1` is accepted and normalized to `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional Compute Engine autoscaler for a managed instance group.
@@ -189,6 +214,19 @@ export type RegionAutoscaler = Resource<
  *     maxNumReplicas: 10,
  *     cpuUtilization: { utilizationTarget: 0.5 },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing region autoscaler
+ * `RegionAutoscaler.lookup` references a region autoscaler Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * region autoscaler.
+ *
+ * **Example:** Reference an existing region autoscaler
+ * ```typescript
+ * const regionAutoscaler = GCP.Compute.RegionAutoscaler.lookup({
+ *   autoscalerName: "my-autoscaler",
  * });
  * ```
  *
@@ -332,19 +370,6 @@ const desiredPolicy = (policy: RegionAutoscalerAutoscalingPolicy): compute.Autos
   scalingSchedules: policy.scalingSchedules,
 });
 
-const sortedValue = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(sortedValue);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, entry]) => entry !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, sortedValue(entry)]),
-    );
-  }
-  return value;
-};
-
 const canonCpu = (cpu: compute.AutoscalingPolicyCpuUtilization | undefined) => {
   if (cpu === undefined) return undefined;
   const predictive =
@@ -359,7 +384,7 @@ const canonCpu = (cpu: compute.AutoscalingPolicyCpuUtilization | undefined) => {
 
 const canonPolicy = (policy: compute.AutoscalingPolicy | undefined) => {
   if (policy === undefined) return undefined;
-  return sortedValue({
+  return stableValue({
     maxNumReplicas: policy.maxNumReplicas,
     minNumReplicas: policy.minNumReplicas ?? DEFAULT_MIN_REPLICAS,
     coolDownPeriodSec: policy.coolDownPeriodSec ?? DEFAULT_COOL_DOWN_SEC,
@@ -461,6 +486,14 @@ export const RegionAutoscalerProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ autoscalerName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, autoscalerName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const autoscalerName = yield* toName(id, olds?.autoscalerName, output?.autoscalerName);
@@ -514,14 +547,12 @@ export const RegionAutoscalerProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertRegionAutoscalers({
+            name: autoscalerName,
+            target,
+            description,
+            autoscalingPolicy: policy,
             project: env.project,
             region,
-            body: {
-              name: autoscalerName,
-              target,
-              description,
-              autoscalingPolicy: policy,
-            },
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.undefined),
@@ -551,15 +582,13 @@ export const RegionAutoscalerProvider = () =>
       if (descriptionChanged || policyChanged || targetChanged) {
         yield* compute
           .patchRegionAutoscalers({
+            name: autoscalerName,
+            target,
+            description,
+            autoscalingPolicy: policy,
             project: env.project,
             region,
             autoscaler: autoscalerName,
-            body: {
-              name: autoscalerName,
-              target,
-              description,
-              autoscalingPolicy: policy,
-            },
           })
           .pipe(
             Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)),

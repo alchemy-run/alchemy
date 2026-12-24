@@ -3,6 +3,7 @@ import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
 import * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
 import * as serviceusage from "@distilled.cloud/gcp/unstable/serviceusage_v1beta1";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { stablePrunedValue } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -79,27 +80,9 @@ export const sameStringList = (
   right: readonly string[] | undefined,
 ) => JSON.stringify(sortedStrings(left)) === JSON.stringify(sortedStrings(right));
 
-const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") return value.length === 0 ? undefined : value;
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
 export const sameJson = (left: unknown, right: unknown) =>
-  JSON.stringify(canonical(left) ?? null) === JSON.stringify(canonical(right) ?? null);
+  JSON.stringify(stablePrunedValue(left) ?? null) ===
+  JSON.stringify(stablePrunedValue(right) ?? null);
 
 export const updateMaskOf = (...fields: Array<string | undefined>) =>
   fields.filter((field): field is string => field !== undefined).join(",");
@@ -214,10 +197,7 @@ const grantTopicPublisher = (resource: string, member: string) =>
     } else {
       bindings.push({ role: PUBLISHER_ROLE, members: [member] });
     }
-    yield* pubsub.setIamPolicyProjectsTopics({
-      resource,
-      body: { policy: { ...policy, bindings } },
-    });
+    yield* pubsub.setIamPolicyProjectsTopics({ policy: { ...policy, bindings }, resource });
   }).pipe(
     Effect.retry({
       // IamMemberNotFound: a just-generated service agent takes a few

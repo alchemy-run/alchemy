@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -11,7 +12,6 @@ import { GcpEnvironment } from "../Environment.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  fingerprint,
   normalizeLocation,
   parseResourceName,
   specifiedEquals,
@@ -29,7 +29,7 @@ export type EvaluationSetProps = {
   evaluationSetId?: string;
   /**
    * Region. Immutable — changing it replaces the set.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -239,7 +239,7 @@ export const EvaluationSetProvider = () =>
       const displayNameChanged = olds !== undefined && news.displayName !== olds.displayName;
       const metadataChanged =
         olds !== undefined &&
-        fingerprint(news.metadata ?? null) !== fingerprint(olds.metadata ?? null);
+        stablePrunedJson(news.metadata ?? null) !== stablePrunedJson(olds.metadata ?? null);
       const replace =
         (previousId !== undefined && nextId !== undefined && nextId !== previousId) ||
         previousLocation !== nextLocation ||
@@ -285,13 +285,11 @@ export const EvaluationSetProvider = () =>
       if (current === undefined) {
         current = yield* aiplatform
           .createProjectsLocationsEvaluationSets({
+            displayName,
+            evaluationItems,
+            agentConfigs: news.agentConfigs,
+            metadata: desiredMetadata,
             parent: `projects/${env.project}/locations/${location}`,
-            body: {
-              displayName,
-              evaluationItems,
-              agentConfigs: news.agentConfigs,
-              metadata: desiredMetadata,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(id, env.project, location)));
       }
@@ -306,7 +304,8 @@ export const EvaluationSetProvider = () =>
       // Only `evaluation_items` and `agent_configs` are mutable; display
       // name and metadata changes replace the set (see `diff`).
       const itemsChanged =
-        fingerprint(sortedItems(current.evaluationItems)) !== fingerprint(evaluationItems);
+        stablePrunedJson(sortedItems(current.evaluationItems)) !==
+        stablePrunedJson(evaluationItems);
       const agentChanged =
         news.agentConfigs !== undefined &&
         !specifiedEquals(news.agentConfigs, current.agentConfigs);
@@ -319,13 +318,10 @@ export const EvaluationSetProvider = () =>
 
         current = yield* aiplatform
           .patchProjectsLocationsEvaluationSets({
+            evaluationItems,
+            agentConfigs: news.agentConfigs,
             name: resolvedName,
             updateMask: updateMask.join(","),
-            body: {
-              name: resolvedName,
-              evaluationItems,
-              agentConfigs: news.agentConfigs,
-            },
           })
           .pipe(
             Effect.retry({

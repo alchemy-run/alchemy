@@ -210,6 +210,7 @@ export const withDevSessionKv = (
   // when none is configured.
   worker: {
     ...viteOptions?.worker,
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- cloudflare-runtime `BindingHooks` is `ReadonlyArray<BindingHook<any>>`, so the hooks' requirements are erased
     bindings: [...(viteOptions?.worker?.bindings ?? []), KvNamespace.local({ binding })],
   } as CloudflareVitePluginOptions["worker"],
 });
@@ -579,9 +580,12 @@ export function distilledCloudflare(options: DistilledCloudflareOptions = {}): A
         // Lazy: the prerenderer pulls Effect + cloudflare-runtime, which
         // `astro dev` and node-mode builds never need.
         const { createWorkerdPrerenderer } = await import("./prerenderer.ts");
-        setPrerenderer(
+        // The factory form (astro >=7.4.0) hands over the output directories
+        // Vite actually resolved, so the prerender build is read from where
+        // it was written rather than from a path derived from the config.
+        setPrerenderer((_defaultPrerenderer, { outputDirectories }) =>
           createWorkerdPrerenderer({
-            serverDir: _config.build.server,
+            prerenderDir: outputDirectories.prerender,
             // With `base !== "/"` the client build is nested under the base
             // (`astro:config:done` above); assets are served from the
             // original client root, so that is the prerender worker's assets
@@ -609,13 +613,28 @@ export function distilledCloudflare(options: DistilledCloudflareOptions = {}): A
           viteConfig.build ||= {};
           const build = viteConfig.build as Record<string, any>;
           build.rolldownOptions ||= {};
-          build.rolldownOptions.output ||= {};
           build.rolldownOptions.external = ["sharp"];
-          build.rolldownOptions.output.banner ||=
-            "globalThis.process ??= {}; globalThis.process.env ??= {};";
+
+          // Server environments only (upstream astro#18182, astro#18507):
+          // top-level `build`/`define` are inherited by the client
+          // environment, which must not ship the `process` shim to browsers
+          // and must keep Vite's default `process.env` replacement. A
+          // user-provided top-level banner wins and is inherited as-is.
+          viteConfig.environments ??= {};
+          const environments = viteConfig.environments as Record<string, Record<string, any>>;
+          for (const name of ["ssr", "prerender"]) {
+            const environment = (environments[name] ??= {});
+            if (!build.rolldownOptions.output?.banner) {
+              environment.build ??= {};
+              environment.build.rolldownOptions ??= {};
+              environment.build.rolldownOptions.output ??= {};
+              environment.build.rolldownOptions.output.banner ||=
+                "globalThis.process ??= {}; globalThis.process.env ??= {};";
+            }
+            environment.define = { "process.env": "process.env", ...environment.define };
+          }
 
           viteConfig.define = {
-            "process.env": "process.env",
             "globalThis.__ASTRO_IMAGES_BINDING_NAME": JSON.stringify("IMAGES"),
             ...viteConfig.define,
           };

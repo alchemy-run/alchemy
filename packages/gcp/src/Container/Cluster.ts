@@ -16,6 +16,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -28,12 +29,13 @@ import { matchesDesired } from "../Proto.ts";
 import type { Providers } from "../Providers.ts";
 import {
   apiServerEndpoint,
+  controlPlaneAccess,
   gkeConnectionOf,
   makeGkeTransport,
   workloadPoolOf,
 } from "./KubernetesAdapter.ts";
 
-// A zone, not a region: `GCP.Region` has no zone and a regional default would triple node count.
+// A zone, not a region: `GCP.region` has no zone and a regional default would triple node count.
 const DEFAULT_LOCATION = "us-central1-a";
 const DEFAULT_MACHINE_TYPE = "e2-medium";
 const DEFAULT_DISK_TYPE = "pd-standard";
@@ -41,6 +43,54 @@ const DEFAULT_DISK_SIZE_GB = 20;
 const DEFAULT_NODE_COUNT = 1;
 const DEFAULT_POOL_NAME = "default-pool";
 const MAX_NAME_LENGTH = 40;
+
+/**
+ * When GKE may run automatic maintenance such as upgrades. Either a
+ * recurring window, or GKE's daily window.
+ */
+export type ClusterMaintenanceWindow =
+  | {
+      /**
+       * Start of the first window, as an RFC 3339 timestamp
+       * (`2026-01-03T00:00:00Z`). Only its time of day and the date it
+       * first applies matter; `recurrence` repeats it.
+       */
+      startTime: string;
+      /**
+       * End of the first window, as an RFC 3339 timestamp. The window may
+       * span several days.
+       */
+      endTime: string;
+      /**
+       * An RFC 5545 RRULE for how the window repeats, e.g.
+       * `FREQ=WEEKLY;BYDAY=SA,SU` or `FREQ=DAILY`. `HOURLY`, `MINUTELY`
+       * and `SECONDLY` are not supported.
+       */
+      recurrence: string;
+    }
+  | {
+      /**
+       * Start of a daily window as `HH:MM` in UTC. GKE chooses the
+       * window's length.
+       */
+      dailyStartTime: string;
+    };
+
+/**
+ * A period in which GKE runs no non-emergency maintenance.
+ */
+export interface ClusterMaintenanceExclusion {
+  /** Start of the exclusion, as an RFC 3339 timestamp. */
+  startTime: string;
+  /** End of the exclusion, as an RFC 3339 timestamp. */
+  endTime: string;
+  /**
+   * Which upgrades the exclusion blocks: `NO_UPGRADES` (at most 30 days),
+   * `NO_MINOR_UPGRADES` or `NO_MINOR_OR_NODE_UPGRADES`.
+   * @default "NO_UPGRADES"
+   */
+  scope?: container.MaintenanceExclusionOptionsScopeEnum | (string & {});
+}
 
 export type ClusterProps = {
   /**
@@ -96,6 +146,17 @@ export type ClusterProps = {
    */
   masterAuthorizedNetworksConfig?: container.MasterAuthorizedNetworksConfig;
   /**
+   * The control plane's DNS-based (`*.gke.goog`) and IP-based endpoints.
+   * Set `dnsEndpointConfig.allowExternalTraffic` to reach the API server by
+   * DNS name with IAM-authorized Google credentials, and
+   * `ipEndpointsConfig.enabled: false` to remove the IP endpoints entirely.
+   * Alchemy connects through the DNS endpoint whenever the IP endpoint can't
+   * be reached from outside the VPC. Changing
+   * `ipEndpointsConfig.privateEndpointSubnetwork` replaces the cluster;
+   * everything else updates in place.
+   */
+  controlPlaneEndpointsConfig?: container.ControlPlaneEndpointsConfig;
+  /**
    * Cluster datapath implementation (`LEGACY_DATAPATH` or
    * `ADVANCED_DATAPATH` for Dataplane V2).
    */
@@ -150,6 +211,20 @@ export type ClusterProps = {
    * Release channel (`RAPID`, `REGULAR`, `STABLE`, `EXTENDED`).
    */
   releaseChannel?: container.ReleaseChannelChannelEnum | (string & {});
+  /**
+   * When GKE may run automatic maintenance such as upgrades. Emergency
+   * maintenance can still happen outside it. GKE needs at least 48 hours
+   * of availability in any 32 days. Updates in place. Never declaring it
+   * leaves the cluster's window alone; removing it after declaring it
+   * clears the window.
+   */
+  maintenanceWindow?: ClusterMaintenanceWindow;
+  /**
+   * Named periods in which GKE runs no non-emergency maintenance, keyed by
+   * exclusion name. Updates in place. Never declaring it leaves the
+   * cluster's exclusions alone; removing it after declaring it clears them.
+   */
+  maintenanceExclusions?: Record<string, ClusterMaintenanceExclusion>;
   /**
    * Zones in which nodes should run. Must include the cluster's primary
    * zone for zonal clusters.
@@ -284,6 +359,14 @@ export type Cluster = Resource<
     privateClusterConfig: container.PrivateClusterConfig | undefined;
     /** Control-plane authorized networks. */
     masterAuthorizedNetworksConfig: container.MasterAuthorizedNetworksConfig | undefined;
+    /** DNS-based and IP-based control-plane endpoint configuration. */
+    controlPlaneEndpointsConfig: container.ControlPlaneEndpointsConfig | undefined;
+    /**
+     * The control plane's DNS endpoint URL (`https://gke-….gke.goog`). It
+     * serves traffic from outside Google only when
+     * `dnsEndpointConfig.allowExternalTraffic` is set.
+     */
+    dnsEndpoint: string | undefined;
     /** Datapath provider (omitted by GKE for `LEGACY_DATAPATH`). */
     datapathProvider: string | undefined;
     /** Whether Shielded GKE Nodes are enabled. */
@@ -306,6 +389,10 @@ export type Cluster = Resource<
     enableKubernetesAlpha: boolean;
     /** Release channel (`RAPID`, `REGULAR`, …). */
     releaseChannel: string | undefined;
+    /** Maintenance window currently applied. */
+    maintenanceWindow: ClusterMaintenanceWindow | undefined;
+    /** Maintenance exclusions currently applied, keyed by name. */
+    maintenanceExclusions: Record<string, ClusterMaintenanceExclusion>;
     /** Node locations currently configured. */
     nodeLocations: string[];
     /** Services IPv4 CIDR. */
@@ -316,8 +403,35 @@ export type Cluster = Resource<
     createTime: string | undefined;
   },
   KubernetesObjectBinding,
-  Providers
+  Providers,
+  ClusterLookup
 >;
+
+/**
+ * Props for {@link Cluster.lookup}: find a cluster this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface ClusterLookup {
+  /**
+   * Cluster id (the `{cluster}` segment of
+   * `projects/{project}/locations/{location}/clusters/{cluster}`). Must be
+   * 1-40 characters, start with a letter, and match
+   * `[a-z]([a-z0-9-]*[a-z0-9])?`.
+   */
+  clusterId: string;
+  /**
+   * Zone or region (`us-central1-a`, `us-central1`, …). Autopilot clusters
+   * must be regional. `US-CENTRAL1-A` is accepted and normalized to
+   * `us-central1-a`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Kubernetes Engine cluster.
@@ -328,9 +442,10 @@ export type Cluster = Resource<
  * `oauthScopes`), or default-pool node shape (`initialNodeCount`,
  * `machineType`, `diskSizeGb`, `diskType`, `spot`, `preemptible`) replaces
  * the cluster — except that default-pool props are ignored on update while
- * `removeDefaultNodePool` is set. Labels, endpoint access, Shielded Nodes,
+ * `removeDefaultNodePool` is set. Labels, endpoint access (including the
+ * DNS and IP control-plane endpoints), Shielded Nodes,
  * addons, datapath, logging/monitoring, cost management, release channel,
- * and node locations update in place.
+ * maintenance window and exclusions, and node locations update in place.
  *
  * Provisioning typically takes several minutes.
  *
@@ -385,6 +500,27 @@ export type Cluster = Resource<
  * });
  * ```
  *
+ * ### DNS-Based Control Plane Endpoint
+ * **Example:** Reach the API server only through `*.gke.goog`
+ * ```typescript
+ * const cluster = yield* GCP.Container.Cluster("App", {
+ *   controlPlaneEndpointsConfig: {
+ *     dnsEndpointConfig: { allowExternalTraffic: true },
+ *     ipEndpointsConfig: { enabled: false },
+ *   },
+ * });
+ * // Kubernetes workloads connect over the DNS endpoint with Google credentials.
+ * yield* Kubernetes.Manifest("Settings", {
+ *   cluster,
+ *   manifest: {
+ *     apiVersion: "v1",
+ *     kind: "ConfigMap",
+ *     metadata: { name: "settings", namespace: "default" },
+ *     data: { mode: "dns" },
+ *   },
+ * });
+ * ```
+ *
  * ### Autopilot
  * **Example:** Regional Autopilot cluster
  * ```typescript
@@ -411,6 +547,39 @@ export type Cluster = Resource<
  * });
  * ```
  *
+ * ### Maintenance Windows
+ * **Example:** Allow automatic upgrades only on weekends, 00:00-08:00 UTC
+ * ```typescript
+ * const cluster = yield* GCP.Container.Cluster("App", {
+ *   maintenanceWindow: {
+ *     startTime: "2026-01-03T00:00:00Z",
+ *     endTime: "2026-01-03T08:00:00Z",
+ *     recurrence: "FREQ=WEEKLY;BYDAY=SA,SU",
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** A daily window starting at 03:00 UTC
+ * ```typescript
+ * const cluster = yield* GCP.Container.Cluster("App", {
+ *   maintenanceWindow: { dailyStartTime: "03:00" },
+ * });
+ * ```
+ *
+ * **Example:** No upgrades over a holiday
+ * ```typescript
+ * const cluster = yield* GCP.Container.Cluster("App", {
+ *   maintenanceWindow: { dailyStartTime: "03:00" },
+ *   maintenanceExclusions: {
+ *     "black-friday": {
+ *       startTime: "2026-11-27T00:00:00Z",
+ *       endTime: "2026-12-01T00:00:00Z",
+ *       scope: "NO_UPGRADES",
+ *     },
+ *   },
+ * });
+ * ```
+ *
  * ### Reading a Cluster
  * **Example:** Get the bound cluster
  * ```typescript
@@ -427,6 +596,16 @@ export type Cluster = Resource<
  *   main: import.meta.url,
  *   port: 8080,
  * });
+ * ```
+ *
+ * ### Looking up an existing cluster
+ * `Cluster.lookup` references a cluster Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared cluster.
+ *
+ * **Example:** Reference an existing cluster
+ * ```typescript
+ * const cluster = GCP.Container.Cluster.lookup({ clusterId: "my-cluster" });
  * ```
  *
  * @resource
@@ -452,6 +631,13 @@ export class ClusterOperationFailed extends Data.TaggedError(
 
 export class ClusterStillExists extends Data.TaggedError("GCP.Container.ClusterStillExists")<{
   resourceName: string;
+}> {}
+
+/** The cluster exposes no control-plane endpoint Alchemy can connect to. */
+export class ClusterEndpointUnavailable extends Data.TaggedError(
+  "GCP.Container.ClusterEndpointUnavailable",
+)<{
+  message: string;
 }> {}
 
 export class ClusterDeletionProtected extends Data.TaggedError(
@@ -492,6 +678,27 @@ const privateTopology = (config: container.PrivateClusterConfig | undefined) => 
   masterIpv4CidrBlock: config?.masterIpv4CidrBlock ?? "",
   privateEndpointSubnetwork: config?.privateEndpointSubnetwork ?? "",
 });
+
+/**
+ * The part of `controlPlaneEndpointsConfig` an update can change: without
+ * the create-time `privateEndpointSubnetwork` and output-only addresses.
+ */
+const mutableEndpointsConfig = (
+  config: container.ControlPlaneEndpointsConfig | undefined,
+): container.ControlPlaneEndpointsConfig | undefined => {
+  if (config === undefined) return undefined;
+  const { endpoint: _endpoint, ...dns } = config.dnsEndpointConfig ?? {};
+  const {
+    privateEndpointSubnetwork: _subnetwork,
+    publicEndpoint: _publicEndpoint,
+    privateEndpoint: _privateEndpoint,
+    ...ip
+  } = config.ipEndpointsConfig ?? {};
+  return {
+    dnsEndpointConfig: config.dnsEndpointConfig !== undefined ? dns : undefined,
+    ipEndpointsConfig: config.ipEndpointsConfig !== undefined ? ip : undefined,
+  };
+};
 
 const rfc1035 = (name: string): string => {
   let next = name
@@ -542,6 +749,153 @@ const toId = (id: string, clusterId: string | undefined, existing?: string) =>
     );
   });
 
+// RFC 3339 times can be spelled several ways (`Z` or `+00:00`, with or
+// without fractional seconds); compare the instant, not the text.
+const normalizeTime = (value: string | undefined) => {
+  if (value === undefined) return undefined;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? value : new Date(ms).toISOString();
+};
+
+const DEFAULT_EXCLUSION_SCOPE = "NO_UPGRADES";
+
+const maintenanceWindowOf = (
+  window: container.MaintenanceWindow | undefined,
+): ClusterMaintenanceWindow | undefined => {
+  const recurring = window?.recurringWindow;
+  if (recurring?.window?.startTime && recurring.window.endTime && recurring.recurrence) {
+    return {
+      startTime: recurring.window.startTime,
+      endTime: recurring.window.endTime,
+      recurrence: recurring.recurrence,
+    };
+  }
+  const daily = window?.dailyMaintenanceWindow?.startTime;
+  return daily ? { dailyStartTime: daily } : undefined;
+};
+
+const maintenanceExclusionsOf = (
+  window: container.MaintenanceWindow | undefined,
+): Record<string, ClusterMaintenanceExclusion> =>
+  Object.fromEntries(
+    Object.entries(window?.maintenanceExclusions ?? {}).flatMap(([key, value]) =>
+      value?.startTime && value.endTime
+        ? [
+            [
+              key,
+              {
+                startTime: value.startTime,
+                endTime: value.endTime,
+                scope: value.maintenanceExclusionOptions?.scope ?? DEFAULT_EXCLUSION_SCOPE,
+              },
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+
+const toMaintenanceWindowFields = (
+  window: ClusterMaintenanceWindow | undefined,
+): Pick<container.MaintenanceWindow, "recurringWindow" | "dailyMaintenanceWindow"> =>
+  window === undefined
+    ? {}
+    : "dailyStartTime" in window
+      ? { dailyMaintenanceWindow: { startTime: window.dailyStartTime } }
+      : {
+          recurringWindow: {
+            window: { startTime: window.startTime, endTime: window.endTime },
+            recurrence: window.recurrence,
+          },
+        };
+
+const toMaintenanceExclusions = (
+  exclusions: Record<string, ClusterMaintenanceExclusion> | undefined,
+): container.TimeWindowMap =>
+  Object.fromEntries(
+    Object.entries(exclusions ?? {}).map(([key, value]) => [
+      key,
+      {
+        startTime: value.startTime,
+        endTime: value.endTime,
+        maintenanceExclusionOptions: { scope: value.scope ?? DEFAULT_EXCLUSION_SCOPE },
+      },
+    ]),
+  );
+
+/**
+ * The maintenance policy to apply, or `undefined` to leave the cluster's
+ * policy alone. `setMaintenancePolicy` replaces the whole policy, so the
+ * parts the props have never declared are carried over from the observed
+ * policy; a part declared before (`olds`) and removed since is cleared.
+ */
+const desiredMaintenancePolicy = (
+  news: ClusterProps,
+  olds: ClusterProps | undefined,
+  observed: container.MaintenancePolicy | undefined,
+): container.MaintenancePolicy | undefined => {
+  const manageWindow =
+    news.maintenanceWindow !== undefined || olds?.maintenanceWindow !== undefined;
+  const manageExclusions =
+    news.maintenanceExclusions !== undefined || olds?.maintenanceExclusions !== undefined;
+  if (!manageWindow && !manageExclusions) return undefined;
+  const live = observed?.window;
+  const budget = observed?.disruptionBudget;
+  return {
+    window: {
+      ...(manageWindow
+        ? toMaintenanceWindowFields(news.maintenanceWindow)
+        : {
+            recurringWindow: live?.recurringWindow,
+            dailyMaintenanceWindow: live?.dailyMaintenanceWindow?.startTime
+              ? { startTime: live.dailyMaintenanceWindow.startTime }
+              : undefined,
+            recurringMaintenanceWindow: live?.recurringMaintenanceWindow,
+          }),
+      maintenanceExclusions: manageExclusions
+        ? toMaintenanceExclusions(news.maintenanceExclusions)
+        : live?.maintenanceExclusions,
+    },
+    disruptionBudget:
+      budget === undefined
+        ? undefined
+        : {
+            minorVersionDisruptionInterval: budget.minorVersionDisruptionInterval,
+            patchVersionDisruptionInterval: budget.patchVersionDisruptionInterval,
+          },
+  };
+};
+
+// Compare policies by what they mean: instants rather than spellings, the
+// default exclusion scope filled in, and output-only fields left out.
+const canonicalMaintenancePolicy = (policy: container.MaintenancePolicy | undefined) => {
+  const window = policy?.window;
+  const recurring = window?.recurringWindow;
+  return {
+    recurring:
+      recurring === undefined
+        ? undefined
+        : {
+            startTime: normalizeTime(recurring.window?.startTime),
+            endTime: normalizeTime(recurring.window?.endTime),
+            recurrence: recurring.recurrence,
+          },
+    daily: window?.dailyMaintenanceWindow?.startTime,
+    recurringMaintenanceWindow: window?.recurringMaintenanceWindow,
+    exclusions: Object.fromEntries(
+      Object.entries(window?.maintenanceExclusions ?? {}).map(([key, value]) => [
+        key,
+        {
+          startTime: normalizeTime(value?.startTime),
+          endTime: normalizeTime(value?.endTime),
+          scope: value?.maintenanceExclusionOptions?.scope ?? DEFAULT_EXCLUSION_SCOPE,
+        },
+      ]),
+    ),
+    minorVersionDisruptionInterval: policy?.disruptionBudget?.minorVersionDisruptionInterval,
+    patchVersionDisruptionInterval: policy?.disruptionBudget?.patchVersionDisruptionInterval,
+  };
+};
+
 const toAttrs = (
   cluster: container.Cluster,
   project: string,
@@ -554,6 +908,7 @@ const toAttrs = (
   const resolvedProject = parsed.project || project;
   const endpoint = apiServerEndpoint(cluster.endpoint) ?? cluster.endpoint;
   const certificateAuthorityData = cluster.masterAuth?.clusterCaCertificate;
+  const access = controlPlaneAccess(cluster);
   return {
     name: resourceName(resolvedProject, location, clusterId),
     clusterId,
@@ -567,8 +922,8 @@ const toAttrs = (
       clusterId,
       location,
       project: resolvedProject,
-      endpoint,
-      certificateAuthorityData,
+      endpoint: access.endpoint,
+      certificateAuthorityData: access.certificateAuthorityData,
     }),
     kubernetesObjects,
     workloadPool: cluster.workloadIdentityConfig?.workloadPool,
@@ -580,6 +935,10 @@ const toAttrs = (
     ipAllocationPolicy: cluster.ipAllocationPolicy,
     privateClusterConfig: cluster.privateClusterConfig,
     masterAuthorizedNetworksConfig: cluster.masterAuthorizedNetworksConfig,
+    controlPlaneEndpointsConfig: cluster.controlPlaneEndpointsConfig,
+    dnsEndpoint: apiServerEndpoint(
+      cluster.controlPlaneEndpointsConfig?.dnsEndpointConfig?.endpoint,
+    ),
     datapathProvider: cluster.networkConfig?.datapathProvider,
     enableShieldedNodes: cluster.shieldedNodes?.enabled === true,
     addonsConfig: cluster.addonsConfig,
@@ -591,6 +950,8 @@ const toAttrs = (
     autopilot: cluster.autopilot?.enabled === true,
     enableKubernetesAlpha: cluster.enableKubernetesAlpha === true,
     releaseChannel: cluster.releaseChannel?.channel,
+    maintenanceWindow: maintenanceWindowOf(cluster.maintenancePolicy?.window),
+    maintenanceExclusions: maintenanceExclusionsOf(cluster.maintenancePolicy?.window),
     nodeLocations: [...(cluster.locations ?? [])],
     servicesIpv4Cidr: cluster.servicesIpv4Cidr,
     selfLink: cluster.selfLink,
@@ -608,19 +969,17 @@ const getDesiredKubernetesObjects = (
     )
     .map((binding) => binding.data.object);
 
-const getKubernetesTransport = (
-  state: Pick<Cluster["Attributes"], "clusterId" | "endpoint" | "certificateAuthorityData">,
-) =>
+const getKubernetesTransport = (state: Pick<Cluster["Attributes"], "clusterId" | "connection">) =>
   Effect.suspend(() => {
-    if (!state.endpoint || !state.certificateAuthorityData) {
-      throw new Error(
-        `GKE cluster '${state.clusterId}' is missing endpoint or certificate authority data`,
+    const { endpoint, certificateAuthorityData } = state.connection;
+    if (!endpoint) {
+      return Effect.fail(
+        new ClusterEndpointUnavailable({
+          message: `GKE cluster '${state.clusterId}' has no reachable control-plane endpoint`,
+        }),
       );
     }
-    return makeGkeTransport({
-      endpoint: state.endpoint,
-      certificateAuthorityData: state.certificateAuthorityData,
-    });
+    return makeGkeTransport({ endpoint, certificateAuthorityData });
   });
 
 const getByName = (name: string) =>
@@ -816,6 +1175,7 @@ const toCreateBody = (
     ipAllocationPolicy: desiredIpAllocationPolicy(news.ipAllocationPolicy),
     privateClusterConfig: news.privateClusterConfig,
     masterAuthorizedNetworksConfig: news.masterAuthorizedNetworksConfig,
+    controlPlaneEndpointsConfig: news.controlPlaneEndpointsConfig,
     networkConfig:
       news.datapathProvider !== undefined ? { datapathProvider: news.datapathProvider } : undefined,
     shieldedNodes:
@@ -844,6 +1204,7 @@ const toCreateBody = (
     workloadIdentityConfig: { workloadPool: workloadPoolOf(project) },
     releaseChannel:
       channel.length > 0 ? { channel: channel as container.ReleaseChannelChannelEnum } : undefined,
+    maintenancePolicy: desiredMaintenancePolicy(news, undefined, undefined),
     nodePools: autopilot ? undefined : [defaultPool(news)],
   };
 };
@@ -909,6 +1270,17 @@ export const ClusterProvider = () =>
               privateTopology(output.privateClusterConfig),
               privateTopology(news.privateClusterConfig),
             ));
+      // The private endpoint subnetwork is fixed at creation. Compare with
+      // what GKE observed when the previous props left it to GKE.
+      const nextEndpointSubnetwork =
+        news.controlPlaneEndpointsConfig?.ipEndpointsConfig?.privateEndpointSubnetwork;
+      const previousEndpointSubnetwork =
+        olds?.controlPlaneEndpointsConfig?.ipEndpointsConfig?.privateEndpointSubnetwork ??
+        output?.controlPlaneEndpointsConfig?.ipEndpointsConfig?.privateEndpointSubnetwork;
+      const endpointSubnetworkChanged =
+        nextEndpointSubnetwork !== undefined &&
+        previousEndpointSubnetwork !== undefined &&
+        lastSegment(nextEndpointSubnetwork) !== lastSegment(previousEndpointSubnetwork);
       // Default-pool props only describe GKE's bootstrap `default-pool`.
       // Once it is removed (before or after this change) they describe no
       // live node and must not replace the cluster.
@@ -952,6 +1324,7 @@ export const ClusterProvider = () =>
         previousDescription !== nextDescription ||
         ipAllocationChanged ||
         privateTopologyChanged ||
+        endpointSubnetworkChanged ||
         defaultPoolRestored ||
         nodeShapeChanged ||
         autopilotIdentityChanged;
@@ -972,6 +1345,15 @@ export const ClusterProvider = () =>
           previousLocation === nextLocation && previousId !== undefined && nextId === previousId,
       };
     }),
+
+    lookup: Effect.fn(function* ({ clusterId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = resourceName(env.project, location, clusterId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, []);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -1007,7 +1389,7 @@ export const ClusterProvider = () =>
           .map((cluster) => toAttrs(cluster, env.project));
       }),
 
-    reconcile: Effect.fn(function* ({ id, news, output, bindings }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output, bindings }) {
       const env = yield* GcpEnvironment.current;
       const clusterId = yield* toId(id, news.clusterId, output?.clusterId);
       const location = normalizeLocation(news.location ?? output?.location);
@@ -1026,10 +1408,8 @@ export const ClusterProvider = () =>
         const create = Effect.gen(function* () {
           const created = yield* container
             .createProjectsLocationsClusters({
+              cluster: toCreateBody(news, clusterId, desiredLabels, autopilot, env.project),
               parent: `projects/${env.project}/locations/${location}`,
-              body: {
-                cluster: toCreateBody(news, clusterId, desiredLabels, autopilot, env.project),
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {
@@ -1054,7 +1434,7 @@ export const ClusterProvider = () =>
           }
           yield* waitUntilGone(name);
         });
-        const isInternal = (error: { _tag: string; code?: number }) =>
+        const isInternal = (error: { _tag: string; code?: unknown }) =>
           error._tag === "GCP.OperationFailed" && error.code === 13;
         yield* create.pipe(
           Effect.tapError((error) => (isInternal(error) ? removeFailed : Effect.void)),
@@ -1087,11 +1467,9 @@ export const ClusterProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       if (labelsChanged) {
         const labeled = yield* container.setResourceLabelsProjectsLocationsClusters({
+          resourceLabels: desiredLabels,
+          labelFingerprint: live.labelFingerprint,
           name,
-          body: {
-            resourceLabels: desiredLabels,
-            labelFingerprint: live.labelFingerprint,
-          },
         });
         yield* waitForOperation(env.project, location, labeled);
         live = yield* waitUntilReady(name);
@@ -1106,13 +1484,11 @@ export const ClusterProvider = () =>
         (live.monitoringService ?? "") !== (desiredMonitoring ?? "")
       ) {
         const serviced = yield* container.updateProjectsLocationsClusters({
-          name,
-          body: {
-            update: {
-              desiredLoggingService: desiredLogging,
-              desiredMonitoringService: desiredMonitoring,
-            },
+          update: {
+            desiredLoggingService: desiredLogging,
+            desiredMonitoringService: desiredMonitoring,
           },
+          name,
         });
         yield* waitForOperation(env.project, location, serviced);
         live = yield* waitUntilReady(name);
@@ -1128,10 +1504,7 @@ export const ClusterProvider = () =>
       // GKE applies exactly one `desired*` field per update request.
       const applyUpdate = (update: container.ClusterUpdate) =>
         Effect.gen(function* () {
-          const updated = yield* container.updateProjectsLocationsClusters({
-            name,
-            body: { update },
-          });
+          const updated = yield* container.updateProjectsLocationsClusters({ update, name });
           yield* waitForOperation(env.project, location, updated);
           return yield* waitUntilReady(name);
         });
@@ -1147,6 +1520,29 @@ export const ClusterProvider = () =>
         live = yield* applyUpdate({ desiredLocations });
       }
 
+      // `ClusterUpdate` has no maintenance field. `setMaintenancePolicy`
+      // replaces the whole policy and needs the live `resourceVersion`, so
+      // a concurrent change fails instead of being overwritten.
+      const maintenancePolicy = desiredMaintenancePolicy(news, olds, live.maintenancePolicy);
+      if (
+        maintenancePolicy !== undefined &&
+        !deepEqual(
+          canonicalMaintenancePolicy(live.maintenancePolicy),
+          canonicalMaintenancePolicy(maintenancePolicy),
+          { stripNullish: true },
+        )
+      ) {
+        const scheduled = yield* container.setMaintenancePolicyProjectsLocationsClusters({
+          maintenancePolicy: {
+            ...maintenancePolicy,
+            resourceVersion: live.maintenancePolicy?.resourceVersion,
+          },
+          name,
+        });
+        yield* waitForOperation(env.project, location, scheduled);
+        live = yield* waitUntilReady(name);
+      }
+
       if (
         news.masterAuthorizedNetworksConfig !== undefined &&
         !matchesDesired(live.masterAuthorizedNetworksConfig, news.masterAuthorizedNetworksConfig)
@@ -1154,6 +1550,14 @@ export const ClusterProvider = () =>
         live = yield* applyUpdate({
           desiredMasterAuthorizedNetworksConfig: news.masterAuthorizedNetworksConfig,
         });
+      }
+
+      const desiredEndpoints = mutableEndpointsConfig(news.controlPlaneEndpointsConfig);
+      if (
+        desiredEndpoints !== undefined &&
+        !matchesDesired(live.controlPlaneEndpointsConfig, desiredEndpoints)
+      ) {
+        live = yield* applyUpdate({ desiredControlPlaneEndpointsConfig: desiredEndpoints });
       }
 
       const desiredPrivateEndpoint = news.privateClusterConfig?.enablePrivateEndpoint;
@@ -1236,12 +1640,10 @@ export const ClusterProvider = () =>
       const observedPool = live.workloadIdentityConfig?.workloadPool ?? "";
       if (observedPool !== desiredPool) {
         const identified = yield* container.updateProjectsLocationsClusters({
-          name,
-          body: {
-            update: {
-              desiredWorkloadIdentityConfig: { workloadPool: desiredPool },
-            },
+          update: {
+            desiredWorkloadIdentityConfig: { workloadPool: desiredPool },
           },
+          name,
         });
         yield* waitForOperation(env.project, location, identified);
         live = yield* waitUntilReady(name);

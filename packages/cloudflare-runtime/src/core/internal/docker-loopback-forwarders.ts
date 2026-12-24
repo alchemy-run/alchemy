@@ -106,8 +106,13 @@ export const makeDockerLoopbackForwarders = Effect.fnUntraced(function* (options
       ),
       Effect.catchCause((cause) =>
         // A completed readiness signal means this is a failure after startup.
-        Effect.flatMap(Deferred.failCause(ready, cause), (failedStartup) =>
-          failedStartup || Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning(cause),
+        ready.pipe(
+          Deferred.failCause(cause),
+          Effect.flatMap((failedStartup) =>
+            failedStartup || Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : Effect.logWarning(cause),
+          ),
         ),
       ),
     );

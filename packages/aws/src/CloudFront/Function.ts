@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
 
@@ -76,8 +77,18 @@ export interface Function extends Resource<
     keyValueStoreArns: string[];
   },
   never,
-  Providers
+  Providers,
+  FunctionLookup
 > {}
+
+/**
+ * Props for {@link Function.lookup}: find a CloudFront function this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface FunctionLookup {
+  /** The name of the existing function. */
+  functionName: string;
+}
 
 /**
  * A CloudFront Function for viewer request and response customization.
@@ -97,6 +108,17 @@ export interface Function extends Resource<
  * }
  * `,
  * });
+ * ```
+ *
+ * ### Looking up an existing CloudFront function
+ * `Function.lookup` references a CloudFront function Alchemy doesn't manage (created in the
+ * console or by another stack), found by `functionName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Attach an existing CloudFront function to a distribution
+ * ```typescript
+ * const rewrite = AWS.CloudFront.Function.lookup({ functionName: "rewrite-index" });
+ * const functionArn = rewrite.functionArn;
  * ```
  *
  * @resource
@@ -170,6 +192,13 @@ export const FunctionProvider = () =>
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* ({ functionName: name }) {
+          const current = yield* getCurrent(name);
+          if (!current?.FunctionSummary) {
+            return undefined;
+          }
+          return toAttrs(current.FunctionSummary, current.ETag, name);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.functionName ?? (yield* createName(id, olds ?? {}));
           const current = yield* getCurrent(name);
@@ -200,7 +229,7 @@ export const FunctionProvider = () =>
                   Runtime: news.runtime ?? "cloudfront-js-2.0",
                   KeyValueStoreAssociations: toKvAssociations(news.keyValueStoreArns),
                 },
-                FunctionCode: new TextEncoder().encode(news.code),
+                FunctionCode: Redacted.make(new TextEncoder().encode(news.code)),
               })
               .pipe(
                 Effect.catchTag("FunctionAlreadyExists", () =>
@@ -243,7 +272,7 @@ export const FunctionProvider = () =>
                     "cloudfront-js-2.0",
                   KeyValueStoreAssociations: toKvAssociations(news.keyValueStoreArns),
                 },
-                FunctionCode: new TextEncoder().encode(news.code),
+                FunctionCode: Redacted.make(new TextEncoder().encode(news.code)),
               })
               .pipe(
                 Effect.retry({

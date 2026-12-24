@@ -4,15 +4,16 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   encodeOwnership,
-  fingerprint,
   hasAlchemyLabelMap,
   hasOwnershipMarker,
   locationParent,
@@ -43,7 +44,7 @@ export type ImageImportProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * import. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -96,8 +97,32 @@ export type ImageImport = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ImageImportLookup
 >;
+
+/**
+ * Props for {@link ImageImport.lookup}: find an image import this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface ImageImportLookup {
+  /**
+   * Image import id (the `{imageImport}` segment of
+   * `projects/{project}/locations/{location}/imageImports/{imageImport}`).
+   */
+  imageImportId: string;
+  /**
+   * Region (`us-central1`, …). `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A VM Migration image import from a Cloud Storage file into a Compute
@@ -129,6 +154,19 @@ export type ImageImport = Resource<
  *     machineImageName: "imported-machine",
  *     targetProject: target.name,
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing image import
+ * `ImageImport.lookup` references an image import Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * image import.
+ *
+ * **Example:** Reference an existing image import
+ * ```typescript
+ * const imageImport = GCP.VMMigration.ImageImport.lookup({
+ *   imageImportId: "my-image-import",
  * });
  * ```
  *
@@ -246,11 +284,12 @@ export const ImageImportProvider = () =>
         (news.cloudStorageUri !== undefined &&
           (olds?.cloudStorageUri ?? output?.cloudStorageUri) !== undefined &&
           news.cloudStorageUri !== (olds?.cloudStorageUri ?? output?.cloudStorageUri)) ||
-        fingerprint(news.encryption) !== fingerprint(olds?.encryption ?? output?.encryption) ||
-        fingerprint(news.diskImageTargetDefaults) !==
-          fingerprint(olds?.diskImageTargetDefaults ?? output?.diskImageTargetDefaults) ||
-        fingerprint(news.machineImageTargetDefaults) !==
-          fingerprint(olds?.machineImageTargetDefaults ?? output?.machineImageTargetDefaults);
+        stablePrunedJson(news.encryption) !==
+          stablePrunedJson(olds?.encryption ?? output?.encryption) ||
+        stablePrunedJson(news.diskImageTargetDefaults) !==
+          stablePrunedJson(olds?.diskImageTargetDefaults ?? output?.diskImageTargetDefaults) ||
+        stablePrunedJson(news.machineImageTargetDefaults) !==
+          stablePrunedJson(olds?.machineImageTargetDefaults ?? output?.machineImageTargetDefaults);
       return replaceOnIdentity({
         previousId: olds?.imageImportId ?? output?.imageImportId,
         nextId: news.imageImportId ?? olds?.imageImportId ?? output?.imageImportId,
@@ -262,6 +301,15 @@ export const ImageImportProvider = () =>
         extra,
       });
     }),
+
+    lookup: Effect.fn(function* ({ imageImportId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, imageImportId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -305,14 +353,12 @@ export const ImageImportProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsImageImports({
+            cloudStorageUri: news.cloudStorageUri,
+            diskImageTargetDefaults,
+            machineImageTargetDefaults,
+            encryption: news.encryption,
             parent: locationParent(env.project, location),
             imageImportId,
-            body: {
-              cloudStorageUri: news.cloudStorageUri,
-              diskImageTargetDefaults,
-              machineImageTargetDefaults,
-              encryption: news.encryption,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

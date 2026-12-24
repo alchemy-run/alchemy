@@ -4,17 +4,18 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitForOperation } from "./operations.ts";
 import {
   DataplexNotResolved,
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   isPendingState,
   listChildResources,
@@ -121,7 +122,7 @@ export type LakesTaskProps = {
   lake: string;
   /**
    * Region used when `lake` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -193,8 +194,36 @@ export type LakesTask = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  LakesTaskLookup
 >;
+
+/**
+ * Props for {@link LakesTask.lookup}: find a lakes task this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface LakesTaskLookup {
+  /**
+   * Task id.
+   */
+  taskId: string;
+  /**
+   * Region used when `lake` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent lake. Full name
+   * `projects/{project}/locations/{location}/lakes/{lake}` or the lake id
+   * (combined with `location`).
+   */
+  lake: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Dataplex lake task — a Spark or notebook job scheduled against a lake.
@@ -220,6 +249,20 @@ export type LakesTask = Resource<
  *   triggerSpec: { type: "RECURRING", schedule: "0 2 * * *" },
  *   executionSpec: { serviceAccount },
  *   notebook: { notebook: "gs://bucket/job.ipynb" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing lakes task
+ * `LakesTask.lookup` references a lakes task Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * lakes task.
+ *
+ * **Example:** Reference an existing lakes task
+ * ```typescript
+ * const lakesTask = GCP.Dataplex.LakesTask.lookup({
+ *   taskId: "my-task",
+ *   lake: "my-lake",
  * });
  * ```
  *
@@ -363,6 +406,16 @@ export const LakesTaskProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ taskId, location: lookupLocation, lake: lookupLake }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const lake = lakeOf(lookupLake ?? "", env.project, location);
+      const name = resourceName(lake, taskId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -403,17 +456,15 @@ export const LakesTaskProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsLakesTasks({
+            description: news.description,
+            displayName: news.displayName,
+            labels: desiredLabels,
+            triggerSpec,
+            executionSpec,
+            spark: news.spark,
+            notebook: news.notebook,
             parent: lake,
             taskId,
-            body: {
-              description: news.description,
-              displayName: news.displayName,
-              labels: desiredLabels,
-              triggerSpec,
-              executionSpec,
-              spark: news.spark,
-              notebook: news.notebook,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -431,10 +482,13 @@ export const LakesTaskProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
-      const triggerChanged = fingerprint(current.triggerSpec) !== fingerprint(triggerSpec);
-      const executionChanged = fingerprint(current.executionSpec) !== fingerprint(executionSpec);
-      const sparkChanged = fingerprint(current.spark) !== fingerprint(news.spark);
-      const notebookChanged = fingerprint(current.notebook) !== fingerprint(news.notebook);
+      const triggerChanged =
+        stablePrunedJson(current.triggerSpec) !== stablePrunedJson(triggerSpec);
+      const executionChanged =
+        stablePrunedJson(current.executionSpec) !== stablePrunedJson(executionSpec);
+      const sparkChanged = stablePrunedJson(current.spark) !== stablePrunedJson(news.spark);
+      const notebookChanged =
+        stablePrunedJson(current.notebook) !== stablePrunedJson(news.notebook);
 
       if (
         labelsChanged ||
@@ -455,17 +509,15 @@ export const LakesTaskProvider = () =>
           notebookChanged ? "notebook" : undefined,
         ].filter((field): field is string => field !== undefined);
         const operation = yield* dataplex.patchProjectsLocationsLakesTasks({
+          description: news.description,
+          displayName: news.displayName,
+          labels: desiredLabels,
+          triggerSpec,
+          executionSpec,
+          spark: news.spark,
+          notebook: news.notebook,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            description: news.description,
-            displayName: news.displayName,
-            labels: desiredLabels,
-            triggerSpec,
-            executionSpec,
-            spark: news.spark,
-            notebook: news.notebook,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(current.name ?? name);

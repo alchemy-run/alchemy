@@ -1,178 +1,132 @@
-import type * as cf from "@cloudflare/workers-types";
-import type { HttpEffect } from "alchemy/Http";
+import { AlchemyContext } from "alchemy/AlchemyContext";
+import * as CoreBinding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
-import type { FunctionContext, FunctionListener } from "alchemy/Runtime/Function";
-import { packEnvValueKeepRedacted, RuntimeContext, unpackEnvValue } from "alchemy/RuntimeContext";
-import * as ConfigProvider from "effect/ConfigProvider";
-import * as Context from "effect/Context";
+import {
+  type OidcAudienceRequest,
+  type OidcIdentity,
+  OidcTokenError,
+  unpackEnvValue,
+} from "alchemy/RuntimeContext";
+import {
+  makeWorkerRuntimeContext as makeWorkerdRuntimeContext,
+  type WorkerRuntimeContext,
+} from "alchemy/Workers/Workerd/WorkerRuntimeContext";
+import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import * as Scope from "effect/Scope";
-import * as Tracer from "effect/Tracer";
+import * as Redacted from "effect/Redacted";
 import type { WorkflowExport } from "../Workflows/Workflow.ts";
 import type { DurableObjectExport } from "./DurableObject.ts";
-import { makeRequestHandler } from "./HttpServer.ts";
 import type { SqlMigrationsExport } from "./SqlMigrationsRuntime.ts";
 import { WebhookHostLive } from "./WebhookHost.ts";
-import {
-  EventLifetime,
-  ExportedHandlerMethods,
-  WorkerEnvironment,
-  WorkerExecutionContext,
-  WorkerTypeId,
-  type WorkerEvent,
-} from "./WorkerRuntime.ts";
+import type { EntrypointExport } from "./WorkerEntrypoint.ts";
+import { WorkerExecutionContext, WorkerTypeId } from "./WorkerRuntime.ts";
 
-export type WorkerExport = DurableObjectExport | WorkflowExport | SqlMigrationsExport;
+export type { WorkerRuntimeContext } from "alchemy/Workers/Workerd/WorkerRuntimeContext";
 
-export interface WorkerRuntimeContext extends FunctionContext {
-  export(name: string, value: any): Effect.Effect<void>;
-  shape: () => Record<string, any>;
+export type WorkerExport =
+  | DurableObjectExport
+  | WorkflowExport
+  | EntrypointExport
+  | SqlMigrationsExport;
+
+export const makeWorkerRuntimeContext = (id: string): WorkerRuntimeContext =>
+  Object.assign(
+    makeWorkerdRuntimeContext(id, {
+      type: WorkerTypeId,
+      // Every Worker can receive webhooks, so event sources need no host wiring.
+      hostServices: WebhookHostLive,
+      eventServices: [WorkerExecutionContext],
+    }),
+    { oidcAudience, oidcToken },
+  );
+
+/**
+ * Workers OIDC tokens: an `oidc_token` binding issues short-lived JWTs for
+ * the Worker's own identity, for the one audience it names. Every token is
+ * signed by `https://oidc.cloudflare.com/accounts/<account>` and names the
+ * Worker by its immutable ID (`sub = worker:<id>`), which a deleted and
+ * recreated Worker doesn't inherit. AWS, GCP and Azure trust that issuer
+ * and subject, so a Worker's bindings reach them with no key Alchemy
+ * created.
+ *
+ * See https://blog.cloudflare.com/oidc-workers-bindings.
+ */
+const OIDC_ISSUER_ORIGIN = "https://oidc.cloudflare.com";
+
+/** `ALCHEMY_OIDC_<name>` holds the binding; `<binding>_AUDIENCE` its audience. */
+const oidcBindingName = (name: string) => `ALCHEMY_OIDC_${name}`;
+const AUDIENCE_SUFFIX = "_AUDIENCE";
+
+/**
+ * Add an `oidc_token` binding for the request's audience to the Worker, and
+ * return the issuer and subject of its tokens. A Worker running locally
+ * (`alchemy dev`) has no such binding, so it issues nothing.
+ */
+const oidcAudience = (request: OidcAudienceRequest) =>
+  Effect.gen(function* () {
+    // Deploy-time only: a Worker bundle drops the rest.
+    if (globalThis.__ALCHEMY_RUNTIME__) return undefined;
+    const context = yield* Effect.serviceOption(AlchemyContext);
+    if (Option.isSome(context) && context.value.dev) return undefined;
+    const host = yield* CoreBinding.Host;
+    if (host === undefined || host.Type !== WorkerTypeId) return undefined;
+    const worker = host as unknown as {
+      workerId: Output.Output<string>;
+      accountId: Output.Output<string>;
+      bind: (name: string, data: unknown) => Effect.Effect<void>;
+    };
+    const name = oidcBindingName(request.name);
+    yield* worker.bind(name, {
+      bindings: [
+        {
+          type: "oidc_token",
+          name,
+          audience: request.audience,
+          ...(request.alg === undefined ? {} : { alg: request.alg }),
+        },
+      ],
+      // The binding doesn't say its audience at runtime; `oidcToken` finds
+      // it by this.
+      env: { [`${name}${AUDIENCE_SUFFIX}`]: request.audience },
+    });
+    return {
+      issuer: Output.interpolate`${OIDC_ISSUER_ORIGIN}/accounts/${worker.accountId}`,
+      subject: Output.interpolate`worker:${worker.workerId}`,
+    } satisfies OidcIdentity;
+  });
+
+/** The runtime value of an `oidc_token` binding. */
+interface OidcTokenBinding {
+  getToken(): Promise<string>;
 }
 
-export const makeWorkerRuntimeContext = (id: string): WorkerRuntimeContext => {
-  const listeners: Effect.Effect<FunctionListener>[] = [];
-  const exports: Record<string, WorkerExport> = {};
-  const env: Record<string, any> = {};
-  let userShape: Record<string, unknown> | undefined;
-
-  const ctx = {
-    Type: WorkerTypeId,
-    id,
-    env,
-    shape: () => userShape!,
-    get: (key: string) =>
-      Effect.serviceOption(WorkerEnvironment).pipe(
-        Effect.map(Option.getOrUndefined),
-        // Key is already canonical (see RuntimeContext.sanitizeKey). Read
-        // straight from `WorkerEnvironment` — see `unpackEnvValue` for why
-        // this must never resolve through `Config.String`.
-        Effect.map((env) => unpackEnvValue(env?.[key])),
-      ) as any,
-    set: (key: string, output: Output.Output) =>
-      Effect.sync(() => {
-        // `packEnvValueKeepRedacted` keeps the Redacted wrapper on the
-        // outside so the put-worker loop can deploy secrets via
-        // `secret_text` instead of leaking them as `plain_text`, while the
-        // inner marker lets the runtime `get` accessor rebuild the wrapper
-        // after Cloudflare hands the binding back as a plain string.
-        env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
-        return key;
-      }),
-    serve: <Req = never>(
-      handler: HttpEffect<Req> | Effect.Effect<HttpEffect<Req>>,
-      options?: { shape?: Record<string, unknown> },
-    ) => {
-      // Capture the user's full default-export shape so `exports` can
-      // expose any non-handler methods on it as RPC methods on the
-      // deployed `WorkerEntrypoint` subclass — see `__rpc__` below.
-      if (options?.shape) userShape = options.shape;
-      return ctx.listen(makeRequestHandler(handler));
-    },
-    listen: ((handler: FunctionListener | Effect.Effect<FunctionListener>) =>
-      Effect.gen(function* () {
-        // Listeners (`cron`, `email`, queue consumers, webhook routes) are
-        // registered inside the Worker's init effect, so their requirements
-        // are met by whatever init provided to itself. Capture that context and run each of the handler's
-        // events in it, minus what the bridge supplies per event. Init's
-        // `ConfigProvider` is Platform's config interceptor; handlers read
-        // config through the bridge's runtime provider.
-        const services = (yield* Effect.context<never>()).pipe(
-          Context.omit(
-            ConfigProvider.ConfigProvider,
-            EventLifetime,
-            Layer.CurrentMemoMap,
-            Logger.CurrentLoggers,
-            RuntimeContext,
-            Scope.Scope,
-            Tracer.ParentSpan,
-            Tracer.Tracer,
-            WorkerExecutionContext,
-          ),
-        );
-        const withServices =
-          (listener: FunctionListener): FunctionListener =>
-          (event) => {
-            const eff = listener(event);
-            return Effect.isEffect(eff) ? Effect.provide(eff, services) : eff;
-          };
-        listeners.push(
-          Effect.isEffect(handler)
-            ? Effect.map(Effect.provide(handler, services), withServices)
-            : Effect.succeed(withServices(handler)),
-        );
-      })) as any as FunctionContext["listen"],
-    export: (name: string, value: any) =>
-      Effect.sync(() => {
-        exports[name] = value;
-      }),
-    // Every Worker can receive webhooks, so event sources need no host wiring.
-    hostServices: WebhookHostLive,
-    planServices: Layer.mergeAll(Layer.succeed(WorkerEnvironment, {})),
-    exports: Effect.gen(function* () {
-      const handlers = yield* Effect.all(listeners, {
-        concurrency: "unbounded",
+/**
+ * Mint a token for `audience` with the `oidc_token` binding that
+ * {@link oidcAudience} added for it. Each call signs a fresh JWT that lives
+ * five minutes.
+ */
+const oidcToken = (audience: string) =>
+  Effect.gen(function* () {
+    const env = Option.getOrUndefined(yield* Effect.serviceOption(WorkerEnvironment)) as
+      | Record<string, unknown>
+      | undefined;
+    const key = Object.keys(env ?? {}).find(
+      (key) =>
+        key.startsWith(oidcBindingName("")) &&
+        key.endsWith(AUDIENCE_SUFFIX) &&
+        unpackEnvValue(env![key] as string | undefined) === audience,
+    );
+    const binding = key && (env![key.slice(0, -AUDIENCE_SUFFIX.length)] as OidcTokenBinding);
+    if (!binding || typeof binding.getToken !== "function") {
+      return yield* new OidcTokenError({
+        message: `This Worker has no oidc_token binding for the audience ${audience}`,
       });
-      const services = yield* Effect.context();
-
-      const dispatch =
-        (type: WorkerEvent["type"]) =>
-        (request: any, env: unknown, context: cf.ExecutionContext) => {
-          const event: WorkerEvent = {
-            kind: "Cloudflare.Workers.WorkerEvent",
-            type,
-            input: request,
-            env,
-            context,
-          };
-          const effects: Effect.Effect<unknown>[] = [];
-          for (const handler of handlers) {
-            const eff = handler(event);
-            if (Effect.isEffect(eff)) {
-              effects.push(eff);
-            }
-          }
-          if (effects.length === 1) {
-            return [effects[0], services];
-          }
-          if (effects.length > 1) {
-            return [
-              Effect.all(effects, { concurrency: "unbounded" }).pipe(
-                Effect.map((results) => {
-                  for (const result of results) {
-                    if (result instanceof Response) return result;
-                  }
-                  return results[results.length - 1];
-                }),
-              ),
-              services,
-            ];
-          }
-          return [
-            Effect.die(new Error(`No event handler found for event type '${type}'`)),
-            services,
-          ];
-        };
-
-      // RPC method dispatchers — one per non-handler method on the user's
-      // shape. Each dispatcher is invoked by the WorkerEntrypoint bridge
-      // as `dispatcher(args, ctx)`: `args` are the user-facing call args,
-      // `ctx` is the `this.ctx` that Cloudflare hands the bridge per RPC
-      // request. The dispatcher runs the user effect with the same runtime
-      // layer the fetch path uses, then envelope-encodes the result so
-      // `Effect.fail` round-trips as `RpcErrorEnvelope` and `Stream` as
-      // `RpcStreamEnvelope` (consumers wrap the binding with
-      // `toRpcAsync`/`bindWorker` to decode).
-
-      return {
-        ...exports,
-        default: Object.fromEntries(
-          ExportedHandlerMethods.map((method) => [method, dispatch(method)]),
-        ),
-      };
-    }),
-  };
-  return ctx;
-};
+    }
+    const token = yield* Effect.tryPromise({
+      try: () => binding.getToken(),
+      catch: (cause) =>
+        new OidcTokenError({ message: `Minting an OIDC token for ${audience}`, cause }),
+    });
+    return Redacted.make(token);
+  });

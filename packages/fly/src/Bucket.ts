@@ -2,14 +2,15 @@ import { fromCredentials, type Credentials } from "@distilled.cloud/aws/Credenti
 import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
 import type { RegionName } from "@distilled.cloud/aws/Region";
 import * as S3 from "@distilled.cloud/aws/s3";
-import type { AddOnsResponseEdgesItemNode } from "@distilled.cloud/fly-io/addons";
-import * as addons from "@distilled.cloud/fly-io/addons";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags } from "alchemy/Tags";
+import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,8 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { resolveOrgSlug } from "./Environment.ts";
 import { TigrisCredentialsMissing } from "./Errors.ts";
-import { createFlyAppName, matchesAlchemyPhysicalName } from "./Metadata.ts";
+import * as AddOns from "./internal/AddOns.ts";
+import { createFlyResourceName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Env-var names Tigris HTTP bindings write onto an App (same as `fly storage create`). */
@@ -42,8 +44,8 @@ export type BucketSecretName = (typeof BUCKET_SECRET_NAMES)[number];
 export interface BucketShadow {
   /** Shadow-bucket access key id. */
   accessKey: string;
-  /** Shadow-bucket secret. Wrap with `Redacted.make`. */
-  secretKey: Redacted.Redacted<string> | string;
+  /** Shadow-bucket secret. */
+  secretKey: Redacted.Redacted<string>;
   /** Shadow-bucket region. */
   region: string;
   /** Shadow-bucket name. */
@@ -114,8 +116,8 @@ export type Bucket = Resource<
     domainName: string | undefined;
     /** Tigris accelerate. */
     accelerate: boolean;
-    /** Tigris SSO dashboard URL, if the API returned one. */
-    ssoLink: string | undefined;
+    /** Redacted Tigris SSO dashboard URL, if the API returned one. */
+    ssoLink: Redacted.Redacted<string> | undefined;
     /** RFC3339 creation timestamp. */
     createdAt: string | undefined;
     /**
@@ -140,8 +142,18 @@ export type Bucket = Resource<
     bucketName: Redacted.Redacted<string> | undefined;
   },
   never,
-  Providers
+  Providers,
+  BucketLookup
 >;
+
+/**
+ * Props for {@link Bucket.lookup}: find a Tigris bucket this stack
+ * doesn't manage by its name.
+ */
+export interface BucketLookup {
+  /** Tigris bucket / add-on name. */
+  name: string;
+}
 
 /**
  * A Fly.Bucket is Tigris S3-compatible object storage, billed through
@@ -156,6 +168,14 @@ export type Bucket = Resource<
  * ```typescript
  * const data = yield* Fly.Bucket("Data");
  * ```
+ *
+ * :::caution[Tigris access keys are returned once]
+ * Tigris returns a bucket's S3 access keys only from `createAddOn`. If a
+ * create is interrupted after the bucket is created and tagged but before
+ * state persists the keys, resuming fails with {@link TigrisCredentialsMissing}
+ * instead of committing empty credentials; destroy and redeploy to mint a new
+ * bucket.
+ * :::
  *
  * ### A stable name
  * Pass `name` when you need a stable Tigris bucket name.
@@ -183,7 +203,8 @@ export type Bucket = Resource<
  * ```
  *
  * :::caution[Changing `orgSlug` replaces the Bucket]
- * The bucket is created in the new org. The old bucket is deleted.
+ * A bucket cannot move between orgs. When `name` is pinned, the old bucket
+ * is deleted first because Tigris bucket names are globally unique.
  * :::
  *
  * ### Public access
@@ -252,6 +273,18 @@ export type Bucket = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing bucket
+ * `Bucket.lookup` references a bucket Alchemy doesn't manage (created with
+ * `fly storage create` or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted. Tigris returns a bucket's access keys
+ * only when it is created, so a looked-up bucket's credential attributes
+ * are `undefined` unless Fly still reports them.
+ *
+ * **Example:** Reference an existing bucket
+ * ```typescript
+ * const assets = Fly.Bucket.lookup({ name: "my-assets" });
+ * ```
+ *
  * @resource
  * @product Bucket
  */
@@ -274,7 +307,11 @@ export class BucketProvisionFailed extends Data.TaggedError("Fly.BucketProvision
 class BucketPending extends Data.TaggedError("Fly.BucketPending")<{
   resourceName: string;
   status: string;
-}> {}
+}> {
+  override get message() {
+    return `Tigris bucket ${this.resourceName} is still ${this.status}`;
+  }
+}
 
 /**
  * Fly lists an add-on whose Tigris bucket is gone, and Fly's delete
@@ -313,7 +350,7 @@ const resolveBucketName = (id: string, name: string | undefined, existing?: stri
   Effect.gen(function* () {
     if (name !== undefined) return sanitizeFlyBucketName(name);
     if (existing !== undefined) return existing;
-    return yield* createFlyAppName(id);
+    return yield* createFlyResourceName(id);
   });
 
 const asRecord = (value: unknown): Record<string, unknown> => {
@@ -354,23 +391,7 @@ const keepSecret = (
 const envString = (env: Record<string, unknown>, key: BucketSecretName): string | undefined =>
   asString(env[key]);
 
-type ObservedAddOn = Pick<
-  AddOnsResponseEdgesItemNode,
-  | "id"
-  | "name"
-  | "status"
-  | "errorMessage"
-  | "environment"
-  | "options"
-  | "metadata"
-  | "ssoLink"
-  | "createdAt"
-> & {
-  organization?: { slug?: string | null; rawSlug?: string } | null;
-};
-
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
+type ObservedAddOn = AddOns.AddOnRow;
 
 const desiredOptions = (props: BucketProps): Record<string, unknown> => {
   const options: Record<string, unknown> = {
@@ -381,7 +402,7 @@ const desiredOptions = (props: BucketProps): Record<string, unknown> => {
   if (props.shadowBucket !== undefined) {
     options.shadow_bucket = {
       access_key: props.shadowBucket.accessKey,
-      secret_key: unwrapSecret(props.shadowBucket.secretKey),
+      secret_key: Redacted.value(props.shadowBucket.secretKey),
       region: props.shadowBucket.region,
       name: props.shadowBucket.name,
       endpoint: props.shadowBucket.endpoint,
@@ -405,10 +426,7 @@ const toAttrs = (
   const env = asRecord(addOn.environment);
   const name = addOn.name ?? fallback?.name ?? previous?.name ?? "";
   const orgSlug =
-    asString(addOn.organization?.slug) ??
-    asString(addOn.organization?.rawSlug) ??
-    fallback?.orgSlug ??
-    previous?.orgSlug;
+    asString(addOn.orgRawSlug) ?? asString(addOn.orgSlug) ?? fallback?.orgSlug ?? previous?.orgSlug;
   return {
     addOnId: addOn.id,
     name,
@@ -447,24 +465,7 @@ const hasAlchemyMetadata = (metadata: unknown): boolean => {
 const isOwnedAddOn = (addOn: ObservedAddOn): boolean =>
   matchesAlchemyPhysicalName(addOn.name ?? undefined) || hasAlchemyMetadata(addOn.metadata);
 
-export const listTigrisAddOns = Effect.fn(function* () {
-  const rows: AddOnsResponseEdgesItemNode[] = [];
-  let after: string | undefined;
-  for (let i = 0; i < 8; i++) {
-    const page = yield* addons.addOns({
-      type: TIGRIS,
-      first: 50,
-      after,
-    });
-    for (const edge of page.edges ?? []) {
-      if (edge?.node != null) rows.push(edge.node);
-    }
-    if (!page.pageInfo.hasNextPage) break;
-    after = page.pageInfo.endCursor ?? undefined;
-    if (after === undefined || after.length === 0) break;
-  }
-  return rows;
-});
+export const listTigrisAddOns = () => AddOns.listAddOns(TIGRIS);
 
 const findById = (addOnId: string) =>
   listTigrisAddOns().pipe(Effect.map((addOns) => addOns.find((addOn) => addOn.id === addOnId)));
@@ -482,31 +483,25 @@ const pendingStatus = (status: string | undefined) =>
 
 const waitUntilReady = (name: string, addOnId: string) =>
   findById(addOnId).pipe(
-    Effect.flatMap(
-      (
-        addOn,
-      ): Effect.Effect<AddOnsResponseEdgesItemNode, BucketPending | BucketProvisionFailed> => {
-        if (addOn === undefined) {
-          return Effect.fail(new BucketPending({ resourceName: name, status: "missing" }));
-        }
-        const status = addOn.status ?? undefined;
-        if (failedStatus(status)) {
-          return Effect.fail(
-            new BucketProvisionFailed({
-              resourceName: name,
-              status,
-              errorMessage: addOn.errorMessage ?? undefined,
-            }),
-          );
-        }
-        if (pendingStatus(status)) {
-          return Effect.fail(
-            new BucketPending({ resourceName: name, status: status ?? "creating" }),
-          );
-        }
-        return Effect.succeed(addOn);
-      },
-    ),
+    Effect.flatMap((addOn): Effect.Effect<ObservedAddOn, BucketPending | BucketProvisionFailed> => {
+      if (addOn === undefined) {
+        return Effect.fail(new BucketPending({ resourceName: name, status: "missing" }));
+      }
+      const status = addOn.status ?? undefined;
+      if (failedStatus(status)) {
+        return Effect.fail(
+          new BucketProvisionFailed({
+            resourceName: name,
+            status,
+            errorMessage: addOn.errorMessage ?? undefined,
+          }),
+        );
+      }
+      if (pendingStatus(status)) {
+        return Effect.fail(new BucketPending({ resourceName: name, status: status ?? "creating" }));
+      }
+      return Effect.succeed(addOn);
+    }),
     Effect.retry({
       while: (e) => e._tag === "Fly.BucketPending",
       times: 8,
@@ -552,8 +547,8 @@ const withTigrisKeys = <A, E>(
 
 /**
  * Signed HeadBucket. Tigris answers 404 for a name it has no bucket
- * under — even to the deleted bucket's own keys — and 403 for a bucket
- * the keys don't own.
+ * under and 403 for a bucket the keys don't own. After a delete it can
+ * keep answering 200 to the deleted bucket's own keys for minutes.
  */
 const tigrisHasBucket = (keys: TigrisKeys, bucketName: string) =>
   withTigrisKeys(keys, S3.headBucket({ Bucket: bucketName })).pipe(
@@ -562,14 +557,10 @@ const tigrisHasBucket = (keys: TigrisKeys, bucketName: string) =>
   );
 
 const requestDelete = (addOnId: string, name: string) =>
-  addons
-    .deleteAddOn({
-      input: addOnId.length > 0 ? { addOnId } : { name, provider: TIGRIS },
-    })
-    .pipe(
-      Effect.as("deleted" as const),
-      Effect.catchTag("TigrisBucketNotFound", () => Effect.succeed("missing" as const)),
-    );
+  AddOns.deleteAddOn(addOnId.length > 0 ? { addOnId } : { name, provider: TIGRIS }).pipe(
+    Effect.as("deleted" as const),
+    Effect.catchTag("TigrisBucketNotFound", () => Effect.succeed("missing" as const)),
+  );
 
 interface DeleteTarget {
   addOnId: string;
@@ -589,8 +580,9 @@ const deleteTargetOf = (attrs: Bucket["Attributes"]): DeleteTarget => ({
 
 /**
  * Delete through Fly (which also empties the bucket), then confirm.
- * With the bucket's keys, Tigris decides: Fly's list lags it and can
- * keep a stale record. Without keys, the add-on must leave Fly's list.
+ * With the bucket's keys, Tigris decides (its missing-bucket answer to
+ * the delete, else HeadBucket): Fly's list lags it and can keep a stale
+ * record. Without keys, the add-on must leave Fly's list.
  * Fails with BucketPending once the confirm runs out; `missing` reports
  * whether Fly's last delete said Tigris has no such bucket while the
  * record stayed listed (only without keys).
@@ -604,6 +596,10 @@ const deleteVerified = (target: DeleteTarget) =>
       const requested = yield* Effect.result(requestDelete(target.addOnId, target.name));
       state.missing = Result.isSuccess(requested) && requested.success === "missing";
       if (target.keys !== undefined) {
+        // Fly forwards Tigris's own "bucket does not exist" for the delete:
+        // the bucket is gone. HeadBucket can keep answering 200 to the
+        // deleted bucket's keys for minutes after that.
+        if (state.missing) return;
         if (!(yield* tigrisHasBucket(target.keys, target.bucketName))) return;
         return yield* new BucketPending({ resourceName: target.name, status: "deleting" });
       }
@@ -650,15 +646,16 @@ const helperBucket = Effect.fn(function* (orgSlug: string) {
   }
   yield* ensureTos(orgSlug, org.id);
   const name = `alchemy-fix-${yield* randomBase32(16)}`;
-  const created = yield* addons.createAddOn({
-    input: {
-      type: TIGRIS,
-      name,
-      organizationId: org.id,
-      options: desiredOptions({}),
-    },
+  const created = yield* AddOns.createAddOn({
+    type: TIGRIS,
+    name,
+    organizationId: org.id,
+    options: desiredOptions({}),
   });
-  return toAttrs(created.addOn, undefined, { name, orgSlug });
+  if (created === undefined) {
+    return yield* new BucketNotCreated({ resourceName: name });
+  }
+  return toAttrs(created, undefined, { name, orgSlug });
 });
 
 /**
@@ -718,24 +715,16 @@ const waitUntilGone = Effect.fn(function* (attrs: Bucket["Attributes"]) {
   yield* repairStaleRecord(target, attrs.orgSlug ?? (yield* resolveOrgSlug()));
 });
 
-const resolveOrganization = (orgSlug: string) =>
-  addons
-    .organization({ slug: orgSlug })
-    .pipe(Effect.catchTag("FlyIoParseError", () => Effect.undefined));
+const resolveOrganization = (orgSlug: string) => AddOns.getOrganization(orgSlug);
 
 const ensureTos = (orgSlug: string, organizationId: string) =>
   Effect.gen(function* () {
-    const agreed = yield* addons.agreedToProviderTos({
-      slug: orgSlug,
-      providerName: TIGRIS,
-    });
+    const agreed = yield* AddOns.agreedToProviderTos(orgSlug, TIGRIS);
     if (agreed === true) return;
     const tos = yield* Effect.result(
-      addons.createExtensionTosAgreement({
-        input: {
-          addOnProviderName: TIGRIS,
-          organizationId,
-        },
+      AddOns.createExtensionTosAgreement({
+        addOnProviderName: TIGRIS,
+        organizationId,
       }),
     );
     if (Result.isFailure(tos)) return;
@@ -769,23 +758,48 @@ export const BucketProvider = () =>
     stables: ["addOnId", "name", "orgSlug"],
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const desiredName = news.name !== undefined ? sanitizeFlyBucketName(news.name) : output.name;
-      const nameChanged = desiredName !== output.name;
-      const orgChanged = news.orgSlug !== undefined && news.orgSlug !== output.orgSlug;
-      if (nameChanged || orgChanged) {
-        return { action: "replace" as const };
+      if (output === undefined || Output.isExpr(news) || Config.isConfig(news)) return undefined;
+      const fields = news as { [K in keyof BucketProps]?: Input<BucketProps[K]> };
+      // A prop that is still an Output is unknown, not changed: only a
+      // resolved value plans a replacement.
+      const nextName = isResolved(fields.name) ? fields.name : undefined;
+      const nameChanged = nextName !== undefined && sanitizeFlyBucketName(nextName) !== output.name;
+      const nextOrgSlug = isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
+      const org = yield* AddOns.diffOrganization(nextOrgSlug, output.orgSlug);
+      if (!nameChanged && !org.changed) {
+        // State written before `ssoLink` became `Redacted` holds it as a plain
+        // string. Re-observe so it is stored redacted without mutating the bucket.
+        if (output.ssoLink !== undefined && !Redacted.isRedacted(output.ssoLink)) {
+          return { action: "update" as const };
+        }
+        return undefined;
       }
-      return undefined;
+      // Tigris bucket names are globally unique: a replacement that keeps (or
+      // may keep) a pinned name must delete the old bucket first.
+      const deleteFirst = fields.name !== undefined && !nameChanged;
+      if (deleteFirst && org.missing && nextOrgSlug !== undefined) {
+        return yield* new BucketOrgMissing({ orgSlug: nextOrgSlug });
+      }
+      return { action: "replace" as const, deleteFirst };
+    }),
+
+    lookup: Effect.fn(function* ({ name }) {
+      const found = yield* findByName(name);
+      if (found === undefined) return undefined;
+      const detail = yield* AddOns.getAddOn({
+        id: found.id,
+        name: found.name ?? name,
+        provider: TIGRIS,
+      });
+      return toAttrs(detail ?? found, undefined, { name });
     }),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const name = yield* resolveBucketName(id, olds?.name, output?.name);
       const found =
-        (output?.addOnId !== undefined && output.addOnId.length > 0
+        output?.addOnId !== undefined && output.addOnId.length > 0
           ? yield* findById(output.addOnId)
-          : undefined) ?? (yield* findByName(name));
+          : yield* findByName(name);
       if (found === undefined) return undefined;
       const attrs = toAttrs(found, output, {
         name,
@@ -800,18 +814,18 @@ export const BucketProvider = () =>
       return addOns.flatMap((addOn) => (isOwnedAddOn(addOn) ? [toAttrs(addOn)] : []));
     }),
 
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       const props = news ?? ({} as BucketProps);
       const name = yield* resolveBucketName(id, props.name, output?.name);
       const orgSlug = props.orgSlug ?? output?.orgSlug ?? (yield* resolveOrgSlug());
       let previous = output;
 
-      // Observe by cached id, then the desired name.
+      // Observe by cached id, then the desired name when untracked.
       let current: ObservedAddOn | undefined =
         output?.addOnId !== undefined && output.addOnId.length > 0
           ? yield* findById(output.addOnId)
           : undefined;
-      if (current === undefined) {
+      if (current === undefined && output === undefined) {
         current = yield* findByName(name);
       }
 
@@ -820,37 +834,29 @@ export const BucketProvider = () =>
         return yield* new BucketOrgMissing({ orgSlug });
       }
 
+      const wasOwned = current !== undefined && isOwnedAddOn(current);
+      let createdThisRun = false;
+
       if (current === undefined) {
         yield* ensureTos(orgSlug, org.id);
-        const created = yield* Effect.result(
-          addons.createAddOn({
-            input: {
-              type: TIGRIS,
-              name,
-              organizationId: org.id,
-              options: desiredOptions(props),
-            },
-          }),
-        );
-        if (Result.isSuccess(created)) {
-          current = created.success.addOn;
-        } else {
-          current = yield* findByName(name);
-          if (current === undefined) {
-            return yield* created.failure;
-          }
+        const created = yield* AddOns.createAddOn({
+          type: TIGRIS,
+          name,
+          organizationId: org.id,
+          options: desiredOptions(props),
+        });
+        if (created === undefined || created.id.length === 0) {
+          return yield* new BucketNotCreated({ resourceName: name });
         }
-        const createdSecrets = current;
-        if (current.id.length > 0) {
-          current = (yield* waitUntilReady(name, current.id)) ?? current;
-        }
+        current = created;
+        createdThisRun = true;
         // List/get omit `environment` after create. Keep the create
         // payload as the secrets source for keepSecret below.
-        previous = toAttrs(createdSecrets, previous, { name, orgSlug });
+        previous = toAttrs(created, undefined, { name, orgSlug });
       }
 
-      if (current === undefined || current.id.length === 0) {
-        return yield* new BucketNotCreated({ resourceName: name });
+      if (createdThisRun && pendingStatus(current.status ?? undefined)) {
+        current = (yield* waitUntilReady(name, current.id)) ?? current;
       }
 
       const status = current.status ?? undefined;
@@ -874,22 +880,16 @@ export const BucketProvider = () =>
           ...observedOptions,
           ...desired,
         };
-        const updated = yield* Effect.result(
-          addons.updateAddOn({
-            input: {
-              addOnId: current.id,
-              options: optionsChanged ? nextOptions : undefined,
-              metadata: metaChanged ? nextMeta : undefined,
-            },
-          }),
-        );
-        if (Result.isSuccess(updated)) {
+        const updated = yield* AddOns.updateAddOn({
+          addOnId: current.id,
+          options: optionsChanged ? nextOptions : undefined,
+          metadata: metaChanged ? nextMeta : undefined,
+        });
+        if (updated !== undefined) {
           current = {
             ...current,
-            ...updated.success.addOn,
+            ...updated,
           };
-        } else {
-          current = (yield* findById(current.id)) ?? current;
         }
       }
 
@@ -900,17 +900,13 @@ export const BucketProvider = () =>
         name,
         orgSlug,
       });
-      const observedPublic = asRecord(latest.options).public;
-      return {
-        ...attrs,
-        public:
-          typeof observedPublic === "boolean" ? observedPublic : (props.public ?? attrs.public),
-        domainName: websiteDomain(asRecord(latest.options)) ?? props.domainName ?? attrs.domainName,
-        accelerate:
-          typeof asRecord(latest.options).accelerate === "boolean"
-            ? (asRecord(latest.options).accelerate as boolean)
-            : (props.accelerate ?? attrs.accelerate),
-      };
+      if (
+        (createdThisRun || (olds === undefined && wasOwned)) &&
+        (attrs.accessKeyId === undefined || attrs.secretAccessKey === undefined)
+      ) {
+        return yield* new TigrisCredentialsMissing({ resourceName: name });
+      }
+      return attrs;
     }),
 
     delete: Effect.fn(function* ({ output }) {
@@ -953,7 +949,9 @@ const putSecretValues = (appName: string, values: Record<string, string>) =>
     return yield* machines
       .updateSecrets({
         app_name: appName,
-        values,
+        values: Object.fromEntries(
+          Object.entries(values).map(([key, value]) => [key, Redacted.make(value)]),
+        ),
       })
       .pipe(
         Effect.flatMap((response) => bucketSecretVersion(appName, response)),
@@ -965,7 +963,7 @@ const putSecretValues = (appName: string, values: Record<string, string>) =>
                 .createSecret({
                   app_name: appName,
                   secret_name: secretName,
-                  value,
+                  value: Redacted.make(value),
                 })
                 .pipe(
                   Effect.flatMap((response) => bucketSecretVersion(appName, response)),
@@ -973,7 +971,7 @@ const putSecretValues = (appName: string, values: Record<string, string>) =>
                     machines
                       .updateSecrets({
                         app_name: appName,
-                        values: { [secretName]: value },
+                        values: { [secretName]: Redacted.make(value) },
                       })
                       .pipe(Effect.flatMap((response) => bucketSecretVersion(appName, response))),
                   ),
@@ -1017,13 +1015,11 @@ const findAttachedBucket = (input: { id?: string; name: string }) =>
         status: "missing",
       });
     }
-    const detail = yield* addons
-      .addOn({
-        id: listed.id,
-        name: listed.name ?? input.name,
-        provider: TIGRIS,
-      })
-      .pipe(Effect.catchTag("FlyIoParseError", () => Effect.undefined));
+    const detail = yield* AddOns.getAddOn({
+      id: listed.id,
+      name: listed.name ?? input.name,
+      provider: TIGRIS,
+    });
     return detail ?? listed;
   });
 

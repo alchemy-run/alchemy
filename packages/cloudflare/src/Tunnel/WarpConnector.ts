@@ -1,4 +1,4 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as mesh from "@distilled.cloud/cloudflare/mesh";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -52,8 +52,27 @@ export type WarpConnector = Resource<
   WarpConnectorProps,
   WarpConnectorAttributes,
   never,
-  Providers
+  Providers,
+  WarpConnectorLookup
 >;
+
+/**
+ * Props for {@link WarpConnector.lookup}: find a WARP Connector tunnel this
+ * stack doesn't manage, by its id or its name.
+ */
+export type WarpConnectorLookup =
+  | {
+      /**
+       * The UUID of the existing WARP Connector tunnel.
+       */
+      tunnelId: string;
+    }
+  | {
+      /**
+       * The name of the existing WARP Connector tunnel.
+       */
+      name: string;
+    };
 
 /**
  * A Cloudflare WARP Connector tunnel — a software site-to-site connector
@@ -90,6 +109,21 @@ export type WarpConnector = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing connector
+ * `WarpConnector.lookup` references a connector Alchemy doesn't manage
+ * (created in the dashboard or by another stack), found by `tunnelId` or
+ * `name`. It is read during plan/deploy and never created or deleted. Its
+ * `token` is read too.
+ *
+ * **Example:** Route a new network through an existing connector
+ * ```typescript
+ * const siteA = Cloudflare.Tunnel.WarpConnector.lookup({ name: "site-a-connector" });
+ * yield* Cloudflare.Tunnel.Route("SiteANetwork", {
+ *   tunnelId: siteA.tunnelId,
+ *   network: "10.9.0.0/16",
+ * });
+ * ```
+ *
  * @see https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/private-net/warp-connector/
  *
  * @resource
@@ -108,7 +142,7 @@ export const WarpConnectorProvider = () =>
   Provider.succeed(WarpConnector, {
     stables: ["tunnelId", "accountId", "createdAt"],
 
-    diff: Effect.fn(function* ({ olds, news, output }) {
+    diff: Effect.fn(function* ({ olds, news = {}, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if ((output?.accountId ?? accountId) !== accountId) {
         return { action: "replace" } as const;
@@ -119,6 +153,14 @@ export const WarpConnectorProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const observed =
+        "tunnelId" in props
+          ? yield* getConnector(accountId, props.tunnelId)
+          : yield* findByName(accountId, props.name);
+      return observed ? yield* toAttributes(observed, accountId) : undefined;
+    }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
@@ -146,19 +188,17 @@ export const WarpConnectorProvider = () =>
     // token fetch surfaces as a typed TunnelNotFound — skip it.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const observed = yield* zeroTrust.listTunnelWarpConnectors
-        .pages({ accountId, isDeleted: false })
-        .pipe(
-          Stream.runCollect,
-          Effect.map((chunk) =>
-            Array.from(chunk).flatMap((page) =>
-              (page.result ?? []).filter(
-                (t): t is ObservedConnector & { id: string } =>
-                  !t.deletedAt && typeof t.id === "string",
-              ),
+      const observed = yield* mesh.listNodes.pages({ accountId, isDeleted: false }).pipe(
+        Stream.runCollect,
+        Effect.map((chunk) =>
+          Array.from(chunk).flatMap((page) =>
+            (page.result ?? []).filter(
+              (t): t is ObservedConnector & { id: string } =>
+                !t.deletedAt && typeof t.id === "string",
             ),
           ),
-        );
+        ),
+      );
       const rows = yield* Effect.forEach(
         observed,
         (t) =>
@@ -173,7 +213,7 @@ export const WarpConnectorProvider = () =>
       return rows.flatMap((row) => (Option.isSome(row) ? [row.value] : []));
     }),
 
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news = {}, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = yield* resolveName(id, news.name);
 
@@ -187,8 +227,8 @@ export const WarpConnectorProvider = () =>
       //    account, so a racing create surfaces as DuplicateTunnelName
       //    (code 1013): converge by re-reading the tunnel that won.
       if (!observed) {
-        observed = yield* zeroTrust
-          .createTunnelWarpConnector({ accountId, name })
+        observed = yield* mesh
+          .createNode({ accountId, name })
           .pipe(
             Effect.catchTag("DuplicateTunnelName", (error) =>
               findByName(accountId, name).pipe(
@@ -202,7 +242,7 @@ export const WarpConnectorProvider = () =>
 
       // 3. Sync — rename via PATCH only when the observed name differs.
       if ((observed.name ?? undefined) !== name) {
-        observed = yield* zeroTrust.patchTunnelWarpConnector({
+        observed = yield* mesh.editNode({
           accountId,
           tunnelId: observed.id!,
           name,
@@ -216,8 +256,8 @@ export const WarpConnectorProvider = () =>
       // Deleting requires all connector sessions to be down — true for
       // tunnels never joined by a host. A missing tunnel (TunnelNotFound,
       // code 1002) means we're done.
-      yield* zeroTrust
-        .deleteTunnelWarpConnector({
+      yield* mesh
+        .deleteNode({
           accountId: output.accountId,
           tunnelId: output.tunnelId,
         })
@@ -238,7 +278,7 @@ interface ObservedConnector {
  * Cloudflare error code 1002) and soft-deleted tunnels to `undefined`.
  */
 const getConnector = (accountId: string, tunnelId: string) =>
-  zeroTrust.getTunnelWarpConnector({ accountId, tunnelId }).pipe(
+  mesh.getNode({ accountId, tunnelId }).pipe(
     Effect.map((t): ObservedConnector | undefined => (t.deletedAt ? undefined : t)),
     Effect.catchTag("TunnelNotFound", () => Effect.undefined),
   );
@@ -248,7 +288,7 @@ const getConnector = (accountId: string, tunnelId: string) =>
  * unique per account so at most one live tunnel can match.
  */
 const findByName = (accountId: string, name: string) =>
-  zeroTrust.listTunnelWarpConnectors.items({ accountId, name, isDeleted: false }).pipe(
+  mesh.listNodes.items({ accountId, name, isDeleted: false }).pipe(
     Stream.filter(
       (t): t is ObservedConnector & { id: string } =>
         t.name === name && !t.deletedAt && typeof t.id === "string",
@@ -264,7 +304,7 @@ const resolveName = (id: string, name: string | undefined) =>
   });
 
 const toAttributes = Effect.fn(function* (tunnel: ObservedConnector, accountId: string) {
-  const token = yield* zeroTrust.getTunnelWarpConnectorToken({
+  const token = yield* mesh.getNodeToken({
     accountId,
     tunnelId: tunnel.id!,
   });

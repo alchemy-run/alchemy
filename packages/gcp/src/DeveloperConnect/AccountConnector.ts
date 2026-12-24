@@ -4,16 +4,18 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import type { ServiceDirectoryConfig } from "./Connection.ts";
 import {
   compact,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -35,7 +37,7 @@ export type CustomOAuthConfig = {
    * Client secret of the OAuth application. Input only — not returned
    * on read.
    */
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   /**
    * Service Directory config for a private OAuth host.
    */
@@ -116,7 +118,7 @@ export type AccountConnectorProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the connector. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -179,8 +181,33 @@ export type AccountConnector = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  AccountConnectorLookup
 >;
+
+/**
+ * Props for {@link AccountConnector.lookup}: find an account connector this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface AccountConnectorLookup {
+  /**
+   * Account connector id (the `{accountConnector}` segment of
+   * `projects/{pro
+   * ject}/locations/{location}/accountConnectors/{accountConnector}`).
+   */
+  accountConnectorId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Developer Connect account connector — the OAuth configuration that
@@ -229,6 +256,19 @@ export type AccountConnector = Resource<
  *   },
  *   labels: { env: "prod", team: "platform" },
  *   proxyConfig: { enabled: true },
+ * });
+ * ```
+ *
+ * ### Looking up an existing account connector
+ * `AccountConnector.lookup` references an account connector Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * account connector.
+ *
+ * **Example:** Reference an existing account connector
+ * ```typescript
+ * const accountConnector = GCP.DeveloperConnect.AccountConnector.lookup({
+ *   accountConnectorId: "my-account-connector",
  * });
  * ```
  *
@@ -353,7 +393,7 @@ const listOwned = (project: string, region: string) =>
   );
 
 const immutableCustomKey = (config: CustomOAuthConfig | undefined) =>
-  fingerprint({
+  stablePrunedJson({
     scmProvider: config?.scmProvider,
     hostUri: config?.hostUri,
     tokenUri: config?.tokenUri,
@@ -387,11 +427,20 @@ export const AccountConnectorProvider = () =>
           (previousProvider !== undefined &&
             nextProvider !== undefined &&
             previousProvider !== nextProvider) ||
-          (previousCustom !== fingerprint(undefined) &&
-            nextCustom !== fingerprint(undefined) &&
+          (previousCustom !== stablePrunedJson(undefined) &&
+            nextCustom !== stablePrunedJson(undefined) &&
             previousCustom !== nextCustom),
       });
     }),
+
+    lookup: Effect.fn(function* ({ accountConnectorId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, accountConnectorId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -444,9 +493,9 @@ export const AccountConnectorProvider = () =>
       if (current === undefined) {
         const created = yield* developerconnect
           .createProjectsLocationsAccountConnectors({
+            ...body,
             parent: parentOf(env.project, location),
             accountConnectorId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -463,12 +512,12 @@ export const AccountConnectorProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(userAnnotations(current.annotations)) !==
-          fingerprint(userAnnotations(annotations)) && "annotations",
-        fingerprint(fromProviderOauth(current.providerOauthConfig)) !==
-          fingerprint(news.providerOauthConfig) && "providerOauthConfig",
-        fingerprint(fromCustomOauth(current.customOauthConfig)) !==
-          fingerprint({
+        stablePrunedJson(userAnnotations(current.annotations)) !==
+          stablePrunedJson(userAnnotations(annotations)) && "annotations",
+        stablePrunedJson(fromProviderOauth(current.providerOauthConfig)) !==
+          stablePrunedJson(news.providerOauthConfig) && "providerOauthConfig",
+        stablePrunedJson(fromCustomOauth(current.customOauthConfig)) !==
+          stablePrunedJson({
             ...news.customOauthConfig,
             clientSecret: undefined,
           }) && "customOauthConfig",
@@ -478,20 +527,20 @@ export const AccountConnectorProvider = () =>
       if (mask.length > 0) {
         const operation = yield* developerconnect
           .patchProjectsLocationsAccountConnectors({
-            name: current.name ?? name,
-            updateMask: mask,
-            body: compact({
+            ...compact({
               etag: current.etag,
               ...body,
             }),
+            name: current.name ?? name,
+            updateMask: mask,
           })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (operation === undefined) {
           const created = yield* developerconnect
             .createProjectsLocationsAccountConnectors({
+              ...body,
               parent: parentOf(env.project, location),
               accountConnectorId,
-              body,
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {

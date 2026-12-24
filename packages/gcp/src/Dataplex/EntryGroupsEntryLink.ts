@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -11,7 +12,6 @@ import {
   RELATED_ENTRY_LINK_TYPE,
   collectPages,
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   listAtLocation,
@@ -59,7 +59,7 @@ export type EntryGroupsEntryLinkProps = {
   /**
    * Region used when `entryGroup` is a bare id. Immutable — changing it
    * replaces the link.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -183,7 +183,7 @@ const refsOf = (
   );
 
 const refsKey = (refs: readonly EntryLinkReference[] | undefined) =>
-  fingerprint(
+  stablePrunedJson(
     refsOf(refs)
       .map((ref) => ({
         name: ref.name,
@@ -361,13 +361,11 @@ export const EntryGroupsEntryLinkProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsEntryGroupsEntryLinks({
+            entryLinkType,
+            entryReferences,
+            aspects: news.aspects,
             parent: resolved.parent,
             entryLinkId,
-            body: {
-              entryLinkType,
-              entryReferences,
-              aspects: news.aspects,
-            },
           })
           .pipe(
             retryQuota,
@@ -384,16 +382,14 @@ export const EntryGroupsEntryLinkProvider = () =>
       }
 
       const aspectsChanged =
-        news.aspects !== undefined && fingerprint(news.aspects) !== fingerprint(current.aspects);
+        news.aspects !== undefined &&
+        stablePrunedJson(news.aspects) !== stablePrunedJson(current.aspects);
 
       if (aspectsChanged) {
         current = yield* retryQuota(
           dataplex.patchProjectsLocationsEntryGroupsEntryLinks({
+            aspects: news.aspects,
             name: current.name ?? name,
-            body: {
-              name: current.name ?? name,
-              aspects: news.aspects,
-            },
           }),
         );
       }

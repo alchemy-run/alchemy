@@ -5,6 +5,7 @@ import { stripUnresolved } from "./Diff.ts";
 
 const canonical = (value: unknown): unknown => {
   if (Redacted.isRedacted(value)) return ["redacted"];
+  if (typeof value === "bigint") return ["bigint", value.toString()];
   if (value instanceof Uint8Array)
     return ["bytes", createHash("sha256").update(value).digest("hex")];
   if (value instanceof Date) return ["date", value.toISOString()];

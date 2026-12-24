@@ -1,35 +1,18 @@
-import type { MemoOptions } from "alchemy/Command/Memo";
 import type { InputProps } from "alchemy/Input";
 import { effectClass } from "alchemy/Util/effect";
 import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
-import type { AssetsConfig } from "../Workers/Assets.ts";
 import {
   Worker,
   type NormalizedBindings,
   type WorkerAssetsConfig,
   type WorkerBindingProps,
-  type WorkerProps,
 } from "../Workers/Worker.ts";
+import type { FrameworkWebsiteProps } from "./FrameworkWebsite.ts";
 
-export interface SvelteKitProps<Bindings extends WorkerBindingProps = {}> extends Omit<
-  WorkerProps<Bindings>,
-  "vite" | "main" | "assets" | "source" | "script" | "bundle" | "rules"
-> {
-  /**
-   * SvelteKit project root (the directory containing `package.json` and
-   * `src/routes`). Relative paths resolve from the process working
-   * directory.
-   * @default process.cwd()
-   */
-  rootDir?: string;
-  /**
-   * Controls which files are content-hashed to decide whether a rebuild is
-   * needed. By default every non-gitignored file under `rootDir` (plus the
-   * nearest package-manager lockfile) is hashed; narrow the scope with
-   * `include`/`exclude` globs when the project sits in a large repository.
-   */
-  memo?: MemoOptions;
+export interface SvelteKitProps<
+  Bindings extends WorkerBindingProps = {},
+> extends FrameworkWebsiteProps<Bindings> {
   /**
    * SvelteKit config overrides for the `sveltekit(...)` plugin call, merged
    * over the options of the user's own call (these win). JSON-serializable
@@ -40,10 +23,14 @@ export interface SvelteKitProps<Bindings extends WorkerBindingProps = {}> extend
    */
   kit?: Record<string, unknown>;
   /**
-   * Optional configuration for static asset routing behavior.
-   * Supports `runWorkerFirst`, `htmlHandling`, `notFoundHandling`, etc.
+   * Source maps for the Worker bundle, chained through the maps kit's
+   * server build writes and uploaded with the Worker, so stack traces in
+   * Workers Logs and tails, and in error trackers given the maps, point at
+   * your `src/`. `"hidden"` leaves the `//# sourceMappingURL` comment out
+   * of the bundle; `false` uploads no maps.
+   * @default "hidden"
    */
-  assets?: AssetsConfig;
+  sourcemap?: boolean | "hidden";
 }
 
 // These options are inspected while constructing the Worker. Resolve them in
@@ -138,6 +125,19 @@ type SvelteKitInput<Bindings extends WorkerBindingProps> = InputProps<
  * });
  * ```
  *
+ * ### Source Maps
+ * The Worker's bundle is uploaded with hidden source maps chained through
+ * kit's own server maps, so Workers Logs and error trackers given the maps
+ * report frames in your `src/`. Pass `true` to keep the
+ * `//# sourceMappingURL` comment in the bundle, or `false` to upload none.
+ *
+ * **Example:** Turning source maps off
+ * ```typescript
+ * const site = yield* Cloudflare.Website.SvelteKit("Website", {
+ *   sourcemap: false,
+ * });
+ * ```
+ *
  * ### Custom Rebuild Scope
  * By default, every non-gitignored file is hashed to decide whether a
  * rebuild is needed. Use `memo` to narrow the scope when the project
@@ -220,9 +220,9 @@ export const SvelteKit: {
             devMode: "server",
             rootDir: props?.rootDir,
             options: {
-              rootDir: props?.rootDir,
               memo: props?.memo,
               kit: props?.kit,
+              sourcemap: props?.sourcemap,
               // The adapter's build-time page GENERATION (404.html /
               // app-shell index.html) is derived from the one
               // platform-native knob, `assets.notFoundHandling`, so a

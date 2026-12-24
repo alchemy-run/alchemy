@@ -10,7 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unwrapRedactedString } from "./common.ts";
+import { toTagRecord } from "./common.ts";
 
 export class SAMLProviderConflict extends Data.TaggedError("SAMLProviderConflict")<{
   readonly message: string;
@@ -34,7 +34,7 @@ export interface SAMLProviderProps {
   /**
    * Optional private key added during creation/update.
    */
-  addPrivateKey?: Redacted.Redacted<string> | string;
+  addPrivateKey?: Redacted.Redacted<string>;
   /**
    * User-defined tags.
    */
@@ -59,8 +59,18 @@ export interface SAMLProvider extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  SAMLProviderLookup
 > {}
+
+/**
+ * Props for {@link SAMLProvider.lookup}: find a SAML provider this stack doesn't
+ * manage, in the ambient account.
+ */
+export interface SAMLProviderLookup {
+  /** The ARN of the existing SAML provider. */
+  samlProviderArn: string;
+}
 
 /**
  * An IAM SAML identity provider.
@@ -73,6 +83,17 @@ export interface SAMLProvider extends Resource<
  * const provider = yield* SAMLProvider("WorkforceSaml", {
  *   samlMetadataDocument: "<EntityDescriptor>...</EntityDescriptor>",
  * });
+ * ```
+ *
+ * ### Looking up an existing SAML provider
+ * `SAMLProvider.lookup` references a SAML provider Alchemy doesn't manage (created in the
+ * console or by another stack), found by `samlProviderArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Trust an existing SAML provider
+ * ```typescript
+ * const okta = AWS.IAM.SAMLProvider.lookup({ samlProviderArn });
+ * const providerArn = okta.samlProviderArn;
  * ```
  *
  * @resource
@@ -110,6 +131,21 @@ export const SAMLProviderProvider = () =>
       if ((yield* toName(id, olds ?? {})) !== (yield* toName(id, news))) {
         return { action: "replace" } as const;
       }
+    }),
+    lookup: Effect.fn(function* ({ samlProviderArn }) {
+      const response = yield* iam
+        .getSAMLProvider({ SAMLProviderArn: samlProviderArn })
+        .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+      if (!response) return undefined;
+      const tags = yield* iam.listSAMLProviderTags({ SAMLProviderArn: samlProviderArn });
+      return {
+        samlProviderArn,
+        name: samlProviderArn.split("/").at(-1)!,
+        samlProviderUUID: response.SAMLProviderUUID,
+        samlMetadataDocument: response.SAMLMetadataDocument,
+        assertionEncryptionMode: response.AssertionEncryptionMode,
+        tags: toTagRecord(tags.Tags),
+      };
     }),
     read: Effect.fn(function* ({ output }) {
       if (!output) {
@@ -163,9 +199,9 @@ export const SAMLProviderProvider = () =>
       const internalTags = yield* createInternalTags(id);
       const desiredTags = { ...internalTags, ...news.tags };
       const name = output?.name ?? (yield* toName(id, news));
-      const accountId = (yield* AWSEnvironment.current).accountId;
+      const { accountId, partition } = yield* AWSEnvironment.current;
       const samlProviderArn =
-        output?.samlProviderArn ?? `arn:aws:iam::${accountId}:saml-provider/${name}`;
+        output?.samlProviderArn ?? `arn:${partition}:iam::${accountId}:saml-provider/${name}`;
 
       // Observe — `getSAMLProvider` returns the metadata, encryption
       // mode, and UUID; absence is `NoSuchEntityException`.
@@ -181,9 +217,7 @@ export const SAMLProviderProvider = () =>
             Name: name,
             SAMLMetadataDocument: news.samlMetadataDocument,
             AssertionEncryptionMode: news.assertionEncryptionMode,
-            AddPrivateKey: news.addPrivateKey
-              ? unwrapRedactedString(news.addPrivateKey)
-              : undefined,
+            AddPrivateKey: news.addPrivateKey,
             Tags: Object.entries(desiredTags).map(([Key, Value]) => ({ Key, Value })),
           })
           .pipe(
@@ -216,9 +250,7 @@ export const SAMLProviderProvider = () =>
         const encryptionChanged =
           news.assertionEncryptionMode !== undefined &&
           observed.AssertionEncryptionMode !== news.assertionEncryptionMode;
-        const addPrivateKey = news.addPrivateKey
-          ? unwrapRedactedString(news.addPrivateKey)
-          : undefined;
+        const addPrivateKey = news.addPrivateKey;
         if (metadataChanged || encryptionChanged || addPrivateKey !== undefined) {
           yield* iam
             .updateSAMLProvider({

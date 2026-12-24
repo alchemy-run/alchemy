@@ -1,5 +1,6 @@
 import * as AWS from "@alchemy.run/aws";
 import * as Fly from "@alchemy.run/fly";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -28,7 +29,7 @@ export default class FlyHostService extends Fly.Service<FlyHostService>()(
     const putObject = yield* AWS.S3.PutObject(bucket);
     const getObject = yield* AWS.S3.GetObject(bucket);
 
-    const respond = (effect: Effect.Effect<unknown, unknown>) =>
+    const respond = (effect: Effect.Effect<unknown, unknown, RuntimeContext>) =>
       effect.pipe(
         Effect.flatMap((result) => HttpServerResponse.json({ ok: true, result })),
         Effect.catchCause((cause) =>

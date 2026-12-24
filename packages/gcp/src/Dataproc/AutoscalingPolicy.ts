@@ -4,9 +4,11 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -16,7 +18,6 @@ import {
   defaultWorkerConfig,
   defaultYarnConfig,
   emptyOnMissing,
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   normalizeLocation,
@@ -39,7 +40,7 @@ export type AutoscalingPolicyProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * policy. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -98,8 +99,32 @@ export type AutoscalingPolicy = Resource<
     cooldownPeriod: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  AutoscalingPolicyLookup
 >;
+
+/**
+ * Props for {@link AutoscalingPolicy.lookup}: find an autoscaling policy
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface AutoscalingPolicyLookup {
+  /**
+   * Policy id (the `{policy}` segment of
+   * `projects/{project}/locations/{location}/autoscalingPolicies/{policy}`).
+   */
+  policyId: string;
+  /**
+   * Location (`us-central1`, …). `US-CENTRAL1` is accepted and normalized
+   * to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Dataproc autoscaling policy (locations API).
@@ -120,6 +145,19 @@ export type AutoscalingPolicy = Resource<
  *   location: "us-central1",
  *   workerConfig: { minInstances: 2, maxInstances: 6 },
  *   labels: { env: "prod" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing autoscaling policy
+ * `AutoscalingPolicy.lookup` references an autoscaling policy Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared autoscaling policy.
+ *
+ * **Example:** Reference an existing autoscaling policy
+ * ```typescript
+ * const autoscalingPolicy = GCP.Dataproc.AutoscalingPolicy.lookup({
+ *   policyId: "my-policy",
  * });
  * ```
  *
@@ -198,7 +236,7 @@ const policyChanged = (current: dataproc.AutoscalingPolicy, desired: dataproc.Au
   !sameJson(current.workerConfig, desired.workerConfig) ||
   !sameJson(current.secondaryWorkerConfig, desired.secondaryWorkerConfig) ||
   (current.clusterType ?? "") !== (desired.clusterType ?? "") ||
-  fingerprint(current.basicAlgorithm) !== fingerprint(desired.basicAlgorithm);
+  stablePrunedJson(current.basicAlgorithm) !== stablePrunedJson(desired.basicAlgorithm);
 
 export const AutoscalingPolicyProvider = () =>
   Provider.succeed(AutoscalingPolicy, {
@@ -226,6 +264,15 @@ export const AutoscalingPolicyProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ policyId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, policyId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, location);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -277,8 +324,8 @@ export const AutoscalingPolicyProvider = () =>
       if (current === undefined) {
         const created = yield* dataproc
           .createProjectsLocationsAutoscalingPolicies({
+            ...desired,
             parent: locationParent(env.project, location),
-            body: desired,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -294,11 +341,8 @@ export const AutoscalingPolicyProvider = () =>
 
       if (labelsChanged || policyChanged(current, desired)) {
         current = yield* dataproc.updateProjectsLocationsAutoscalingPolicies({
+          ...desired,
           name: current.name ?? name,
-          body: {
-            ...desired,
-            name: current.name ?? name,
-          },
         });
       }
 

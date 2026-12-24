@@ -5,6 +5,8 @@ import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -41,6 +43,13 @@ test.provider(
             },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.Run.WorkerPool.lookup({
+          workerPoolId: created.workerPoolId,
+          location: created.location,
+        }),
+        created,
       );
 
       expect(created.name).toContain("/workerPools/");
@@ -97,10 +106,53 @@ test.provider(
         ),
       ).toEqual(true);
 
+      // `image` is shorthand for the main container's image; the
+      // container's other settings stay. A tag other than the default's, so
+      // the shorthand is what applies.
+      const shorthand = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.WorkerPool("Workers", {
+            workerPoolId: created.workerPoolId,
+            location: "us-central1",
+            description: "prod run worker pool",
+            labels: { env: "prod", role: "worker" },
+            scaling: { manualInstanceCount: 0 },
+            image: `${WORKER_IMAGE}:latest`,
+            template: {
+              containers: [{ env: [{ name: "ENV", value: "prod" }] }],
+            },
+          });
+        }),
+      );
+      expect(shorthand.image).toEqual(`${WORKER_IMAGE}:latest`);
+      const observed = yield* cloudrun.getProjectsLocationsWorkerPools({ name: created.name });
+      expect(observed.template?.containers?.[0]?.image).toEqual(`${WORKER_IMAGE}:latest`);
+      expect(
+        observed.template?.containers?.[0]?.env?.some(
+          (env) => env.name === "ENV" && env.value === "prod",
+        ),
+      ).toEqual(true);
+
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(created.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "Effect-native worker pool updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-worker-pool", import.meta.url),
+        resource: "SourceChangeWorkers",
+      });
+      expect(updated.workerPoolId).toBe(created.workerPoolId);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
 );

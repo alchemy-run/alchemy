@@ -94,7 +94,8 @@ Read the full diff against `origin/main` and apply AGENTS.md. The standards:
 
 **Design review — answer these in the report before the user has to ask:**
 does a change replace a resource, and can that lose data (a database bound to
-a worker)? Are names spelled out rather than abbreviated
+a worker)? Does an in-place update delete anything inside the resource, and
+does its `diff` return `deletes` so the plan names it? Are names spelled out rather than abbreviated
 (`CertificateTransparencyAlerting`, not `CtAlerting`)? What are the defaults?
 Does it slow the happy path? Are values assumed resolved that could be
 `Output`s? Does it put things in the right namespace? Does it follow the
@@ -156,8 +157,9 @@ remove any a contributor committed.
   or "0 tests" is an invocation bug (bad path, zsh word-splitting — use
   arrays or `xargs`), never a pass.
 - Credentials: for Cloudflare live, `set -a; source .env; set +a`
-  (`pnpm download:env` if missing). AWS live uses SSO; a ~100ms setup failure
-  means an expired session — ask the user to run `aws sso login`. Never set or
+  (`pnpm download:env` if missing). AWS live uses the stored access key in the
+  `testing` profile, so it needs no `aws sso login`; for raw `aws` CLI calls,
+  export that key instead of the SSO default profile. Never set or
   unset `CI` for tests: a profile-store migration can wipe `~/.alchemy`.
 - Flaky failures: re-run the file alone, run it on main, then alternate. Report
   a verdict table: `Failure | Re-run alone | On main | Verdict`. Lower

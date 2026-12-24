@@ -1,5 +1,6 @@
 import * as discoveryengine from "@distilled.cloud/gcp/discoveryengine_v1";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { createInternalLabels } from "../Labels.ts";
@@ -134,33 +135,10 @@ export const toPhysical = (
 
 export const internalLabels = (id: string) => createInternalLabels(id);
 
-export const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-export const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
 export const sameStringList = (
   left: readonly string[] | undefined,
   right: readonly string[] | undefined,
-) => fingerprint([...(left ?? [])].sort()) === fingerprint([...(right ?? [])].sort());
+) => stablePrunedJson([...(left ?? [])].sort()) === stablePrunedJson([...(right ?? [])].sort());
 
 export const parseJsonObject = (json: string | undefined): Record<string, unknown> | undefined => {
   if (json === undefined || json.length === 0) return undefined;
@@ -244,7 +222,8 @@ export const toResourceId = (
 
 export const ownershipLabels = (id: string) => createInternalLabels(id);
 
-export const sameJson = (left: unknown, right: unknown) => fingerprint(left) === fingerprint(right);
+export const sameJson = (left: unknown, right: unknown) =>
+  stablePrunedJson(left) === stablePrunedJson(right);
 
 export const listProjectDataStores = (project: string) =>
   Effect.gen(function* () {

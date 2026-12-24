@@ -108,7 +108,7 @@ export function Plan(props: PlanProps): JSX.Element {
   const keyGlyphs = useKeyGlyphs();
   const borderStyle = useBorderStyle();
   const state = usePlanTree(tree);
-  const { tasks, label, viewport, busy } = state;
+  const { tasks, label, viewport, busy, elapsedMs } = state;
   const {
     progress: { completed, total: workRows },
     collapsed,
@@ -150,6 +150,7 @@ export function Plan(props: PlanProps): JSX.Element {
         ) : null}
         <SectionHeading>{label}</SectionHeading>
         <Text tone="muted">{workRows === 0 ? "" : ` (${completed}/${workRows})`}</Text>
+        {elapsedMs === undefined ? null : <Text tone="muted"> ({formatElapsed(elapsedMs)})</Text>}
       </>
     ) : null;
   const planSummary =
@@ -444,6 +445,18 @@ function PlanRowView(props: {
           {modeNote && <Text tone="muted">({modeNote})</Text>}
           {row.id !== row.resourceType ? <Text tone="muted">({row.resourceType})</Text> : null}
         </TaskRow>
+        {/* What the update deletes inside the resource, drawn like deleted resources. */}
+        {row.deletes?.map((deleted) => (
+          <TaskRow
+            key={`${deleted.type}:${deleted.name}`}
+            icon={glyphs[actionStyle.delete.icon]}
+            iconColor={actionStyle.delete.color}
+            label={<Text color={actionStyle.delete.color}>{deleted.name}</Text>}
+            depth={row.depth + 1}
+          >
+            <Text tone="muted">({deleted.type})</Text>
+          </TaskRow>
+        ))}
         {yaml}
       </Box>
     );

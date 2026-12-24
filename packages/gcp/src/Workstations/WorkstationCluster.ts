@@ -4,14 +4,15 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   networkName,
@@ -71,7 +72,7 @@ export type WorkstationClusterProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the cluster. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -174,8 +175,33 @@ export type WorkstationCluster = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  WorkstationClusterLookup
 >;
+
+/**
+ * Props for {@link WorkstationCluster.lookup}: find a workstation cluster
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface WorkstationClusterLookup {
+  /**
+   * Cluster id (the `{workstationCluster}` segment of
+   * `projects/{project}/lo
+   * cations/{location}/workstationClusters/{workstationCluster}`).
+   */
+  workstationClusterId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Workstations cluster — a regional group of workstations
@@ -211,6 +237,19 @@ export type WorkstationCluster = Resource<
  * const cluster = yield* GCP.Workstations.WorkstationCluster("Dev", {
  *   displayName: "app-dev workstations v2",
  *   labels: { env: "prod", team: "platform" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing workstation cluster
+ * `WorkstationCluster.lookup` references a workstation cluster Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared workstation cluster.
+ *
+ * **Example:** Reference an existing workstation cluster
+ * ```typescript
+ * const workstationCluster = GCP.Workstations.WorkstationCluster.lookup({
+ *   workstationClusterId: "my-workstation-cluster",
  * });
  * ```
  *
@@ -326,9 +365,18 @@ export const WorkstationClusterProvider = () =>
             previousDomain.domain !== news.domainConfig.domain) ||
           (previousTags !== undefined &&
             news.tags !== undefined &&
-            fingerprint(previousTags) !== fingerprint(news.tags)),
+            stablePrunedJson(previousTags) !== stablePrunedJson(news.tags)),
       });
     }),
+
+    lookup: Effect.fn(function* ({ workstationClusterId, location }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(
+        resourceName(env.project, normalizeLocation(location, env.region), workstationClusterId),
+      );
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -380,21 +428,19 @@ export const WorkstationClusterProvider = () =>
       if (current === undefined) {
         const created = yield* workstations
           .createProjectsLocationsWorkstationClusters({
+            network,
+            subnetwork,
+            displayName: news.displayName,
+            labels: desiredLabels,
+            annotations: desiredAnnotations,
+            tags: stringMap(news.tags),
+            workstationLaunchUrl: news.workstationLaunchUrl,
+            workstationAuthorizationUrl: news.workstationAuthorizationUrl,
+            domainConfig: news.domainConfig,
+            gatewayConfig: news.gatewayConfig,
+            privateClusterConfig: news.privateClusterConfig,
             parent: parentOf(env.project, location),
             workstationClusterId,
-            body: {
-              network,
-              subnetwork,
-              displayName: news.displayName,
-              labels: desiredLabels,
-              annotations: desiredAnnotations,
-              tags: stringMap(news.tags),
-              workstationLaunchUrl: news.workstationLaunchUrl,
-              workstationAuthorizationUrl: news.workstationAuthorizationUrl,
-              domainConfig: news.domainConfig,
-              gatewayConfig: news.gatewayConfig,
-              privateClusterConfig: news.privateClusterConfig,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -418,7 +464,7 @@ export const WorkstationClusterProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.displayName, news.displayName) && "displayName",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         // Both URLs default server-side; only converge them when set.
         news.workstationLaunchUrl !== undefined &&
@@ -428,31 +474,29 @@ export const WorkstationClusterProvider = () =>
           !sameText(current.workstationAuthorizationUrl, news.workstationAuthorizationUrl) &&
           "workstationAuthorizationUrl",
         news.gatewayConfig !== undefined &&
-          fingerprint(toGateway(current.gatewayConfig)) !==
-            fingerprint(toGateway(news.gatewayConfig)) &&
+          stablePrunedJson(toGateway(current.gatewayConfig)) !==
+            stablePrunedJson(toGateway(news.gatewayConfig)) &&
           "gatewayConfig",
-        fingerprint(observedPrivate?.allowedProjects) !==
-          fingerprint(news.privateClusterConfig?.allowedProjects) &&
+        stablePrunedJson(observedPrivate?.allowedProjects) !==
+          stablePrunedJson(news.privateClusterConfig?.allowedProjects) &&
           "privateClusterConfig.allowedProjects",
       ]);
 
       if (mask.length > 0) {
         const operation = yield* workstations
           .patchProjectsLocationsWorkstationClusters({
+            etag: current.etag,
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: desiredAnnotations,
+            workstationLaunchUrl: news.workstationLaunchUrl,
+            workstationAuthorizationUrl: news.workstationAuthorizationUrl,
+            gatewayConfig: news.gatewayConfig,
+            privateClusterConfig: {
+              allowedProjects: news.privateClusterConfig?.allowedProjects,
+            },
             name: current.name ?? name,
             updateMask: mask,
-            body: {
-              etag: current.etag,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: desiredAnnotations,
-              workstationLaunchUrl: news.workstationLaunchUrl,
-              workstationAuthorizationUrl: news.workstationAuthorizationUrl,
-              gatewayConfig: news.gatewayConfig,
-              privateClusterConfig: {
-                allowedProjects: news.privateClusterConfig?.allowedProjects,
-              },
-            },
           })
           .pipe(
             Effect.retry({

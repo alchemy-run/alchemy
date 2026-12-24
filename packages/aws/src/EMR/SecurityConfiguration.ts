@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -34,8 +35,18 @@ export interface SecurityConfiguration extends Resource<
     securityConfiguration: string;
   },
   never,
-  Providers
+  Providers,
+  SecurityConfigurationLookup
 > {}
+
+/**
+ * Props for {@link SecurityConfiguration.lookup}: find a security configuration this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface SecurityConfigurationLookup {
+  /** The security configuration name of the existing security configuration. */
+  securityConfigurationName: string;
+}
 
 /**
  * An Amazon EMR security configuration — a reusable JSON document of
@@ -83,6 +94,16 @@ export interface SecurityConfiguration extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing security configuration
+ * `SecurityConfiguration.lookup` references a security configuration Alchemy doesn't manage (created in the
+ * console or by another stack), found by `securityConfigurationName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing security configuration
+ * ```typescript
+ * const existing = AWS.EMR.SecurityConfiguration.lookup({ securityConfigurationName: "my-security-configuration" });
+ * ```
+ *
  * @resource
  */
 export const SecurityConfiguration = Resource<SecurityConfiguration>(
@@ -92,31 +113,6 @@ export const SecurityConfiguration = Resource<SecurityConfiguration>(
 /** Serialize the user-facing document prop to the wire JSON string. */
 const toDocument = (doc: Record<string, unknown> | string): string =>
   typeof doc === "string" ? doc : JSON.stringify(doc);
-
-/** Key-order-insensitive canonical form for content comparison. */
-const stableStringify = (value: unknown): string => {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
-  }
-  if (value !== null && typeof value === "object") {
-    return `{${Object.keys(value as Record<string, unknown>)
-      .sort()
-      .map(
-        (key) =>
-          `${JSON.stringify(key)}:${stableStringify((value as Record<string, unknown>)[key])}`,
-      )
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-};
-
-const canonicalDocument = (doc: string): string => {
-  try {
-    return stableStringify(JSON.parse(doc));
-  } catch {
-    return doc;
-  }
-};
 
 export const SecurityConfigurationProvider = () =>
   Provider.effect(
@@ -153,6 +149,11 @@ export const SecurityConfigurationProvider = () =>
           // recreates the immutable document under the same name).
         }),
 
+        lookup: Effect.fn(function* ({ securityConfigurationName: name }) {
+          const found = yield* readConfiguration(name);
+          if (found === undefined) return undefined;
+          return toAttrs(name, found.SecurityConfiguration ?? "");
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.securityConfigurationName ?? (yield* toName(id, olds ?? {}));
           const found = yield* readConfiguration(name);
@@ -177,7 +178,7 @@ export const SecurityConfigurationProvider = () =>
           //      race, not a failure.
           if (
             observed?.SecurityConfiguration !== undefined &&
-            canonicalDocument(observed.SecurityConfiguration) !== canonicalDocument(desired)
+            stableJsonDocument(observed.SecurityConfiguration) !== stableJsonDocument(desired)
           ) {
             yield* emr
               .deleteSecurityConfiguration({ Name: name })
@@ -185,7 +186,7 @@ export const SecurityConfigurationProvider = () =>
           }
           if (
             observed?.SecurityConfiguration === undefined ||
-            canonicalDocument(observed.SecurityConfiguration) !== canonicalDocument(desired)
+            stableJsonDocument(observed.SecurityConfiguration) !== stableJsonDocument(desired)
           ) {
             yield* emr
               .createSecurityConfiguration({

@@ -1,11 +1,14 @@
 import type { SecretKey as FlySecretKey } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { App, listOwnedApps } from "./App.ts";
 import {
@@ -39,11 +42,11 @@ export interface SecretKeyProps {
    */
   type?: string;
   /**
-   * Raw key material. If omitted, Fly generates a key via
+   * Raw key material wrapped in `Redacted`. If omitted, Fly generates a key via
    * `generateSecretKey`. If set, the key is created or updated with
-   * `setSecretKey`. Never persisted in state.
+   * `setSecretKey`. Never persisted in attributes.
    */
-  value?: ReadonlyArray<number>;
+  value?: Redacted.Redacted<ReadonlyArray<number>>;
 }
 
 export type SecretKey = Resource<
@@ -64,8 +67,20 @@ export type SecretKey = Resource<
     updatedAt: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SecretKeyLookup
 >;
+
+/**
+ * Props for {@link SecretKey.lookup}: find a secret key this stack
+ * doesn't manage by its App and name.
+ */
+export interface SecretKeyLookup {
+  /** Fly App name the key belongs to. */
+  appName: string;
+  /** Secret key name. */
+  name: string;
+}
 
 const resolveSecretKeyProps = (
   props: SecretKeyProps | Effect.Effect<SecretKeyProps, never, Providers>,
@@ -110,11 +125,14 @@ const SecretKeyResource = Resource<SecretKey>("Fly.SecretKey");
  * :::
  *
  * ### Set raw material
- * Pass `value` as bytes. The key is created or updated with
- * `setSecretKey`. Never persisted in state.
+ * Wrap raw key bytes with `Redacted.make` so they are never logged. The
+ * key is created or updated with `setSecretKey`.
  *
  * **Example:** HS256
  * ```typescript
+ * import * as Redacted from "effect/Redacted";
+ *
+ * const hmacBytes = Redacted.make(Array.from({ length: 32 }, (_, i) => i));
  * const hmac = yield* Fly.SecretKey("Hmac", {
  *   app: Site,
  *   type: "hs256",
@@ -171,6 +189,17 @@ const SecretKeyResource = Resource<SecretKey>("Fly.SecretKey");
  * ```typescript
  * const verify = yield* Fly.Verify(Signing);
  * const { valid } = yield* verify({ plaintext, signature });
+ * ```
+ *
+ * ### Looking up an existing key
+ * `SecretKey.lookup` references a key Alchemy doesn't manage (created with
+ * `fly secrets keys` or by another stack). It is read during plan/deploy,
+ * never generated or deleted. Bind it like a declared key.
+ *
+ * **Example:** Verify with an existing key
+ * ```typescript
+ * const Signing = Fly.SecretKey.lookup({ appName: "my-site", name: "signing" });
+ * const verify = yield* Fly.Verify(Signing);
  * ```
  *
  * @resource
@@ -231,19 +260,30 @@ const listKeys = (appName: string) =>
     Effect.catchTag(["NotFound", "Forbidden"], () => Effect.succeed([])),
   );
 
+const unwrapBytes = (
+  value: Redacted.Redacted<ReadonlyArray<number>> | ReadonlyArray<number> | undefined,
+): ReadonlyArray<number> | undefined =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
+
 const putKey = (input: {
   appName: string;
   secretName: string;
   type: string | undefined;
-  value: ReadonlyArray<number> | undefined;
+  value: Redacted.Redacted<ReadonlyArray<number>> | ReadonlyArray<number> | undefined;
 }) => {
-  if (input.value !== undefined) {
-    return machines.setSecretKey({
-      app_name: input.appName,
-      secret_name: input.secretName,
-      type: input.type,
-      value: [...input.value],
-    });
+  const bytes = unwrapBytes(input.value);
+  if (bytes !== undefined) {
+    // Fly takes the key material base64-encoded.
+    return Effect.sync(() => Redacted.make(Buffer.from(bytes).toString("base64"))).pipe(
+      Effect.flatMap((value) =>
+        machines.setSecretKey({
+          app_name: input.appName,
+          secret_name: input.secretName,
+          type: input.type,
+          value,
+        }),
+      ),
+    );
   }
   return machines.generateSecretKey({
     app_name: input.appName,
@@ -266,15 +306,22 @@ export const SecretKeyProvider = () =>
     stables: ["appName", "name", "type", "publicKey", "createdAt"],
     nuke: { dependsOn: ["Fly.App"] },
 
-    diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const desiredName = news.name !== undefined ? sanitizeFlyVolumeName(news.name) : output.name;
+    diff: Effect.fn(function* ({ news, olds, output }) {
+      if (news === undefined || output === undefined) return undefined;
+      const fields = news as { app?: Input<App>; name?: Input<string>; type?: Input<string> };
+      const desiredName =
+        fields.name !== undefined && isResolved(fields.name)
+          ? sanitizeFlyVolumeName(fields.name)
+          : output.name;
       const nameChanged = desiredName !== output.name;
-      const nextApp = appNameOf(news.app);
+      const nextApp =
+        fields.app !== undefined && isResolved(fields.app) ? appNameOf(fields.app) : undefined;
       const appChanged = nextApp !== undefined && nextApp !== output.appName;
       const typeChanged =
-        news.type !== undefined && output.type !== undefined && news.type !== output.type;
+        fields.type !== undefined &&
+        isResolved(fields.type) &&
+        output.type !== undefined &&
+        fields.type !== output.type;
       if (nameChanged || appChanged || typeChanged) {
         return {
           action: "replace" as const,
@@ -282,10 +329,21 @@ export const SecretKeyProvider = () =>
           deleteFirst: !nameChanged && !appChanged,
         };
       }
+      // State written before `value` became `Redacted` stores raw key bytes
+      // as a plain array. Reconcile re-seals state without rotating the key
+      // when the bytes are unchanged.
+      if (olds?.value !== undefined && !Redacted.isRedacted(olds.value)) {
+        return { action: "update" as const };
+      }
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    lookup: Effect.fn(function* ({ appName, name }) {
+      const found = yield* getByName(appName, name);
+      return found === undefined ? undefined : toAttrs(appName, found, name);
+    }),
+
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const appName = output?.appName ?? (olds !== undefined ? appNameOf(olds.app) : undefined);
       if (appName === undefined) return undefined;
       const name = yield* resolveName(id, olds?.name, output?.name);
@@ -293,6 +351,7 @@ export const SecretKeyProvider = () =>
       if (found === undefined) return undefined;
       const attrs = toAttrs(appName, found, name);
       if (output !== undefined) return attrs;
+      if (previous?.appName === appName && previous.name === name) return attrs;
       return matchesAlchemyPhysicalName(name) ? attrs : Unowned(attrs);
     }),
 
@@ -334,14 +393,41 @@ export const SecretKeyProvider = () =>
       ) {
         current = yield* getByName(appName, name);
       }
+      if (output === undefined && current !== undefined && !matchesAlchemyPhysicalName(name)) {
+        return yield* new OwnedBySomeoneElse({
+          resourceType: "Fly.SecretKey",
+          logicalId: id,
+          physicalName: `${appName}/${name}`,
+          message: `Fly secret key '${name}' on app '${appName}' already exists. Re-run with --adopt to take it over.`,
+        });
+      }
 
+      let createdThisRun = false;
       if (current === undefined) {
-        yield* putKey({
-          appName,
-          secretName: name,
-          type: props.type,
-          value: props.value,
-        }).pipe(Effect.catchTag("Conflict", () => Effect.void));
+        const created = yield* Effect.result(
+          putKey({
+            appName,
+            secretName: name,
+            type: props.type,
+            value: props.value,
+          }),
+        );
+        if (Result.isFailure(created)) {
+          if (created.failure._tag !== "Conflict") {
+            return yield* created.failure;
+          }
+          // Refuse adopting a foreign explicit-name key on a create race.
+          if (!matchesAlchemyPhysicalName(name)) {
+            return yield* new OwnedBySomeoneElse({
+              resourceType: "Fly.SecretKey",
+              logicalId: id,
+              physicalName: `${appName}/${name}`,
+              message: `Fly secret key '${name}' on app '${appName}' already exists. Re-run with --adopt to take it over.`,
+            });
+          }
+        } else {
+          createdThisRun = true;
+        }
         current = yield* getByName(appName, name);
       }
 
@@ -349,19 +435,20 @@ export const SecretKeyProvider = () =>
         return yield* new SecretKeyNotCreated({ appName, secretName: name });
       }
 
-      // Sync — re-set when the caller supplied new material. Observed
-      // cloud never returns private bytes; `olds.value` is only a hint.
-      const desiredValue = props.value;
-      if (desiredValue !== undefined) {
-        const previousValue = olds?.value;
+      // Sync — skip if we just created. Re-set when the caller supplied new
+      // material. Observed cloud never returns private bytes; `olds.value`
+      // is only a hint.
+      const desiredValue = unwrapBytes(props.value);
+      if (!createdThisRun && desiredValue !== undefined) {
+        const previousValue = unwrapBytes(olds?.value);
         const shouldSet = previousValue === undefined || !valuesEqual(previousValue, desiredValue);
         if (shouldSet) {
           yield* putKey({
             appName,
             secretName: name,
             type: props.type ?? current.type,
-            value: desiredValue,
-          }).pipe(Effect.catchTag("Conflict", () => Effect.void));
+            value: props.value,
+          });
           current = (yield* getByName(appName, name)) ?? current;
         }
       }

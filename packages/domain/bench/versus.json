@@ -1,0 +1,138 @@
+{
+  "commit": "dcfcb24b3a",
+  "head": "2b36e9ff80",
+  "seeds": [1, 40],
+  "tally": {
+    "theirs": {
+      "fixtures": {
+        "proved": 105,
+        "checked": 220,
+        "broken": 134,
+        "models not verified": 4,
+        "reached": 11,
+        "unreached": 2,
+        "skipped": 3
+      },
+      "generated": {
+        "proved": 180,
+        "checked": 137,
+        "broken": 218,
+        "false, and not found": 3
+      }
+    },
+    "ours": {
+      "fixtures": {
+        "proved": 121,
+        "checked": 196,
+        "broken": 149,
+        "reached": 11,
+        "unreached": 2,
+        "skipped": 3
+      },
+      "generated": {
+        "proved": 180,
+        "checked": 137,
+        "broken": 218,
+        "false, and not found": 3
+      }
+    },
+    "exact": {
+      "fixtures": {
+        "proved": 183,
+        "broken": 134,
+        "checked": 149,
+        "reached": 11,
+        "unreached": 2,
+        "skipped": 3
+      },
+      "generated": {
+        "proved": 311,
+        "broken": 190,
+        "checked": 34,
+        "false, and not found": 3
+      }
+    }
+  },
+  "cpu": {
+    "theirs": {
+      "fixtures": {
+        "files": 81,
+        "median": 1.1400000000000001,
+        "longest": 184.81,
+        "total": 1577.4999999999998,
+        "wall": {
+          "median": 0.82,
+          "longest": 19.81,
+          "total": 245.42000000000004
+        }
+      },
+      "generated": {
+        "files": 40,
+        "median": 34.27,
+        "longest": 166.38,
+        "total": 1579.8799999999999,
+        "wall": {
+          "median": 7.36,
+          "longest": 33.72,
+          "total": 332.8299999999999
+        }
+      }
+    },
+    "ours": {
+      "fixtures": {
+        "files": 81,
+        "median": 1,
+        "longest": 261.7,
+        "total": 1637.5799999999997,
+        "wall": {
+          "median": 0.63,
+          "longest": 26.62,
+          "total": 236.56000000000006
+        }
+      },
+      "generated": {
+        "files": 40,
+        "median": 43.44,
+        "longest": 225.82000000000002,
+        "total": 2022.96,
+        "wall": {
+          "median": 8.08,
+          "longest": 80.94,
+          "total": 534.4100000000001
+        }
+      }
+    },
+    "exact": {
+      "fixtures": {
+        "files": 81,
+        "median": 1.02,
+        "longest": 249.58,
+        "total": 1503.42,
+        "wall": {
+          "median": 0.63,
+          "longest": 27,
+          "total": 221.14999999999992
+        }
+      },
+      "generated": {
+        "files": 40,
+        "median": 6.49,
+        "longest": 220.48,
+        "total": 1480.5600000000002,
+        "wall": {
+          "median": 5.86,
+          "longest": 64.83,
+          "total": 442.69
+        }
+      }
+    }
+  },
+  "wrong": [],
+  "lost": [],
+  "unverified": [
+    "theirs: Cents.model.ts Jars: Cents.model.ts:31: a literal that is no text, number, boolean or null",
+    "theirs: Cents.model.ts Safes: Cents.model.ts:57: a literal that is no text, number, boolean or null",
+    "theirs: Tab.model.ts Meters: Tab.model.ts:59: zero, which the engine did not make: Tab.model.ts:23: BigDecimal, which is not declared in the model's file",
+    "theirs: Tab.model.ts Tabs: Tab.model.ts:30: zero, which the engine did not make: Tab.model.ts:23: BigDecimal, which is not declared in the model's file"
+  ]
+}

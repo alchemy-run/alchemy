@@ -5,11 +5,13 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -150,7 +152,7 @@ export type CertificateTemplateProps = {
    * Location of the template (`us-central1`, …). Immutable — changing it
    * replaces the template. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -215,8 +217,34 @@ export type CertificateTemplate = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  CertificateTemplateLookup
 >;
+
+/**
+ * Props for {@link CertificateTemplate.lookup}: find a certificate template
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface CertificateTemplateLookup {
+  /**
+   * Template id (the `{certificateTemplate}` segment of
+   * `projects/{project}/
+   * locations/{location}/certificateTemplates/{certificateTemplate}`). Must
+   * match `[a-zA-Z0-9_-]{1,63}`.
+   */
+  certificateTemplateId: string;
+  /**
+   * Location of the template (`us-central1`, …). `US-CENTRAL1` is accepted
+   * and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Certificate Authority Service certificate template — reusable issuance
@@ -279,6 +307,19 @@ export type CertificateTemplate = Resource<
  *     allowSubjectPassthrough: true,
  *     allowSubjectAltNamesPassthrough: false,
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing certificate template
+ * `CertificateTemplate.lookup` references a certificate template Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared certificate template.
+ *
+ * **Example:** Reference an existing certificate template
+ * ```typescript
+ * const certificateTemplate = GCP.PrivateCA.CertificateTemplate.lookup({
+ *   certificateTemplateId: "my-certificate-template",
  * });
  * ```
  *
@@ -447,22 +488,6 @@ const toPredefinedValues = (
   };
 };
 
-const stable = (value: unknown): unknown => {
-  if (value === null || value === undefined) return null;
-  if (Array.isArray(value)) return value.map(stable);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, nested]) => nested !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, nested]) => [key, stable(nested)]),
-    );
-  }
-  return value;
-};
-
-const fingerprint = (value: unknown) => JSON.stringify(stable(value));
-
 const toAttrs = (template: privateca.CertificateTemplate, project: string) => {
   const name = template.name ?? "";
   const parsed = parseName(name);
@@ -586,6 +611,15 @@ export const CertificateTemplateProvider = () =>
       return { action: "replace" as const };
     }),
 
+    lookup: Effect.fn(function* ({ certificateTemplateId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceName(env.project, location, certificateTemplateId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const certificateTemplateId = yield* toId(
@@ -627,9 +661,9 @@ export const CertificateTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* privateca
           .createProjectsLocationsCertificateTemplates({
+            ...body,
             parent: locationParent(env.project, location),
             certificateTemplateId,
-            body,
           })
           .pipe(
             Effect.retry({
@@ -656,14 +690,14 @@ export const CertificateTemplateProvider = () =>
       const descriptionChanged = (observed.description ?? "") !== (news.description ?? "");
       const lifetimeChanged = (observed.maximumLifetime ?? "") !== (news.maximumLifetime ?? "");
       const identityChanged =
-        fingerprint(observed.identityConstraints) !==
-        fingerprint(toIdentityConstraints(news.identityConstraints));
+        stableJson(observed.identityConstraints) !==
+        stableJson(toIdentityConstraints(news.identityConstraints));
       const passthroughChanged =
-        fingerprint(observed.passthroughExtensions) !==
-        fingerprint(toPassthroughExtensions(news.passthroughExtensions));
+        stableJson(observed.passthroughExtensions) !==
+        stableJson(toPassthroughExtensions(news.passthroughExtensions));
       const predefinedChanged =
-        fingerprint(observed.predefinedValues) !==
-        fingerprint(toPredefinedValues(news.predefinedValues));
+        stableJson(observed.predefinedValues) !==
+        stableJson(toPredefinedValues(news.predefinedValues));
 
       if (
         labelsChanged ||
@@ -683,12 +717,9 @@ export const CertificateTemplateProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const operation = yield* privateca.patchProjectsLocationsCertificateTemplates({
+          ...body,
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            ...body,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(name);

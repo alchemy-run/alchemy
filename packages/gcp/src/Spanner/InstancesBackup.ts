@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   backupName,
@@ -134,8 +135,34 @@ export type InstancesBackup = Resource<
     minimumRestorableEdition: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstancesBackupLookup
 >;
+
+/**
+ * Props for {@link InstancesBackup.lookup}: find an instances backup this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface InstancesBackupLookup {
+  /**
+   * Backup id (the `{backup}` segment of
+   * `projects/{project}/instances/{instance}/backups/{backup}`). Must match
+   * `^[a-z][-a-z0-9]*[a-z0-9]$` (2–60 characters).
+   */
+  backupId: string;
+  /**
+   * Parent instance id or full name
+   * (`projects/{project}/instances/{instance}`). Must be the instance that
+   * owns `database`.
+   */
+  instance: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Spanner backup of a database, stored on the parent instance.
@@ -162,6 +189,20 @@ export type InstancesBackup = Resource<
  *   database: database.name,
  *   backupId: "nightly",
  *   expireTime: "2026-12-31T00:00:00Z",
+ * });
+ * ```
+ *
+ * ### Looking up an existing instances backup
+ * `InstancesBackup.lookup` references an instances backup Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * instances backup.
+ *
+ * **Example:** Reference an existing instances backup
+ * ```typescript
+ * const instancesBackup = GCP.Spanner.InstancesBackup.lookup({
+ *   backupId: "my-backup",
+ *   instance: "my-instance",
  * });
  * ```
  *
@@ -333,6 +374,16 @@ export const InstancesBackupProvider = () =>
       return { action: "replace" as const };
     }),
 
+    lookup: Effect.fn(function* ({ backupId, instance }) {
+      const env = yield* GcpEnvironment.current;
+      const instanceId = instanceIdOf(instance ?? "");
+      if (instanceId.length === 0) return undefined;
+      const name = backupName(env.project, instanceId, backupId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const backupId = yield* toId(id, olds?.backupId, output?.backupId);
@@ -392,16 +443,14 @@ export const InstancesBackupProvider = () =>
       if (current === undefined) {
         const created = yield* spanner
           .createProjectsInstancesBackups({
+            database,
+            expireTime,
+            versionTime: news.versionTime,
             parent,
             backupId,
             "encryptionConfig.encryptionType": news.encryptionConfig?.encryptionType,
             "encryptionConfig.kmsKeyName": news.encryptionConfig?.kmsKeyName,
             "encryptionConfig.kmsKeyNames": news.encryptionConfig?.kmsKeyNames,
-            body: {
-              database,
-              expireTime,
-              versionTime: news.versionTime,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined && created.done === true) {
@@ -421,11 +470,9 @@ export const InstancesBackupProvider = () =>
       if (news.expireTime !== undefined && !expireEquals(current.expireTime, news.expireTime)) {
         current = yield* retryConcurrentChanges(
           spanner.patchProjectsInstancesBackups({
+            expireTime: news.expireTime,
             name,
             updateMask: "expire_time",
-            body: {
-              expireTime: news.expireTime,
-            },
           }),
         );
       }

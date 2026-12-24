@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -71,8 +72,18 @@ export interface ResponsePlan extends Resource<
     name: string;
   },
   never,
-  Providers
+  Providers,
+  ResponsePlanLookup
 > {}
+
+/**
+ * Props for {@link ResponsePlan.lookup}: find a response plan this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ResponsePlanLookup {
+  /** The name of the existing response plan. */
+  name: string;
+}
 
 /**
  * An Incident Manager response plan — the template that automates the initial
@@ -105,27 +116,23 @@ export interface ResponsePlan extends Resource<
  *   chatChannel: { chatbotSns: [topic.topicArn] },
  * });
  * ```
+ *
+ * ### Looking up an existing response plan
+ * `ResponsePlan.lookup` references a response plan Alchemy doesn't manage (created in the
+ * console or by another stack), found by `name`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing response plan
+ * ```typescript
+ * const sev1 = AWS.SSMIncidents.ResponsePlan.lookup({ name: "sev1" });
+ * const arn = sev1.arn;
+ * ```
  */
 const ResponsePlanResource = Resource<ResponsePlan>("AWS.SSMIncidents.ResponsePlan");
 
 export { ResponsePlanResource as ResponsePlan };
 
-// Normalized deep-equality for desired-vs-observed sync comparisons —
-// tolerates key ordering and treats absent optional lists as empty.
-const normalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, normalize(v)]),
-    );
-  }
-  return value;
-};
-const same = (l: unknown, r: unknown) =>
-  JSON.stringify(normalize(l)) === JSON.stringify(normalize(r));
+const same = (l: unknown, r: unknown) => stableJson(l) === stableJson(r);
 
 export const ResponsePlanProvider = () =>
   Provider.effect(
@@ -184,6 +191,10 @@ export const ResponsePlanProvider = () =>
             ),
           ),
 
+        lookup: Effect.fn(function* ({ name }) {
+          const plan = yield* observe(name, undefined);
+          return plan === undefined ? undefined : { arn: plan.arn, name: plan.name };
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.name ?? (yield* createName(id, olds ?? {}));
           const plan = yield* observe(name, output?.arn);

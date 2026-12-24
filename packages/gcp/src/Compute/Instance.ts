@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -51,8 +52,9 @@ export type InstanceProps = {
    */
   zone?: string;
   /**
-   * Machine type short name (`e2-micro`) or partial/full URL. Immutable —
-   * changing it replaces the instance.
+   * Machine type short name (`e2-micro`) or partial/full URL. Changing it
+   * stops a running instance, sets the new type and starts it again; a
+   * stopped instance stays stopped.
    * @default "e2-micro"
    */
   machineType?: string;
@@ -224,8 +226,42 @@ export type Instance = Resource<
     cpuPlatform: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstanceLookup
 >;
+
+/**
+ * Props for {@link Instance.lookup}: find an instance this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+/**
+ * Deletion was refused because the instance has deletion protection on, set
+ * through `deletionProtection` or outside the stack. Turn it off and deploy
+ * (or turn it off in the console) before deleting it.
+ */
+export class InstanceDeletionProtected extends Data.TaggedError(
+  "GCP.Compute.InstanceDeletionProtected",
+)<{
+  readonly resourceName: string;
+  readonly message: string;
+}> {}
+
+export interface InstanceLookup {
+  /**
+   * Instance name.
+   */
+  instanceName: string;
+  /**
+   * Zone to create the instance in (e.g. `us-central1-a`).
+   */
+  zone?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Compute Engine VM instance.
@@ -295,6 +331,18 @@ export type Instance = Resource<
  * ```typescript
  * const start = yield* GCP.Compute.StartInstance(vm);
  * yield* start();
+ * ```
+ *
+ * ### Looking up an existing instance
+ * `Instance.lookup` references an instance Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared instance.
+ *
+ * **Example:** Reference an existing instance
+ * ```typescript
+ * const instance = GCP.Compute.Instance.lookup({
+ *   instanceName: "my-instance",
+ * });
  * ```
  *
  * @resource
@@ -628,6 +676,22 @@ export const InstanceProvider = () =>
     stables: ["instanceName", "instanceId", "project", "zone", "selfLink", "creationTimestamp"],
 
     diff: Effect.fn(function* ({ news, olds, output }) {
+      // A VM this stack declared without an account, now given one created
+      // (or changed) in this same deploy: the email is unknown until apply,
+      // but it can't be the account the VM runs as, and an update can't
+      // switch it.
+      const nextAccount =
+        typeof news === "object" && news !== null && "serviceAccount" in news
+          ? news.serviceAccount
+          : undefined;
+      if (
+        olds !== undefined &&
+        olds.serviceAccount === undefined &&
+        nextAccount !== undefined &&
+        !isResolved(nextAccount)
+      ) {
+        return { action: "replace" as const, deleteFirst: true };
+      }
       if (!isResolved(news)) return undefined;
       const previousZone = olds?.zone ?? output?.zone ?? DEFAULT_ZONE;
       const nextZone = news.zone ?? DEFAULT_ZONE;
@@ -639,20 +703,20 @@ export const InstanceProvider = () =>
       if (previousName !== undefined && nextName !== undefined && previousName !== nextName) {
         return { action: "replace" as const, deleteFirst: true };
       }
-      const previousType = lastSegment(olds?.machineType ?? DEFAULT_MACHINE_TYPE);
-      const nextType = lastSegment(news.machineType ?? DEFAULT_MACHINE_TYPE);
-      if (olds !== undefined && previousType !== nextType) {
-        return { action: "replace" as const, deleteFirst: true };
-      }
       // setServiceAccount and updateShieldedInstanceConfig are only permitted
-      // on a TERMINATED VM, and we never stop a user's VM, so these replace.
+      // on a TERMINATED VM, so these replace rather than stop the VM.
       // When the previous props never declared them, diff against the
       // observed VM instead so spelling out what already runs is a no-op.
+      // The observed account counts too: a VM whose account an update could
+      // not switch still runs as the old one.
       const serviceAccountChanged =
-        olds?.serviceAccount !== undefined
+        (olds?.serviceAccount !== undefined
           ? olds.serviceAccount !== (news.serviceAccount ?? "")
           : news.serviceAccount !== undefined &&
-            !sameServiceAccount(output?.serviceAccount, news.serviceAccount);
+            !sameServiceAccount(output?.serviceAccount, news.serviceAccount)) ||
+        (news.serviceAccount !== undefined &&
+          output?.serviceAccount !== undefined &&
+          !sameServiceAccount(output.serviceAccount, news.serviceAccount));
       const oauthScopesChanged =
         olds?.oauthScopes !== undefined
           ? !sameTags(olds.oauthScopes, news.oauthScopes ?? [])
@@ -690,6 +754,14 @@ export const InstanceProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ instanceName, zone: lookupZone }) {
+      const env = yield* GcpEnvironment.current;
+      const zone = lastSegment(lookupZone ?? DEFAULT_ZONE);
+      const existing = yield* getByName(env.project, zone, instanceName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
@@ -737,9 +809,9 @@ export const InstanceProvider = () =>
           env.project,
           zone,
           compute.insertInstances({
+            ...insertBody(news, instanceName, zone, desiredLabels),
             project: env.project,
             zone,
-            body: insertBody(news, instanceName, zone, desiredLabels),
           }),
           { ignore: ["RESOURCE_ALREADY_EXISTS"] },
         ).pipe(Effect.catchTag("Conflict", () => Effect.void));
@@ -761,6 +833,25 @@ export const InstanceProvider = () =>
         return yield* new InstanceNotResolved({ instanceName, zone });
       }
 
+      // setMachineType needs a stopped VM: stop a running one, then restart it.
+      const desiredType = lastSegment(news.machineType ?? DEFAULT_MACHINE_TYPE);
+      if (lastSegment(current.machineType) !== desiredType) {
+        const target = { project: env.project, zone, instance: instanceName };
+        const apply = <E, R>(op: Effect.Effect<compute.Operation, E, R>) =>
+          applyZoneOp(env.project, zone, op);
+        const running =
+          (yield* waitUntilSettled(env.project, zone, instanceName)).status === "RUNNING";
+        if (running) yield* apply(compute.stopInstances(target));
+        yield* apply(
+          compute.setMachineTypeInstances({
+            ...target,
+            machineType: machineTypeUrl(zone, desiredType),
+          }),
+        );
+        if (running) yield* apply(compute.startInstances(target));
+        current = yield* waitUntilSettled(env.project, zone, instanceName);
+      }
+
       const observedLabels = tagRecord(current.labels);
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       if (upsert.length > 0 || removed.length > 0) {
@@ -768,13 +859,11 @@ export const InstanceProvider = () =>
           env.project,
           zone,
           compute.setLabelsInstances({
+            labels: desiredLabels,
+            labelFingerprint: current.labelFingerprint,
             project: env.project,
             zone,
             instance: instanceName,
-            body: {
-              labels: desiredLabels,
-              labelFingerprint: current.labelFingerprint,
-            },
           }),
         );
         current = (yield* getByName(env.project, zone, instanceName)) ?? current;
@@ -787,13 +876,11 @@ export const InstanceProvider = () =>
             env.project,
             zone,
             compute.setTagsInstances({
+              items: news.tags,
+              fingerprint: current.tags?.fingerprint,
               project: env.project,
               zone,
               instance: instanceName,
-              body: {
-                items: news.tags,
-                fingerprint: current.tags?.fingerprint,
-              },
             }),
           );
           current = (yield* getByName(env.project, zone, instanceName)) ?? current;
@@ -807,16 +894,14 @@ export const InstanceProvider = () =>
             env.project,
             zone,
             compute.setMetadataInstances({
+              fingerprint: current.metadata?.fingerprint,
+              items: Object.entries(news.metadata).map(([key, value]) => ({
+                key,
+                value,
+              })),
               project: env.project,
               zone,
               instance: instanceName,
-              body: {
-                fingerprint: current.metadata?.fingerprint,
-                items: Object.entries(news.metadata).map(([key, value]) => ({
-                  key,
-                  value,
-                })),
-              },
             }),
           );
           current = (yield* getByName(env.project, zone, instanceName)) ?? current;
@@ -852,11 +937,11 @@ export const InstanceProvider = () =>
             env.project,
             zone,
             compute.addAccessConfigInstances({
+              ...config,
               project: env.project,
               zone,
               instance: instanceName,
               networkInterface: nicName,
-              body: config,
             }),
           );
         }
@@ -886,10 +971,10 @@ export const InstanceProvider = () =>
           env.project,
           zone,
           compute.attachDiskInstances({
+            ...desiredAttachedDisk(disk),
             project: env.project,
             zone,
             instance: instanceName,
-            body: desiredAttachedDisk(disk),
           }),
         );
       }
@@ -921,12 +1006,11 @@ export const InstanceProvider = () =>
           env.project,
           zone,
           compute.setSchedulingInstances({
+            ...current.scheduling,
+            ...scheduling,
             project: env.project,
             zone,
             instance: instanceName,
-            // Merge onto observed scheduling so the create-time fields
-            // (provisioningModel, preemptible) are preserved verbatim.
-            body: { ...current.scheduling, ...scheduling },
           }),
         );
         current = (yield* getByName(env.project, zone, instanceName)) ?? current;
@@ -941,11 +1025,12 @@ export const InstanceProvider = () =>
           env.project,
           zone,
           compute.updateInstances({
+            ...current,
+            description: news.description ?? "",
             project: env.project,
             zone,
             instance: instanceName,
             mostDisruptiveAllowedAction: "REFRESH",
-            body: { ...current, description: news.description ?? "" },
           }),
         );
         current = (yield* getByName(env.project, zone, instanceName)) ?? current;
@@ -959,7 +1044,17 @@ export const InstanceProvider = () =>
       const env = yield* GcpEnvironment.current;
       const zone = lastSegment(output.zone);
       const instance = output.instanceName;
-      if (output.deletionProtection === true || force === true) {
+      const current = yield* getByName(env.project, zone, instance);
+      if (current === undefined) return;
+      // Deletion protection, set by this stack or outside it, refuses the
+      // delete. Only an account-wide nuke (`force`) lifts it.
+      if (current.deletionProtection === true) {
+        if (force !== true) {
+          return yield* new InstanceDeletionProtected({
+            resourceName: instance,
+            message: `Compute Engine instance '${instance}' has deletion protection on. Set \`deletionProtection: false\` and deploy (or turn it off outside the stack) before deleting it.`,
+          });
+        }
         yield* applyZoneOp(
           env.project,
           zone,

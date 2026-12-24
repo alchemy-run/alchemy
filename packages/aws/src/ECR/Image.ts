@@ -1,5 +1,7 @@
+import { type BuildCacheOptions, imageBuildCacheOptions } from "@alchemy.run/docker/BuildCache";
 import { hashDockerBuildInputs, resolveDockerBuildPaths } from "@alchemy.run/docker/BuildHash";
 import { Docker } from "@alchemy.run/docker/Docker";
+import { isInlineDockerfile, type InlineDockerfile } from "@alchemy.run/docker/Dockerfile";
 import * as ecr from "@distilled.cloud/aws/ecr";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -8,9 +10,12 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 
 export class ImageUnexpectedResponse extends Data.TaggedError("ImageUnexpectedResponse")<{
@@ -43,7 +48,7 @@ export const getEcrRegistryCredentials = Effect.gen(function* () {
     return yield* Effect.die(new Error("Failed to get ECR authorization token"));
   }
   const password = yield* Effect.sync(() => {
-    const raw = Redacted.isRedacted(token) ? Redacted.value(token) : token;
+    const raw = Redacted.value(token);
     const decoded = Buffer.from(raw, "base64").toString("utf8");
     const [, secret] = decoded.split(":", 2);
     return Redacted.make(secret);
@@ -74,6 +79,8 @@ export const buildAndPushEcrImage = Effect.fn(function* (
     platform?: string;
     /** Docker build arguments. */
     buildArgs?: Record<string, string>;
+    /** BuildKit layer cache; `true` keeps it at `<repositoryUri>:buildcache`. */
+    cache?: BuildCacheOptions["cache"];
     /** Additional arguments appended to `docker image build`. */
     args?: string[];
   },
@@ -86,13 +93,15 @@ export const buildAndPushEcrImage = Effect.fn(function* (
     platform: options.platform,
     "build-arg": options.buildArgs,
     args: options.args,
+    ...imageBuildCacheOptions(options, options.imageUri, credentials),
   });
   // Pushes are idempotent; transient registry-transport failures (Docker
   // Desktop's embedded proxy timing out under load, ECR 503s, credential
   // helper contention) resolve on a bounded re-attempt.
   yield* docker.image.push(options.imageUri, credentials).pipe(
     Effect.retry({
-      while: (): boolean => true,
+      // A tag already taken on an IMMUTABLE repository never succeeds.
+      while: (error) => !(error._tag === "PlatformError" && error.reason._tag === "AlreadyExists"),
       schedule: Schedule.exponential("2 seconds"),
       times: 3,
     }),
@@ -116,12 +125,13 @@ export interface ImageProps {
    * same hash is reused; missing images are rebuilt and pushed to the desired
    * repository.
    */
-  context: string;
+  context?: string;
   /**
-   * Path to the Dockerfile, relative to `context` unless absolute.
+   * Path to the Dockerfile, relative to `context` unless absolute, or its
+   * content (`Dockerfile.inline`), which is built in an empty context.
    * @default "Dockerfile"
    */
-  dockerfile?: string;
+  dockerfile?: string | InlineDockerfile;
   /**
    * Target platform for the image build. Fargate defaults to X86_64, so the
    * default pins `linux/amd64` — without it an image built on an ARM64 host
@@ -133,6 +143,17 @@ export interface ImageProps {
    * Docker build arguments (`--build-arg`).
    */
   buildArgs?: Record<string, string>;
+  /**
+   * Keep build layers in a remote cache so a fresh builder (a new CI runner)
+   * skips unchanged steps. `true` keeps every stage's layers at the
+   * repository's `:buildcache` tag; pass BuildKit's `--cache-from` /
+   * `--cache-to` values as `{ from, to }` for another
+   * [backend](https://docs.docker.com/build/cache/backends/). An explicit
+   * ECR registry cache needs `image-manifest=true,oci-mediatypes=true`,
+   * which `true` sets. The cache is not part of the content hash.
+   * @default false
+   */
+  cache?: BuildCacheOptions["cache"];
 }
 
 export interface Image extends Resource<
@@ -153,8 +174,20 @@ export interface Image extends Resource<
     ownsRepository: boolean;
   },
   never,
-  Providers
+  Providers,
+  ImageLookup
 > {}
+
+/**
+ * Props for {@link Image.lookup}: find an image this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ImageLookup {
+  /** The repository holding the image. */
+  repositoryName: string;
+  /** The image's tag. */
+  imageTag: string;
+}
 
 /**
  * A Docker image built from a local context and pushed to a private Amazon
@@ -225,6 +258,33 @@ export interface Image extends Resource<
  * });
  * ```
  *
+ * ### Caching Build Layers
+ * Builds reuse the local BuildKit cache of the machine they run on, and
+ * nothing but the image is pushed. A builder that has never built the image,
+ * such as a fresh CI runner, reruns every step. Set `cache: true` to keep
+ * every stage's layers at the image repository's `:buildcache` tag, so fresh
+ * builders skip unchanged steps. For another backend, pass BuildKit's own
+ * `--cache-from` / `--cache-to` values as `from` and `to`.
+ *
+ * **Example:** Cache layers in the ECR repository
+ * ```typescript
+ * const image = yield* AWS.ECR.Image("AppImage", {
+ *   context: "./app",
+ *   cache: true,
+ * });
+ * ```
+ *
+ * **Example:** Cache layers in GitHub Actions
+ * ```typescript
+ * const image = yield* AWS.ECR.Image("AppImage", {
+ *   context: "./app",
+ *   cache: {
+ *     from: ["type=gha,scope=app"],
+ *     to: ["type=gha,scope=app,mode=max"],
+ *   },
+ * });
+ * ```
+ *
  * ### Consuming the Image
  * **Example:** Reference from a Task Definition
  * ```typescript
@@ -232,6 +292,17 @@ export interface Image extends Resource<
  *   main: import.meta.url,
  *   sidecars: [{ name: "proxy", image: image.imageUri, essential: false }],
  * });
+ * ```
+ *
+ * ### Looking up an existing image
+ * `Image.lookup` references an image Alchemy doesn't manage (created in the
+ * console or by another stack), found by `repositoryName` and `imageTag`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Run an image pinned by digest
+ * ```typescript
+ * const web = AWS.ECR.Image.lookup({ repositoryName: "web", imageTag: "stable" });
+ * const pinned = Output.interpolate`${web.repositoryUri}@${web.digest}`;
  * ```
  *
  * @resource
@@ -260,15 +331,43 @@ export const ImageProvider = () =>
       // the target platform, and the build args. Absolute paths deliberately
       // do NOT participate, so relocating an identical context (e.g. a temp
       // dir) produces the same tag.
+      /**
+       * The build's context and Dockerfile on disk. Inline content is
+       * written to a directory of its own, which is its whole context.
+       */
+      const withBuildPaths = <A, E, R>(
+        props: ImageProps,
+        use: (paths: { context: string; dockerfile: string }) => Effect.Effect<A, E, R>,
+      ) =>
+        props.dockerfile !== undefined && isInlineDockerfile(props.dockerfile)
+          ? Effect.scoped(
+              Effect.gen(function* () {
+                const fs = yield* FileSystem.FileSystem;
+                const path = yield* Path.Path;
+                const context = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-ecr-image-" });
+                const dockerfile = path.join(context, "Dockerfile");
+                yield* fs.writeFileString(
+                  dockerfile,
+                  (props.dockerfile as InlineDockerfile).content as string,
+                );
+                return yield* use({ context, dockerfile });
+              }),
+            )
+          : use({
+              context: props.context ?? ".",
+              dockerfile: (props.dockerfile as string | undefined) ?? "Dockerfile",
+            });
+
       const hashBuildInputs = (props: ImageProps) =>
-        hashDockerBuildInputs(
-          {
-            context: props.context,
-            dockerfile: props.dockerfile ?? "Dockerfile",
-            platform: props.platform ?? "linux/amd64",
-            buildArgs: props.buildArgs,
-          },
-          "effective",
+        withBuildPaths(props, (paths) =>
+          hashDockerBuildInputs(
+            {
+              ...paths,
+              platform: props.platform ?? "linux/amd64",
+              buildArgs: props.buildArgs,
+            },
+            "effective",
+          ),
         );
 
       // Observe the pushed image in ECR. Missing repository or tag → undefined.
@@ -317,6 +416,20 @@ export const ImageProvider = () =>
       });
 
       return {
+        lookup: Effect.fn(function* ({ repositoryName, imageTag }) {
+          const detail = yield* describeImage(repositoryName, imageTag);
+          if (!detail?.imageDigest || !detail.registryId) return undefined;
+          const { region } = yield* AWSEnvironment.current;
+          const repositoryUri = `${detail.registryId}.dkr.ecr.${region}.amazonaws.com/${repositoryName}`;
+          return {
+            imageUri: `${repositoryUri}:${imageTag}`,
+            digest: detail.imageDigest,
+            repositoryUri,
+            repositoryName,
+            imageTag,
+            ownsRepository: false,
+          };
+        }),
         read: Effect.fn(function* ({ output }) {
           // The content hash cannot be recovered without running a build, so
           // a lost-state read has nothing to look up.
@@ -360,10 +473,6 @@ export const ImageProvider = () =>
           });
           const { repositoryName, repositoryUri, ownsRepository } = yield* resolveRepository;
 
-          const { context, dockerfile } = yield* resolveDockerBuildPaths({
-            context: news.context,
-            dockerfile: news.dockerfile ?? "Dockerfile",
-          });
           const imageTag = yield* hashBuildInputs(news);
           const imageUri = `${repositoryUri}:${imageTag}`;
 
@@ -384,18 +493,35 @@ export const ImageProvider = () =>
           }
 
           yield* session.note(`building ${imageUri}`);
-          yield* buildAndPushEcrImage(docker, {
-            imageUri,
-            context,
-            dockerfile,
-            platform: news.platform ?? "linux/amd64",
-            buildArgs: news.buildArgs,
-            // Engines using the containerd image store attach provenance
-            // attestations by default, turning the pushed tag into an OCI
-            // image index — which Lambda (a valid consumer of these images)
-            // rejects. Disable: single-manifest pushes work everywhere.
-            args: ["--provenance=false"],
-          });
+          yield* withBuildPaths(news, (paths) =>
+            Effect.flatMap(resolveDockerBuildPaths(paths), ({ context, dockerfile }) =>
+              buildAndPushEcrImage(docker, {
+                imageUri,
+                context,
+                dockerfile,
+                platform: news.platform ?? "linux/amd64",
+                buildArgs: news.buildArgs,
+                cache: news.cache,
+                // Engines using the containerd image store attach provenance
+                // attestations by default, turning the pushed tag into an OCI
+                // image index — which Lambda (a valid consumer of these images)
+                // rejects. Disable: single-manifest pushes work everywhere.
+                args: ["--provenance=false"],
+              }),
+            ).pipe(
+              // A concurrent deploy of the same inputs pushed this tag first; on
+              // an IMMUTABLE repository our push is rejected. Adopt its image.
+              Effect.catchTag("PlatformError", (error) =>
+                error.reason._tag === "AlreadyExists"
+                  ? describeImage(repositoryName, imageTag).pipe(
+                      Effect.flatMap((image) =>
+                        image?.imageDigest ? Effect.void : Effect.fail(error),
+                      ),
+                    )
+                  : Effect.fail(error),
+              ),
+            ),
+          );
 
           const pushed = yield* describeImage(repositoryName, imageTag);
           if (!pushed?.imageDigest) {

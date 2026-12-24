@@ -11,9 +11,11 @@ import {
   hasAlchemyTags,
   tagRecord,
 } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface RotationProps {
@@ -68,8 +70,23 @@ export interface Rotation extends Resource<
     startTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RotationLookup
 > {}
+
+/**
+ * Props for {@link Rotation.lookup}: find a rotation this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type RotationLookup =
+  | {
+      /** The ARN of the existing rotation. */
+      rotationArn: string;
+    }
+  | {
+      /** The name of the existing rotation. */
+      name: string;
+    };
 
 /**
  * An Incident Manager on-call rotation — a recurring schedule that rotates
@@ -90,25 +107,23 @@ export interface Rotation extends Resource<
  *   },
  * });
  * ```
+ *
+ * ### Looking up an existing rotation
+ * `Rotation.lookup` references a rotation Alchemy doesn't manage (created in the
+ * console or by another stack), found by `rotationArn` or `name`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing rotation
+ * ```typescript
+ * const oncall = AWS.SSMContacts.Rotation.lookup({ name: "oncall" });
+ * const rotationArn = oncall.rotationArn;
+ * ```
  */
 const RotationResource = Resource<Rotation>("AWS.SSMContacts.Rotation");
 
 export { RotationResource as Rotation };
 
-const normalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, normalize(v)]),
-    );
-  }
-  return value;
-};
-const same = (l: unknown, r: unknown) =>
-  JSON.stringify(normalize(l)) === JSON.stringify(normalize(r));
+const same = (l: unknown, r: unknown) => stableJson(l) === stableJson(r);
 
 export const RotationProvider = () =>
   Provider.effect(
@@ -120,7 +135,7 @@ export const RotationProvider = () =>
 
       const rotationArn = Effect.fn(function* (name: string) {
         const { accountId, region } = yield* AWSEnvironment.current;
-        return `arn:aws:ssm-contacts:${region}:${accountId}:rotation/${name}`;
+        return `arn:${partitionOf(region)}:ssm-contacts:${region}:${accountId}:rotation/${name}`;
       });
 
       const getRotation = (arn: string) =>
@@ -172,6 +187,11 @@ export const RotationProvider = () =>
             ),
           ),
 
+        lookup: Effect.fn(function* (props) {
+          const arn = "rotationArn" in props ? props.rotationArn : yield* rotationArn(props.name);
+          const found = yield* getRotation(arn);
+          return found === undefined ? undefined : buildAttrs(found);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.name ?? (yield* createName(id, olds ?? {}));
           const arn = output?.rotationArn ?? (yield* rotationArn(name));

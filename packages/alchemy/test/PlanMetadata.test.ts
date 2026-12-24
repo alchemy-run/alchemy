@@ -10,6 +10,8 @@ describe("public planned content metadata", { tags: ["unit", "local"] }, () => {
       describePlan(planWith([createNode(props)])).resources[0]?.inputHash;
     expect(hash({ a: 1, b: 2 })).toBe(hash({ b: 2, a: 1 }));
     expect(hash({ a: 1 })).not.toBe(hash({ a: 2 }));
+    expect(hash({ a: 9007199254740993n })).not.toBe(hash({ a: 9007199254740992n }));
+    expect(hash({ a: 1n })).not.toBe(hash({ a: "1" }));
     expect(hash({ secret: Redacted.make("one") })).toBe(hash({ secret: Redacted.make("two") }));
     expect(hash({ secret: Redacted.make("one") })).not.toBe(hash({ secret: ["redacted"] }));
     expect(() => hash({ value: Number.NaN })).toThrow();

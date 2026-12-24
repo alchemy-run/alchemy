@@ -55,6 +55,17 @@ describe("binding provenance lifecycle", { tags: ["unit"] }, () => {
         Plan.describePlan(unchanged).resources.find((row) => row.fqn === "Subject")?.bindings[0]
           ?.action,
       ).toBe("noop");
+      // A binding back to the dependent also goes through cycle settlement.
+      const cycle = yield* stack.plan(
+        Effect.gen(function* () {
+          const subject = yield* Inheriting("Subject", { label: "one" });
+          const dependent = yield* Inheriting("Dependent", { label: subject.value });
+          yield* dependent.bind("Value", { value: "dependent" });
+          yield* subject.bind("Value", { value: dependent.value }, { valueSource: "inherit" });
+        }),
+      );
+      expect(cycle.resources.Subject.action).toBe("noop");
+      expect(cycle.resources.Dependent.action).toBe("noop");
       expect(yield* stack.deploy(program("two", true))).toBe("original");
       const stored = yield* Effect.gen(function* () {
         const state = yield* yield* State.State;
