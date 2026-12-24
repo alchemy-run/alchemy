@@ -195,6 +195,32 @@ describe("make().dev", () => {
     );
     expect(body).toContain("VITE_DEV_MARKER");
   }, 120_000);
+
+  it("leaves the page alone until someone requests it", async () => {
+    const pages: string[] = [];
+    await runWithNode(
+      Effect.gen(function* () {
+        const root = yield* writeFixtureProject("VITE_LAZY_MARKER");
+        const framework = yield* make({
+          root,
+          target: inProcessTarget,
+          dev: {
+            plugins: [
+              {
+                name: "pages",
+                transformIndexHtml: (_html: string, { path }: { path: string }) =>
+                  void pages.push(path),
+              },
+            ],
+          },
+        });
+        const { url } = yield* framework.dev({ root });
+        expect(pages).toEqual([]);
+        yield* Effect.tryPromise(() => fetch(url));
+        expect(pages).toEqual(["/index.html"]);
+      }),
+    );
+  }, 120_000);
 });
 
 describe("makeAwsTarget", () => {
