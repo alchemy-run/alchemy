@@ -1398,6 +1398,15 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       expect(String(yield* Effect.flip(Effect.sandbox(computed("Secret_a", "b"))))).toContain(
         "bound to this host as Secret_a",
       );
+      // Data without a text of its own binds under a name like any other.
+      const fields = { toString: "field" };
+      const configs = { A: fields, B: Object.assign(Object.create(null), fields), C: [fields] };
+      for (const [name, data] of Object.entries(configs)) {
+        const bound = Output.literal(data);
+        expect(Output.isAnonymous(bound)).toBe(true);
+        yield* (bound as any).bind(name) as Effect.Effect<unknown>;
+        expect(yield* provideState(Output.evaluate(env[name] as Output.Output, {}))).toEqual(data);
+      }
       // Resources in two namespaces can have one logical ID.
       const chat = (region: string) =>
         Output.of(fakeResource("Test.Deployment", `${region}/Chat`, "Chat")) as unknown as {

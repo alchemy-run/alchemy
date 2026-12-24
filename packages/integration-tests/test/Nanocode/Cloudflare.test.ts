@@ -31,9 +31,17 @@ test(
   "a Durable Object runs a Nanocode tool and replays its answer",
   Effect.gen(function* () {
     const { url } = yield* deployed;
-    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-    const read = client.get(url).pipe(
-      Effect.flatMap((response) => response.json),
+    const client = yield* HttpClient.HttpClient;
+    let tries = 0;
+    const read = Effect.suspend(() => client.get(`${url}?key=total-${tries}`)).pipe(
+      Effect.flatMap((response) =>
+        response.status === 200
+          ? response.json
+          : Effect.flatMap(response.text, (body) => {
+              tries++;
+              return Effect.fail(new Error(`${response.status}: ${body}`));
+            }),
+      ),
       Effect.retry({ times: 6, schedule: Schedule.exponential("500 millis") }),
     );
     const entries = (yield* read) as SessionEntry[];

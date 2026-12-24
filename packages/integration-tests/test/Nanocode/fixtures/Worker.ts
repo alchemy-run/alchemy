@@ -159,7 +159,10 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
     const observers = yield* Observer;
     return {
       fetch: Effect.gen(function* () {
-        const path = new URL((yield* HttpServerRequest).url, "http://local").pathname;
+        const { pathname: path, searchParams } = new URL(
+          (yield* HttpServerRequest).url,
+          "http://local",
+        );
         if (path === "/write") {
           yield* db.exec(
             "CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY, call_id TEXT NOT NULL)",
@@ -182,12 +185,19 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
         }
         if (path === "/result")
           return yield* HttpServerResponse.json((yield* job.get("recovery").history()).items);
-        const session = adder.get("total");
+        // A turn that failed is that turn's answer from then on, so another try has its own key.
+        const session = adder.get(searchParams.get("key") ?? "total");
         yield* session.prompt('Use add with JSON arguments {"a":2,"b":3}.', {
           requestId: "initial",
         });
         return yield* HttpServerResponse.json((yield* session.history()).items);
-      }).pipe(Effect.orDie),
+      }).pipe(
+        // A live model can fail its turn. The test shows why.
+        Effect.catchTag("HarnessError", ({ message }) =>
+          Effect.succeed(HttpServerResponse.text(message, { status: 502 })),
+        ),
+        Effect.orDie,
+      ),
     };
   }).pipe(
     Effect.provide(Layer.mergeAll(Calculator, Jobs)),

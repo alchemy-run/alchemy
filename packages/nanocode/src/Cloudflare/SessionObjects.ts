@@ -58,7 +58,13 @@ export class AgentSession extends Base {
   }
 
   async enqueueSteer(request: Checked) {
-    return this.alchemyReplaced(request.generation) ? gone : enqueueSteer.call(this, request);
+    if (this.alchemyReplaced(request.generation)) return gone;
+    // The SDK stores a steer for any session that ever ran a turn, also when none
+    // is left to read it. This is its own answer when none runs.
+    const session = this.#workspaceLease();
+    if (!session.deleted && !session.describeRead({ scope: "owner" }).lease_fresh)
+      return { accepted: false, running: false };
+    return enqueueSteer.call(this, request);
   }
   async cancelTurn(request: Checked) {
     return this.alchemyReplaced(request.generation) ? gone : cancelTurn.call(this, request);

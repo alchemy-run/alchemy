@@ -659,9 +659,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const sent = snapshot(key, { take: 0 }, true).pipe(Effect.map(({ log }) => log));
           const log = delivery === "steer" ? yield* sent : undefined;
           if (log?.knows(requestId)) return pending(requestId);
-          // The SDK accepts steers for an idle session while its lease is warm, and for one
-          // whose turn it gave up, where nothing would read them.
-          if (log) yield* givenUp(key, log);
+          // The session object refuses it if that turn has ended by the time it arrives.
           const steer = log?.active !== undefined;
           const body = {
             ...(bound ? {} : first),

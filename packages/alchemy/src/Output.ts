@@ -273,7 +273,12 @@ export class LiteralExpr<A> extends BaseExpr<A, never> {
     return proxy(this);
   }
   [inspect](): string {
-    return String(this.value);
+    try {
+      return String(this.value);
+    } catch {
+      // Data can have no text: `Object.create(null)`, or `{ toString: "a field" }`.
+      return Object.prototype.toString.call(this.value);
+    }
   }
 }
 

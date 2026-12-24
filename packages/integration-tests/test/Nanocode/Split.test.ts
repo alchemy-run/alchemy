@@ -399,6 +399,33 @@ test(
 );
 
 test(
+  "a steer is refused once no turn is left to read it",
+  Effect.gen(function* () {
+    const { native } = yield* deployed;
+    expect(yield* nativeTurn(native, token, "Chat/settled", "claude-haiku-5-5")).toMatchObject({
+      status: "completed",
+    });
+    const steered = yield* requestWorker(
+      HttpClientRequest.post(native + "/sessions/Chat%2Fsettled/turns").pipe(
+        HttpClientRequest.bearerToken(token),
+        HttpClientRequest.bodyJsonUnsafe({
+          provider: "claude",
+          model: "claude-haiku-5-5",
+          prompt: "late",
+          request_id: "late",
+          steer: true,
+        }),
+      ),
+    );
+    expect(yield* steered.json).toMatchObject({
+      error: expect.stringContaining("no running turn takes steering"),
+    });
+    expect(steered.status).toBe(409);
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
   "a process continues a session whose native first turn named no model",
   Effect.gen(function* () {
     const { client, native } = yield* deployed;
