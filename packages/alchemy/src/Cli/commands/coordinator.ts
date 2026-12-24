@@ -5,6 +5,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import path from "pathe";
 import { serve } from "../../Auth/Coordinator.ts";
 import {
   BUILTIN_KEY_SOURCES,
@@ -376,6 +377,9 @@ const keyMoveCommand = Command.make(
                       const fs = yield* FileSystem.FileSystem;
                       const kid = (yield* importKey(old.key)).kid;
                       const aside = `${keyFilePath(yield* rootDir, old.name)}.recovered-${kid}`;
+                      // The same directory preparation the file source does.
+                      yield* fs.makeDirectory(path.dirname(aside), { recursive: true });
+                      yield* fs.chmod(path.dirname(aside), 0o700);
                       yield* writeFileAtomic(fs, aside, `${encodeKey(old.key)}\n`, 0o600);
                       notes.push(`the key for ${old.name} is in ${aside}`);
                       return;
