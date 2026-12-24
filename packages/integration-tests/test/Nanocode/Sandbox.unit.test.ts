@@ -209,16 +209,19 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.live(
-    "output the workspace cut off is reported, and its own file calls get no path like an option",
+    "output the workspace cut off and a search it lost are reported, and its own file calls get no path like an option",
     () => {
       const written: string[] = [];
       const service = {
-        run: async () => ({
-          stdout: "src/a.ts:1:one\nsrc/b.ts:2:two\nsrc/unfin",
-          stderr: "",
-          exit_code: 0,
-          truncated: true,
-        }),
+        run: async (_call: unknown, { command }: { command: string }) =>
+          command.includes("lost")
+            ? { stdout: "", stderr: "", exit_code: -1, truncated: false }
+            : {
+                stdout: "src/a.ts:1:one\nsrc/b.ts:2:two\nsrc/unfin",
+                stderr: "",
+                exit_code: 0,
+                truncated: true,
+              },
         write: async (_call: unknown, path: string) => {
           written.push(path);
         },
@@ -240,6 +243,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
           await tools.glob({ pattern: "**" }),
           (await tools.bash({ command: "cat long" })).truncated,
           await tools.write({ path: "-data/report.txt", content: "kept" }),
+          await tools.grep({ pattern: "lost" }).catch((error) => String(error)),
         ]) + ">");
       `);
       return Effect.gen(function* () {
@@ -250,6 +254,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
           { matches, truncated: true },
           true,
           { bytes: 4 },
+          expect.stringContaining("grep could not search"),
         ]);
         expect(written).toEqual(["./-data/report.txt"]);
       }).pipe(

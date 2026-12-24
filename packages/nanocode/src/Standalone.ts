@@ -231,10 +231,10 @@ export const Harness = <
         if (!managed(session)) return yield* Effect.die(new Error("Provide Nanocode.HarnessLive"));
         return session;
       });
-    /** The session, opened, so a delete finds all that is stored of it or nothing. */
-    const sessionFrom = (name: string, requested?: Options) =>
+    /** Opens the session under its lock, so a delete finds all that is stored of it or nothing. */
+    const openFrom = (name: string, requested?: Options) =>
       getUnlocked(name, requested).pipe(
-        Effect.tap((session) => session.open()),
+        Effect.flatMap((session) => Effect.map(session.open(), (id) => ({ session, id }))),
         exclusive(name),
       );
     /**
@@ -256,7 +256,8 @@ export const Harness = <
     });
     return {
       session: (name: string, defaults?: Options) => {
-        const get = sessionFrom(name, defaults);
+        const open = openFrom(name, defaults);
+        const get = Effect.map(open, ({ session }) => session);
         /** The session for a message. One that can't run doesn't configure it. */
         const taking = ({ requestId }: Pick<MessageOptions, "requestId"> = {}) =>
           Effect.andThen(refuseBlankId(requestId), get);
@@ -280,7 +281,7 @@ export const Harness = <
         };
         return {
           [SubagentsTypeId]: children,
-          exists: Effect.flatMap(existing, (s) => s?.exists ?? Effect.succeed(false)),
+          exists: Effect.map(existing, (session) => session !== undefined),
           snapshot: Effect.flatMap(
             existing,
             (s) => s?.snapshot ?? Effect.succeed({ snapshot: false } as const),
@@ -289,7 +290,7 @@ export const Harness = <
           preconnect: Effect.flatMap(opened, (s) => s.preconnect),
           sideQuestion: (question) => Effect.flatMap(opened, (s) => s.sideQuestion(question)),
           settings: (settings) => Effect.flatMap(opened, (s) => s.settings(settings)),
-          open: () => Effect.flatMap(get, (s) => s.open()),
+          open: () => Effect.map(open, ({ id }) => id),
           prompt: (text: string, opts?: MessageOptions) =>
             Effect.flatMap(taking(opts), (s) => s.prompt(...message(text, opts))),
           send: (text: string, opts?: MessageOptions) =>

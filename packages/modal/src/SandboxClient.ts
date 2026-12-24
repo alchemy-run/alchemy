@@ -980,8 +980,9 @@ export const sandboxHandle = (
   };
 
   const read = Effect.fn(function* (path: string) {
-    // base64 keeps binary content intact through the text output stream.
-    const encoded = yield* fsExec(path, 'base64 < "$1" | tr -d "\\n"');
+    // base64 keeps binary content intact through the text output stream. Not a
+    // pipeline, whose last command would hide that the file couldn't be read.
+    const encoded = yield* fsExec(path, 'base64 < "$1"');
     return yield* decodeBase64(encoded);
   });
 

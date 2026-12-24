@@ -232,8 +232,8 @@ export const Grep = AI.Grep.make(
         "--",
         pattern,
       ]);
-      // grep exits 1 when nothing matches, and 2 when it could not search.
-      if (result.exitCode > 1) {
+      // grep exits 1 when nothing matches. A platform reports -1 for a command it lost.
+      if (result.exitCode !== 0 && result.exitCode !== 1) {
         return yield* Effect.fail(result.stderr.trim() || "grep could not search");
       }
       return lines(result);

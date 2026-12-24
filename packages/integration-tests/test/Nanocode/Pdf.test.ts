@@ -188,7 +188,7 @@ const ask = Effect.fn(function* (row: Row, session: string, prompt: string, imag
     Effect.repeat({
       while: ({ status }) => ["queued", "running", "waiting"].includes(status),
       times: 10,
-      schedule: Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("12 seconds")]),
+      schedule: Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("7 seconds")]),
     }),
   );
 });
