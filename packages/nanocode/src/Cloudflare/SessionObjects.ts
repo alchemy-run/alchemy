@@ -4,7 +4,7 @@ import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import * as Objects from "nanocode-ts/cloudflare/objects";
 import { active } from "../internal/authority.ts";
-import { generationHeader } from "../internal/generation.ts";
+import { generationHeader, noGeneration } from "../internal/generation.ts";
 import {
   startedAs,
   type Answer,
@@ -132,13 +132,17 @@ export class AgentSession extends Base {
     };
   }
   /**
-   * Refuse new sandboxes for the session, and return its id to remove the one it
-   * has. The mark goes with the object's storage once the session is deleted.
+   * The generation a delete is for, or undefined if it was meant for one that is gone.
+   * With `external` sandboxes, also refuse new ones for the session and return its id to
+   * remove the one it has. The mark goes with the object's storage once the session is deleted.
    */
-  async alchemyDeleting() {
-    const id = await this.alchemySessionId();
+  async alchemyDeleting(generation: string | undefined, external: boolean) {
+    if (this.alchemyReplaced(generation)) return;
+    const { deleted } = this.#workspaceLease();
+    const current = deleted ? noGeneration : generationOf(this.storage);
+    const id = external ? await this.alchemySessionId() : undefined;
     if (id !== undefined) await this.storage.put("alchemy:deleting", id);
-    return id;
+    return { generation: current, session_id: id };
   }
   /** Whether a session was deleted, or its delete has begun. */
   async alchemyDeleted(sessionId: string) {

@@ -50,19 +50,22 @@ const noImages = "[Image omitted. This model does not accept images.]";
 const unconverted: ConvertPdf = () =>
   Effect.fail(new PdfConversionError({ message: "no PDF converter is bound to this agent" }));
 
-/** A PDF for a model without `pdfs`: each page's text, and its image when the model takes images. */
+/** How the pages of a PDF follow. Only its first ones have an image, see `limits`. */
+const follows = (pages: PdfPages["pages"]) => {
+  const images = pages.filter((page) => page.image).length;
+  if (images === 0) return "the text of each page follows.";
+  if (images === pages.length) return "each page follows as text and an image.";
+  return `each page follows as text, and the first ${images} also as an image. The images of the others are omitted.`;
+};
+
+/** A PDF for a model without `pdfs`: its pages' text, and their images when the model takes images. */
 const pdfParts = (
   name: string,
   { pageCount, pages }: PdfPages,
 ): Prompt.UserMessagePartEncoded[] => [
   {
     type: "text",
-    text:
-      `[${name}: ${pageCount} pages. This model does not accept PDFs, so ` +
-      (pages.some((page) => page.image)
-        ? "each page follows as text and an image."
-        : "the text of each page follows.") +
-      "]",
+    text: `[${name}: ${pageCount} pages. This model does not accept PDFs, so ${follows(pages)}]`,
   },
   ...pages.flatMap(({ text, image }, index): Prompt.UserMessagePartEncoded[] => [
     { type: "text", text: `--- Page ${index + 1} ---\n${text.trim() || "(no text)"}` },

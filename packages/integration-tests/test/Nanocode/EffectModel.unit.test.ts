@@ -81,11 +81,12 @@ const converter = (status: number, body: object) => {
   };
   return { calls, env: { NANOCODE_PDF: { fetch } } };
 };
-const pages = (images: boolean) => ({
+/** Two pages, the first `images` of them with an image. */
+const pages = (images: number) => ({
   pageCount: 2,
   pages: [
-    { text: "Revenue: 4,210,000 SEK", ...(images ? { image: "cGFnZTE=" } : {}) },
-    { text: "Invoice 2026-1187 is overdue", ...(images ? { image: "cGFnZTI=" } : {}) },
+    { text: "Revenue: 4,210,000 SEK", ...(images > 0 ? { image: "cGFnZTE=" } : {}) },
+    { text: "Invoice 2026-1187 is overdue", ...(images > 1 ? { image: "cGFnZTI=" } : {}) },
   ],
 });
 const notice = (reason: string) => `[PDF omitted. This model does not accept PDFs: ${reason}.]`;
@@ -113,14 +114,27 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
     {
       name: "sends a model without pdfs each page as text and a PNG",
       options: { pdfs: false, images: true },
-      converter: converter(200, pages(true)),
+      converter: converter(200, pages(2)),
       notice: undefined,
+      follows: "each page follows as text and an image.",
+      images: ["cGFnZTE=", "cGFnZTI="],
+    },
+    {
+      name: "tells a model without pdfs which pages of a long PDF have no image",
+      options: { pdfs: false, images: true },
+      converter: converter(200, pages(1)),
+      notice: undefined,
+      follows:
+        "each page follows as text, and the first 1 also as an image. The images of the others are omitted.",
+      images: ["cGFnZTE="],
     },
     {
       name: "sends a text-only model without pdfs the text of each page",
       options: { pdfs: false, images: false },
-      converter: converter(200, pages(false)),
+      converter: converter(200, pages(0)),
       notice: undefined,
+      follows: "the text of each page follows.",
+      images: [],
     },
     {
       name: "tells a model without pdfs why its PDF could not be converted",
@@ -129,7 +143,7 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
       notice: "unreadable PDF: Unknown error",
     },
   ];
-  for (const { name, options, converter: bound, notice: reason } of cases)
+  for (const { name, options, converter: bound, notice: reason, follows, images } of cases)
     test.effect(name, () =>
       Effect.gen(function* () {
         const prompts: Prompt.Prompt[] = [];
@@ -190,21 +204,12 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
           return;
         }
         expect(files.map((file) => [file.mediaType, file.data])).toEqual(
-          options.images
-            ? Array(2)
-                .fill([
-                  ["image/png", "cGFnZTE="],
-                  ["image/png", "cGFnZTI="],
-                ])
-                .flat()
-            : [],
+          [...images!, ...images!].map((data) => ["image/png", data]),
         );
         expect(texts).toContain("--- Page 1 ---\nRevenue: 4,210,000 SEK");
         expect(texts).toContain("--- Page 2 ---\nInvoice 2026-1187 is overdue");
         expect(texts).toContain(
-          options.images
-            ? "[q3.pdf: 2 pages. This model does not accept PDFs, so each page follows as text and an image.]"
-            : "[q3.pdf: 2 pages. This model does not accept PDFs, so the text of each page follows.]",
+          `[q3.pdf: 2 pages. This model does not accept PDFs, so ${follows}]`,
         );
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );

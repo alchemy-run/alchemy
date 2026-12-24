@@ -10,7 +10,10 @@ import * as Stream from "effect/Stream";
 
 export const token = Redacted.make(globalThis.__ALCHEMY_RUNTIME__ ? "" : crypto.randomUUID());
 
-/** What happened to the sandboxes, in order. The test creates its table and writes `release`. */
+/**
+ * What happened to the sandboxes, in order. A test creates its table and writes `release`.
+ * After `hold`, the first removal takes until `finish`.
+ */
 export const Ledger = Cloudflare.D1.Database("SandboxLedger");
 
 class HeldModel extends AI.Model<HeldModel>()("held") {}
@@ -49,19 +52,23 @@ const HeldSandboxes = Layer.effect(
     const db = yield* Cloudflare.D1.QueryDatabase(Ledger);
     const log = (event: string) =>
       db.prepare("INSERT INTO events (event) VALUES (?)").bind(event).run();
+    const count = (event: string) =>
+      db
+        .prepare("SELECT count(*) AS seen FROM events WHERE event = ?")
+        .bind(event)
+        .first<number>("seen");
+    const until = (event: string) =>
+      count(event).pipe(
+        Effect.repeat({
+          until: (seen) => seen === 1,
+          schedule: Schedule.spaced("2 seconds"),
+          times: 15,
+        }),
+      );
     return {
       open: Effect.fn(function* () {
         yield* log("opening");
-        yield* db
-          .prepare("SELECT count(*) AS released FROM events WHERE event = 'release'")
-          .first<number>("released")
-          .pipe(
-            Effect.repeat({
-              until: (released) => released === 1,
-              schedule: Schedule.spaced("2 seconds"),
-              times: 10,
-            }),
-          );
+        yield* until("release");
         yield* log("created");
         return {
           start: () => Effect.die("unexpected"),
@@ -69,7 +76,10 @@ const HeldSandboxes = Layer.effect(
         };
       }),
       suspend: () => Effect.void,
-      remove: () => log("removed"),
+      remove: Effect.fn(function* () {
+        yield* log("removed");
+        if ((yield* count("hold")) === 1 && (yield* count("removed")) === 1) yield* until("finish");
+      }),
     };
   }),
 ).pipe(Layer.provide(Cloudflare.D1.QueryDatabaseBinding));

@@ -8,6 +8,7 @@ import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as Alchemy from "alchemy";
 import * as Namespace from "alchemy/Namespace";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -283,47 +284,68 @@ test(
   { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
-test.provider(
-  "a sandbox still being opened when its session is deleted is removed",
-  () =>
-    Effect.gen(function* () {
-      const { held, ledger } = yield* deployed;
-      const queryDb = yield* d1.queryD1;
-      const query = (sql: string) =>
-        queryDb({ ...ledger, sql }).pipe(
-          Effect.map(({ result }) =>
-            (result[0]?.results ?? []).map((row) => (row as { event: string }).event),
-          ),
-        );
-      const events = query("SELECT event FROM events ORDER BY id");
-      const until = (done: (seen: string[]) => boolean) =>
-        events.pipe(
-          Effect.repeat({ until: done, schedule: Schedule.spaced("1 second"), times: 10 }),
-        );
-      yield* query("DROP TABLE IF EXISTS events");
-      yield* query("CREATE TABLE events (id INTEGER PRIMARY KEY, event TEXT NOT NULL)");
-      const session = "Held/late";
-      const bearer = HeldSandbox.token;
-      yield* Api.createTurn({
+/** The deployment with held sandboxes, on an empty ledger. Its tests take turns, see `ledgered`. */
+const heldSandboxes = Effect.gen(function* () {
+  const { held, ledger } = yield* deployed;
+  const queryDb = yield* d1.queryD1;
+  const query = (sql: string) =>
+    queryDb({ ...ledger, sql }).pipe(
+      Effect.map(({ result }) =>
+        (result[0]?.results ?? []).map((row) => (row as { event: string }).event),
+      ),
+    );
+  yield* query("DROP TABLE IF EXISTS events");
+  yield* query("CREATE TABLE events (id INTEGER PRIMARY KEY, event TEXT NOT NULL)");
+  const events = query("SELECT event FROM events ORDER BY id");
+  const bearer = HeldSandbox.token;
+  const send = (request: HttpClientRequest.HttpClientRequest) =>
+    requestWorker(request.pipe(HttpClientRequest.bearerToken(bearer)));
+  const url = (session: string) => `${held}/sessions/${encodeURIComponent(session)}`;
+  return {
+    events,
+    until: (done: (seen: string[]) => boolean) =>
+      events.pipe(Effect.repeat({ until: done, schedule: Schedule.spaced("1 second"), times: 10 })),
+    write: (event: string) => query(`INSERT INTO events (event) VALUES ('${event}')`),
+    turn: (session: string, request_id: string) =>
+      Api.createTurn({
         session,
         provider: "claude",
         model: "held",
-        request_id: "one",
+        request_id,
         prompt: "Run it.",
         claude_orchestration: "direct",
       }).pipe(
         Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }),
         api(held, bearer),
-      );
-      expect(yield* until((seen) => seen.length > 0)).toEqual(["opening"]);
-      const deleted = yield* requestWorker(
-        HttpClientRequest.delete(`${held}/sessions/${encodeURIComponent(session)}`).pipe(
-          HttpClientRequest.bearerToken(bearer),
+      ),
+    remove: (session: string) => send(HttpClientRequest.delete(url(session))),
+    state: (session: string, generation?: string) =>
+      send(
+        HttpClientRequest.post(url(session) + "/alchemy").pipe(
+          HttpClientRequest.bodyJsonUnsafe({ op: "get", name: "count" }),
+          HttpClientRequest.setHeaders(
+            generation === undefined ? {} : { "alchemy-session-generation": generation },
+          ),
         ),
-      );
-      expect(deleted.status).toBe(204);
+      ),
+  };
+});
+const ledgered = {
+  timeout: 90_000,
+  exclusive: "nanocode:sandbox-ledger",
+  tags: ["provider:cloudflare", "provider:nanocode", "live"],
+};
+
+test.provider(
+  "a sandbox still being opened when its session is deleted is removed",
+  () =>
+    Effect.gen(function* () {
+      const { events, until, write, turn, remove } = yield* heldSandboxes;
+      yield* turn("Held/late", "one");
+      expect(yield* until((seen) => seen.length > 0)).toEqual(["opening"]);
+      expect((yield* remove("Held/late")).status).toBe(204);
       expect(yield* events).toEqual(["opening", "removed"]);
-      yield* query("INSERT INTO events (event) VALUES ('release')");
+      yield* write("release");
       expect(yield* until((seen) => seen.length === 5)).toEqual([
         "opening",
         "removed",
@@ -332,7 +354,31 @@ test.provider(
         "removed",
       ]);
     }),
-  { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+  ledgered,
+);
+
+test.provider(
+  "a delete that waits for its sandbox leaves the session that took its key meanwhile",
+  () =>
+    Effect.gen(function* () {
+      const { until, write, turn, remove, state } = yield* heldSandboxes;
+      const session = "Held/reused";
+      const removals = (seen: string[]) => seen.filter((event) => event === "removed").length;
+      yield* write("release");
+      yield* write("hold");
+      yield* turn(session, "one");
+      yield* until((seen) => seen.includes("command"));
+      const slow = yield* Effect.forkChild(remove(session));
+      expect(removals(yield* until((seen) => removals(seen) === 1))).toBe(1);
+      expect((yield* remove(session)).status).toBe(204);
+      const next = yield* state(session);
+      const { generation } = (yield* next.json) as { generation: string };
+      expect(generation).toEqual(expect.any(String));
+      yield* write("finish");
+      expect((yield* Fiber.join(slow)).status).toBe(204);
+      expect((yield* state(session, generation)).status).toBe(200);
+    }),
+  ledgered,
 );
 
 test(
@@ -410,6 +456,8 @@ test(
     expect((yield* post("/turns/one/cancel", {}, generation)).status).toBe(410);
     const events = HttpClientRequest.get(session + "/events");
     expect((yield* held(events, generation)).status).toBe(410);
+    const again = HttpClientRequest.delete(session + "?reuse");
+    expect((yield* held(again, generation)).status).toBe(410);
     const fresh = (yield* (yield* send({ op: "get", name: "count" })).json) as {
       generation: string;
     };
@@ -419,6 +467,8 @@ test(
     expect((yield* post("/turns", turn, fresh.generation)).status).toBeLessThan(300);
     const page = (yield* (yield* held(events, fresh.generation)).json) as { events: unknown[] };
     expect(page.events.length).toBeGreaterThan(0);
+    expect((yield* held(again, generation)).status).toBe(410);
+    expect((yield* send({ op: "get", name: "count" }, fresh.generation)).status).toBe(200);
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );

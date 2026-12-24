@@ -6,7 +6,7 @@ import { active, post } from "../internal/authority.ts";
 import { blobs, type BlobEnv } from "../internal/blobs.ts";
 import { denyNetwork } from "../internal/denyNetwork.ts";
 import { declaredBackend, httpsOnly, outbound } from "../internal/endpoints.ts";
-import { generationHeader, heldTo } from "../internal/generation.ts";
+import { generationHeader, heldTo, noGeneration } from "../internal/generation.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
 import {
@@ -133,6 +133,10 @@ export class SessionStart extends WorkerEntrypoint<Env> {
 }
 
 const gone = () => Response.json({ error: "session deleted" }, { status: 410 });
+
+/** Whether a call failed because `alchemyResetDeleted` discarded the object. */
+const wasReset = (error: unknown) =>
+  error instanceof Error && error.message.includes("Nanocode session deleted");
 
 /** A session from before its process acted as all it does now. */
 const outdated = () =>
@@ -473,28 +477,34 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
   }
   if (settings.process && !name.startsWith(settings.process.name + "/"))
     return new Response(null, { status: 403 });
-  if (settings.process?.externalSandbox) {
-    const session_id = await sessionObject(
-      bindings.SESSIONS,
-      principal.account,
-      name,
-    ).alchemyDeleting();
-    if (session_id) {
-      const removed = await post(bindings.TOOLS!, "remove", {
-        account_id: principal.account,
-        session_name: name,
-        session_id,
-      });
-      if (!removed.ok) return new Response(null, { status: 503 });
-    }
+  const deleting = await sessionObject(bindings.SESSIONS, principal.account, name)
+    .alchemyDeleting(generation, settings.process?.externalSandbox === true)
+    .catch((error: unknown) => {
+      // Another delete just finished, and the object it reset took this call with it.
+      if (!wasReset(error)) throw error;
+      return generation === undefined
+        ? { generation: noGeneration, session_id: undefined }
+        : undefined;
+    });
+  if (!deleting) return gone();
+  if (deleting.session_id) {
+    const removed = await post(bindings.TOOLS!, "remove", {
+      account_id: principal.account,
+      session_name: name,
+      session_id: deleting.session_id,
+    });
+    if (!removed.ok) return new Response(null, { status: 503 });
   }
-  const deleted = await runner.deleteSession(bindings, { account: principal.account, name });
+  // Another delete may have finished meanwhile, and a new session taken the key. It is kept.
+  const deleted = await runner.deleteSession(
+    { ...bindings, SESSIONS: heldTo(bindings.SESSIONS, name, deleting.generation) },
+    { account: principal.account, name },
+  );
   if (deleted && (settings.process || new URL(request.url).searchParams.has("reuse"))) {
     try {
       await sessionObject(bindings.SESSIONS, principal.account, name).alchemyResetDeleted();
     } catch (error) {
-      if (!(error instanceof Error && error.message.includes("Nanocode session deleted")))
-        throw error;
+      if (!wasReset(error)) throw error;
     }
   }
   return new Response(null, { status: deleted ? 204 : 503 });

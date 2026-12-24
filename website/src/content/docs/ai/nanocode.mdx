@@ -168,7 +168,7 @@ const DrawingsLive = Drawings.layer(
 );
 ```
 
-Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. The harness opens the MCP client when it connects the runtime, reuses it for discovery and tool calls, then closes it with the runtime. Direct MCP tools preserve image blocks. Direct MCP tools also pass a PDF embedded resource as a file. Set `{ images: true }` or `{ pdfs: true }` on an Effect model that accepts them. An Effect model without `pdfs` reads a PDF as the text of each page, and an image of each page when it accepts images, if its `AgentSessions` has `pdfPages: PdfPages("Pdf")`. Other Effect models receive an omission notice. In a Nanocode cell, use the tool name in the SDK’s `exec` description. Select an MCP image with the built-in `image` function and send text with `text`.
+Here `Drawings` is an `AI.McpServer` and `issueToken` belongs to your application. The harness opens the MCP client when it connects the runtime, reuses it for discovery and tool calls, then closes it with the runtime. Direct MCP tools preserve image blocks. Direct MCP tools also pass a PDF embedded resource as a file. Set `{ images: true }` or `{ pdfs: true }` on an Effect model that accepts them. An Effect model without `pdfs` reads a PDF as the text of its first 100 pages, and an image of the first 20 when it accepts images, if its `AgentSessions` has `pdfPages: PdfPages("Pdf")`. Other Effect models receive an omission notice. In a Nanocode cell, use the tool name in the SDK’s `exec` description. Select an MCP image with the built-in `image` function and send text with `text`.
 
 ```typescript
 const drawing = await tools.drawings_crop({ page: 2 });

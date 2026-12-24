@@ -6,6 +6,9 @@ import type { App } from "nanocode-ts/cloudflare";
  */
 export const generationHeader = "alchemy-session-generation";
 
+/** What no session has as its generation: a request held to it reaches none. */
+export const noGeneration = "none";
+
 /** `target` with some of its methods replaced. A stub's own methods can't be bound: they are remote. */
 const replacing = <T extends object>(target: T, methods: Record<string, unknown>): T =>
   new Proxy(target, {
