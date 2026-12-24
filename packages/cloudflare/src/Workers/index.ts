@@ -13,6 +13,7 @@ export * from "./Connect.ts";
 export * from "./CronEventSource.ts";
 export * from "./DurableObject.ts";
 export * from "./DurableObjectBridge.ts";
+export type { RetiringClass } from "./DurableObjectRetirement.ts";
 export * from "./DurableObjectState.ts";
 export * from "./DurableObjectStorage.ts";
 export * from "./EmailEventSource.ts";
