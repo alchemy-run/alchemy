@@ -266,7 +266,23 @@ const transcript = Effect.fnUntraced(function* (
   }
 });
 
-/** Configure session metrics and recovery of uncertain writes for an AI.Process harness. */
+/**
+ * Run AI.Process sessions on Nanocode with options: prices, metrics, and
+ * recovery of uncertain writes. `HarnessLive` is this Layer without any.
+ *
+ * ### Configuring the harness
+ * **Example:** Report what a session costs
+ * ```ts
+ * const Live = Nanocode.harness({
+ *   pricing: { smart: { input: 3, cached: 0.3, output: 15 } },
+ *   telemetry: true,
+ * }).pipe(Layer.provide(SqliteStorage("agents.db")));
+ * ```
+ *
+ * @layer
+ * @provides AI.Harness
+ * @provides AI.CodeModeConvention
+ */
 export const harness = (options: HarnessOptions = {}) =>
   Layer.unwrap(
     Effect.gen(function* () {

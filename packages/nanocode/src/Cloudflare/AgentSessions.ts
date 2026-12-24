@@ -7,6 +7,7 @@ import { isModel, type AnyModel, type ModelClass } from "@alchemy.run/ai/Model";
 import {
   Self,
   processReferences,
+  unbuildable,
   prepareRemote,
   type Acts,
   type DefaultModel,
@@ -99,6 +100,8 @@ export function AgentSessions<
     throw new ConfigurationError({ message: "Effect models supply their own egress" });
   if (pdfPages && !effectModels)
     throw new ConfigurationError({ message: "PdfPages converts PDFs for Effect models only" });
+  const problem = unbuildable(layer.definition);
+  if (problem !== undefined) throw new ConfigurationError({ message: problem });
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
   const refs = Array.from(processReferences(layer.definition), ({ ref }) => ref);
   const { listed, codeMode, mixed } = hostTools(refs);

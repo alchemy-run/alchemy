@@ -161,6 +161,54 @@ describe("AI.Process", { tags: ["unit"] }, () => {
     );
   });
 
+  it.live("refuses inline processes that lead back to themselves, or share a name", () => {
+    type Inline = AI.InlineProcess<string, never>;
+    class Ping extends (AI.Process<Ping>()("Ping", {
+      description: "Ping",
+    })`Follow ${(): Inline => Pong as never}.`) {}
+    class Pong extends (AI.Process<Pong>()("Pong", {
+      description: "Pong",
+    })`Follow ${(): Inline => Ping as never}.`) {}
+    class Again extends (AI.Process<Again>()("Again", {
+      description: "Again",
+    })`Follow ${(): Inline => Again as never}.`) {}
+    const guide = (prose: string) => {
+      class Guide extends (AI.Process<Guide>()("Guide", { description: "Guide" })`${prose}`) {}
+      return Guide;
+    };
+    const First = guide("One way.");
+    const Second = guide("Another way.");
+    class Reader extends AI.Process<Reader>()("Reader", {}) {}
+    const reader = Reader.toLayer({ description: "Read." });
+    const built = (layer: Layer.Layer<Reader, never, any>) =>
+      Effect.as(Reader, "built").pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                recording().layer,
+                AI.DefaultModel(Smart),
+                RuntimeContext.phantom,
+              ).pipe(Layer.provideMerge(ModelsLive)),
+            ),
+          ),
+        ),
+        Effect.catchDefect((defect) => Effect.succeed(String(defect))),
+        Effect.timeoutOrElse({
+          duration: "2 seconds",
+          orElse: () => Effect.succeed("never finished"),
+        }),
+      );
+    return Effect.gen(function* () {
+      expect(yield* built(reader`Follow ${Ping}.`)).toContain("Ping mentions Pong mentions Ping");
+      expect(yield* built(reader`Follow ${Again}.`)).toContain("Again mentions Again");
+      expect(yield* built(reader`Follow ${First} or ${Second}.`)).toContain(
+        'Two processes named "Guide"',
+      );
+      expect(yield* built(reader`Follow ${First}, then ${First} again.`)).toBe("built");
+    });
+  });
+
   it.effect("refuses two models with one name on one harness, and shares one declaration", () => {
     class Reader extends (AI.Process<Reader>()("Reader", {
       description: "Read.",

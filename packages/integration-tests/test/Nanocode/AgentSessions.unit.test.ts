@@ -82,6 +82,24 @@ test.effect(
         vision(draw),
       ),
     ).toThrow("whole session");
+    const OtherSteps = (() => {
+      class Steps extends (AI.Process<Steps>()("Steps", {
+        description: "Steps",
+      })`Answer from memory.`) {}
+      return Steps;
+    })();
+    class Loop extends (AI.Process<Loop>()("Loop", {
+      description: "Loop",
+    })`Follow ${(): AI.InlineProcess<string, never> => Loop as never}.`) {}
+    expect(() =>
+      AgentSessions("Agent", engineer`Follow ${Steps} or ${OtherSteps}.`, options, Layer.empty),
+    ).toThrow('Two processes named "Steps"');
+    expect(() => AgentSessions("Agent", engineer`Follow ${Loop}.`, options, Layer.empty)).toThrow(
+      "Loop mentions Loop",
+    );
+    expect(() =>
+      AgentSessions("Agent", engineer`Follow ${Steps}, then ${Steps}.`, options, Layer.empty),
+    ).not.toThrow();
     return Effect.gen(function* () {
       const service = yield* makeToolService([], { declaration }, vision(draw));
       const response = yield* toolRequest(service)("declaration");

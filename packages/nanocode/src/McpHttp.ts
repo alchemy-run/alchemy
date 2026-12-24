@@ -4,8 +4,18 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { currentSession } from "./Native.ts";
 
-/** An HTTP MCP client that sends the session and call identity in tools/call
- * params._meta. A server can use this key to store and look up a receipt.
+/**
+ * An HTTP MCP client that sends the session and call identity in `tools/call`
+ * `params._meta`. A server can use this key to store and look up a receipt.
+ *
+ * ### Calling an MCP server
+ * **Example:** Send a key the server can deduplicate writes by
+ * ```ts
+ * const Mcp = Nanocode.mcpHttp({ url: "https://mcp.example.com" });
+ * ```
+ *
+ * @layer
+ * @provides McpClient.McpClient
  */
 export const mcpHttp = (options: Parameters<typeof McpClient.layerHttp>[0]) =>
   Layer.effect(McpClient.McpClient)(McpClient.make(options)).pipe(

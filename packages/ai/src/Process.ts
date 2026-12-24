@@ -692,6 +692,41 @@ export function* processReferences(
   }
 }
 
+/**
+ * What keeps the processes a prose reaches from being built: one that leads back
+ * to itself through inline mentions, or two that share a name. @internal
+ */
+export const unbuildable = (root: Definition): string | undefined => {
+  const done = new Set<Definition>();
+  const cycle = (prose: Definition, path: ReadonlyArray<Definition>): string | undefined => {
+    if (path.includes(prose)) {
+      const names = [...path.slice(path.indexOf(prose)), prose].map(({ name }) => name);
+      return `${names.join(" mentions ")}: an inline process can't lead back to itself. Mention AI.Self for a process's own sessions, or declare one of them with a Layer.`;
+    }
+    if (done.has(prose)) return undefined;
+    done.add(prose);
+    for (const ref of prose.refs) {
+      const child = isProcess(ref) && definitionOf(ref);
+      const found = child ? cycle(child, [...path, prose]) : undefined;
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  const found = cycle(root, []);
+  if (found !== undefined) return found;
+  /** Whose name it is: a declared process is found by its name alone. */
+  const named = new Map<string, Definition | "declared">([[root.name, root]]);
+  for (const { ref } of processReferences(root)) {
+    if (!isProcess(ref)) continue;
+    const owner = definitionOf(ref) ?? "declared";
+    const known = named.get(ref.processName);
+    if (known === undefined) named.set(ref.processName, owner);
+    else if (known !== owner && !(known === root && owner === "declared"))
+      return `Two processes named "${ref.processName}" are mentioned under ${root.name}. Give each its own name, or share one declaration.`;
+  }
+  return undefined;
+};
+
 /** Under which a session started by another session is handed what that one acts as. */
 const STORED = "~as" as const;
 
@@ -956,6 +991,8 @@ const prepare = (
   local?: Harness["Service"],
 ) =>
   Effect.gen(function* () {
+    const problem = unbuildable(definition);
+    if (problem !== undefined) return yield* Effect.die(new HarnessError({ message: problem }));
     const context = yield* Effect.context<never>();
 
     const tools: Array<unknown> = [];
