@@ -863,8 +863,14 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         yield* session("").open();
         expect((yield* Effect.flip(used.delete)).message).toContain("deleted");
         expect(yield* session("").exists).toBe(true);
-        yield* session("").delete;
+        // Deleting is enough to have held it.
+        const deleting = session("");
+        yield* deleting.delete;
         yield* used.delete;
+        yield* deleting.delete;
+        yield* session("").open();
+        expect((yield* Effect.flip(deleting.delete)).message).toContain("deleted");
+        expect(yield* session("").exists).toBe(true);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(

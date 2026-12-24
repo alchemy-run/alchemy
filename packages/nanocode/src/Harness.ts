@@ -1517,12 +1517,13 @@ function makeEngine(
           ),
         delete: hold.pipe(
           Effect.flatMap((held) =>
-            Effect.flatMap(held.id, (id) =>
+            Effect.flatMap(held.id, (id) => {
               // Deleting twice is fine, but not deleting the one started since.
-              seen !== undefined && id !== undefined && id !== seen
-                ? refuse("Session was deleted")
-                : held.session.delete,
-            ),
+              if (seen !== undefined && id !== undefined && id !== seen)
+                return refuse("Session was deleted");
+              seen ??= id;
+              return held.session.delete;
+            }),
           ),
           Effect.scoped,
         ),
