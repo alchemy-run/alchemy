@@ -88,6 +88,17 @@ export class Progress {
     return { text: "", tools: [] };
   }
 
+  /** `previous` with what a delta adds to it. A new connection can send an item from its start. */
+  private grow(previous: string, item: unknown, delta: unknown, offset: unknown) {
+    const have = this.received.get(item) ?? 0;
+    const text = append(previous, delta, offset, have);
+    this.received.set(
+      item,
+      Math.max(have, typeof offset === "number" ? offset : have) + text.length - previous.length,
+    );
+    return text;
+  }
+
   update(
     event: Contracts.LoggedEvent,
     published: boolean,
@@ -103,19 +114,17 @@ export class Progress {
     if (!frame) return;
     switch (frame.type) {
       case "text": {
-        const have = this.received.get(frame.item) ?? 0;
-        const text = append(live.text, frame.delta, frame.offset, have);
-        if (text === live.text) return;
-        this.received.set(
-          frame.item,
-          Math.max(have, typeof frame.offset === "number" ? frame.offset : have) +
-            text.length -
-            live.text.length,
-        );
-        return { ...live, text };
+        const text = this.grow(live.text, frame.item, frame.delta, frame.offset);
+        return text === live.text ? undefined : { ...live, text };
       }
-      case "reasoning":
-        return { ...live, reasoning: (live.reasoning ?? "") + String(frame.delta) };
+      case "reasoning": {
+        // The SDK's frame leaves out the offset and the item the runner counts it in.
+        const { item_id, offset } = agent.payload;
+        const previous = live.reasoning ?? "";
+        const item = "reasoning:" + String(item_id ?? frame.item);
+        const reasoning = this.grow(previous, item, frame.delta, offset);
+        return reasoning === previous ? undefined : { ...live, reasoning };
+      }
       case "tool_input":
       case "tool_start":
       case "tool_output":

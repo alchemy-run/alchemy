@@ -436,7 +436,8 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
           { ...bindings, stream },
           ctx,
         );
-        if (!response.ok) return response;
+        // One that was deleted since has no actor either, so the runner answers 401.
+        if (!response.ok) return (await stub.alchemyReplaced(head.generation)) ? gone() : response;
         if (stream.principal?.account !== principal.account)
           return new Response(null, { status: 403 });
         const page: Contracts.LogPage = await response.json();

@@ -1311,7 +1311,14 @@ function makeEngine(
               if (settings.thinking !== undefined) next.thinking = settings.thinking;
               if (settings.service_tier !== undefined) next.service_tier = settings.service_tier;
               yield* attempt(() => runtime.settings(next)).pipe(
-                Effect.andThen(() => save({ ...entry, settings: next })),
+                Effect.andThen(() =>
+                  Effect.tapError(save({ ...entry, settings: next }), () =>
+                    Effect.sync(() => {
+                      // They may be stored even so. The next use reads which ones are.
+                      current = undefined;
+                    }),
+                  ),
+                ),
               );
               entry.settings = next;
             }),

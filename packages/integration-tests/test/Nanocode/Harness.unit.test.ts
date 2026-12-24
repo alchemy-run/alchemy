@@ -29,34 +29,13 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import * as Stream from "effect/Stream";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
 import { report } from "./fixtures/Pdf.ts";
+import { intercepted } from "./fixtures/Storage.ts";
 import { Vision, vision, draw, pixel, usage } from "./fixtures/Vision.ts";
 
 const layer = (path: string, wait: Effect.Effect<void> = Effect.void) =>
   Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
     Layer.provideMerge(Layer.mergeAll(cannedLive(wait), SqliteStorage(path))),
   );
-/** Storage in memory whose transactions go through `on`. */
-const intercepted = (
-  on: (
-    statements: Contracts.Statement[],
-    run: () => ReturnType<Contracts.SqlHost["transaction"]>,
-  ) => ReturnType<Contracts.SqlHost["transaction"]>,
-) =>
-  Layer.effect(
-    Storage,
-    Effect.gen(function* () {
-      const storage = yield* Storage;
-      const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
-      return {
-        ...storage,
-        sql: {
-          ...host,
-          transaction: (kind, op, statements, ...rest) =>
-            on(statements, () => host.transaction(kind, op, statements, ...rest)),
-        },
-      };
-    }),
-  ).pipe(Layer.provide(SqliteStorage(":memory:")));
 const png = { mediaType: "image/png", data: base64ToBytes(pixel) } as const;
 const pdf = { mediaType: "application/pdf", data: report, fileName: "q3.pdf" } as const;
 

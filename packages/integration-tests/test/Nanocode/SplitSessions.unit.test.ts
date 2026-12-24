@@ -22,6 +22,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -459,7 +460,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       expect(yield* session.status).toMatchObject({ status: "working", queued: [] });
       const events = yield* session
         .events({ after: 1 })
-        .pipe(Stream.take(9), Stream.runCollect, Effect.timeout("30 seconds"));
+        .pipe(Stream.take(11), Stream.runCollect, Effect.timeout("30 seconds"));
       expect(cursors).toEqual(["140", "180"]);
       // The persisted item can reach the stream from the catch-up read before the last delta.
       expect(events.filter((event) => event.type === "item")).toMatchObject([
@@ -472,6 +473,8 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         { type: "live", text: "ok" },
         { type: "live", tools: [{ input: "ab" }] },
         { type: "live", tools: [{ input: "abc" }] },
+        { type: "live", reasoning: "th" },
+        { type: "live", reasoning: "think" },
         { type: "live", text: "" },
         { type: "status", status: "idle" },
       ]);
@@ -499,6 +502,8 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
                 logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
                 logged(0, "tool.input.delta", { call_id: "t", text: "ab", offset: 0 }),
                 logged(0, "tool.input.delta", { call_id: "t", text: "bc", offset: 1 }),
+                logged(0, "reasoning.summary.delta", { item_id: "r", text: "th", offset: 0 }),
+                logged(0, "reasoning.summary.delta", { item_id: "r", text: "think", offset: 0 }),
               ]
                 .map(
                   ({ seq: _, ...event }) => "event: live\ndata: " + JSON.stringify(event) + "\n\n",
@@ -506,6 +511,57 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
                 .join(""),
             );
           return sse(message + "data: " + JSON.stringify(logged(190, "run.completed")) + "\n\n");
+        }),
+      ),
+    );
+  });
+  test.live("a stream the runner is too far ahead of is opened again after what it missed", () => {
+    const cursors: string[] = [];
+    const frame = (event: unknown) => "data: " + JSON.stringify(event) + "\n\n";
+    const missed = logged(180, "assistant.message", { text: "missed" });
+    return Effect.gen(function* () {
+      const texts = yield* (yield* Notes)
+        .get("one")
+        .events({ after: 1 })
+        .pipe(
+          Stream.filterMap((event) =>
+            event.type === "item" && "text" in event.item
+              ? Result.succeed(event.item.text)
+              : Result.failVoid,
+          ),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.timeout("20 seconds"),
+        );
+      expect(texts).toEqual(["missed", "later"]);
+      expect(cursors).toEqual(["140", "180"]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const params = new URL(request.url).searchParams;
+          const after = params.get("after")!;
+          if (!params.has("live")) {
+            const events = [...running, missed].slice(0, after === "140" ? 3 : 2);
+            return Response.json({
+              events: events.filter(({ seq }) => seq > Number(after)),
+              has_more: false,
+              next_cursor: events.at(-1)!.seq,
+            });
+          }
+          cursors.push(after);
+          // Neither closes, as the runner's own streams don't.
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                const text =
+                  after === "140"
+                    ? ": keepalive\n\n"
+                    : frame(logged(190, "assistant.message", { text: "later" }));
+                controller.enqueue(new TextEncoder().encode(text));
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
         }),
       ),
     );

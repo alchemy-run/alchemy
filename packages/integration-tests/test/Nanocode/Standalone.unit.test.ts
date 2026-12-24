@@ -29,6 +29,7 @@ import { children } from "./fixtures/Children.ts";
 import { Scripted, scripted } from "./fixtures/Editor.ts";
 import modelWorker from "./fixtures/ModelWorker.ts";
 import { Canned, cannedLive } from "./fixtures/Notes.ts";
+import { intercepted } from "./fixtures/Storage.ts";
 import { Vision, vision, pixel, usage } from "./fixtures/Vision.ts";
 
 describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
@@ -146,6 +147,55 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(live()));
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   );
+  test.live("settings whose reply is lost are the ones the session runs with", () => {
+    const efforts: string[] = [];
+    let lose = false;
+    const model = nativeModel(Canned, {
+      provider: "claude",
+      model: "claude-haiku-5-5",
+      code_mode: false,
+      claude_orchestration: "direct",
+      dispatch: async (request) => {
+        const body = (await new globalThis.Response(
+          request.body instanceof Uint8Array ? request.body.slice() : request.body,
+        ).json()) as { output_config: { effort: string } };
+        efforts.push(body.output_config.effort);
+        return modelWorker.fetch();
+      },
+    });
+    return Effect.gen(function* () {
+      const session = (yield* Harness({ models: [Canned] })).session("settings");
+      yield* session.open();
+      yield* session.settings({ thinking: "low" });
+      // A follower keeps the session in memory.
+      const following = yield* Deferred.make<void>();
+      yield* session.events().pipe(
+        Stream.runForEach(() => Deferred.succeed(following, undefined)),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(following);
+      lose = true;
+      expect((yield* Effect.flip(session.settings({ thinking: "medium" }))).message).toContain(
+        "reply lost",
+      );
+      yield* session.prompt("first");
+      expect(efforts).toEqual(["medium"]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom, model).pipe(
+          Layer.provide(
+            intercepted(async (statements, run) => {
+              const rows = await run();
+              if (!lose || !statements.some((params) => String(params[2]).includes('"medium"')))
+                return rows;
+              lose = false;
+              throw new Error("reply lost");
+            }),
+          ),
+        ),
+      ),
+    );
+  });
   test.live("answers a retried request after its turn was compacted away", () => {
     let calls = 0;
     return Effect.gen(function* () {

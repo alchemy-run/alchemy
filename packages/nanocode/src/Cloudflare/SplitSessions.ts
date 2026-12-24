@@ -23,6 +23,7 @@ import { escapeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import type * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
+import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -754,20 +755,36 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               let first = true;
               const updates = Stream.suspend(() => {
                 const live = Stream.suspend(() => follow(key, log));
-                if (!first) return Stream.concat(replay(key, log), live);
+                const behind = Deferred.makeUnsafe<void>();
+                // A turn admitted before the runner observes the subscription can
+                // finish without publishing to the live hub. Read only new log rows.
+                // The hub sends nothing more to a stream it is that far ahead of, and
+                // keeps it open, so one that missed rows is opened again after them.
+                const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
+                  Stream.flatMap(() => {
+                    const before = log.cursor;
+                    return Stream.onEnd(
+                      replay(key, log),
+                      Effect.suspend(() =>
+                        log.cursor === before ? Effect.void : Deferred.succeed(behind, undefined),
+                      ),
+                    );
+                  }),
+                );
+                const following = live.pipe(
+                  Stream.interruptWhen(Deferred.await(behind)),
+                  Stream.concat(live),
+                  Stream.merge(catchUp),
+                );
+                if (!first) return Stream.concat(replay(key, log), following);
                 first = false;
-                return live;
+                return following;
               });
-              // A turn admitted before the runner observes the subscription can
-              // finish without publishing to the live hub. Read only new log rows.
-              const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
-                Stream.flatMap(() => replay(key, log)),
-              );
               let attempt = 0;
               let cursor = log.cursor;
               return Stream.concat(
                 Stream.fromArray(initial),
-                Stream.merge(updates, catchUp).pipe(
+                updates.pipe(
                   Stream.filter((update) => update.type !== "item" || update.seq > after),
                   // Reconnect while the log advances between failures, within Retry.retries otherwise.
                   Stream.retry(
