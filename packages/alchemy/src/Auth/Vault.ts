@@ -398,7 +398,7 @@ export const sealedVault = (
             return yield* new VaultError({
               message:
                 `The key source '${source.name}' holds no key for profile '${profile}', but its sealed documents exist. ` +
-                "Restore the key (unlock the keyring if it is there), or point alchemy at it with `alchemy profile key move`.",
+                "Restore the key there (unlock the keyring if it is there), or set where it is under `keys` in config.json.",
             });
           }
           if (source.write === undefined) {
@@ -468,7 +468,7 @@ export const sealedVault = (
         if (kids.size === 0 || kids.has(kid)) return undefined;
         return (
           `the documents of profile '${profile}' are sealed with ${[...kids].map((k) => k ?? "unnamed").join(", ")}, ` +
-          `not the key its source holds (${kid}). Restore the right key, or point alchemy at it with \`alchemy profile key move\``
+          `not the key its source holds (${kid}). Restore the right key there, or set where it is under \`keys\` in config.json`
         );
       }).pipe(Effect.mapError(toVaultError(`Could not check the keys of profile '${profile}'`)));
 
@@ -481,6 +481,9 @@ export const sealedVault = (
       withLock(
         KEY_LOCK,
         Effect.gen(function* () {
+          // The new name keeps the old one's own key source, documents or not.
+          const inherit = keySourceFor(to).inherit;
+          if (inherit !== undefined) yield* inherit(from);
           if (!(yield* sealedDocumentExists(from))) return;
           const held = yield* keySourceFor(from).read;
           if (held === undefined) {
@@ -488,8 +491,12 @@ export const sealedVault = (
               message: `There is no key for profile '${from}', so its sealed documents can't move to '${to}'.`,
             });
           }
-          const inherit = keySourceFor(to).inherit;
-          if (inherit !== undefined) yield* inherit(from);
+          // Carry only the key the documents are sealed with: `auto` prefers
+          // a key file, which could be a stale copy beside the right key.
+          const wrong = yield* wrongKey(from, (yield* importKey(held)).kid);
+          if (wrong !== undefined) {
+            return yield* new VaultError({ message: `Nothing was moved: ${wrong}.` });
+          }
           const target = keySourceFor(to);
           const existing = yield* target.read;
           if (existing !== undefined) {
@@ -544,8 +551,11 @@ export const sealedVault = (
             reason: "it is sealed but belongs to no profile",
           } satisfies VaultRead;
         }
-        const profileKey = yield* key(profile);
         const kid = envelopeKid(kind.envelope);
+        let profileKey = yield* key(profile);
+        // Another process may have recreated the profile with a new key
+        // since this one cached the old: look again before giving up.
+        if (kid !== profileKey.kid) profileKey = yield* freshKey(profile);
         if (kid !== profileKey.kid) {
           return {
             _tag: "Unreadable",

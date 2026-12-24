@@ -171,6 +171,44 @@ describe("the auto key source", () => {
     slow,
   );
 
+  it.live.skipIf(keyringPlatform)(
+    "moves a key from the keyring to a file without losing it",
+    () =>
+      Effect.sync(() =>
+        inDefaultHome(({ home, keyring, alchemy }) => {
+          plaintextProfile(home, "work");
+          alchemy("working", "profile", "list");
+          expect(Object.keys(keyring())).toEqual([`profile:work:${home}`]);
+
+          const moved = alchemy("working", "profile", "key", "move", "file");
+          expect(moved.status).toBe(0);
+          expect(existsSync(path.join(home, "keys", "work.key"))).toBe(true);
+          expect(keyring()).toEqual({});
+          expect(alchemy("working", "profile", "list").output).toContain("work: Neon (token)");
+        }),
+      ),
+    slow,
+  );
+
+  it.live.skipIf(keyringPlatform)(
+    "moves every key when the keyring can't be reached",
+    () =>
+      Effect.sync(() =>
+        inDefaultHome(({ home, alchemy }) => {
+          plaintextProfile(home, "work");
+          alchemy("broken", "profile", "list");
+          const key = readFileSync(path.join(home, "keys", "work.key"), "utf8");
+
+          // The empty `default` profile has no key anywhere; that is not an error.
+          const moved = alchemy("broken", "profile", "key", "move", "file");
+          expect(moved.output).toMatch(/profile keys? now live in 'file'/);
+          expect(moved.status).toBe(0);
+          expect(readFileSync(path.join(home, "keys", "work.key"), "utf8")).toBe(key);
+        }),
+      ),
+    slow,
+  );
+
   it.live(
     "a custom ALCHEMY_HOME keeps its keys in files, never the keyring",
     () =>
@@ -305,6 +343,50 @@ describe("alchemy profile key", () => {
           const moved = keyCommand(home, "move", "file", "--profile", "work");
           expect(moved.status).toBe(0);
           expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
+        }),
+      ),
+    { ...options, timeout: 120_000 },
+  );
+
+  it.live(
+    "puts the key and the config back when the new place reads the copy being removed",
+    () =>
+      withProfiles((home) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const workKey = yield* fs.readFileString(keyFilePath(home, "work"));
+          const before = yield* config(home).pipe(Effect.orElseSucceed(() => undefined));
+
+          const command = `cat ${home}/keys/{profile}.key`;
+          const moved = keyCommand(
+            home,
+            "move",
+            "command",
+            "--profile",
+            "work",
+            "--command",
+            command,
+          );
+          expect(moved.status).not.toBe(0);
+          expect(moved.output).toContain("The old copy and the previous config were put back.");
+          expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
+          const after = yield* config(home);
+          expect(after.keys?.work).toEqual(before?.keys?.work);
+        }),
+      ),
+    { ...options, timeout: 120_000 },
+  );
+
+  it.live(
+    "a directory that isn't a profile's name doesn't stop a move of every key",
+    () =>
+      withProfiles((home) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(path.join(home, "profiles", "old copy"), { recursive: true });
+          const moved = keyCommand(home, "move", "file");
+          expect(moved.status).toBe(0);
+          expect(moved.output).toMatch(/profile keys now live in 'file'/);
         }),
       ),
     { ...options, timeout: 120_000 },

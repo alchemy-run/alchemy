@@ -381,6 +381,11 @@ const withInstallLock = (dir: string, fn: () => void) => {
   try {
     fn();
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    // Only a lock that is still ours: another waiter may have taken it over.
+    let owner: string | undefined;
+    try {
+      owner = fs.readFileSync(path.join(lock, "pid"), "utf8");
+    } catch {}
+    if (owner === String(process.pid)) fs.rmSync(lock, { recursive: true, force: true });
   }
 };

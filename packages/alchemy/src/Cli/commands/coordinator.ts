@@ -116,7 +116,10 @@ const storedProfiles = (vault: Vault) =>
     const names = new Set<string>();
     for (const root of ["profiles", "credentials"]) {
       for (const entry of yield* vault.list(root)) {
-        if (entry.kind === "directory") names.add(entry.name);
+        // A directory that isn't a profile's name is not a profile.
+        if (entry.kind === "directory" && PROFILE_NAME_PATTERN.test(entry.name)) {
+          names.add(entry.name);
+        }
       }
     }
     return [...names].sort();
@@ -250,27 +253,31 @@ const keyMoveCommand = Command.make(
     }
     const target: KeySpec = source === "command" ? { source, command } : { source };
     const sealed = yield* openSealed;
-    const profiles = profile === undefined ? yield* storedProfiles(sealed.vault) : [profile];
     // Under the key lock: two moves, or a move and a first key being
-    // created, can't interleave and lose every copy of a key.
+    // created, can't interleave and lose every copy of a key. The profiles
+    // are listed inside it, so one whose first key is being made is seen.
     const moved = yield* withLock(
       KEY_LOCK,
       Effect.gen(function* () {
+        const profiles = profile === undefined ? yield* storedProfiles(sealed.vault) : [profile];
         const config = yield* readConfig;
         const moves: Array<{ name: string; from: KeySpec; key: Uint8Array }> = [];
         // Copy every key first; the config changes only once all are in place.
         for (const name of profiles) {
-          // `auto` is the key file or the keyring, and removing it removes
-          // both; resolve it to the one holding the key, before the copy
-          // below can write the other.
-          const from = yield* holderOf(keySpecFor(config, name), name);
-          const key = yield* (yield* sourceFor(from, name)).read;
+          // Read through the configured source first: `auto` treats a keyring
+          // it can't reach (headless Linux, Windows) as holding no key.
+          const spec = keySpecFor(config, name);
+          const key = yield* (yield* sourceFor(spec, name)).read;
           if (key === undefined && (yield* sealed.sealedDocumentExists(name))) {
             return yield* new UserInputError({
-              message: `There is no key for profile '${name}' in '${from.source}', but its sealed documents exist. Nothing was changed.`,
+              message: `There is no key for profile '${name}' in '${spec.source}', but its sealed documents exist. Nothing was changed.`,
             });
           }
           if (key !== undefined) {
+            // `auto` is the key file or the keyring, and removing it removes
+            // both; resolve it to the one holding the key, before the copy
+            // below can write the other.
+            const from = yield* holderOf(spec, name);
             const to = yield* sourceFor(target, name);
             const existing = yield* to.read;
             if (existing !== undefined && Buffer.compare(existing, key) !== 0) {
@@ -312,12 +319,26 @@ const keyMoveCommand = Command.make(
           yield* (yield* sourceFor(from, name)).remove;
           // A command can read the very file just removed: check the key is
           // still where it went, and put it back if not.
-          const still = yield* (yield* sourceFor(target, name)).read;
-          if (still !== undefined && Buffer.compare(still, key) === 0) continue;
+          // A failing read (the command's file is gone) counts as not holding it.
+          const still = yield* Effect.result((yield* sourceFor(target, name)).read);
+          if (
+            still._tag === "Success" &&
+            still.success !== undefined &&
+            Buffer.compare(still.success, key) === 0
+          ) {
+            continue;
+          }
           const back = yield* sourceFor(from, name);
           if (back.writable) yield* back.write(key);
+          if (profile === undefined) {
+            yield* writeConfig({ key: config.key, keys: config.keys });
+          } else {
+            yield* writeConfig({ keys: config.keys });
+          }
           return yield* new UserInputError({
-            message: `'${source}' stopped holding the key for profile '${name}' when its old copy was removed; the old copy was put back.`,
+            message:
+              `'${source}' stopped holding the key for profile '${name}' when its old copy was removed ` +
+              "(does it read that copy?). The old copy and the previous config were put back.",
           });
         }
         return profiles.length;

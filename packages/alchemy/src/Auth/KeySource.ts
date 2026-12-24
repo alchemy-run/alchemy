@@ -167,7 +167,6 @@ export const run = (
 const fail = (message: string, cause?: unknown) =>
   Effect.fail(new KeySourceError({ message, cause }));
 
-/** The profile a source is asked about, which every call passes. */
 /**
  * The profile a source is called for. Checked here, at the boundary, because
  * the name becomes a file name and part of a shell command.
