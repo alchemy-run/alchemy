@@ -899,6 +899,11 @@ function makeEngine(
         }
         return { ...idle, stopReason, usage, ...(error === undefined ? {} : { error }) };
       });
+      /** What was streamed of the turn is no longer on its way. */
+      const halt = (error: string) => {
+        live(progress.reset());
+        update({ ...idle, stopReason: "error", error });
+      };
       const pause = (error: unknown) =>
         Effect.suspend(() =>
           deleted
@@ -914,14 +919,13 @@ function makeEngine(
                   current.paused = true;
                   yield* save(current);
                 }).pipe(Effect.ensuring(Effect.sync(() => rejectAll(error))));
-                update({ ...idle, stopReason: "error", error: message });
+                halt(message);
                 if (alarm) yield* alarm.cancel(name);
               }).pipe(task),
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.sync(() => {
-              if (!deleted)
-                update({ ...idle, stopReason: "error", error: String(Cause.squash(cause)) });
+              if (!deleted) halt(String(Cause.squash(cause)));
             }),
           ),
         );

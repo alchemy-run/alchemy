@@ -2,7 +2,12 @@ import { describe, expect, test } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 // The embedded dispatcher and the Agent's Worker both send what `outbound`
 // answers, so its cases cover both. The Worker's own entry needs workerd.
-import { declaredBackend, outbound, routed } from "../../../nanocode/src/internal/endpoints.ts";
+import {
+  bedrockEndpoint,
+  declaredBackend,
+  outbound,
+  routed,
+} from "../../../nanocode/src/internal/endpoints.ts";
 
 const messages = (model: string, beta?: string) => ({
   url: new URL("https://api.anthropic.com/v1/messages"),
@@ -195,6 +200,18 @@ describe("a model request as its backend takes it", { tags: ["unit", "provider:n
       "Azure OpenAI requires an account with a custom subdomain",
     );
     expect(() => declaredBackend({ type: "bedrock" }, {})).toThrow("Invalid Bedrock region");
+    for (const region of ["us-east-1.evil.example/", "us", "US-EAST-1"])
+      expect(() => bedrockEndpoint(region)).toThrow("Invalid Bedrock region");
+    // Each AWS partition has a domain of its own.
+    for (const [region, suffix] of [
+      ["eu-north-1", "amazonaws.com"],
+      ["us-gov-west-1", "amazonaws.com"],
+      ["cn-north-1", "amazonaws.com.cn"],
+      ["eusc-de-east-1", "amazonaws.eu"],
+    ] as const)
+      expect(bedrockEndpoint(region)).toBe(
+        `https://bedrock-runtime.${region}.${suffix}/anthropic/v1/messages`,
+      );
     expect(
       declaredBackend(
         { type: "azure" },

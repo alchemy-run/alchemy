@@ -97,6 +97,7 @@
   "dependencies": {
     "@alchemy.run/ai": "workspace:*",
     "@distilled.cloud/nanocode": "workspace:*",
+    "@distilled.cloud/s3": "workspace:*",
     "@hyzyla/pdfium": "^3.0.1",
     "nanocode-ts": "https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz"
   },

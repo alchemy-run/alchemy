@@ -40,7 +40,7 @@ Nanocode chooses the model-facing tools and runs them. Alchemy supplies Effect h
 const ViewerLive = Viewer.toLayer({ description: "Inspect drawings." })`Use ${AI.CodeMode(Drawings)}.`;
 ```
 
-Nanocode exposes `exec` and `wait` to the model. Code Mode applies to the whole session. Put all tools in Code Mode or use direct tools throughout. The harness rejects mixed declarations to keep each tool's permissions explicit. The harness supplies `AI.CodeModeConvention`. Nanocode runs the cells in WebAssembly, assigns nested call IDs and records progress for recovery. A cell can read fields directly on the result of an Effect tool, for example `(await tools.lookup({})).id`.
+Nanocode exposes `exec` and `wait` to the model. Code Mode applies to the whole session. Put all tools in Code Mode or use direct tools throughout. The tools Alchemy adds to follow or start other processes go wherever yours do. The harness rejects mixed declarations to keep each tool's permissions explicit. The harness supplies `AI.CodeModeConvention`. Nanocode runs the cells in WebAssembly, assigns nested call IDs and records progress for recovery. A cell can read fields directly on the result of an Effect tool, for example `(await tools.lookup({})).id`.
 
 The harness denies HTTP requests from a cell's `fetch` by default. To allow requests, pass the SDK's `fetch` hook to `Nanocode.harness`. Restrict the destinations and methods your application needs and handle redirects explicitly. The hook receives the request URL, request options with a cancellation signal, and the subagent. Model dispatch, MCP connections and sandbox networking have separate policies.
 

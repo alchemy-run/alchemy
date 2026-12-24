@@ -1,3 +1,4 @@
+import { dnsSuffix } from "@distilled.cloud/s3/rules-engine/aws-functions";
 import { Contracts } from "nanocode-ts";
 import { ConfigurationError } from "../ConfigurationError.ts";
 
@@ -26,9 +27,9 @@ export function credentialName(
 }
 
 export function bedrockEndpoint(region: string) {
-  if (!/^[a-z]{2}-[a-z]+-\d+$/.test(region))
+  if (!/^[a-z]{2,}(?:-[a-z]+)+-\d+$/.test(region))
     throw new ConfigurationError({ message: "Invalid Bedrock region" });
-  return `https://bedrock-runtime.${region}.amazonaws.com/anthropic/v1/messages`;
+  return `https://bedrock-runtime.${region}.${dnsSuffix(region)}/anthropic/v1/messages`;
 }
 
 /** The Azure OpenAI host of an account's custom subdomain. */

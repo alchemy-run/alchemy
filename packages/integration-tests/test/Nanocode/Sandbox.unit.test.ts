@@ -58,6 +58,42 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.live(
+    "a program follows and starts processes beside the process's own tools",
+    () => {
+      class Steps extends (AI.Process<Steps>()("Steps", {
+        description: "How to answer",
+      })`Answer from the checklist.`) {}
+      const Lookup = AI.Tool(
+        "lookup",
+        { description: "Look up.", parameters: Schema.Struct({}), success: Schema.String },
+        () => Effect.succeed("ticket"),
+      );
+      const editor = Editor.toLayer({
+        description: "Look up.",
+      })`Use ${AI.CodeMode(Lookup)}. Follow ${Steps}, or start ${AI.Self}.`;
+      const script = scripted(`
+        const { instructions } = await tools.follow_editor({ process: "Steps" });
+        const { session } = await tools.start_editor({ text: "Go on.", session: "child" });
+        text([await tools.lookup({}), instructions, session].join("|"));
+      `);
+      return Effect.gen(function* () {
+        const { text } = yield* (yield* Editor).get("parent").prompt("Look up.");
+        expect(text).toContain("ticket|Answer from the checklist.|child");
+      }).pipe(
+        Effect.provide(
+          editor.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(HarnessLive, AI.DefaultModel(Scripted), RuntimeContext.phantom).pipe(
+                Layer.provideMerge(Layer.mergeAll(script, SqliteStorage(":memory:"))),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+    { timeout: 10000 },
+  );
+  test.live(
     "native cells use structured tool results and the configured fetch policy",
     () =>
       Effect.gen(function* () {

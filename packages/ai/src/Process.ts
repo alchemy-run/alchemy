@@ -118,6 +118,12 @@ export interface Mentionable<R = never, As = never> {
 /** What a session acts as, as it is stored. */
 export type Stored = Readonly<Record<string, unknown>>;
 
+const DelegationTypeId = "~alchemy/AI/Delegation" as const;
+
+/** Whether a process was given this tool to follow or start others, and no prose lists it. @internal */
+export const isDelegation = (u: unknown): boolean =>
+  typeof u === "object" && u !== null && DelegationTypeId in u;
+
 /** @internal */
 export const isMentionable = (u: unknown): u is Mentionable<unknown> =>
   (typeof u === "object" || typeof u === "function") && u !== null && MentionTypeId in u;
@@ -1172,7 +1178,7 @@ const prepare = (
     const generated: ReadonlyArray<AnyTool> = [
       ...(follow === undefined ? [] : [follow]),
       ...[...children.values()].flatMap((child) => childTools(child, state, identity)),
-    ];
+    ].map((tool) => Object.assign(tool, { [DelegationTypeId]: true }));
     const every = [...new Set([...tools, ...generated])];
     // What this process uses, for a plan: each tool it mentions, each piece
     // of a Domain model, and each process it may follow or start.

@@ -13409,6 +13409,9 @@ importers:
       '@distilled.cloud/nanocode':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/nanocode
+      '@distilled.cloud/s3':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/s3
       '@hyzyla/pdfium':
         specifier: ^3.0.1
         version: 3.0.1

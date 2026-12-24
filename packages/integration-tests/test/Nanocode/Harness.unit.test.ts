@@ -259,8 +259,20 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         );
         yield* Effect.gen(function* () {
           const session = (yield* Notes).get("fault");
+          const opened = yield* Deferred.make<void>();
+          const seen = yield* session.events().pipe(
+            Stream.tap(() => Deferred.succeed(opened, undefined)),
+            Stream.takeUntil((event) => event.type === "status" && event.stopReason === "error"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Deferred.await(opened);
           const error = yield* Effect.flip(session.prompt("first-marker", { requestId: "one" }));
           expect(error.message).toContain("checkpoint unavailable");
+          // The draft a client was shown is withdrawn with the turn.
+          const drafts = (yield* Fiber.join(seen)).filter((event) => event.type === "live");
+          expect(drafts.some((draft) => draft.text !== "")).toBe(true);
+          expect(drafts.at(-1)).toMatchObject({ text: "", tools: [] });
         }).pipe(Effect.provide(live));
         yield* Effect.gen(function* () {
           const session = (yield* Notes).get("fault");

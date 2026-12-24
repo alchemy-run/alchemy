@@ -44,8 +44,59 @@ class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
 class Guide extends (AI.Process<Guide>()("Guide", {
   description: "Procedure",
 })`Consult ${Art}. Read with ${AI.Read} before editing as ${AI.Self}.`) {}
+class Steps extends (AI.Process<Steps>()("Steps", {
+  description: "How to answer",
+})`Answer from the checklist.`) {}
 interface Push extends Binding.Service<Push, "Test.Push", () => Effect.Effect<SandboxGrantable>> {}
 const Push = Binding.Service<Push>("Test.Push");
+
+test.effect(
+  "a Split process in Code Mode follows another, and keeps its own tools apart",
+  () => {
+    const probe = (name: string) =>
+      AI.Tool(
+        name,
+        { description: name, parameters: Schema.Struct({}), success: Schema.String },
+        () => Effect.succeed(name),
+      );
+    const engineer = Engineer.toLayer({ description: "Engineer" });
+    const options = {
+      main: import.meta.url,
+      provider: "claude" as const,
+      model: Vision,
+      token: Redacted.make("test"),
+    };
+    const agent = AgentSessions(
+      "Agent",
+      engineer`Use ${AI.CodeMode(probe("lookup"))}. Follow ${Steps}.`,
+      options,
+      vision(draw),
+    );
+    const { declaration } = agent;
+    expect(declaration?.codeMode).toBe(true);
+    expect(() =>
+      AgentSessions(
+        "Agent",
+        engineer`Use ${AI.CodeMode(probe("lookup"))} and ${probe("direct")}. Follow ${Steps}.`,
+        options,
+        vision(draw),
+      ),
+    ).toThrow("whole session");
+    return Effect.gen(function* () {
+      const service = yield* makeToolService([], { declaration }, vision(draw));
+      const response = yield* toolRequest(service)("declaration");
+      const catalog = (yield* Effect.promise(() => response.json())) as {
+        tools: { name: string }[];
+      };
+      expect(catalog.tools.map(({ name }) => name).sort()).toEqual(["follow_engineer", "lookup"]);
+    }).pipe(
+      Effect.provideService(WorkerEnvironment, {} as never),
+      Effect.provide(RuntimeContext.phantom),
+      Effect.scoped,
+    );
+  },
+  { tags: ["unit", "provider:nanocode"] },
+);
 
 test.live(
   "Split processes resolve grants privately, follow inline prose, and recover without repeating writes",
