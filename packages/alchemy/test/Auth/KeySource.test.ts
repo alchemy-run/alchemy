@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -34,7 +35,7 @@ const inDefaultHome = (
     readonly home: string;
     readonly keyring: () => Record<string, string>;
     readonly alchemy: (
-      mode: "working" | "broken" | "forgetful" | "failing-clear",
+      mode: "working" | "broken" | "forgetful" | "failing-clear" | "one-way",
       ...args: string[]
     ) => { status: number | null; output: string };
   }) => void,
@@ -216,6 +217,50 @@ describe("the auto key source", () => {
           expect(moved.output).toContain("The old copies and the previous config were put back");
           expect(keyring()[account]).toBe(key);
           expect(alchemy("working", "profile", "list").output).toContain("work: Neon (token)");
+        }),
+      ),
+    slow,
+  );
+
+  it.live.skipIf(process.platform !== "linux")(
+    "keeps a key the keyring won't take back beside, never over, a different key file",
+    () =>
+      Effect.sync(() =>
+        inDefaultHome(({ home, keyring, alchemy }) => {
+          plaintextProfile(home, "work");
+          alchemy("working", "profile", "list");
+          expect(
+            alchemy("working", "profile", "key", "move", "keyring", "--profile", "work").status,
+          ).toBe(0);
+          const account = `profile:work:${home}`;
+          const key = keyring()[account]!;
+          // An old, different key left in the key file.
+          const stale = "ab".repeat(32);
+          mkdirSync(path.join(home, "keys"), { recursive: true });
+          writeFileSync(path.join(home, "keys", "work.key"), `${stale}\n`);
+
+          const command = `secret-tool lookup service alchemy account 'profile:{profile}:${home}'`;
+          const moved = alchemy(
+            "one-way",
+            "profile",
+            "key",
+            "move",
+            "command",
+            "--profile",
+            "work",
+            "--command",
+            command,
+          );
+          expect(moved.status).not.toBe(0);
+          expect(readFileSync(path.join(home, "keys", "work.key"), "utf8").trim()).toBe(stale);
+          const recovered = readdirSync(path.join(home, "keys")).filter((file) =>
+            file.startsWith("work.key.recovered-"),
+          );
+          expect(recovered).toHaveLength(1);
+          expect(readFileSync(path.join(home, "keys", recovered[0]!), "utf8").trim()).toBe(
+            key.trim(),
+          );
+          expect(moved.output).toContain(recovered[0]!);
         }),
       ),
     slow,

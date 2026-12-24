@@ -3,6 +3,7 @@ import { Command, Flag } from "effect/cli";
 import * as Argument from "effect/cli/Argument";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import { serve } from "../../Auth/Coordinator.ts";
 import {
@@ -10,6 +11,7 @@ import {
   type KeySpec,
   keySources,
   keySpecFor,
+  keyFilePath,
   keyringByDefault,
   openKeySource,
   readConfig,
@@ -18,10 +20,11 @@ import {
 import { withLock } from "../../Auth/Lock.ts";
 import { globalDirPath, PROFILE_NAME_PATTERN, rootDir } from "../../Auth/Paths.ts";
 import { DEFAULT_PROFILE_NAME } from "../../Auth/Profile.ts";
-import { importKey } from "../../Auth/Seal.ts";
+import { encodeKey, importKey } from "../../Auth/Seal.ts";
 import { KEY_LOCK, openCoordinatorVault, type Vault } from "../../Auth/Vault.ts";
 import * as Contributions from "../../Contributions.ts";
 import * as Interaction from "../../Interaction.ts";
+import { writeFileAtomic } from "../../Util/AtomicFile.ts";
 import {
   coordinatorCli,
   globalDependencies,
@@ -340,7 +343,14 @@ const keyMoveCommand = Command.make(
               // A command can read the very copy just removed: check the key is
               // still where it went. A failing read counts as not holding it.
               if (yield* holds(target, name, key)) {
-                if (removal._tag === "Failure") return yield* removal.failure;
+                if (removal._tag === "Failure") {
+                  return yield* new UserInputError({
+                    message:
+                      `The keys now live in '${source}', but removing the old copy for profile '${name}' ` +
+                      `from '${from.source}' failed (${removal.failure.message}). It, and the old copies ` +
+                      "of any profiles after it, may still be there; remove them yourself if you want them gone.",
+                  });
+                }
                 continue;
               }
               // Put back every copy removed so far, then the config they match.
@@ -356,14 +366,18 @@ const keyMoveCommand = Command.make(
                     // beside (never over) a different key already there.
                     const file = { source: "file" } satisfies KeySpec;
                     const existing = yield* Effect.result((yield* sourceFor(file, old.name)).read);
-                    const taken =
+                    // A file that can't be read is taken too: it may be a key.
+                    const free =
                       existing._tag === "Success" &&
-                      existing.success !== undefined &&
-                      !sameBytes(existing.success, old.key);
-                    if (taken) {
-                      const aside = `${old.name}.recovered`;
-                      yield* (yield* sourceFor(file, aside)).write(old.key);
-                      notes.push(`the key for ${old.name} is in keys/${aside}.key`);
+                      (existing.success === undefined || sameBytes(existing.success, old.key));
+                    if (!free) {
+                      // Named after the key, so it can't be a profile's key file
+                      // or another key's recovery copy.
+                      const fs = yield* FileSystem.FileSystem;
+                      const kid = (yield* importKey(old.key)).kid;
+                      const aside = `${keyFilePath(yield* rootDir, old.name)}.recovered-${kid}`;
+                      yield* writeFileAtomic(fs, aside, `${encodeKey(old.key)}\n`, 0o600);
+                      notes.push(`the key for ${old.name} is in ${aside}`);
                       return;
                     }
                     yield* (yield* sourceFor(file, old.name)).write(old.key);

@@ -472,7 +472,10 @@ export const sealedVault = (
         if (kids.size === 0 || fits) return undefined;
         return (
           `the documents of profile '${profile}' are sealed with ${[...kids].map((k) => k ?? "unnamed").join(", ")}, ` +
-          `and the key its source holds is ${kid}. Restore the right key there, or set where it is under \`keys\` in config.json`
+          `and the key its source holds is ${kid}. Restore the right key there, or set where it is under \`keys\` in config.json` +
+          ([...kids].some((k) => k?.endsWith("(newer format)"))
+            ? "; upgrade alchemy to read a newer format"
+            : "")
         );
       }).pipe(Effect.mapError(toVaultError(`Could not check the keys of profile '${profile}'`)));
 
