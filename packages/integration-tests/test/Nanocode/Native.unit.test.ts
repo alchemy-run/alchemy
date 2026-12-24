@@ -116,7 +116,7 @@ const gemini = [
 ];
 
 describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
-  test.effect("gate storage refuses queued edits and exports branch lineage without turns", () =>
+  test.live("gate storage refuses queued edits and exports branch lineage without turns", () =>
     Effect.gen(function* () {
       const scope = "scope";
       const source = Contracts.sessionUuid();
@@ -167,7 +167,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
     }).pipe(Effect.scoped, Effect.provide(SqliteStorage(":memory:"))),
   );
 
-  test.effect("a workspace root cannot widen a process's read-only tool selection", () => {
+  test.live("a workspace root cannot widen a process's read-only tool selection", () => {
     class Reader extends (AI.Process<Reader>()("Reader", {
       description: "Search the repository.",
     })`Use ${AI.Grep} and ${AI.Read}.`) {}
@@ -219,7 +219,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
-  test.effect("a native model reads an attached PDF from the session workspace", () => {
+  test.live("a native model reads an attached PDF from the session workspace", () => {
     const written = new Map<string, Uint8Array>();
     const sandboxes = Layer.succeed(AI.Sandboxes, {
       open: () =>
@@ -285,7 +285,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
-  test.effect("Antigravity without a workspace sends an attached PDF inline", () => {
+  test.live("Antigravity without a workspace sends an attached PDF inline", () => {
     const bodies: string[] = [];
     const model = nativeModel(Direct, {
       provider: "antigravity",
@@ -315,58 +315,55 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
-  test.effect(
-    "inline attachments past the storage limit are refused before they are queued",
-    () => {
-      let calls = 0;
-      const model = nativeModel(Direct, {
-        provider: "antigravity",
-        model: "gemini-3.1-flash-lite",
-        egress: { type: "direct", apiKey: Redacted.make("test-key") },
-        fetch: async () => {
-          calls++;
-          return stream(gemini);
-        },
-      });
-      // The limit `Sql.create` reports for a SQLite-backed Durable Object.
-      const limited = Layer.effect(
-        Storage,
-        Effect.map(Storage, (storage) => ({
-          ...storage,
-          sql: Effect.map(sqlHost(storage), (sql) => ({ ...sql, value_limit: 2_097_152 })),
-        })),
-      ).pipe(Layer.provide(SqliteStorage(":memory:")));
-      const pdf = (bytes: number) => ({
-        mediaType: "application/pdf" as const,
-        data: new Uint8Array(bytes),
-      });
-      return Effect.gen(function* () {
-        const session = (yield* Harness({ models: [Direct] })).session("large");
-        for (const attachments of [
-          // Base64 takes this one past the limit, though its bytes are within it.
-          [pdf(1_600_000)],
-          [pdf(800_000), { mediaType: "image/png" as const, data: new Uint8Array(800_000) }],
-        ]) {
-          const refused = yield* Effect.flip(session.prompt("Read it.", { attachments }));
-          expect(refused.cause).toMatchObject({
-            _tag: "UnsupportedAttachment",
-            mediaType: "application/pdf",
-          });
-        }
-        expect(calls).toBe(0);
-        expect((yield* session.status).queued).toEqual([]);
-        yield* session.prompt("Read it.", { attachments: [pdf(800_000)] });
-        expect(calls).toBe(1);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
-            Layer.provideMerge(Layer.mergeAll(model, limited)),
-          ),
+  test.live("inline attachments past the storage limit are refused before they are queued", () => {
+    let calls = 0;
+    const model = nativeModel(Direct, {
+      provider: "antigravity",
+      model: "gemini-3.1-flash-lite",
+      egress: { type: "direct", apiKey: Redacted.make("test-key") },
+      fetch: async () => {
+        calls++;
+        return stream(gemini);
+      },
+    });
+    // The limit `Sql.create` reports for a SQLite-backed Durable Object.
+    const limited = Layer.effect(
+      Storage,
+      Effect.map(Storage, (storage) => ({
+        ...storage,
+        sql: Effect.map(sqlHost(storage), (sql) => ({ ...sql, value_limit: 2_097_152 })),
+      })),
+    ).pipe(Layer.provide(SqliteStorage(":memory:")));
+    const pdf = (bytes: number) => ({
+      mediaType: "application/pdf" as const,
+      data: new Uint8Array(bytes),
+    });
+    return Effect.gen(function* () {
+      const session = (yield* Harness({ models: [Direct] })).session("large");
+      for (const attachments of [
+        // Base64 takes this one past the limit, though its bytes are within it.
+        [pdf(1_600_000)],
+        [pdf(800_000), { mediaType: "image/png" as const, data: new Uint8Array(800_000) }],
+      ]) {
+        const refused = yield* Effect.flip(session.prompt("Read it.", { attachments }));
+        expect(refused.cause).toMatchObject({
+          _tag: "UnsupportedAttachment",
+          mediaType: "application/pdf",
+        });
+      }
+      expect(calls).toBe(0);
+      expect((yield* session.status).queued).toEqual([]);
+      yield* session.prompt("Read it.", { attachments: [pdf(800_000)] });
+      expect(calls).toBe(1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+          Layer.provideMerge(Layer.mergeAll(model, limited)),
         ),
-      );
-    },
-  );
-  test.effect("Bedrock uses the regional Messages endpoint and only its configured key", () => {
+      ),
+    );
+  });
+  test.live("Bedrock uses the regional Messages endpoint and only its configured key", () => {
     const requests: Request[] = [];
     const model = "us.anthropic.claude-sonnet-5-5";
     const live = configuredModel(Direct, {
@@ -407,7 +404,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
-  test.effect(
+  test.live(
     "Azure sends the Responses request to the account's deployment with its own key",
     () => {
       const requests: Request[] = [];
@@ -489,7 +486,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       gemini,
     ],
   ] as const) {
-    test.effect(
+    test.live(
       provider + " uses its native request format and authenticates at dispatch",
       () => {
         const requests: Request[] = [];
@@ -547,7 +544,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       { timeout: 10000 },
     );
   }
-  test.effect(
+  test.live(
     "native MCP discovery and execution keep the server and model credentials separate",
     () => {
       const url = "https://catalog.example/mcp";
@@ -691,7 +688,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
     },
     { timeout: 10000 },
   );
-  test.effect(
+  test.live(
     "a terminal model error never dispatches again on read or on request replay",
     () => {
       let calls = 0;
@@ -729,7 +726,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
     },
     { timeout: 15000 },
   );
-  test.effect(
+  test.live(
     "a rejected backend switch leaves the original queue and transcript usable",
     () => {
       class Other extends AI.Model<Other>()("other") {}

@@ -54,7 +54,7 @@ function workerHost(runner: ReturnType<typeof memoryRunner>) {
   };
   const layer = Layer.mergeAll(
     Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
-    Layer.succeed(WorkerEnvironment, { NanocodeRunner_Assistant: { fetch: runner.fetch } }),
+    Layer.succeed(WorkerEnvironment, { NanocodeRunner_Assistant_: { fetch: runner.fetch } }),
     RuntimeContext.phantom,
   );
   return { bound, layer };
@@ -80,7 +80,7 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
       expect(bound).toEqual([
         {
           bindings: [
-            { type: "service", name: "NanocodeRunner_Assistant", service: target.workerName },
+            { type: "service", name: "NanocodeRunner_Assistant_", service: target.workerName },
           ],
         },
       ]);
@@ -182,7 +182,7 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
           dedupeBindings(order)
             .flatMap(({ data }) => data.bindings.map(({ name }) => name))
             .sort(),
-        ).toEqual(["Assistant", "NanocodeRunner_Assistant"]);
+        ).toEqual(["Assistant", "NanocodeRunner_Assistant_"]);
     }).pipe(
       Effect.provide([
         Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
@@ -253,8 +253,8 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
         Layer.mergeAll(
           Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
           Layer.succeed(WorkerEnvironment, {
-            NanocodeRunner_team_2d_a: runner("a"),
-            NanocodeRunner_team_5f_a: runner("b"),
+            NanocodeRunner_team_2d_a_: runner("a"),
+            NanocodeRunner_team_5f_a_: runner("b"),
           }),
         ),
       ),

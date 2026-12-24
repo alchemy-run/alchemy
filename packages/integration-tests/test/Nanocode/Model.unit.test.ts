@@ -46,7 +46,7 @@ const layer = (
 };
 
 describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
-  test.effect(
+  test.live(
     "replays an MCP image as a file without repeating the tool call",
     () => {
       const rounds: Prompt.Prompt[] = [];
@@ -85,7 +85,7 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   for (const pdfs of [true, false])
-    test.effect(
+    test.live(
       pdfs
         ? "an MCP tool's PDF reaches a model with pdfs as a file"
         : "a model without pdfs reads a notice in place of an MCP tool's PDF",
@@ -138,7 +138,7 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
       },
       { timeout: 10000 },
     );
-  test.effect(
+  test.live(
     "Code Mode attaches a selected MCP image and isolates identical call IDs by session",
     () => {
       const keys: string[] = [];
@@ -232,7 +232,7 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 10000 },
   );
-  test.effect(
+  test.live(
     "interrupt finalizes the model while it is still streaming",
     () =>
       Effect.gen(function* () {

@@ -214,8 +214,12 @@ const credentialOf = (
   return Effect.succeed(literal);
 };
 
-/** The service binding a host Worker uses to reach this runner. */
-export const bindingName = (runner: Worker) => "NanocodeRunner_" + escapeKey(runner.LogicalId);
+/**
+ * The service binding a host Worker uses to reach this runner. That of a process
+ * hosted there ends in `Process`, never in `_`.
+ */
+export const bindingName = (runner: Worker) =>
+  "NanocodeRunner_" + escapeKey(runner.LogicalId) + "_";
 
 /** Register the runner as a service binding of the host Worker. */
 export const bindRunner = (host: Worker, runner: Worker) => {

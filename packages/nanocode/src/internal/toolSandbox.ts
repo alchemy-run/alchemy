@@ -84,10 +84,10 @@ export function workspaceForTool(
   authority: App.SessionAuthority,
 ) {
   const { account_id: account, session_name: name, session_id: key } = authority;
-  const sandbox = binding && (env[binding + "_SANDBOX"] as Service | undefined);
+  const sandbox = binding && (env[binding + "SANDBOX"] as Service | undefined);
   if (!binding || !name || !sandbox) return;
   const namespace = env[binding] as App.Env["SESSIONS"];
-  const cwd = (env[binding + "_CWD"] as string | undefined) ?? "/workspace";
+  const cwd = (env[binding + "CWD"] as string | undefined) ?? "/workspace";
   const stub = sessionObject(namespace, account, name);
   return Effect.gen(function* () {
     const epoch = yield* workspaceRequest(() => stub.alchemyWorkspace(key));

@@ -1,6 +1,7 @@
 import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel } from "@alchemy.run/ai/Model";
 import type { prepareRemote } from "@alchemy.run/ai/Process";
+import { escapeKey } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import { Contracts } from "nanocode-ts";
@@ -18,6 +19,12 @@ export function wireModel(model: AnyModel, effect: boolean) {
 export const Actor = Context.Reference<Stored | undefined>("Nanocode.Actor", {
   defaultValue: () => undefined,
 });
+
+/**
+ * The binding a tool Worker reaches an Agent's sessions by, and the start of its
+ * other names for them. That of a process hosted there ends in `Process`, never in `_`.
+ */
+export const stateBindingOf = (agent: string) => "NANOCODE_STATE_" + escapeKey(agent) + "_";
 
 export interface ProcessSettings {
   readonly name: string;

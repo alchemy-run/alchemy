@@ -230,8 +230,17 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             message: `Nanocode does not give a turn's instructions to ${options.provider}. Set the instructions on its Agent.`,
           }),
         );
-      const binding = "NanocodeProcess_" + escapeKey(process.processName);
-      const secret = binding + "_Token";
+      // A session is named `<process>/<key>`, and a key can have a slash. On one runner,
+      // "a/b" on key "c" would be "a" on key "b/c".
+      if (process.processName.includes("/"))
+        return yield* Effect.die(
+          new ConfigurationError({
+            message: `A process on a Nanocode runner can't have a slash in its name: ${process.processName}`,
+          }),
+        );
+      // The binding of a process hosted here ends in `Process`, never in `_`.
+      const binding = "NanocodeProcess_" + escapeKey(process.processName) + "_";
+      const secret = binding + "Token";
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
         const target = yield* options.runner;
@@ -246,11 +255,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         });
         // On their own, so another client of these sessions that has neither keeps them.
         if (keys.length)
-          yield* worker.bind`${binding + "_Start"}`({
+          yield* worker.bind`${binding + "Start"}`({
             bindings: [
               {
                 type: "service",
-                name: binding + "_Start",
+                name: binding + "Start",
                 service: target.workerName,
                 entrypoint: "SessionStart",
               },

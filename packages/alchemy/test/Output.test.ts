@@ -1393,6 +1393,14 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
         expect(String(yield* Effect.flip(Effect.sandbox(west as Effect.Effect<void>)))).toContain(
           "bound to this host as Chat_deploymentName",
         );
+      // A reference to a resource of this stack is that resource, and one to another stack's isn't.
+      const ref = (options?: { stack?: string; stage?: string }) =>
+        (LookupTarget.ref("East/Chat", options) as Effect.Effect<any>).pipe(
+          Effect.flatMap((target) => target.deploymentName.bind("Chat.deploymentName")),
+        );
+      yield* ref();
+      for (const elsewhere of [ref({ stack: "Other" }), ref({ stage: "undefined" })])
+        expect(String(yield* Effect.flip(Effect.sandbox(elsewhere)))).toContain("Output.named");
       // What a lookup is given can be known only at deploy, and is not in its text.
       const found = (name: any): any => LookupTarget.lookup({ name }).value;
       const named = (region: string) => Output.named(Output.literal("runner"), region);

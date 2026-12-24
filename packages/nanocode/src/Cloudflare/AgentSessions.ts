@@ -19,7 +19,6 @@ import { isTool, isToolTag, type ToolGroup } from "@alchemy.run/ai/Tool";
 import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import type { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { PlatformServices } from "alchemy/Platform";
-import { escapeKey } from "alchemy/RuntimeContext";
 import type { DistributiveOmit } from "alchemy/Util/types";
 import type { ConfigError } from "effect/Config";
 import type * as Context from "effect/Context";
@@ -27,7 +26,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { Contracts } from "nanocode-ts";
 import { ConfigurationError } from "../ConfigurationError.ts";
-import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
+import {
+  Actor,
+  type DeclaredProcess,
+  stateBindingOf,
+  wireModel,
+} from "../internal/declaredProcess.ts";
 import { hostTools, mixedTools, toolNameOn } from "../internal/hostTools.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
 import { declareToolWorker, type ToolWorker, type Recover } from "./ToolWorker.ts";
@@ -157,7 +161,7 @@ export function AgentSessions<
   const declaration: DeclaredProcess = {
     name: layer.process.processName,
     actorKeys: layer.actorKeys,
-    binding: "NANOCODE_STATE_" + escapeKey(id),
+    binding: stateBindingOf(id),
     mcp,
     models: [...models.values()],
     nativeWorkspace,

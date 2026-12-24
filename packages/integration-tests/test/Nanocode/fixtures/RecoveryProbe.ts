@@ -17,7 +17,7 @@ export default {
             authority: { account_id: "test", session_id, session_name: "one/two" },
             grant,
             context: { call_id, session_id },
-            stateBinding: "NANOCODE_STATE_Assistant",
+            stateBinding: "NANOCODE_STATE_Assistant_",
           }),
         }),
       );

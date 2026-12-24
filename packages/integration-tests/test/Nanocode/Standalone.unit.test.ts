@@ -32,7 +32,7 @@ import { Canned, cannedLive } from "./fixtures/Notes.ts";
 import { Vision, vision, pixel, usage } from "./fixtures/Vision.ts";
 
 describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
-  test.effect("sends images and existing workspace file references once", () => {
+  test.live("sends images and existing workspace file references once", () => {
     let calls = 0;
     const live = Layer.mergeAll(
       HarnessLive,
@@ -82,7 +82,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       });
     }).pipe(Effect.provide(live));
   });
-  test.effect(
+  test.live(
     "retains native settings before the first turn and keeps side questions out of history",
     () =>
       Effect.gen(function* () {
@@ -146,7 +146,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(live()));
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   );
-  test.effect("answers a retried request after its turn was compacted away", () => {
+  test.live("answers a retried request after its turn was compacted away", () => {
     let calls = 0;
     return Effect.gen(function* () {
       const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
@@ -209,7 +209,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(live(closed.pipe(Layer.provide(SqliteStorage(path))))));
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer));
   });
-  test.effect("keeps its sessions apart from a process named like them", () => {
+  test.live("keeps its sessions apart from a process named like them", () => {
     class Same extends (AI.Process<Same>()("standalone", { description: "Notes" })`Note it.`) {}
     return Effect.gen(function* () {
       const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
@@ -232,7 +232,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(live()));
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer));
   });
-  test.effect("reports busy controls while the model owns the runtime", () =>
+  test.live("reports busy controls while the model owns the runtime", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
@@ -257,7 +257,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(live));
     }).pipe(Effect.timeout("7 seconds")),
   );
-  test.effect("runs grouped tools as the session owner and shares state with the caller", () => {
+  test.live("runs grouped tools as the session owner and shares state with the caller", () => {
     class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
     /** A context of the caller's own request, which the session was not given. */
     class Trace extends RequestContext<Trace>()("Nanocode/Trace", Schema.String) {}
@@ -318,7 +318,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       expect(yield* next.state(Calls)).toBe(0);
     }).pipe(Effect.provide(live));
   });
-  test.effect(
+  test.live(
     "reopens a session with its transcript and configuration and forgets both on delete",
     () =>
       Effect.gen(function* () {
@@ -378,7 +378,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 20000 },
   );
 
-  test.effect(
+  test.live(
     "pages, caps and messages a session's children through the session",
     () => {
       const sent: Array<Contracts.Subagent | null> = [];
@@ -430,7 +430,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 30000 },
   );
 
-  test.effect("a session keeps its tools when deleting it after a restart fails", () =>
+  test.live("a session keeps its tools when deleting it after a restart fails", () =>
     Effect.gen(function* () {
       const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
       const lookup = AI.Tool(
@@ -495,7 +495,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(live()));
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   );
-  test.effect(
+  test.live(
     "a configuration goes with its session, and one that was not stored binds nobody",
     () => {
       class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
@@ -548,60 +548,57 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(SqliteStorage(":memory:")));
     },
   );
-  test.effect(
-    "a deleted session stays deleted when its alarm is late or cannot be cancelled",
-    () => {
-      class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
-      return Effect.gen(function* () {
-        const storage = yield* Storage;
-        const started: Array<Effect.Effect<void, never, RuntimeContext>> = [];
-        const cancelled: string[] = [];
-        let broken = false;
-        let fire: (name: string) => Effect.Effect<unknown> = () => Effect.die("No alarm");
-        const callbacks = Layer.succeed(Callbacks, {
-          make: (name, handler) =>
-            Effect.map(Effect.context<never>(), (context) => {
-              fire = (payload) =>
-                Effect.provideContext(handler(payload as never), context as never) as never;
-              return {
-                schedule: () => Effect.void,
-                cancel: (id) =>
-                  broken
-                    ? Effect.fail(new CallbackError({ callback: name, message: "alarm stuck" }))
-                    : Effect.sync(() => void cancelled.push(id)),
-                getStatus: () => Effect.succeed(undefined),
-              };
-            }),
-        });
-        const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
-          Layer.provideMerge(
-            Layer.mergeAll(
-              Layer.succeed(Storage, { ...storage, callbacks }),
-              Layer.succeed(InstanceSetup, { add: (effect) => void started.push(effect) }),
-              cannedLive(Effect.void),
-            ),
+  test.live("a deleted session stays deleted when its alarm is late or cannot be cancelled", () => {
+    class Owner extends RequestContext<Owner>()("Nanocode/Owner", Schema.String) {}
+    return Effect.gen(function* () {
+      const storage = yield* Storage;
+      const started: Array<Effect.Effect<void, never, RuntimeContext>> = [];
+      const cancelled: string[] = [];
+      let broken = false;
+      let fire: (name: string) => Effect.Effect<unknown> = () => Effect.die("No alarm");
+      const callbacks = Layer.succeed(Callbacks, {
+        make: (name, handler) =>
+          Effect.map(Effect.context<never>(), (context) => {
+            fire = (payload) =>
+              Effect.provideContext(handler(payload as never), context as never) as never;
+            return {
+              schedule: () => Effect.void,
+              cancel: (id) =>
+                broken
+                  ? Effect.fail(new CallbackError({ callback: name, message: "alarm stuck" }))
+                  : Effect.sync(() => void cancelled.push(id)),
+              getStatus: () => Effect.succeed(undefined),
+            };
+          }),
+      });
+      const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(Storage, { ...storage, callbacks }),
+            Layer.succeed(InstanceSetup, { add: (effect) => void started.push(effect) }),
+            cannedLive(Effect.void),
           ),
-        );
-        yield* Effect.gen(function* () {
-          const harness = yield* Harness({ models: [Canned] });
-          const as = (name: string) => harness.session("kept", { as: Owner.context(name) });
-          yield* Effect.forEach(started, (effect) => effect);
-          yield* as("ada").open();
-          broken = true;
-          expect((yield* Effect.flip(as("ada").delete)).message).toContain("alarm stuck");
-          broken = false;
-          expect(yield* as("ada").exists).toBe(false);
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const harness = yield* Harness({ models: [Canned] });
+        const as = (name: string) => harness.session("kept", { as: Owner.context(name) });
+        yield* Effect.forEach(started, (effect) => effect);
+        yield* as("ada").open();
+        broken = true;
+        expect((yield* Effect.flip(as("ada").delete)).message).toContain("alarm stuck");
+        broken = false;
+        expect(yield* as("ada").exists).toBe(false);
 
-          const name = "nanocode:standalone/default/kept";
-          yield* fire(name);
-          expect(cancelled).toContain(name);
-          yield* as("grace").open();
-          expect((yield* as("grace").prompt("first-marker")).text).toBe("first-marker");
-        }).pipe(Effect.provide(live));
-      }).pipe(Effect.provide(SqliteStorage(":memory:")));
-    },
-  );
-  test.effect("steering takes no model, and following a session opens it as it was asked for", () =>
+        const name = "nanocode:standalone/default/kept";
+        yield* fire(name);
+        expect(cancelled).toContain(name);
+        yield* as("grace").open();
+        expect((yield* as("grace").prompt("first-marker")).text).toBe("first-marker");
+      }).pipe(Effect.provide(live));
+    }).pipe(Effect.provide(SqliteStorage(":memory:")));
+  });
+  test.live("steering takes no model, and following a session opens it as it was asked for", () =>
     Effect.gen(function* () {
       const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
         Layer.provideMerge(
@@ -628,7 +625,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(live));
     }),
   );
-  test.effect("deleting a sandbox blocks only another open of that session", () =>
+  test.live("deleting a sandbox blocks only another open of that session", () =>
     Effect.gen(function* () {
       const removing = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();

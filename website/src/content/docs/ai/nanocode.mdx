@@ -105,7 +105,7 @@ egress: { type: "bedrock", region: "us-east-1", apiKey }
 egress: { type: "azure", account, deployment, apiKey }
 ```
 
-`account` and `deployment` are an `Azure.CognitiveServices.Account` and `Deployment`, or `{ customSubDomainName }` and `{ deploymentName }`. `configuredModel` takes the same `egress` and reads a key it leaves out from Effect Config: `AWS_BEARER_TOKEN_BEDROCK` for Bedrock and `AZURE_OPENAI_API_KEY` for Azure. For a gateway of your own, supply `dispatch` and `endpoint` in place of `egress`. Your dispatcher controls authentication and where credentials may be sent.
+`account` and `deployment` are `{ customSubDomainName }` and `{ deploymentName }`, with the names as the running host knows them. A deployed `Agent`'s `egress` also takes the `Azure.CognitiveServices.Account` and `Deployment` themselves, and so does `azureModel` [below](#call-bedrock-or-azure-without-a-key). `configuredModel` takes the same `egress` and reads a key it leaves out from Effect Config: `AWS_BEARER_TOKEN_BEDROCK` for Bedrock and `AZURE_OPENAI_API_KEY` for Azure. For a gateway of your own, supply `dispatch` and `endpoint` in place of `egress`. Your dispatcher controls authentication and where credentials may be sent.
 
 ### Call Bedrock or Azure without a key
 

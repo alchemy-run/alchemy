@@ -62,7 +62,7 @@ export const runnerClient = Effect.fn(function* (
   const env = yield* WorkerEnvironment;
   const baseUrl = "https://runner";
   const fetchRunner = bindingFetch(env, binding);
-  const fetchStart = bindingFetch(env, binding + "_Start");
+  const fetchStart = bindingFetch(env, binding + "Start");
   const { call: remote, stream } = yield* connect(
     { baseUrl: Effect.succeed(baseUrl), fetch: fetchRunner },
     credential,

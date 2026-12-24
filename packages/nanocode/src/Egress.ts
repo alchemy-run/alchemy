@@ -26,8 +26,8 @@ export type Egress<Text = string> =
     }
   /**
    * The Responses API of an Azure OpenAI deployment. `account` and
-   * `deployment` are an `Azure.CognitiveServices.Account` and `Deployment`,
-   * or their names.
+   * `deployment` hold their names. Where the route is declared at deploy, they
+   * can be the `Azure.CognitiveServices.Account` and `Deployment`.
    */
   | {
       readonly type: "azure";

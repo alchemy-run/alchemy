@@ -173,9 +173,9 @@ Cloudflare `Agent` takes. `nativeModel` needs the route's `apiKey`.
   `AWS_BEARER_TOKEN_BEDROCK`. Set `max_tokens` to override the Bedrock default
   of 8192.
 - `{ type: "azure", account, deployment }` sends the Responses API to an Azure
-  OpenAI deployment with `AZURE_OPENAI_API_KEY`. Pass the
-  `Azure.CognitiveServices` account and deployment, or
-  `{ customSubDomainName }` and `{ deploymentName }`.
+  OpenAI deployment with `AZURE_OPENAI_API_KEY`. Pass
+  `{ customSubDomainName }` and `{ deploymentName }`. An `Agent` and
+  `azureModel` also take the `Azure.CognitiveServices` account and deployment.
 
 Enable `harness({ telemetry: true })` to trace each drive attempt and record
 Effect counters and histograms for turns, recovery, model usage and tools.

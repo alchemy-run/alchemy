@@ -106,61 +106,55 @@ const served = <E, R>(answer: Effect.Effect<HttpServerResponse.HttpServerRespons
   Effect.map(answer, (response) => HttpServerResponse.toWeb(response));
 
 describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"] }, () => {
-  test.effect(
-    "an embedded Claude model signs its Messages request for Bedrock, with no key",
-    () => {
-      const sent: HttpClientRequest[] = [];
-      const model = "us.anthropic.claude-sonnet-5-5";
-      return Effect.gen(function* () {
-        const reply = yield* prompted(
-          NanocodeAWS.bedrockModel(Direct, { model }).pipe(
-            Layer.provide(aws(sent, () => sse(claude("Hello")))),
-          ),
-        );
-        expect(reply.text).toBe("Hello");
-        expect(sent).toHaveLength(1);
-        const [request] = sent;
-        expect(request!.url).toBe(
-          "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages",
-        );
-        expect(request!.headers.authorization).toMatch(
-          /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/us-west-2\/bedrock\/aws4_request/,
-        );
-        expect(request!.headers["x-api-key"]).toBeUndefined();
-        expect(request!.headers["anthropic-version"]).toBe("2023-06-01");
-        const body = json(request!);
-        expect(body).toMatchObject({ model, stream: true });
-        // Bedrock refuses the SDK's session metadata: the shared normalization ran.
-        expect(body.metadata).toBeUndefined();
-      });
-    },
-  );
+  test.live("an embedded Claude model signs its Messages request for Bedrock, with no key", () => {
+    const sent: HttpClientRequest[] = [];
+    const model = "us.anthropic.claude-sonnet-5-5";
+    return Effect.gen(function* () {
+      const reply = yield* prompted(
+        NanocodeAWS.bedrockModel(Direct, { model }).pipe(
+          Layer.provide(aws(sent, () => sse(claude("Hello")))),
+        ),
+      );
+      expect(reply.text).toBe("Hello");
+      expect(sent).toHaveLength(1);
+      const [request] = sent;
+      expect(request!.url).toBe(
+        "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages",
+      );
+      expect(request!.headers.authorization).toMatch(
+        /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/us-west-2\/bedrock\/aws4_request/,
+      );
+      expect(request!.headers["x-api-key"]).toBeUndefined();
+      expect(request!.headers["anthropic-version"]).toBe("2023-06-01");
+      const body = json(request!);
+      expect(body).toMatchObject({ model, stream: true });
+      // Bedrock refuses the SDK's session metadata: the shared normalization ran.
+      expect(body.metadata).toBeUndefined();
+    });
+  });
 
-  test.effect(
-    "an embedded model sends its Responses request to the deployment with a token",
-    () => {
-      const sent: HttpClientRequest[] = [];
-      return Effect.gen(function* () {
-        const reply = yield* prompted(
-          NanocodeAzure.azureModel(Direct, {
-            provider: "codex",
-            model: "gpt-6.1-sol",
-            account: account("Acme-AI"),
-            deployment: { deploymentName: "chat" },
-          }).pipe(Layer.provide(azure(sent, () => sse(codex("Hello"))))),
-        );
-        expect(reply.text).toBe("Hello");
-        expect(sent).toHaveLength(1);
-        const [request] = sent;
-        expect(request!.url).toBe("https://acme-ai.openai.azure.com/openai/v1/responses");
-        expect(request!.headers.authorization).toBe("Bearer entra-token");
-        expect(request!.headers["api-key"]).toBeUndefined();
-        expect(json(request!)).toMatchObject({ model: "chat", stream: true });
-      });
-    },
-  );
+  test.live("an embedded model sends its Responses request to the deployment with a token", () => {
+    const sent: HttpClientRequest[] = [];
+    return Effect.gen(function* () {
+      const reply = yield* prompted(
+        NanocodeAzure.azureModel(Direct, {
+          provider: "codex",
+          model: "gpt-6.1-sol",
+          account: account("Acme-AI"),
+          deployment: { deploymentName: "chat" },
+        }).pipe(Layer.provide(azure(sent, () => sse(codex("Hello"))))),
+      );
+      expect(reply.text).toBe("Hello");
+      expect(sent).toHaveLength(1);
+      const [request] = sent;
+      expect(request!.url).toBe("https://acme-ai.openai.azure.com/openai/v1/responses");
+      expect(request!.headers.authorization).toBe("Bearer entra-token");
+      expect(request!.headers["api-key"]).toBeUndefined();
+      expect(json(request!)).toMatchObject({ model: "chat", stream: true });
+    });
+  });
 
-  test.effect("an embedded Azure model without a subdomain or deployment sends nothing", () =>
+  test.live("an embedded Azure model without a subdomain or deployment sends nothing", () =>
     Effect.gen(function* () {
       for (const [subdomain, deploymentName] of [
         [undefined, "chat"],
@@ -206,7 +200,7 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
     }),
   );
 
-  test.effect("an egress Worker signs the runner's Messages request and streams the answer", () => {
+  test.live("an egress Worker signs the runner's Messages request and streams the answer", () => {
     const sent: HttpClientRequest[] = [];
     const ask = (init: RequestInit, url = "https://api.anthropic.com/v1/messages") =>
       Effect.gen(function* () {
@@ -241,7 +235,7 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
     });
   });
 
-  test.effect("an egress Worker passes a refusal through, and fails closed without config", () => {
+  test.live("an egress Worker passes a refusal through, and fails closed without config", () => {
     const sent: HttpClientRequest[] = [];
     const refusal = '{"error":{"code":"429","message":"slow down"}}';
     const ask = (subdomain: string | undefined) =>

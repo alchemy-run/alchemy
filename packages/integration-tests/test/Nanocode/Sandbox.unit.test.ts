@@ -21,7 +21,7 @@ const localSandboxes = (root: string) =>
   );
 
 describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
-  test.effect(
+  test.live(
     "a cell tool shares thread state with its session until deletion",
     () => {
       class Count extends AI.ThreadState("count", { schema: Schema.Number, initial: 0 }) {}
@@ -57,7 +57,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     },
     { timeout: 10000 },
   );
-  test.effect(
+  test.live(
     "native cells use structured tool results and the configured fetch policy",
     () =>
       Effect.gen(function* () {
@@ -113,7 +113,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
       }),
     { timeout: 10000 },
   );
-  test.effect(
+  test.live(
     "cell writes, appends and stdin exceed the shell argument limit",
     () =>
       Effect.gen(function* () {
@@ -148,7 +148,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 15000 },
   );
-  test.effect(
+  test.live(
     "instructions name the coding tools a session is offered",
     () =>
       Effect.gen(function* () {
@@ -215,7 +215,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     ["pi", "claude-sonnet-5-5", ["bash", "read", "edit", "write"]],
     ["antigravity", "gemini-4-neon", ["run_command", "read_file", "edit_file", "write_file"]],
   ] as const)
-    test.effect(
+    test.live(
       provider + " instructions name the workspace tools its model is offered",
       () =>
         Effect.gen(function* () {
@@ -262,7 +262,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
       { timeout: 15000 },
     );
-  test.effect(
+  test.live(
     "coding tools share a workspace until its session is deleted",
     () =>
       Effect.gen(function* () {

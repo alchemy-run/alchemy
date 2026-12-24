@@ -61,7 +61,7 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
     const worker = Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host);
     return Effect.gen(function* () {
       expect(bound).toMatchObject({
-        bindings: [{ type: "service", name: "NanocodeProcess_team_2d_notes_2e_v1" }],
+        bindings: [{ type: "service", name: "NanocodeProcess_team_2d_notes_2e_v1_" }],
       });
       yield* (yield* Notes).get("first").send("hello");
       expect(path).toBe("/sessions/team-notes.v1%2Ffirst/turns");
@@ -75,7 +75,7 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
         }),
       ),
       Effect.provideService(WorkerEnvironment, {
-        NanocodeProcess_team_2d_notes_2e_v1: {
+        NanocodeProcess_team_2d_notes_2e_v1_: {
           async fetch(request: Request) {
             expect(request.headers.get("authorization")).toBe("Bearer bound-token");
             path = new URL(request.url).pathname;
@@ -122,13 +122,22 @@ test.effect(
           }),
         ),
       );
-      yield* ReadSessions(other("NanocodeRunner"), Redacted.make("token")).pipe(
+      yield* ReadSessions(other("OrdersProcess"), Redacted.make("token")).pipe(
         Effect.provide(ReadSessionsBinding),
       );
-      expect(bound).toHaveLength(5);
+      yield* Layer.build(
+        SplitSessions(Orders, {
+          runner: Effect.succeed(other("c")),
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          credential: Effect.succeed(Redacted.make("token")),
+        }),
+      );
+      expect(bound).toHaveLength(6);
       // A process hosted on this Worker takes a binding of this form.
-      const hosted = processBinding("RemoteProcess_Orders");
-      expect(new Set([hosted, ...bound.map(({ name }) => name)]).size).toBe(6);
+      const hosted = ["RemoteProcess_Orders", "NanocodeProcess_Orders", "NanocodeRunner_Orders"];
+      const names = [...hosted.map(processBinding), ...bound.map(({ name }) => name)];
+      expect(new Set(names).size).toBe(9);
       // The class keeps the name its host declares it under.
       expect(bound.map(({ className }) => className).filter(Boolean)).toEqual([
         "team_aProcess",
@@ -199,6 +208,10 @@ test.effect(
         new Set(["Team/Assistant"]),
       );
       expect(yield* reached(agent.sessions(Notes))).toEqual(new Set(["Assistant"]));
+      // On one runner, "Desk/Night" on key "42" would be "Desk" on key "Night/42".
+      class Night extends AI.Process<Night>()("Desk/Night", {}) {}
+      const night = Layer.build(agent.sessions(Night)).pipe(Effect.scoped, Effect.sandbox);
+      expect(String(yield* Effect.flip(night))).toContain("can't have a slash in its name");
       const named = agent.sessions(Notes, { runner: Worker.ref("Team/Assistant") });
       expect(yield* reached(named)).toEqual(new Set(["Team/Assistant"]));
     }).pipe(
@@ -249,7 +262,7 @@ test.effect(
       expect(yield* refused(split(east, "two"))).toContain("Use one token");
       expect(new Set(bound.map(({ name }) => name))).toEqual(
         new Set([
-          "NanocodeProcess_team_2d_notes_2e_v1",
+          "NanocodeProcess_team_2d_notes_2e_v1_",
           "NanocodeProcess_team_2d_notes_2e_v1_Token",
           "RemoteProcess_team_2d_notes_2e_v1_",
         ]),
@@ -298,7 +311,7 @@ function client(fetch: (request: Request) => Promise<Response>, models?: readonl
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
-        Layer.succeed(WorkerEnvironment, { NanocodeProcess_team_2d_notes_2e_v1: { fetch } }),
+        Layer.succeed(WorkerEnvironment, { NanocodeProcess_team_2d_notes_2e_v1_: { fetch } }),
         RuntimeContext.phantom,
       ),
     ),

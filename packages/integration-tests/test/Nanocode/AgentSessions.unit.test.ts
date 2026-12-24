@@ -306,7 +306,7 @@ test.effect(
           return answer;
         },
       },
-      NanocodeProcess_Notes: {
+      NanocodeProcess_Notes_: {
         fetch: async (request: globalThis.Request) => {
           const meant = request.headers.get("alchemy-session-generation");
           if (meant !== null && meant !== generation)
@@ -481,7 +481,7 @@ test.effect(
           name: "probe",
           input: {},
           context: { call_id: "call" },
-          stateBinding: "STATE",
+          stateBinding: "STATE_",
           authority: { account_id: "account", session_name: "test", session_id },
         });
       const active = yield* invoke("active");
@@ -497,7 +497,7 @@ test.effect(
       );
     }).pipe(
       Effect.provideService(WorkerEnvironment, {
-        STATE: {
+        STATE_: {
           getByName: (name: string) => ({
             id: "id:" + name,
             alchemyWorkspace: async (id: string) => (id === "active" ? 1 : reject()),

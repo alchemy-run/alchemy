@@ -64,7 +64,7 @@ const ownerOf = (key: string) =>
   });
 
 describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
-  test.effect("a session and who it acts as are stored, and removed, together", () =>
+  test.live("a session and who it acts as are stored, and removed, together", () =>
     Effect.gen(function* () {
       const storage = yield* Storage;
       const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
@@ -191,7 +191,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       "without a workspace",
     ],
   ] as const)
-    test.effect(`refuses ${name}`, () => {
+    test.live(`refuses ${name}`, () => {
       let rounds = 0;
       const live = Layer.mergeAll(
         HarnessLive,
@@ -216,7 +216,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(live));
     });
 
-  test.effect(
+  test.live(
     "a checkpoint failure stays paused across readers until an explicit retry",
     () =>
       Effect.gen(function* () {
@@ -287,7 +287,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(SqliteStorage(":memory:"))),
     { timeout: 15000 },
   );
-  test.effect(
+  test.live(
     "idle pages need no WASM, and only the active model call is metered",
     () =>
       Effect.gen(function* () {
@@ -347,7 +347,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(SqliteStorage(":memory:"))),
     { timeout: 10000 },
   );
-  test.effect("an Effect model's cached input is metered and priced apart from the rest", () =>
+  test.live("an Effect model's cached input is metered and priced apart from the rest", () =>
     Effect.gen(function* () {
       const cases = [
         // As Effect's Anthropic provider reports it, and as its OpenAI provider does.
@@ -385,7 +385,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }
     }),
   );
-  test.effect(
+  test.live(
     "native sessions accept and cancel work on every backend",
     () =>
       Effect.gen(function* () {
@@ -436,7 +436,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(SqliteStorage(":memory:"))),
     { timeout: 10000 },
   );
-  test.effect(
+  test.live(
     "a session compacts at the window of the model that answers it, across a switch and back",
     () => {
       class Small extends AI.Model<Small>()("small") {}
@@ -502,7 +502,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     },
     { timeout: 20000 },
   );
-  test.effect(
+  test.live(
     "a stored session cannot keep a model its process no longer mentions",
     () =>
       Effect.gen(function* () {
@@ -543,7 +543,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
   );
-  test.effect(
+  test.live(
     "a session started before its model needed an identity never reaches that model",
     () =>
       Effect.gen(function* () {
@@ -620,7 +620,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
   );
-  test.effect("keeps no session in memory that nothing uses", () =>
+  test.live("keeps no session in memory that nothing uses", () =>
     Effect.gen(function* () {
       const read: Array<string> = [];
       const Reading = Canned.layer(
@@ -670,7 +670,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     }),
   );
   for (const written of ["named", "inline"])
-    test.effect(
+    test.live(
       `a session started before its tool needed an identity never runs that tool, in a process written ${written}`,
       () =>
         Effect.gen(function* () {
@@ -777,7 +777,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
       { timeout: 20000 },
     );
-  test.effect(
+  test.live(
     "sessions survive a restart, deduplicate ids and delete independently",
     () =>
       Effect.gen(function* () {
@@ -827,7 +827,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
   );
-  test.effect(
+  test.live(
     "deleting a session ends its event streams, and its key can be used again",
     () =>
       Effect.gen(function* () {
@@ -854,7 +854,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(layer(":memory:"))),
     { timeout: 10000 },
   );
-  test.effect(
+  test.live(
     "withdraw a queued turn and interrupt the active one",
     () =>
       Effect.gen(function* () {
@@ -877,7 +877,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }),
     { timeout: 10000 },
   );
-  test.effect(
+  test.live(
     "a request ID that Nanocode can't use is refused before it is stored",
     () =>
       Effect.gen(function* () {
@@ -911,7 +911,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }),
     { timeout: 10000 },
   );
-  test.effect(
+  test.live(
     "a steer is stored once when the active turn consumes it",
     () =>
       Effect.gen(function* () {
@@ -1019,7 +1019,7 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20_000 },
   );
-  test.effect(
+  test.live(
     "concurrent prompts receive their own answers in order",
     () =>
       Effect.gen(function* () {

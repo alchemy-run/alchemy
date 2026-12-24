@@ -81,7 +81,7 @@ describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () =
       },
     ],
   ] as const) {
-    test.effect(
+    test.live(
       description,
       () =>
         Effect.gen(function* () {

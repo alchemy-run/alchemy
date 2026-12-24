@@ -8,7 +8,6 @@ import { Worker, type WorkerBindingProps } from "@alchemy.run/cloudflare/Workers
 import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
 import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
 import * as Output from "alchemy/Output";
-import { escapeKey } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -17,7 +16,7 @@ import type { App, Split as Runner } from "nanocode-ts/cloudflare";
 import type { create } from "nanocode-ts/cloudflare/sandbox";
 import { ConfigurationError } from "../ConfigurationError.ts";
 import type { Egress } from "../Egress.ts";
-import type { ProcessSettings } from "../internal/declaredProcess.ts";
+import { stateBindingOf, type ProcessSettings } from "../internal/declaredProcess.ts";
 import { checkBackend, credentialName } from "../internal/endpoints.ts";
 import { siblingWorker } from "../internal/siblingWorker.ts";
 import type { CatalogModel } from "../Models.ts";
@@ -287,9 +286,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
           recover: declaredTools.recover,
         }
       : declaredTools;
-    const stateBinding = Effect.isEffect(declaredTools)
-      ? "NANOCODE_STATE_" + escapeKey(id)
-      : undefined;
+    const stateBinding = Effect.isEffect(declaredTools) ? stateBindingOf(id) : undefined;
     if (tools && stateBinding) {
       const scriptName = (yield* siblingWorker(id + "Objects")).workerName;
       const runner =
@@ -431,15 +428,15 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
         })
       : undefined;
     if (sandbox && tools && stateBinding) {
-      yield* tools.worker.bind`${stateBinding}_SANDBOX`({
+      yield* tools.worker.bind`${stateBinding + "SANDBOX"}`({
         bindings: [
           {
             type: "service",
-            name: stateBinding + "_SANDBOX",
+            name: stateBinding + "SANDBOX",
             service: sandbox.workerName,
             entrypoint: "SandboxRunner",
           },
-          { type: "plain_text", name: stateBinding + "_CWD", text: shell.cwd ?? "/workspace" },
+          { type: "plain_text", name: stateBinding + "CWD", text: shell.cwd ?? "/workspace" },
         ],
       });
     }

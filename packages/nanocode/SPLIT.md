@@ -241,7 +241,8 @@ through the runner options.
 When using `Agent`, provide `assistant.sessions(Notebook)` on the calling
 Worker. It binds the runner and single-account token and uses the agent's
 model, reasoning level and deletion policy. Declare both in one namespace, or
-name the runner: `assistant.sessions(Notebook, { runner: Worker.ref("Team/Assistant") })`. For an authority-backed agent,
+name the runner: `assistant.sessions(Notebook, { runner: Worker.ref("Team/Assistant") })`.
+A session is stored as `<process>/<key>`, so the name of the process can't have a slash. For an authority-backed agent,
 pass either `{ token: Config.Redacted("CALLER_TOKEN") }` for one caller or
 `{ credential }` for multiple callers. The adapter runs the credential Effect
 on each operation. Resolve a redacted bearer from the request context and
