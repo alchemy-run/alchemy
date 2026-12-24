@@ -451,9 +451,9 @@ function makeEngine(
           const raw = yield* values.get(key);
           if (raw) {
             current = JSON.parse(raw) as Identity;
-            if (current.error) state = { ...idle, stopReason: "error", error: current.error };
-            else if (current.stopReason)
-              state = { ...idle, stopReason: current.stopReason, usage: current.usage };
+            const { error, usage } = current;
+            if (error) state = { ...idle, stopReason: "error", usage, error };
+            else if (current.stopReason) state = { ...idle, stopReason: current.stopReason, usage };
           }
         }
         return current;
@@ -799,17 +799,18 @@ function makeEngine(
             text: String((t.metadata as { text: string }).text),
             delivery: "queue" as const,
           }));
+      /** The last message answers the turn, as in the SDK. Those before it came with tool calls. */
       const reply = (
         report: Outcome,
         entries: readonly SessionEntry[],
-      ): Effect.Effect<Reply, HarnessError> =>
-        report.status !== "completed"
-          ? refuse(JSON.stringify(report.error ?? report.status))
-          : Effect.succeed({
-              text: entries
-                .flatMap(({ item }) => (item.type === "assistant" && item.text ? [item.text] : []))
-                .join("\n"),
-            });
+      ): Effect.Effect<Reply, HarnessError> => {
+        if (report.status !== "completed")
+          return refuse(JSON.stringify(report.error ?? report.status));
+        const answer = entries.findLast(
+          ({ item }) => item.type === "assistant" && !item.toolCalls.length,
+        )?.item;
+        return Effect.succeed({ text: answer?.type === "assistant" ? answer.text : "" });
+      };
       const rejectAll = (error: unknown) => {
         const failed = Effect.fail(failure(error));
         for (const waiter of waiters.values()) Deferred.doneUnsafe(waiter, failed);

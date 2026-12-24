@@ -16,7 +16,7 @@ import * as BunServices from "@effect/platform-bun/BunServices";
 import { make as RequestContext } from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
-import { LanguageModel, Response } from "effect/ai";
+import { AiError, LanguageModel, Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -705,6 +705,84 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         expect(new Set(rounds)).toEqual(new Set(["small"]));
       }).pipe(Effect.provide(live));
     },
+    { timeout: 20000 },
+  );
+  test.live(
+    "a prompt returns the turn's last message, and a reopened session the state it was left in",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+        class Clerk extends AI.Process<Clerk>()("Clerk", {}) {}
+        const lookup = AI.Tool(
+          "lookup",
+          {
+            description: "Look up an order.",
+            parameters: Schema.Struct({}),
+            success: Schema.String,
+          },
+          () => Effect.succeed("DELTA-6732"),
+        );
+        const says = (text: string): Response.StreamPartEncoded[] => [
+          { type: "text-start", id: "text" },
+          { type: "text-delta", id: "text", delta: text },
+          { type: "text-end", id: "text" },
+        ];
+        let rounds = 0;
+        const model = vision(() => {
+          rounds++;
+          if (rounds === 1)
+            return Stream.fromIterable<Response.StreamPartEncoded>([
+              ...says("I'll look that up."),
+              { type: "tool-call", name: "lookup", id: "toolu_lookup", params: {} },
+              { type: "finish", reason: "tool-calls", usage },
+            ]);
+          if (rounds === 2)
+            return Stream.fromIterable<Response.StreamPartEncoded>([
+              ...says("DELTA-6732"),
+              { type: "finish", reason: "stop", usage },
+            ]);
+          return Stream.fail(
+            AiError.make({
+              module: "Test",
+              method: "streamText",
+              reason: new AiError.InvalidRequestError({ description: "refused" }),
+            }),
+          );
+        });
+        const live = Clerk.toLayer({ description: "Clerk" })`Look up with ${lookup}.`.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(HarnessLive, AI.DefaultModel(Vision), RuntimeContext.phantom),
+          ),
+          Layer.provideMerge(Layer.mergeAll(model, SqliteStorage(path))),
+        );
+        const ask = Effect.gen(function* () {
+          const session = (yield* Clerk).get("one");
+          return yield* session.prompt("Which order?", { requestId: "order" });
+        });
+        const left = yield* Effect.gen(function* () {
+          expect(yield* ask).toEqual({ text: "DELTA-6732" });
+          expect(yield* ask).toEqual({ text: "DELTA-6732" });
+          const session = (yield* Clerk).get("one");
+          const { items } = yield* session.history();
+          expect(
+            items.flatMap(({ item }) =>
+              item.type === "assistant" && item.text ? [item.text] : [],
+            ),
+          ).toEqual(["I'll look that up.", "DELTA-6732"]);
+          yield* Effect.flip(session.prompt("And now?"));
+          return yield* session.status;
+        }).pipe(Effect.provide(live));
+        expect(left).toMatchObject({
+          stopReason: "error",
+          error: expect.stringContaining("refused"),
+          usage: { used: 2 },
+        });
+        yield* Effect.gen(function* () {
+          expect(yield* (yield* Clerk).get("one").status).toEqual(left);
+          expect(yield* ask).toEqual({ text: "DELTA-6732" });
+        }).pipe(Effect.provide(live));
+        expect(rounds).toBe(3);
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
   );
   test.live(
