@@ -23,7 +23,11 @@ const steps = (value: string) => [
   { name: "Bash", params: { command: "cat notes/status.txt" } },
 ];
 
-export const scripted = (code?: string, toolName = "exec") =>
+/** Calls `toolName` with `code`, makes the calls of a given plan, or runs the steps above. */
+export const scripted = (
+  code?: string | ReadonlyArray<{ name: string; params: object }>,
+  toolName = "exec",
+) =>
   Scripted.layer(
     Layer.effect(
       LanguageModel.LanguageModel,
@@ -41,11 +45,17 @@ export const scripted = (code?: string, toolName = "exec") =>
           const plan = steps(userText.includes("second status") ? "second" : "ready");
           const verify = userText.includes("verify isolation");
           const step = (
-            code ? [{ name: toolName, params: { code } }] : verify ? plan.slice(-1) : plan
+            typeof code === "string"
+              ? [{ name: toolName, params: { code } }]
+              : (code ?? (verify ? plan.slice(-1) : plan))
           )[results.length];
           return step
             ? Stream.make<Array<Response.StreamPartEncoded>>(
-                { type: "tool-call", id: "toolu_" + lastUser + "_" + step.name, ...step },
+                {
+                  type: "tool-call",
+                  id: "toolu_" + lastUser + "_" + step.name,
+                  ...step,
+                },
                 { type: "finish", reason: "tool-calls", usage },
               )
             : Stream.make<Array<Response.StreamPartEncoded>>(

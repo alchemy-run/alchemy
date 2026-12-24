@@ -220,6 +220,18 @@ export class Sandboxes extends Context.Service<
   }
 >()("AI.Sandboxes") {}
 
+/**
+ * A file's text for a tool that writes the whole file back: every byte comes
+ * back as it was, and a file that is not UTF-8 is refused.
+ *
+ * @internal
+ */
+export const editableText = (path: string, bytes: Uint8Array) =>
+  Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    catch: () => `${path} is not UTF-8 text`,
+  });
+
 /** Bytes per write command: its base64 stays far below the 128 KiB Linux allows one argument. */
 const WRITE_BYTES = 30 * 1024;
 
@@ -300,16 +312,9 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
   const readFile = (operation: string, path: string) =>
     files !== undefined
       ? own(operation, path, files.read(named(path)))
-      : // A pipeline ends with its last command's status: a file that
-        // cannot be read is refused first, not read as empty.
-        Effect.map(
-          file(
-            operation,
-            path,
-            `[ -r "$0" ] || { echo "cannot read $0" >&2; exit 1; }; base64 <"$0" | tr -d '\\n'`,
-          ),
-          (text) => base64ToBytes(text.trim()),
-        );
+      : // Not a pipeline, whose status is its last command's: a file that
+        // cannot be read, or a directory, would be read as empty.
+        Effect.map(file(operation, path, 'base64 <"$0"'), base64ToBytes);
   return {
     exec: (command, options) =>
       run("exec", typeof command === "string" ? command : (command as SandboxApi.Command), options),

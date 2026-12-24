@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as AI from "./CodingTools.ts";
-import { type ExecResult, Sandbox, Sandboxes, type SandboxError } from "./Sandbox.ts";
+import { editableText, type ExecResult, Sandbox, Sandboxes, type SandboxError } from "./Sandbox.ts";
 
 /**
  * A tool whose calls run in the session's sandbox. Its handler asks for the
@@ -158,12 +158,7 @@ export const Edit = AI.Edit.make(
   inSandbox(
     Effect.fn(function* ({ path, oldText, newText }) {
       const sandbox = yield* Sandbox;
-      const bytes = yield* sandbox.readFile(path);
-      // The whole file is written back, so nothing around the edit may be lost in decoding it.
-      const before = yield* Effect.try({
-        try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
-        catch: () => `${path} is not UTF-8 text`,
-      });
+      const before = yield* editableText(path, yield* sandbox.readFile(path));
       const index = before.indexOf(oldText);
       if (oldText.length === 0 || index === -1) {
         return yield* Effect.fail(`oldText was not found in ${path}`);

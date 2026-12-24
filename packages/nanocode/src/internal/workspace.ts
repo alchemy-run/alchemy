@@ -1,4 +1,4 @@
-import type { Sandbox } from "@alchemy.run/ai/Sandbox";
+import { editableText, type Sandbox } from "@alchemy.run/ai/Sandbox";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
@@ -35,7 +35,9 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
       const exists = await run(sandbox.exec(["test", "-e", path]));
       if (exists.exitCode === 1) return null;
       if (exists.exitCode !== 0) throw new Error(exists.stderr);
-      return run(sandbox.readTextFile(path));
+      // Nanocode's own Edit writes back what it reads here.
+      const bytes = await run(sandbox.readFile(path));
+      return run(editableText(path, bytes).pipe(Effect.mapError(failure)));
     },
     readBytes: (path) => run(sandbox.readFile(path)),
     write: (path, contents) => run(sandbox.writeFile(path, contents)),

@@ -282,6 +282,49 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     },
     { timeout: 10000 },
   );
+  test.live(
+    "nanocode's own edit keeps a file's other bytes, and a directory is not read as an empty file",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const marked = path.join(root, "marked.txt");
+        const binary = path.join(root, "binary");
+        yield* fs.writeFile(marked, new TextEncoder().encode("\uFEFFdraft\r\n"));
+        yield* fs.writeFile(binary, new Uint8Array([100, 0xff, 0xfe]));
+        const edit = (file_path: string, old_string: string) => ({
+          name: "Edit",
+          params: { file_path, old_string, new_string: "ready" },
+        });
+        const asked = (step: { name: string; params: object }) =>
+          Effect.gen(function* () {
+            return (yield* (yield* Editor).get("native").prompt("Go on.")).text;
+          }).pipe(
+            Effect.provide(
+              EditorLive.pipe(
+                Layer.provideMerge(
+                  Layer.mergeAll(
+                    HarnessLive,
+                    CodingTools,
+                    AI.DefaultModel(Scripted),
+                    RuntimeContext.phantom,
+                  ),
+                ),
+                Layer.provideMerge(
+                  Layer.mergeAll(scripted([step]), localSandboxes(root), SqliteStorage(":memory:")),
+                ),
+              ),
+            ),
+          );
+        yield* asked(edit(marked, "draft"));
+        expect(yield* fs.readFile(marked)).toEqual(new TextEncoder().encode("\uFEFFready\r\n"));
+        expect(yield* asked(edit(binary, "d"))).toContain("is not UTF-8 text");
+        expect(yield* fs.readFile(binary)).toEqual(new Uint8Array([100, 0xff, 0xfe]));
+        expect(yield* asked({ name: "Read", params: { file_path: root } })).toMatch(/directory/i);
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 10000 },
+  );
   test.effect("a file or path the sandbox cut off is refused, not taken as whole", () =>
     Effect.gen(function* () {
       const commands: string[] = [];
