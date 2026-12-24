@@ -360,6 +360,8 @@ export function installResolvedPackages(
             options.overrides !== undefined && Object.keys(options.overrides).length > 0;
           const manifest = JSON.stringify(
             {
+              // Without a name, npm names the lockfile after the temp directory.
+              name: "alchemy-lambda-packages",
               private: true,
               dependencies: options.resolved,
               ...(hasOverrides ? { overrides: options.overrides } : {}),
