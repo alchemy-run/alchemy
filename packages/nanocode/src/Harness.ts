@@ -839,6 +839,21 @@ function makeEngine(
             receipts,
             [...read],
           ),
+        ).pipe(
+          // A lost reply doesn't say whether the checkpoint is stored, so ask the store.
+          Effect.catch((failed) =>
+            attempt(() => history.turn(report.request_id)).pipe(
+              Effect.tapError(() =>
+                Effect.suspend(() => {
+                  // Still unknown: this copy may be outdated, so nothing may save it.
+                  current = undefined;
+                  opened = undefined;
+                  return session.dispose;
+                }),
+              ),
+              Effect.flatMap((stored) => (stored ? Effect.void : Effect.fail(failed))),
+            ),
+          ),
         );
         for (const call of calls) metric(call);
         timing?.finish(report.status, runtime.memoryBytes);

@@ -110,6 +110,14 @@ describe.sequential("A session older than what its process acts as", () => {
     Effect.gen(function* () {
       const first = yield* deployed;
       expect(yield* answer(first.url, "Tenancy/early")).toBe("one");
+      // State can be written before the first turn.
+      expect(
+        yield* status(
+          HttpClientRequest.post(at(first.url, "Tenancy/drafted", "/alchemy")).pipe(
+            HttpClientRequest.bodyJsonUnsafe({ op: "put", name: "phase", value: '"draft"' }),
+          ),
+        ),
+      ).toBe(200);
       const second = yield* deploy(stack(TenancyOne));
       // A session nobody ran is not outdated: it was never started.
       expect(
@@ -118,6 +126,7 @@ describe.sequential("A session older than what its process acts as", () => {
         ).pipe(Effect.repeat(settled(412))),
       ).toBe(412);
       yield* refusedUntilRestarted(second, "Tenancy/early", owner, "one");
+      yield* refusedUntilRestarted(second, "Tenancy/drafted", owner, "one");
     }),
     options,
   );

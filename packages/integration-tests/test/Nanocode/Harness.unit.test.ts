@@ -287,6 +287,63 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.provide(SqliteStorage(":memory:"))),
     { timeout: 15000 },
   );
+  for (const lookup of ["answers", "fails"] as const)
+    test.live(`a stored checkpoint whose reply is lost counts, when its lookup ${lookup}`, () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        let dispatches = 0;
+        let lose: "checkpoint" | "history" | undefined = "checkpoint";
+        const live = Layer.mergeAll(
+          HarnessLive,
+          AI.DefaultModel(Canned),
+          RuntimeContext.phantom,
+        ).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              cannedLive(
+                Effect.sync(() => {
+                  dispatches++;
+                }),
+              ),
+              Layer.succeed(Storage, {
+                ...storage,
+                sql: {
+                  ...host,
+                  transaction: async (kind, op, ...args) => {
+                    const rows = await host.transaction(kind, op, ...args);
+                    if (op !== lose) return rows;
+                    lose = op === "checkpoint" && lookup === "fails" ? "history" : undefined;
+                    throw new Error(op + " reply lost");
+                  },
+                },
+              }),
+            ),
+          ),
+        );
+        const again = Effect.gen(function* () {
+          const session = (yield* Notes).get("lost");
+          expect((yield* session.prompt("first-marker", { requestId: "one" })).text).toBe(
+            "first-marker",
+          );
+          expect(yield* session.status).toMatchObject({ status: "idle", stopReason: "end_turn" });
+        });
+        yield* Effect.gen(function* () {
+          const session = (yield* Notes).get("lost");
+          const first = yield* Effect.result(session.prompt("first-marker", { requestId: "one" }));
+          expect(first._tag).toBe(lookup === "answers" ? "Success" : "Failure");
+          expect(lose).toBeUndefined();
+          yield* again;
+          expect((yield* session.prompt("second-marker")).text).toBe("second-marker");
+        }).pipe(Effect.provide(live));
+        yield* Effect.gen(function* () {
+          yield* again;
+          const session = (yield* Notes).get("lost");
+          expect((yield* session.history()).items).toHaveLength(4);
+          expect(dispatches).toBe(2);
+        }).pipe(Effect.provide(live));
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    );
   test.live(
     "a closing host opens no session again",
     () =>

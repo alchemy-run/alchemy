@@ -149,12 +149,13 @@ export class AgentSession extends Base {
     const session = this.#workspaceLease();
     return session.deleted ? undefined : session.describeRead({ scope: "owner" }).session_id;
   }
-  /** Whether the session was started, or ran a turn a native client sent. */
+  /** Whether the session was started, ran a turn a native client sent, or has state. */
   async alchemyExists() {
     if (this.#workspaceLease().deleted) return false;
     return (
       (await this.storage.get("alchemy:model")) !== undefined ||
-      (await this.alchemySessionId()) !== undefined
+      (await this.alchemySessionId()) !== undefined ||
+      (await this.storage.list({ prefix: "alchemy:state:", limit: 1 })).size > 0
     );
   }
   async alchemyWorkspace(sessionId: string) {

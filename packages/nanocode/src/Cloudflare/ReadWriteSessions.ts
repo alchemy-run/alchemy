@@ -60,7 +60,8 @@ export interface ReadWriteSessionsClient
  * token's writes. Reads are sent again while the runner is busy, after its
  * `retry-after`; writes are never resent.
  *
- * Retry a submission with the same `request_id`: the runner runs it once. A
+ * Retry a submission with the same `request_id`: the runner runs it once while
+ * it remembers the request, which is for at least the Agent's `retainedTurns`. A
  * `RunnerLeaseMoved` failure allows that retry, and `SteeringUnavailable` means
  * no running turn takes a `steer: true` message, so submit it as a new turn.
  *
