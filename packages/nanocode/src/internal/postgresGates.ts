@@ -34,6 +34,8 @@ function unpack(data: Uint8Array) {
 }
 
 export async function postgresStorage(sql: Contracts.SqlHost, entity = "") {
+  // Every session shares one compiled module, which on Bun can compute another GateLog key.
+  if (process.versions.bun) throw new Error("PostgreSQL session storage requires Node.js");
   if (entity && !/^[0-9a-f]{64}$/.test(entity)) throw new Error("Invalid entity hash");
   const prefix = entity ? entity + ":" : "";
   await sql.transaction(

@@ -1,4 +1,5 @@
 import * as AI from "@alchemy.run/ai";
+import { SandboxError } from "@alchemy.run/ai/Sandbox";
 import {
   CodingTools,
   Contracts,
@@ -285,6 +286,77 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
+  for (const reason of ["does not fit", "is not all stored"])
+    test.live(`a message that ${reason} leaves none of its PDFs in the workspace`, () => {
+      const files = new Set<string>();
+      const sandboxes = Layer.succeed(AI.Sandboxes, {
+        open: () =>
+          Effect.succeed({
+            exec: (args) =>
+              Effect.sync(() => {
+                expect(args.slice(0, 3)).toEqual(["rm", "-f", "--"]);
+                files.delete(args[3]!);
+                return { stdout: "", stderr: "", exitCode: 0 };
+              }),
+            start: () => Effect.die("Unexpected background command"),
+            files: {
+              read: () => Effect.die("Unexpected read"),
+              write: (path) =>
+                Effect.suspend(() => {
+                  files.add(path);
+                  return files.size === 2
+                    ? Effect.fail(
+                        new SandboxError({
+                          operation: "writeFile",
+                          code: "ENOSPC",
+                          message: "disk full",
+                        }),
+                      )
+                    : Effect.void;
+                }),
+            },
+          }),
+        suspend: () => Effect.void,
+        remove: () => Effect.void,
+      });
+      const model = nativeModel(Direct, {
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        workspace: "/workspace",
+        code_mode: false,
+        egress: { type: "direct", apiKey: Redacted.make("test-key") },
+        fetch: async () => {
+          throw new Error("Unexpected model call");
+        },
+      });
+      const limited = Layer.effect(
+        Storage,
+        Effect.map(Storage, (storage) => ({
+          ...storage,
+          sql: Effect.map(sqlHost(storage), (sql) => ({ ...sql, value_limit: 100_000 })),
+        })),
+      ).pipe(Layer.provide(SqliteStorage(":memory:")));
+      const pdf = { mediaType: "application/pdf" as const, data: report };
+      return Effect.gen(function* () {
+        const session = (yield* Harness({ models: [Direct] })).session("refused");
+        const refused = yield* Effect.flip(
+          session.prompt("Read it.", {
+            attachments:
+              reason === "does not fit"
+                ? [pdf, { mediaType: "image/png", data: new Uint8Array(100_000) }]
+                : [pdf, pdf],
+          }),
+        );
+        expect(refused.message).toContain(reason === "does not fit" ? "too large" : "disk full");
+        expect([...files]).toEqual([]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+            Layer.provideMerge(Layer.mergeAll(model, sandboxes, limited)),
+          ),
+        ),
+      );
+    });
   test.live("Antigravity without a workspace sends an attached PDF inline", () => {
     const bodies: string[] = [];
     const model = nativeModel(Direct, {

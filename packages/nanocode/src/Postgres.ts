@@ -22,8 +22,6 @@ export const PostgresStorage = (url: string, options?: Sql.Options) =>
   Layer.effect(
     Storage,
     Effect.gen(function* () {
-      if (process.versions.bun)
-        return yield* failure(new Error("PostgreSQL session storage requires Node.js"));
       const sql = yield* connect(url, options);
       const storage = yield* Effect.tryPromise({ try: () => postgresStorage(sql), catch: failure });
       const module = yield* Effect.tryPromise({ try: compileWasm, catch: failure });

@@ -235,6 +235,13 @@ tool calls and gates. Each entity has its own writer. When a runner takes
 over, the old runner loses write access to that entity. A persisted alarm
 resumes an interrupted turn even if no client reconnects.
 
+Node.js runners load the SDK's WebAssembly file from disk, which their bundle
+can't carry: install the pinned `nanocode-ts` in the runner image with the
+`dockerfile` option, which `SwarmPool` (Docker) and `ServicePool` (Railway) take. The
+[cluster example](https://github.com/alchemy-run/alchemy/blob/main/examples/nanocode/cluster/Sessions.ts)
+does this. The other pools that run on Node.js have no such option, so they
+can't run Nanocode. A `DurableObjectPool` needs nothing.
+
 ## Measure a local session
 
 From `packages/integration-tests` in the repository, run

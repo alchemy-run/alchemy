@@ -231,8 +231,12 @@ export const Harness = <
         if (!managed(session)) return yield* Effect.die(new Error("Provide Nanocode.HarnessLive"));
         return session;
       });
+    /** The session, opened, so a delete finds all that is stored of it or nothing. */
     const sessionFrom = (name: string, requested?: Options) =>
-      getUnlocked(name, requested).pipe(exclusive(name));
+      getUnlocked(name, requested).pipe(
+        Effect.tap((session) => session.open()),
+        exclusive(name),
+      );
     /** The session as it was configured, or nothing: only opening one stores a configuration. */
     const existingFrom = (name: string, requested?: Options) =>
       Effect.gen(function* () {
@@ -305,7 +309,7 @@ export const Harness = <
             Effect.flatMap(existing, (s) => s?.history(...args) ?? Effect.succeed({ items: [] })),
           events: (...args: Parameters<EngineSession["events"]>) =>
             get.pipe(
-              Effect.flatMap((s) => Effect.as(s.open(), s.events(...args))),
+              Effect.map((s) => s.events(...args)),
               Stream.unwrap,
             ),
           delete: Effect.gen(function* () {

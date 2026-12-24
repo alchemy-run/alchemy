@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import type { HarnessError } from "@alchemy.run/ai/Harness";
+import { InstanceDatabase } from "@alchemy.run/effect-cluster/Host";
 import {
   type Contracts,
   Harness,
@@ -9,6 +10,7 @@ import {
   subagents,
 } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
+import { EntityStorage } from "@alchemy.run/nanocode/EffectCluster";
 import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { CallbackError, Callbacks } from "alchemy/Callback";
@@ -17,8 +19,10 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import type { Response } from "effect/ai";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -196,6 +200,56 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
+  test.live("deleting a session while it is being opened leaves nothing of it", () => {
+    const reached = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    let hold = true;
+    return Effect.gen(function* () {
+      const harness = yield* Harness({ models: [Canned] });
+      const opening = yield* Effect.forkChild(harness.session("raced").open());
+      yield* Deferred.await(reached);
+      const deleting = yield* Effect.forkChild(harness.session("raced").delete);
+      yield* Effect.sleep("20 millis");
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(opening);
+      yield* Fiber.join(deleting);
+      const { sql } = yield* Storage;
+      const host = Effect.isEffect(sql) ? yield* sql : sql;
+      const [rows] = yield* Effect.promise(async () =>
+        host.transaction("log", "keys", [["SELECT key FROM alchemy_nanocode"]], "read"),
+      );
+      expect(rows!.filter(([key]) => String(key).includes("raced"))).toEqual([]);
+    }).pipe(
+      Effect.timeout("10 seconds"),
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom, cannedLive(Effect.void)).pipe(
+          Layer.provideMerge(
+            intercepted(async (statements, run) => {
+              if (hold && statements.some(([, key]) => String(key).startsWith("session:"))) {
+                hold = false;
+                Deferred.doneUnsafe(reached, Effect.void);
+                await Effect.runPromise(Deferred.await(release));
+              }
+              return run();
+            }),
+          ),
+        ),
+      ),
+    );
+  });
+  test.live("an entity's PostgreSQL storage refuses Bun", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(Effect.scoped(Layer.build(EntityStorage)));
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("requires Node.js");
+    }).pipe(
+      Effect.provideService(InstanceDatabase, {
+        kind: "postgres",
+        object: "one",
+        // Refused before it is used.
+        sql: undefined as never,
+      }),
+    ),
+  );
   test.live("answers a retried request after its turn was compacted away", () => {
     let calls = 0;
     return Effect.gen(function* () {

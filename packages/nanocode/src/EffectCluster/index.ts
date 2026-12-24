@@ -9,6 +9,23 @@ import { Storage } from "../Runtime.ts";
  * Store a harness in the Effect Cluster entity's Durable Object or in shared
  * PostgreSQL tables keyed by the entity on the runner's connection. Use with AICluster.EntitySessions.
  *
+ * Node.js runners load the SDK's WebAssembly file from disk, which their bundle
+ * can't carry: install the pinned `nanocode-ts` in the runner image with the
+ * `dockerfile` option, which `SwarmPool` (Docker) and `ServicePool` (Railway) take.
+ * The other pools that run on Node.js have no such option, so they can't run it.
+ * A `DurableObjectPool` needs nothing. PostgreSQL storage requires Node.js.
+ *
+ * ### Running on a pool of Node.js runners
+ * **Example:** Install the SDK in the runner image
+ * ```typescript
+ * const pool = ClusterRailway.ServicePool("Notes", {
+ *   dockerfile: ClusterRailway.RUNNER_DOCKERFILE.replace(
+ *     "WORKDIR /app\n",
+ *     "WORKDIR /app\nRUN npm install --ignore-scripts --omit=dev https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz\n",
+ *   ),
+ * }).pipe(Layer.provide(Database));
+ * ```
+ *
  * @layer
  * @provides Nanocode.Storage
  * @peer @alchemy.run/effect-cluster

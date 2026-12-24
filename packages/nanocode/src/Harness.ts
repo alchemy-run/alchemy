@@ -178,7 +178,8 @@ type Workspace = Effect.Success<ReturnType<typeof toolset>>["workspace"];
  * takes inline PDFs only from Antigravity; elsewhere a PDF is written to the
  * session's workspace and named in the prompt, for the model's read tool. Each
  * turn has its own directory, so an equal file name never replaces a document
- * that a queued or finished turn refers to.
+ * that a queued or finished turn refers to. `write` stores those PDFs, once
+ * the message is known to fit.
  */
 const attach = Effect.fnUntraced(function* (
   id: string,
@@ -190,6 +191,7 @@ const attach = Effect.fnUntraced(function* (
 ) {
   const inline: string[] = [];
   const files: Transport.Attachment[] = [];
+  const writes: (readonly [path: string, data: Uint8Array])[] = [];
   const native = model.options instanceof Native ? model.options.identity : undefined;
   const antigravity =
     !!native && Contracts.wireProvider(native.provider, native.model) === "antigravity";
@@ -220,12 +222,23 @@ const attach = Effect.fnUntraced(function* (
     taken.add(file);
     const turn = (yield* sha256(id)).slice(0, 16);
     const path = workspace.root.replace(/\/$/, "") + "/uploads/" + turn + "/" + file;
-    yield* attempt(() => workspace.host.writeBytes(path, data, false));
+    writes.push([path, data]);
     files.push({ name: file, path, type: mediaType, size: data.byteLength });
   }
   return {
     prompt: Transport.prompt(text, { attachments: files }),
     images: inline.length ? inline : undefined,
+    write: Effect.forEach(
+      writes,
+      ([path, data]) => attempt(() => workspace!.host.writeBytes(path, data, false)),
+      { discard: true },
+    ).pipe(
+      Effect.tapError(() =>
+        Effect.forEach(writes, ([path]) =>
+          Effect.ignore(attempt(() => workspace!.host.remove(path))),
+        ),
+      ),
+    ),
   };
 });
 
@@ -1102,9 +1115,9 @@ function makeEngine(
               }
             }
             const turnModel = sent.model?.modelName ?? entry.model;
-            const { prompt, images } =
+            const { prompt, images, write } =
               known || !sent.attachments?.length
-                ? { prompt: text, images: undefined }
+                ? { prompt: text, images: undefined, write: Effect.void }
                 : yield* attach(
                     id,
                     text,
@@ -1120,6 +1133,7 @@ function makeEngine(
                 detail:
                   "This message's inline attachments are too large for the session's storage. Attach fewer or smaller files",
               });
+            yield* write;
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
             if (!known) {
