@@ -368,10 +368,60 @@ describe("alchemy profile key", () => {
             command,
           );
           expect(moved.status).not.toBe(0);
-          expect(moved.output).toContain("The old copy and the previous config were put back.");
+          expect(moved.output).toContain("The old copies and the previous config were put back.");
           expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
           const after = yield* config(home);
           expect(after.keys?.work).toEqual(before?.keys?.work);
+        }),
+      ),
+    { ...options, timeout: 120_000 },
+  );
+
+  it.live(
+    "a move of every key that fails partway puts every removed key back",
+    () =>
+      withProfiles((home, external) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const profiles = yield* ProfileStore;
+          const homeKey = yield* fs.readFileString(keyFilePath(home, "home"));
+          const workKey = yield* fs.readFileString(keyFilePath(home, "work"));
+          // Only `home` has a copy of its own; `work` falls back to the file
+          // the move removes, so `home` moves first and `work` then fails.
+          yield* fs.writeFileString(path.join(external, "home"), homeKey);
+          const command = `cat ${external}/{profile} 2>/dev/null || cat ${home}/keys/{profile}.key`;
+
+          const moved = keyCommand(home, "move", "command", "--command", command);
+          expect(moved.status).not.toBe(0);
+          expect(moved.output).toContain("The old copies and the previous config were put back.");
+          expect(yield* fs.readFileString(keyFilePath(home, "home"))).toBe(homeKey);
+          expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
+          expect((yield* config(home)).key).toEqual({ source: "auto" });
+          resetVaults();
+          for (const name of ["home", "work"]) {
+            expect((yield* profiles.getProfile(name))?.providers.Neon).toEqual({ method: "token" });
+          }
+        }),
+      ),
+    { ...options, timeout: 120_000 },
+  );
+
+  it.live(
+    "never makes a source that isn't installed the place keys live",
+    () =>
+      withProfiles((home) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const before = (yield* fs.exists(path.join(home, "config.json")))
+            ? yield* fs.readFileString(path.join(home, "config.json"))
+            : undefined;
+          const moved = keyCommand(home, "move", "typo");
+          expect(moved.status).not.toBe(0);
+          expect(moved.output).toContain("The key source 'typo' is not installed.");
+          const after = (yield* fs.exists(path.join(home, "config.json")))
+            ? yield* fs.readFileString(path.join(home, "config.json"))
+            : undefined;
+          expect(after).toBe(before);
         }),
       ),
     { ...options, timeout: 120_000 },

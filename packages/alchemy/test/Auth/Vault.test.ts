@@ -273,7 +273,7 @@ it.live(
         const refused = yield* profiles
           .setProviderConfig("work", "Cloudflare", { method: "token" })
           .pipe(Effect.flip);
-        expect(refused.message).toContain("not the key its source holds");
+        expect(refused.message).toContain("and the key its source holds is");
         expect(yield* fs.exists(path.join(home, "profiles/work/cloudflare.sealed"))).toBe(false);
       }),
     ),

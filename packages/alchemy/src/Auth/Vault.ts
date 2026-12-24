@@ -453,7 +453,7 @@ export const sealedVault = (
      * across two keys, and restoring the right one would then lose those.
      * `undefined` when `kid` is fine.
      */
-    const wrongKey = (profile: string, kid: string) =>
+    const wrongKey = (profile: string, kid: string, options?: { readonly all?: boolean }) =>
       Effect.gen(function* () {
         const kids = new Set<string | undefined>();
         for (const stored of yield* storedDocuments(store, [
@@ -465,10 +465,11 @@ export const sealedVault = (
           const kind = classify(text);
           if (kind._tag === "sealed") kids.add(envelopeKid(kind.envelope));
         }
-        if (kids.size === 0 || kids.has(kid)) return undefined;
+        const fits = options?.all ? kids.size === 1 && kids.has(kid) : kids.has(kid);
+        if (kids.size === 0 || fits) return undefined;
         return (
           `the documents of profile '${profile}' are sealed with ${[...kids].map((k) => k ?? "unnamed").join(", ")}, ` +
-          `not the key its source holds (${kid}). Restore the right key there, or set where it is under \`keys\` in config.json`
+          `and the key its source holds is ${kid}. Restore the right key there, or set where it is under \`keys\` in config.json`
         );
       }).pipe(Effect.mapError(toVaultError(`Could not check the keys of profile '${profile}'`)));
 
@@ -493,7 +494,8 @@ export const sealedVault = (
           }
           // Carry only the key the documents are sealed with: `auto` prefers
           // a key file, which could be a stale copy beside the right key.
-          const wrong = yield* wrongKey(from, (yield* importKey(held)).kid);
+          // Every document, not just one: the old key is forgotten after.
+          const wrong = yield* wrongKey(from, (yield* importKey(held)).kid, { all: true });
           if (wrong !== undefined) {
             return yield* new VaultError({ message: `Nothing was moved: ${wrong}.` });
           }

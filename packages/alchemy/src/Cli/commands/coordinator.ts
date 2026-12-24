@@ -143,6 +143,15 @@ const sourceFor = (spec: KeySpec, profile: string) =>
     };
   });
 
+/** Whether `spec` holds `key` for `profile`; a source that fails holds nothing. */
+const holds = (spec: KeySpec, profile: string, key: Uint8Array) =>
+  Effect.gen(function* () {
+    const read = yield* Effect.result((yield* sourceFor(spec, profile)).read);
+    return read._tag === "Success" && read.success !== undefined && sameBytes(read.success, key);
+  });
+
+const sameBytes = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
+
 /**
  * The concrete source behind a spec: `auto` resolves to the key file when it
  * holds the key, otherwise the keyring. Every other source is itself.
@@ -252,6 +261,8 @@ const keyMoveCommand = Command.make(
       });
     }
     const target: KeySpec = source === "command" ? { source, command } : { source };
+    // A source that doesn't exist must never become where keys live.
+    yield* openKeySource(source);
     const sealed = yield* openSealed;
     // Under the key lock: two moves, or a move and a first key being
     // created, can't interleave and lose every copy of a key. The profiles
@@ -311,36 +322,46 @@ const keyMoveCommand = Command.make(
         } else {
           yield* writeConfig({ keys: { ...config.keys, [profile]: target } });
         }
-        for (const { name, from, key } of moves) {
-          // The old and new places can be one under two names (`auto` and
-          // `keyring`); removing the old copy there would remove the only one.
-          const to = yield* holderOf(target, name);
-          if (JSON.stringify(to) === JSON.stringify(from)) continue;
-          yield* (yield* sourceFor(from, name)).remove;
-          // A command can read the very file just removed: check the key is
-          // still where it went, and put it back if not.
-          // A failing read (the command's file is gone) counts as not holding it.
-          const still = yield* Effect.result((yield* sourceFor(target, name)).read);
-          if (
-            still._tag === "Success" &&
-            still.success !== undefined &&
-            Buffer.compare(still.success, key) === 0
-          ) {
-            continue;
-          }
-          const back = yield* sourceFor(from, name);
-          if (back.writable) yield* back.write(key);
-          if (profile === undefined) {
-            yield* writeConfig({ key: config.key, keys: config.keys });
-          } else {
-            yield* writeConfig({ keys: config.keys });
-          }
-          return yield* new UserInputError({
-            message:
-              `'${source}' stopped holding the key for profile '${name}' when its old copy was removed ` +
-              "(does it read that copy?). The old copy and the previous config were put back.",
-          });
-        }
+        // Removing old copies, checking the new ones and putting old copies
+        // back run uninterrupted: Ctrl-C in between could leave a key only in
+        // memory.
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const removed: Array<{ name: string; from: KeySpec; key: Uint8Array }> = [];
+            for (const { name, from, key } of moves) {
+              // The old and new places can be one under two names (`auto` and
+              // `keyring`); removing the old copy there would remove the only one.
+              const to = yield* holderOf(target, name);
+              if (JSON.stringify(to) === JSON.stringify(from)) continue;
+              yield* (yield* sourceFor(from, name)).remove;
+              removed.push({ name, from, key });
+              // A command can read the very copy just removed: check the key is
+              // still where it went. A failing read counts as not holding it.
+              if (yield* holds(target, name, key)) continue;
+              // Put back every copy removed so far, then the config they match.
+              const keys = { ...config.keys };
+              const fellBack: string[] = [];
+              for (const old of removed) {
+                const back = yield* sourceFor(old.from, old.name);
+                if (back.writable) yield* Effect.ignore(back.write(old.key));
+                if (yield* holds(old.from, old.name, old.key)) continue;
+                // The old place didn't take it back: keep it in a key file.
+                yield* (yield* sourceFor({ source: "file" }, old.name)).write(old.key);
+                keys[old.name] = { source: "file" };
+                fellBack.push(old.name);
+              }
+              yield* writeConfig(profile === undefined ? { key: config.key, keys } : { keys });
+              return yield* new UserInputError({
+                message:
+                  `'${source}' stopped holding the key for profile '${name}' when its old copy was removed ` +
+                  "(does it read that copy?). The old copies and the previous config were put back" +
+                  (fellBack.length > 0
+                    ? `, except that the keys for ${fellBack.join(", ")} are now in key files.`
+                    : "."),
+              });
+            }
+          }),
+        );
         return profiles.length;
       }),
     );
