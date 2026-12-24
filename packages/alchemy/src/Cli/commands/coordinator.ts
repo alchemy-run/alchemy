@@ -10,12 +10,13 @@ import {
   type KeySpec,
   keySources,
   keySpecFor,
+  keyringByDefault,
   openKeySource,
   readConfig,
   writeConfig,
 } from "../../Auth/KeySource.ts";
 import { withLock } from "../../Auth/Lock.ts";
-import { globalDirPath, rootDir } from "../../Auth/Paths.ts";
+import { globalDirPath, PROFILE_NAME_PATTERN, rootDir } from "../../Auth/Paths.ts";
 import { DEFAULT_PROFILE_NAME } from "../../Auth/Profile.ts";
 import { importKey } from "../../Auth/Seal.ts";
 import { KEY_LOCK, openCoordinatorVault, type Vault } from "../../Auth/Vault.ts";
@@ -124,6 +125,9 @@ const storedProfiles = (vault: Vault) =>
 /** A profile's key source, opened, with the options every call takes. */
 const sourceFor = (spec: KeySpec, profile: string) =>
   Effect.gen(function* () {
+    if (!PROFILE_NAME_PATTERN.test(profile)) {
+      return yield* new UserInputError({ message: `'${profile}' is not a valid profile name.` });
+    }
     const { source, ...options } = spec;
     const impl = yield* openKeySource(source);
     const withProfile = { ...options, profile };
@@ -134,6 +138,19 @@ const sourceFor = (spec: KeySpec, profile: string) =>
       write: (key: Uint8Array) => impl.write(key, withProfile),
       remove: impl.remove(withProfile),
     };
+  });
+
+/**
+ * The concrete source behind a spec: `auto` resolves to the key file when it
+ * holds the key, otherwise the keyring. Every other source is itself.
+ */
+const holderOf = (spec: KeySpec, profile: string) =>
+  Effect.gen(function* () {
+    if (spec.source !== "auto") return spec;
+    const file = yield* (yield* sourceFor({ source: "file" }, profile)).read;
+    return file !== undefined || !(yield* keyringByDefault)
+      ? ({ source: "file" } satisfies KeySpec)
+      : ({ source: "keyring" } satisfies KeySpec);
   });
 
 const keyShowCommand = Command.make(
@@ -191,8 +208,13 @@ const keyExportCommand = Command.make(
     ),
   },
   Effect.fn(function* ({ profile }) {
-    const sealed = yield* openSealed;
-    const key = yield* sealed.key(profile);
+    // Read the source only: exporting never creates a key, so a mistyped
+    // name fails instead of printing a new key nothing is sealed with.
+    const bytes = yield* (yield* sourceFor(keySpecFor(yield* readConfig, profile), profile)).read;
+    if (bytes === undefined) {
+      return yield* new UserInputError({ message: `Profile '${profile}' has no key.` });
+    }
+    const key = yield* importKey(bytes);
     yield* Effect.sync(() =>
       process.stderr.write(
         `alchemy: this is the key profile '${profile}' is sealed with. Keep it secret.\n`,
@@ -235,10 +257,13 @@ const keyMoveCommand = Command.make(
       KEY_LOCK,
       Effect.gen(function* () {
         const config = yield* readConfig;
-        const moves: Array<{ name: string; from: KeySpec; key: Uint8Array | undefined }> = [];
+        const moves: Array<{ name: string; from: KeySpec; key: Uint8Array }> = [];
         // Copy every key first; the config changes only once all are in place.
         for (const name of profiles) {
-          const from = keySpecFor(config, name);
+          // `auto` is the key file or the keyring, and removing it removes
+          // both; resolve it to the one holding the key, before the copy
+          // below can write the other.
+          const from = yield* holderOf(keySpecFor(config, name), name);
           const key = yield* (yield* sourceFor(from, name)).read;
           if (key === undefined && (yield* sealed.sealedDocumentExists(name))) {
             return yield* new UserInputError({
@@ -271,8 +296,8 @@ const keyMoveCommand = Command.make(
                 });
               }
             }
+            moves.push({ name, from, key });
           }
-          moves.push({ name, from, key });
         }
         if (profile === undefined) {
           yield* writeConfig({ key: target, keys: {} });
@@ -280,15 +305,22 @@ const keyMoveCommand = Command.make(
           yield* writeConfig({ keys: { ...config.keys, [profile]: target } });
         }
         for (const { name, from, key } of moves) {
-          if (key === undefined || JSON.stringify(from) === JSON.stringify(target)) continue;
+          // The old and new places can be one under two names (`auto` and
+          // `keyring`); removing the old copy there would remove the only one.
+          const to = yield* holderOf(target, name);
+          if (JSON.stringify(to) === JSON.stringify(from)) continue;
           yield* (yield* sourceFor(from, name)).remove;
-          // The old and new places can be one (`auto` and `keyring`): put the
-          // key back if removing the old copy took it.
-          const to = yield* sourceFor(target, name);
-          const still = yield* to.read;
-          if (still === undefined && to.writable) yield* to.write(key);
+          // A command can read the very file just removed: check the key is
+          // still where it went, and put it back if not.
+          const still = yield* (yield* sourceFor(target, name)).read;
+          if (still !== undefined && Buffer.compare(still, key) === 0) continue;
+          const back = yield* sourceFor(from, name);
+          if (back.writable) yield* back.write(key);
+          return yield* new UserInputError({
+            message: `'${source}' stopped holding the key for profile '${name}' when its old copy was removed; the old copy was put back.`,
+          });
         }
-        return moves.length;
+        return profiles.length;
       }),
     );
     yield* Interaction.success(

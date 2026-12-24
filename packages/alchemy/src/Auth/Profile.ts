@@ -15,7 +15,7 @@ import { UserFacingError } from "../UserFacingError.ts";
 import { profileCommandHint } from "../Util/interactive.ts";
 import { AuthError, type AuthProvider } from "./AuthProvider.ts";
 import { withLock } from "./Lock.ts";
-import { rootDir } from "./Paths.ts";
+import { PROFILE_NAME_PATTERN, rootDir } from "./Paths.ts";
 import * as V0 from "./ProfileMigrationV0.ts";
 import { getVault, type VaultError } from "./Vault.ts";
 
@@ -154,8 +154,6 @@ export const cannotRenameDefaultProfile = () =>
   ProfileError.make({
     message: `Cannot rename the built-in '${DEFAULT_PROFILE_NAME}' profile.`,
   });
-
-const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export const validateProfileName = (name: string): Effect.Effect<string, ProfileError> =>
   PROFILE_NAME_PATTERN.test(name)

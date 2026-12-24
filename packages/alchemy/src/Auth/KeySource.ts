@@ -17,7 +17,7 @@ import { UserFacingError } from "../UserFacingError.ts";
 import { writeFileAtomic } from "../Util/AtomicFile.ts";
 import { isCoordinator } from "../Util/GlobalInstall.ts";
 import { PlatformServices } from "../Util/PlatformServices.ts";
-import { globalDirPath, rootDir } from "./Paths.ts";
+import { globalDirPath, PROFILE_NAME_PATTERN, rootDir } from "./Paths.ts";
 import { decodeKey, encodeKey } from "./Seal.ts";
 
 /** A key source and its options, as `config.json` names it. */
@@ -168,10 +168,16 @@ const fail = (message: string, cause?: unknown) =>
   Effect.fail(new KeySourceError({ message, cause }));
 
 /** The profile a source is asked about, which every call passes. */
+/**
+ * The profile a source is called for. Checked here, at the boundary, because
+ * the name becomes a file name and part of a shell command.
+ */
 const profileOf = (options: SourceOptions) =>
-  typeof options.profile === "string" && options.profile !== ""
-    ? Effect.succeed(options.profile)
-    : fail("A key source was called without a profile.");
+  typeof options.profile !== "string" || options.profile === ""
+    ? fail("A key source was called without a profile.")
+    : PROFILE_NAME_PATTERN.test(options.profile)
+      ? Effect.succeed(options.profile)
+      : fail(`'${options.profile}' is not a valid profile name.`);
 
 /** `~/.alchemy/keys/<profile>.key`, readable only by you. */
 const fileSource: KeySourceImpl = {
@@ -312,7 +318,7 @@ const keyringSource: KeySourceImpl = {
  * A home set with `ALCHEMY_HOME` (tests, sandboxes, a cache in CI) keeps
  * its keys inside it, so deleting the home leaves nothing behind.
  */
-const keyringByDefault = Effect.gen(function* () {
+export const keyringByDefault = Effect.gen(function* () {
   const home = yield* Effect.sync(() => os.homedir());
   return (yield* rootDir) === path.resolve(home, ".alchemy");
 });

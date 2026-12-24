@@ -21,6 +21,13 @@ import {
 import { getVault, type Vault, VaultError, type VaultRead } from "./Vault.ts";
 
 /**
+ * One message as one line. `JSON.stringify` leaves U+2028 and U+2029 raw,
+ * and `readline` ends a line at them, which would split a message in two.
+ */
+const frame = (message: unknown) =>
+  JSON.stringify(message).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+
+/**
  * How a project's copy of alchemy reaches the coordinator: it starts
  * `alchemy profile serve --stdio` from the global install and exchanges JSON
  * lines with it, one request and one response per line:
@@ -70,14 +77,17 @@ class ConnectError extends Data.TaggedError("ConnectError")<{
 }> {}
 
 const start = (home: string): Connection => {
+  // The home this copy read, absolute, since the child starts elsewhere.
+  // Never a JSON log format: it would wrap the protocol's stdout lines.
+  // oxlint-disable-next-line node/no-process-env -- the coordinator gets the whole environment
+  const env: NodeJS.ProcessEnv = { ...process.env, ALCHEMY_HOME: home };
+  delete env.ALCHEMY_LOG_FORMAT;
   const child = spawn(process.execPath, [coordinatorCli(home), "profile", "serve", "--stdio"], {
     // From the global install, so its launcher runs the coordinator itself
     // rather than handing off to the project the caller is in.
     cwd: globalDir(home),
     stdio: ["pipe", "pipe", "inherit"],
-    // The home this copy read, absolute, since the child starts elsewhere.
-    // oxlint-disable-next-line node/no-process-env -- the coordinator gets the whole environment
-    env: { ...process.env, ALCHEMY_HOME: home },
+    env,
     windowsHide: true,
   });
   const connection: Connection = { child, pending: new Map(), nextId: 0, closed: false };
@@ -141,7 +151,7 @@ const send = (connection: Connection, request: Request) =>
       resolve({ id, ok: false, error: { message: "The alchemy coordinator is not running." } });
       return;
     }
-    connection.child.stdin.write(`${JSON.stringify({ id, ...request })}\n`);
+    connection.child.stdin.write(`${frame({ id, ...request })}\n`);
   });
 
 const hello = async (connection: Connection) => {
@@ -292,7 +302,7 @@ export const serve: Effect.Effect<
   const run = Effect.runPromiseExitWith(context);
   const out = process.stdout.write.bind(process.stdout);
   process.stdout.write = process.stderr.write.bind(process.stderr) as typeof process.stdout.write;
-  const respond = (response: Response) => out(`${JSON.stringify(response)}\n`);
+  const respond = (response: Response) => out(`${frame(response)}\n`);
   yield* Effect.callback<void>((resume) => {
     const lines = readline.createInterface({ input: process.stdin });
     const inFlight = new Set<Promise<void>>();

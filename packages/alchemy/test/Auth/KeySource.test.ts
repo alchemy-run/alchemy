@@ -284,6 +284,33 @@ describe("alchemy profile key", () => {
   );
 
   it.live(
+    "never creates a key to export, refuses bad names, and keeps a key moved onto its own place",
+    () =>
+      withProfiles((home) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const workKey = yield* fs.readFileString(keyFilePath(home, "work"));
+
+          const typo = keyCommand(home, "export", "--profile", "wrok");
+          expect(typo.status).not.toBe(0);
+          expect(typo.output).toContain("Profile 'wrok' has no key.");
+          expect(yield* fs.exists(keyFilePath(home, "wrok"))).toBe(false);
+
+          const traversal = keyCommand(home, "export", "--profile", "../../x");
+          expect(traversal.status).not.toBe(0);
+          expect(traversal.output).toContain("is not a valid profile name");
+
+          // `auto` already keeps this key in the file: moving it there must
+          // not remove the old copy, which is the same file.
+          const moved = keyCommand(home, "move", "file", "--profile", "work");
+          expect(moved.status).toBe(0);
+          expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
+        }),
+      ),
+    { ...options, timeout: 120_000 },
+  );
+
+  it.live(
     "refuses a move that could lose a key, and changes nothing",
     () =>
       withProfiles((home, external) =>

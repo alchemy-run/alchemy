@@ -333,6 +333,11 @@ export interface ProfileKeySource {
   readonly write?: (key: Uint8Array) => Effect.Effect<void, KeySourceError>;
   /** Forget the key, once no document is sealed with it. */
   readonly remove?: Effect.Effect<void, KeySourceError>;
+  /**
+   * Keep this profile's key where `from`'s is kept, when `from` has a
+   * source of its own: a renamed profile's key stays in its place.
+   */
+  readonly inherit?: (from: string) => Effect.Effect<void, KeySourceError>;
 }
 
 /**
@@ -432,6 +437,42 @@ export const sealedVault = (
       });
 
     /**
+     * The key to seal with, read from its source again rather than the
+     * cache: another process may have deleted the profile and made it a new
+     * key since this one loaded it.
+     */
+    const freshKey = (profile: string) =>
+      Effect.suspend(() => {
+        cachedKeys.delete(profile);
+        return key(profile);
+      });
+
+    /**
+     * Why `kid` looks like the wrong key for `profile`: its documents are
+     * sealed, none with `kid`. Sealing more with it would split the profile
+     * across two keys, and restoring the right one would then lose those.
+     * `undefined` when `kid` is fine.
+     */
+    const wrongKey = (profile: string, kid: string) =>
+      Effect.gen(function* () {
+        const kids = new Set<string | undefined>();
+        for (const stored of yield* storedDocuments(store, [
+          `profiles/${profile}`,
+          `credentials/${profile}`,
+        ])) {
+          const text = yield* store.read(stored);
+          if (text === undefined) continue;
+          const kind = classify(text);
+          if (kind._tag === "sealed") kids.add(envelopeKid(kind.envelope));
+        }
+        if (kids.size === 0 || kids.has(kid)) return undefined;
+        return (
+          `the documents of profile '${profile}' are sealed with ${[...kids].map((k) => k ?? "unnamed").join(", ")}, ` +
+          `not the key its source holds (${kid}). Restore the right key, or point alchemy at it with \`alchemy profile key move\``
+        );
+      }).pipe(Effect.mapError(toVaultError(`Could not check the keys of profile '${profile}'`)));
+
+    /**
      * Give `to` the key `from`'s documents are sealed with, before they move
      * there. Reads the sources directly: the caller holds the documents lock,
      * and this takes the key lock.
@@ -447,6 +488,8 @@ export const sealedVault = (
               message: `There is no key for profile '${from}', so its sealed documents can't move to '${to}'.`,
             });
           }
+          const inherit = keySourceFor(to).inherit;
+          if (inherit !== undefined) yield* inherit(from);
           const target = keySourceFor(to);
           const existing = yield* target.read;
           if (existing !== undefined) {
@@ -602,7 +645,12 @@ export const sealedVault = (
             if (profile === undefined) {
               return yield* new VaultError({ message: `'${key_}' belongs to no profile.` });
             }
-            const sealed = yield* seal(yield* key(profile), text).pipe(
+            const profileKey = yield* freshKey(profile);
+            const wrong = yield* wrongKey(profile, profileKey.kid);
+            if (wrong !== undefined) {
+              return yield* new VaultError({ message: `Refusing to write ${key_}: ${wrong}.` });
+            }
+            const sealed = yield* seal(profileKey, text).pipe(
               Effect.mapError(toVaultError(`Could not seal ${key_}`)),
             );
             yield* store
@@ -634,18 +682,42 @@ export const sealedVault = (
               const legacy = yield* store.read("profiles.json");
               if (legacy !== undefined && isV0Manifest(legacy)) return;
               const roots = SEALED_ROOTS.map((root) => `${root}/${profile}`);
+              const plaintext: string[] = [];
               for (const stored of yield* storedDocuments(store, roots)) {
                 if (!stored.endsWith(".json")) continue;
                 const text = yield* store.read(stored);
-                if (text === undefined || classify(text)._tag !== "plain") continue;
-                // Never seal over a sealed sibling: the pair is a conflict for the user.
-                if ((yield* store.read(sealedName(stored))) !== undefined) {
+                if (text !== undefined && classify(text)._tag === "plain") plaintext.push(stored);
+              }
+              if (plaintext.length === 0) {
+                sealedProfiles.add(profile);
+                return;
+              }
+              const profileKey = yield* freshKey(profile);
+              const wrong = yield* wrongKey(profile, profileKey.kid);
+              if (wrong !== undefined) {
+                // Reads still work, each reporting what it can't open.
+                yield* Effect.logWarning(`Left profile '${profile}' in plaintext: ${wrong}.`);
+                return;
+              }
+              for (const stored of plaintext) {
+                const text = yield* store.read(stored);
+                if (text === undefined) continue;
+                const sealedText = yield* store.read(sealedName(stored));
+                if (sealedText !== undefined) {
+                  // A crash between writing the sealed copy and removing the
+                  // plaintext leaves both; the same text is not a conflict.
+                  const opened = yield* open(sealedName(stored), sealedText);
+                  if (opened._tag === "Found" && opened.text === text) {
+                    yield* store.remove(stored);
+                    continue;
+                  }
+                  // Never seal over a sealed sibling: the pair is a conflict for the user.
                   yield* Effect.logWarning(
                     `Left ${stored} in plaintext: ${sealedName(stored)} exists beside it.`,
                   );
                   continue;
                 }
-                yield* store.write(sealedName(stored), yield* seal(yield* key(profile), text));
+                yield* store.write(sealedName(stored), yield* seal(profileKey, text));
                 yield* store.remove(stored);
               }
               sealedProfiles.add(profile);
@@ -825,6 +897,20 @@ export const openCoordinatorVault = Effect.gen(function* () {
                   new KeySourceError({ message: `The key source '${spec.source}' is read-only.` }),
                 ),
           ),
+        profile,
+      ),
+    inherit: (from) =>
+      withConfig(
+        (_, current) =>
+          current.keys[from] === undefined || current.keys[profile] !== undefined
+            ? Effect.void
+            : writeConfig({ keys: { ...current.keys, [profile]: current.keys[from] } }).pipe(
+                Effect.mapError((cause) =>
+                  cause instanceof KeySourceError
+                    ? cause
+                    : new KeySourceError({ message: cause.message, cause }),
+                ),
+              ),
         profile,
       ),
     remove: withConfig(

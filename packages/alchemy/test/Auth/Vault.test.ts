@@ -226,6 +226,86 @@ it.live(
 );
 
 it.live(
+  "seals with the key the source holds now, not one cached before the profile was recreated",
+  () =>
+    withTempHome((home) =>
+      Effect.gen(function* () {
+        const { BUILTIN_KEY_SOURCES } = yield* Effect.promise(() => import("@/Auth/KeySource.ts"));
+        const file = BUILTIN_KEY_SOURCES.file!.impl;
+        const source = ((profile: string) => ({
+          name: "file",
+          read: file.read({ profile }),
+          write: (key: Uint8Array) => file.write!(key, { profile }),
+          remove: file.remove!({ profile }),
+        })) as never;
+        const open = Effect.flatMap(fileStore(home), (store) => sealedVault(store, source));
+        const [a, b] = yield* Effect.all([open, open]);
+        yield* a.vault.write("profiles/work/a.json", "{}");
+        expect((yield* a.vault.read("profiles/work/a.json"))._tag).toBe("Found");
+        // Another process deletes the profile, which forgets its key.
+        yield* b.vault.remove("profiles/work", { recursive: true });
+        yield* a.vault.write("profiles/work/b.json", '{"after":true}');
+
+        const reopened = yield* open;
+        const read = yield* reopened.vault.read("profiles/work/b.json");
+        expect(read).toEqual({ _tag: "Found", text: '{"after":true}' });
+      }),
+    ),
+  options,
+);
+
+it.live(
+  "refuses to write with a key none of the profile's documents are sealed with",
+  () =>
+    withTempHome((home) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const profiles = yield* ProfileStore;
+        yield* profiles.createProfile("work");
+        yield* profiles.setProviderConfig("work", "Neon", { method: "token" });
+        // The source now hands out another key, as a misconfigured one would.
+        yield* fs.writeFileString(
+          keyFilePath(home, "work"),
+          Buffer.from(yield* generateKeyBytes).toString("hex"),
+        );
+        resetVaults();
+
+        const refused = yield* profiles
+          .setProviderConfig("work", "Cloudflare", { method: "token" })
+          .pipe(Effect.flip);
+        expect(refused.message).toContain("not the key its source holds");
+        expect(yield* fs.exists(path.join(home, "profiles/work/cloudflare.sealed"))).toBe(false);
+      }),
+    ),
+  options,
+);
+
+it.live(
+  "finishes sealing a document a crash left in both forms",
+  () =>
+    withTempHome((home) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const profiles = yield* ProfileStore;
+        yield* profiles.createProfile("work");
+        yield* profiles.setProviderConfig("work", "Neon", { method: "token" });
+        const sealedFile = path.join(home, "profiles/work/neon.sealed");
+        const vault = yield* getVault;
+        const found = yield* vault.read("profiles/work/neon.json");
+        if (found._tag !== "Found") throw new Error(found._tag);
+        // The crash: the sealed copy was written, the plaintext not yet removed.
+        yield* fs.writeFileString(path.join(home, "profiles/work/neon.json"), found.text);
+        resetVaults();
+
+        expect((yield* profiles.getProfile("work"))?.providers.Neon).toEqual({ method: "token" });
+        expect(yield* fs.exists(path.join(home, "profiles/work/neon.json"))).toBe(false);
+        expect(yield* fs.exists(sealedFile)).toBe(true);
+      }),
+    ),
+  options,
+);
+
+it.live(
   "refuses to delete a profile holding documents it can't read",
   () =>
     withTempHome((home) =>

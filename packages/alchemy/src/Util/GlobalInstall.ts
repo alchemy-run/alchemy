@@ -337,24 +337,44 @@ const touch = (file: string) => {
   } catch {}
 };
 
+/** Whether the process that wrote `<lock>/pid` is gone. */
+const holderIsGone = (lock: string) => {
+  try {
+    const pid = Number(fs.readFileSync(path.join(lock, "pid"), "utf8"));
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+};
+
 /**
- * Run `fn` holding `<dir>/global.lock`, a directory created atomically. A
- * lock older than ten minutes belongs to a crashed install and is taken over.
+ * Run `fn` holding `<dir>/global.lock`, a directory created atomically with
+ * the holder's pid in it. A lock whose holder has exited (an install stopped
+ * with Ctrl-C), or older than ten minutes, is taken over.
  */
 const withInstallLock = (dir: string, fn: () => void) => {
   const lock = path.join(dir, "global.lock");
   const wait = new Int32Array(new SharedArrayBuffer(4));
+  let told = false;
   for (;;) {
     try {
       fs.mkdirSync(lock);
+      fs.writeFileSync(path.join(lock, "pid"), String(process.pid));
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > 10 * 60_000) {
+        if (holderIsGone(lock) || Date.now() - fs.statSync(lock).mtimeMs > 10 * 60_000) {
           fs.rmSync(lock, { recursive: true, force: true });
+          continue;
         }
       } catch {}
+      if (!told) {
+        process.stderr.write(`alchemy: waiting for another install in ${dir} to finish\n`);
+        told = true;
+      }
       Atomics.wait(wait, 0, 0, 200);
     }
   }

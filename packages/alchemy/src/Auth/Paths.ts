@@ -18,6 +18,9 @@ export const rootDir: Effect.Effect<string> = Effect.gen(function* () {
   return path.join(yield* Effect.sync(() => os.homedir()), ".alchemy");
 });
 
+/** A profile's name: also a directory, a key file and a keyring account. */
+export const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
 export const configFilePath = (root: string) => path.join(root, "profiles.json");
 
 /** Directory containing one directory per named profile. */

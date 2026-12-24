@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
@@ -159,6 +167,24 @@ describe("installGlobal", { tags: ["unit", "local"] }, () => {
           expect(installedVersion(home)).toBe("3.0.0");
           // A newer coordinator keeps its own peers.
           expect(globalManifest(home).effect).toBe("4.1.0");
+        }),
+      ),
+    sandboxed,
+  );
+
+  it.live(
+    "takes over the lock of an install that was stopped (Ctrl-C) instead of waiting",
+    () =>
+      live(() =>
+        inSandbox(({ home }) => {
+          const lock = join(home, "global.lock");
+          mkdirSync(lock, { recursive: true });
+          // The pid of a process that has exited.
+          const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+          writeFileSync(join(lock, "pid"), String(gone));
+          installGlobal({ home, version: "2.0.0", peers: {}, reason: "setup" });
+          expect(installedVersion(home)).toBe("2.0.0");
+          expect(existsSync(lock)).toBe(false);
         }),
       ),
     sandboxed,
