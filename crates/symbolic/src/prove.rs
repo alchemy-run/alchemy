@@ -7234,6 +7234,9 @@ fn said_of_all(program: &Program, rule: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// The fields a state has where it is of a kind, by the kind's tag: none where it has no kinds.
+type OfKind<'a> = (Option<Arc<str>>, &'a indexmap::IndexMap<String, Type>);
+
 /// What stays so of an instance from the moment it recorded an event of this class, whatever
 /// is sent it: what a reaction to the event can take of the instance when it gets to it.
 ///
@@ -7254,7 +7257,7 @@ fn stays_since(
     let (Some(state), Type::Struct { fields: recorded, .. }) = (&aggregate.state, event) else {
         return Vec::new();
     };
-    let kinds: Vec<(Option<Arc<str>>, &indexmap::IndexMap<String, Type>)> = match state {
+    let kinds: Vec<OfKind> = match state {
         Type::Struct { fields, .. } => vec![(None, fields)],
         Type::Union { of } => {
             let all: Option<Vec<_>> = of
