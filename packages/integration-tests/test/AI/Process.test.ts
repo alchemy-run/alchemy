@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import { around } from "@alchemy.run/ai/Middleware";
+import { MentionTypeId, type Mentionable } from "@alchemy.run/ai/Process";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import * as Pi from "@alchemy.run/pi";
@@ -125,6 +126,39 @@ describe("AI.Process", { tags: ["unit"] }, () => {
       expect(yield* added(Effect.andThen(Night, Desk))).toContain("would overlap");
       expect(yield* added(Effect.as(Effect.andThen(Desk, Desks), "apart"))).toBe("apart");
     });
+  });
+
+  it.live("processes built at the same time share one inline child", () => {
+    let built = 0;
+    const tools = Effect.sync(() => {
+      built++;
+      return [];
+    }).pipe(Effect.delay("20 millis"));
+    const slow: Mentionable = { [MentionTypeId]: { name: "slow", tools } };
+    class Checklist extends (AI.Process<Checklist>()("Checklist", {
+      description: "What to check",
+    })`Check with ${slow}.`) {}
+    class Reader extends AI.Process<Reader>()("Reader", {}) {}
+    class Writer extends AI.Process<Writer>()("Writer", {}) {}
+    return Effect.gen(function* () {
+      yield* Reader;
+      yield* Writer;
+      // Each parent reads the checklist's mentions for itself, and it is compiled once.
+      expect(built).toBe(3);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Reader.toLayer({ description: "Read." })`Follow ${Checklist}.`,
+          Writer.toLayer({ description: "Write." })`Follow ${Checklist}.`,
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(recording().layer, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(ModelsLive),
+            ),
+          ),
+        ),
+      ),
+    );
   });
 
   it.effect("refuses two models with one name on one harness, and shares one declaration", () => {

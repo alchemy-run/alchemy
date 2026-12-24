@@ -6,6 +6,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrant, type SandboxGrantable } from "alchemy/Sandbox";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
   HttpServerRequest as HttpServerRequestTag,
@@ -843,6 +844,8 @@ interface Child {
 /** What is known of one harness's processes: compiled once each, and every model by name. */
 interface Known {
   readonly services: Map<Definition, ProcessService<any>>;
+  /** The ones that are being compiled. */
+  readonly compiling: Map<Definition, Deferred.Deferred<ProcessService<any>>>;
   readonly models: Map<string, AnyModel>;
   /**
    * The models each process may be started on by the processes that mention it,
@@ -1277,6 +1280,7 @@ export const prepareRemote = <S, Name extends string, As, Refs extends readonly 
     Effect.gen(function* () {
       const state: Known = {
         services: new Map(),
+        compiling: new Map(),
         models: new Map(),
         granted: new Map(),
         acting: new Set(),
@@ -1310,15 +1314,17 @@ export const prepareRemote = <S, Name extends string, As, Refs extends readonly 
  * A process it follows or starts is built inside it.
  */
 const compile = (definition: Definition): Effect.Effect<ProcessService<any>, never, any> =>
-  framed("Process", definition.name)(compileUnframed(definition));
+  framed("Process", definition.name)(compileOnce(definition));
 
-const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<any>, never, any> =>
+/** Layers build at the same time, so two processes that share a child can both ask for it. */
+const compileOnce = (definition: Definition): Effect.Effect<ProcessService<any>, never, any> =>
   Effect.gen(function* () {
     const harness = yield* Harness;
     let known = knownBy.get(harness);
     if (known === undefined) {
       known = {
         services: new Map(),
+        compiling: new Map(),
         models: new Map(),
         granted: new Map(),
         acting: new Set(),
@@ -1330,7 +1336,26 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     const state = known;
     const existing = state.services.get(definition);
     if (existing !== undefined) return existing;
+    const compiling = state.compiling.get(definition);
+    if (compiling !== undefined) return yield* Deferred.await(compiling);
+    const deferred = Deferred.makeUnsafe<ProcessService<any>>();
+    state.compiling.set(definition, deferred);
+    return yield* compileIn(definition, harness, state).pipe(
+      Effect.onExit((exit) =>
+        Effect.suspend(() => {
+          state.compiling.delete(definition);
+          return Deferred.done(deferred, exit);
+        }),
+      ),
+    );
+  });
 
+const compileIn = (
+  definition: Definition,
+  harness: Harness["Service"],
+  state: Known,
+): Effect.Effect<ProcessService<any>, never, any> =>
+  Effect.gen(function* () {
     const { model: defaultModel } = yield* DefaultModel;
     let service: ProcessService<any>;
     const { every, models, grants, context, naming, instructionsOn, needsIdentity } =
