@@ -286,7 +286,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
-  for (const reason of ["does not fit", "is not all stored"])
+  for (const reason of ["does not fit", "does not fit with their paths", "is not all stored"])
     test.live(`a message that ${reason} leaves none of its PDFs in the workspace`, () => {
       const files = new Set<string>();
       const sandboxes = Layer.succeed(AI.Sandboxes, {
@@ -340,14 +340,16 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       return Effect.gen(function* () {
         const session = (yield* Harness({ models: [Direct] })).session("refused");
         const refused = yield* Effect.flip(
-          session.prompt("Read it.", {
+          session.prompt(reason.endsWith("paths") ? "a".repeat(99_950) : "Read it.", {
             attachments:
               reason === "does not fit"
                 ? [pdf, { mediaType: "image/png", data: new Uint8Array(100_000) }]
                 : [pdf, pdf],
           }),
         );
-        expect(refused.message).toContain(reason === "does not fit" ? "too large" : "disk full");
+        expect(refused.message).toContain(
+          reason.startsWith("does not fit") ? "too large" : "disk full",
+        );
         expect([...files]).toEqual([]);
       }).pipe(
         Effect.provide(

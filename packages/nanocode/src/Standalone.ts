@@ -237,12 +237,16 @@ export const Harness = <
         Effect.tap((session) => session.open()),
         exclusive(name),
       );
-    /** The session as it was configured, or nothing: only opening one stores a configuration. */
+    /**
+     * The session as it was configured, or nothing. The lookup ties the handle to the session
+     * whose configuration and identity were checked, so it is refused on one started since.
+     */
     const existingFrom = (name: string, requested?: Options) =>
       Effect.gen(function* () {
         const engine = yield* registry.open;
         if (!(yield* engine.values.get(configKey(name)))) return;
-        return yield* getUnlocked(name, requested);
+        const session = yield* getUnlocked(name, requested);
+        return (yield* session.exists) ? session : undefined;
       }).pipe(exclusive(name));
     yield* registry.add({
       models: options.models,

@@ -1126,12 +1126,17 @@ function makeEngine(
                     yield* findModel(turnModel),
                     session.workspace,
                   );
-            if (images && !inbox.fits(id, prompt, sent.model?.modelName, images))
+            // A PDF in the workspace adds its path to the prompt.
+            if (
+              !known &&
+              sent.attachments?.length &&
+              !inbox.fits(id, prompt, sent.model?.modelName, images)
+            )
               return yield* new UnsupportedAttachment({
-                mediaType: images[0]!.slice("data:".length, images[0]!.indexOf(";")),
+                mediaType: sent.attachments[0]!.mediaType,
                 model: turnModel,
                 detail:
-                  "This message's inline attachments are too large for the session's storage. Attach fewer or smaller files",
+                  "This message with its attachments is too large for the session's storage. Shorten it, or attach fewer or smaller files",
               });
             yield* write;
             if (alarm && !driving)
