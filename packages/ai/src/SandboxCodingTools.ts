@@ -141,15 +141,15 @@ export const Edit = AI.Edit.make(
     Effect.fn(function* ({ path, oldText, newText }) {
       const sandbox = yield* Sandbox;
       const before = yield* sandbox.readTextFile(path);
-      const found = before.split(oldText).length - 1;
-      if (oldText.length === 0 || found !== 1) {
+      const index = before.indexOf(oldText);
+      if (oldText.length === 0 || index === -1) {
+        return yield* Effect.fail(`oldText was not found in ${path}`);
+      }
+      if (before.lastIndexOf(oldText) !== index) {
         return yield* Effect.fail(
-          found === 0
-            ? `oldText was not found in ${path}`
-            : `oldText matches ${found} places in ${path}: add surrounding lines so it matches one`,
+          `oldText matches more than one place in ${path}: add surrounding lines so it matches one`,
         );
       }
-      const index = before.indexOf(oldText);
       const after = `${before.slice(0, index)}${newText}${before.slice(index + oldText.length)}`;
       yield* sandbox.writeFile(path, after);
       return { bytes: new TextEncoder().encode(after).length };

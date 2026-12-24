@@ -94,6 +94,47 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.live(
+    "an edit whose text matches more than one place leaves the file as it was",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const path = (yield* Path.Path).join(root, "letters.txt");
+        yield* fs.writeFileString(path, "aaa b");
+        const script = scripted(`
+          const edit = (oldText) =>
+            tools.edit({ path: ${JSON.stringify(path)}, oldText, newText: "X" })
+              .then(() => "edited", (error) => String(error));
+          for (const oldText of ["aa", "", "c", "b"]) text("[" + await edit(oldText) + "]");
+        `);
+        const { text } = yield* Effect.gen(function* () {
+          return yield* (yield* Editor).get("letters").prompt("Edit.");
+        }).pipe(
+          Effect.provide(
+            Editor.toLayer({ description: "Edit." })`Use ${AI.CodeMode(AI.Edit)}.`.pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  HarnessLive,
+                  CodingTools,
+                  AI.DefaultModel(Scripted),
+                  RuntimeContext.phantom,
+                ),
+              ),
+              Layer.provideMerge(
+                Layer.mergeAll(script, localSandboxes(root), SqliteStorage(":memory:")),
+              ),
+            ),
+          ),
+        );
+        // `aa` starts at two places of `aaa`, which overlap.
+        expect(text).toContain("matches more than one place");
+        expect(text.match(/was not found/g)).toHaveLength(2);
+        expect(text).toContain("[edited]");
+        expect(yield* fs.readFileString(path)).toBe("aaa X");
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 10000 },
+  );
+  test.live(
     "native cells use structured tool results and the configured fetch policy",
     () =>
       Effect.gen(function* () {
