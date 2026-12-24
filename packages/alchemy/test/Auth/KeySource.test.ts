@@ -34,7 +34,7 @@ const inDefaultHome = (
     readonly home: string;
     readonly keyring: () => Record<string, string>;
     readonly alchemy: (
-      mode: "working" | "broken" | "forgetful",
+      mode: "working" | "broken" | "forgetful" | "failing-clear",
       ...args: string[]
     ) => { status: number | null; output: string };
   }) => void,
@@ -184,6 +184,37 @@ describe("the auto key source", () => {
           expect(moved.status).toBe(0);
           expect(existsSync(path.join(home, "keys", "work.key"))).toBe(true);
           expect(keyring()).toEqual({});
+          expect(alchemy("working", "profile", "list").output).toContain("work: Neon (token)");
+        }),
+      ),
+    slow,
+  );
+
+  it.live.skipIf(process.platform !== "linux")(
+    "puts the key back when removing it from the keyring fails after deleting it",
+    () =>
+      Effect.sync(() =>
+        inDefaultHome(({ home, keyring, alchemy }) => {
+          plaintextProfile(home, "work");
+          alchemy("working", "profile", "list");
+          const account = `profile:work:${home}`;
+          const key = keyring()[account];
+          expect(key).toBeDefined();
+
+          // The new place reads the very entry the move removes.
+          const command = `secret-tool lookup service alchemy account 'profile:{profile}:${home}'`;
+          const moved = alchemy(
+            "failing-clear",
+            "profile",
+            "key",
+            "move",
+            "command",
+            "--command",
+            command,
+          );
+          expect(moved.status).not.toBe(0);
+          expect(moved.output).toContain("The old copies and the previous config were put back");
+          expect(keyring()[account]).toBe(key);
           expect(alchemy("working", "profile", "list").output).toContain("work: Neon (token)");
         }),
       ),

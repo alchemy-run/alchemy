@@ -464,6 +464,9 @@ export const sealedVault = (
           if (text === undefined) continue;
           const kind = classify(text);
           if (kind._tag === "sealed") kids.add(envelopeKid(kind.envelope));
+          // A newer format's key can't be told: under `all`, it doesn't fit.
+          else if (kind._tag === "unknown" && options?.all)
+            kids.add(`${kind.format} (newer format)`);
         }
         const fits = options?.all ? kids.size === 1 && kids.has(kid) : kids.has(kid);
         if (kids.size === 0 || fits) return undefined;

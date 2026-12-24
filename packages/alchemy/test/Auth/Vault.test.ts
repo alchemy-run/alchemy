@@ -281,6 +281,34 @@ it.live(
 );
 
 it.live(
+  "refuses to rename a profile whose documents are sealed with more than one key",
+  () =>
+    withTempHome((home) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const profiles = yield* ProfileStore;
+        for (const name of ["work", "other"]) {
+          yield* profiles.createProfile(name);
+          yield* profiles.setProviderConfig(name, "Neon", { method: "token" });
+        }
+        // A document sealed with another profile's key, copied in by hand.
+        yield* fs.copyFile(
+          path.join(home, "profiles/other/neon.sealed"),
+          path.join(home, "profiles/work/axiom.sealed"),
+        );
+        resetVaults();
+
+        const refused = yield* profiles.renameProfile("work", "job").pipe(Effect.flip);
+        expect(refused.message).toContain("Nothing was moved");
+        expect(yield* fs.exists(path.join(home, "profiles/work/axiom.sealed"))).toBe(true);
+        expect(yield* fs.exists(keyFilePath(home, "work"))).toBe(true);
+        expect(yield* fs.exists(path.join(home, "profiles/job"))).toBe(false);
+      }),
+    ),
+  options,
+);
+
+it.live(
   "finishes sealing a document a crash left in both forms",
   () =>
     withTempHome((home) =>

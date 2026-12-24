@@ -1,7 +1,8 @@
 // A stand-in for the OS keyring's CLIs, `secret-tool` (Linux) and
 // `security` (macOS), over a JSON file at FAKE_KEYRING. FAKE_KEYRING_MODE is
 // "broken" (no D-Bus: every call fails), "forgetful" (stores succeed but
-// keep nothing) or unset.
+// keep nothing), "failing-clear" (a clear deletes, then exits 1, as an
+// interrupted helper would) or unset.
 import * as fs from "node:fs";
 
 const file = process.env.FAKE_KEYRING;
@@ -28,6 +29,7 @@ if (tool === "secret-tool") {
   } else if (args[0] === "clear") {
     delete entries[account];
     save(entries);
+    if (mode === "failing-clear") process.exit(1);
   }
 } else if (tool === "security") {
   if (args[0] === "-i") {
@@ -42,5 +44,6 @@ if (tool === "secret-tool") {
     if (entries[after("-a")] === undefined) process.exit(44);
     delete entries[after("-a")];
     save(entries);
+    if (mode === "failing-clear") process.exit(1);
   }
 }

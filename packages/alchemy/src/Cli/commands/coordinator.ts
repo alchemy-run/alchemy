@@ -333,31 +333,56 @@ const keyMoveCommand = Command.make(
               // `keyring`); removing the old copy there would remove the only one.
               const to = yield* holderOf(target, name);
               if (JSON.stringify(to) === JSON.stringify(from)) continue;
-              yield* (yield* sourceFor(from, name)).remove;
+              // A removal that fails may still have happened (its helper was
+              // interrupted after deleting): count it as removed either way.
               removed.push({ name, from, key });
+              const removal = yield* Effect.result((yield* sourceFor(from, name)).remove);
               // A command can read the very copy just removed: check the key is
               // still where it went. A failing read counts as not holding it.
-              if (yield* holds(target, name, key)) continue;
+              if (yield* holds(target, name, key)) {
+                if (removal._tag === "Failure") return yield* removal.failure;
+                continue;
+              }
               // Put back every copy removed so far, then the config they match.
               const keys = { ...config.keys };
-              const fellBack: string[] = [];
+              const notes: string[] = [];
               for (const old of removed) {
-                const back = yield* sourceFor(old.from, old.name);
-                if (back.writable) yield* Effect.ignore(back.write(old.key));
-                if (yield* holds(old.from, old.name, old.key)) continue;
-                // The old place didn't take it back: keep it in a key file.
-                yield* (yield* sourceFor({ source: "file" }, old.name)).write(old.key);
-                keys[old.name] = { source: "file" };
-                fellBack.push(old.name);
+                const recovered = yield* Effect.result(
+                  Effect.gen(function* () {
+                    const back = yield* sourceFor(old.from, old.name);
+                    if (back.writable) yield* Effect.ignore(back.write(old.key));
+                    if (yield* holds(old.from, old.name, old.key)) return;
+                    // The old place didn't take it back: keep it in a key file,
+                    // beside (never over) a different key already there.
+                    const file = { source: "file" } satisfies KeySpec;
+                    const existing = yield* Effect.result((yield* sourceFor(file, old.name)).read);
+                    const taken =
+                      existing._tag === "Success" &&
+                      existing.success !== undefined &&
+                      !sameBytes(existing.success, old.key);
+                    if (taken) {
+                      const aside = `${old.name}.recovered`;
+                      yield* (yield* sourceFor(file, aside)).write(old.key);
+                      notes.push(`the key for ${old.name} is in keys/${aside}.key`);
+                      return;
+                    }
+                    yield* (yield* sourceFor(file, old.name)).write(old.key);
+                    keys[old.name] = file;
+                    notes.push(`the key for ${old.name} is now in its key file`);
+                  }),
+                );
+                if (recovered._tag === "Failure") {
+                  notes.push(
+                    `the key for ${old.name} could not be put back: ${recovered.failure.message}`,
+                  );
+                }
               }
               yield* writeConfig(profile === undefined ? { key: config.key, keys } : { keys });
               return yield* new UserInputError({
                 message:
                   `'${source}' stopped holding the key for profile '${name}' when its old copy was removed ` +
                   "(does it read that copy?). The old copies and the previous config were put back" +
-                  (fellBack.length > 0
-                    ? `, except that the keys for ${fellBack.join(", ")} are now in key files.`
-                    : "."),
+                  (notes.length > 0 ? `, except that ${notes.join("; ")}.` : "."),
               });
             }
           }),
