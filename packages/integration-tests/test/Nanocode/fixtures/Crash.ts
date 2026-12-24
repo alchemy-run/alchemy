@@ -14,8 +14,8 @@ import * as Stream from "effect/Stream";
 // Usage: Crash.ts <db> <mode> <tenant>. The first run crashes inside an
 // external write after it lands; the second run restarts from the same db.
 const [path, mode, tenant] = Bun.argv.slice(2);
-const cell = mode === "cell" || mode === "cell-drift" || mode === "codex";
-const gemini = mode === "gemini" || mode === "gemini-pair";
+const cell = ["cell", "cell-drift", "codex", "gemini-cell"].includes(mode!);
+const gemini = mode!.startsWith("gemini");
 const receipt = (session: string, call: string) =>
   path + "." + session + "." + encodeURIComponent(call);
 class Charge extends AI.Tool<Charge>()("charge", {
@@ -96,7 +96,7 @@ const frame = (parts: Part[]) =>
 const native = nativeModel(Model, {
   provider: "antigravity",
   model: "gemini-4-neon",
-  code_mode: false,
+  code_mode: cell,
   egress: { type: "direct", apiKey: Redacted.make("test-key") },
   fetch: async (request) => {
     const { contents } = (await request.json()) as { contents: Array<{ parts: Part[] }> };
@@ -112,7 +112,9 @@ const native = nativeModel(Model, {
           },
         ]
       : Array.from({ length: mode === "gemini-pair" ? 2 : 1 }, (_, nonce) => ({
-          functionCall: { name: "charge", args: mode === "gemini-pair" ? { nonce } : {} },
+          functionCall: cell
+            ? { name: "exec", args: { code } }
+            : { name: "charge", args: mode === "gemini-pair" ? { nonce } : {} },
         }));
     return new globalThis.Response(frame(parts), {
       headers: { "content-type": "text/event-stream" },

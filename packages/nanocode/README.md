@@ -165,8 +165,10 @@ usage. The guide covers the metadata format and Code Mode image attachments.
 ## Native models and telemetry
 
 A native model's `egress` says where its requests go, the same option the
-Cloudflare `Agent` takes. `nativeModel` needs the route's `apiKey`.
-`configuredModel` reads a key the route leaves out from Effect Config:
+Cloudflare `Agent` takes. With `nativeModel`, each route below needs its
+`apiKey`. `configuredModel` reads a key the route leaves out from Effect
+Config. To [call Bedrock or Azure without a key](https://alchemy.run/ai/nanocode#call-bedrock-or-azure-without-a-key),
+use `bedrockModel` or `azureModel`:
 
 - `{ type: "direct" }`, the default, calls the provider's own API with
   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, according to the

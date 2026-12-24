@@ -5,10 +5,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 const unknown = /outcome (is )?unknown/;
-const nested = (tenant: string) =>
-  "The host confirmed that nested call toolu_once/code-1 (charge) completed before the interruption. Its result: receipt-" +
-  tenant +
-  " toolu_once/code-1";
+const nested = (tenant: string, cell = "toolu_once") =>
+  `The host confirmed that nested call ${cell}/code-1 (charge) completed before the interruption. Its result: receipt-${tenant} ${cell}/code-1`;
 
 // Each case runs fixtures/Crash.ts twice on one database: the first process
 // exits inside an external write after it lands, the second resumes the turn.
@@ -78,6 +76,16 @@ describe("External tool recovery", { tags: ["unit", "provider:nanocode"] }, () =
         expect(first).toBe("reply receipt-" + tenant + " initial-0-0");
         expect(second).toMatch(/^error: .*outcome unknown/);
         expect(rest).toEqual([]);
+      },
+    ],
+    [
+      "gemini-cell",
+      "a Gemini cell with no wire ID keeps its outcome and adds the nested receipt",
+      "initial-0-0/code-1",
+      (output: string, tenant: string) => {
+        expect(output.split("\n")[0]).toBe("recover charge initial-0-0/code-1");
+        expect(output).toMatch(unknown);
+        expect(output).toContain(nested(tenant, "initial-0-0"));
       },
     ],
   ] as const) {

@@ -19,6 +19,9 @@ type Body = {
   }>;
 };
 
+/** Whether a Code Mode cell ran this call. */
+const inCell = (id: string) => /\/code-\d+$/.test(id);
+
 // A compacted conversation cannot be aligned safely when Gemini omits IDs.
 function googleIds(
   calls: GoogleCall[],
@@ -101,19 +104,20 @@ export async function recoverCalls(
       };
       // A cell's output is its script's, so the host cannot replace a nested
       // result inside it. Report each confirmed nested write after it instead.
-      let interrupted: Set<string> | undefined;
+      // Gemini's log leaves nested calls out, so skip only those logged as completed.
+      let completed: Set<string> | undefined;
       const nested = async (cell: string) => {
         const notes: string[] = [];
         for (const call of prior.values()) {
           const id = call.context.call_id;
           if (!id.startsWith(cell + "/code-") || call.context.subagent) continue;
           if (call.receipt === undefined) {
-            interrupted ??= new Set(
+            completed ??= new Set(
               (await history()).flatMap(({ item }) =>
-                item.type === "tool" && item.isError ? [item.callId] : [],
+                item.type === "tool" && !item.isError ? [item.callId] : [],
               ),
             );
-            if (!interrupted.has(id)) continue;
+            if (completed.has(id)) continue;
           }
           const receipt = await resolve(id);
           if (receipt !== undefined)
@@ -156,24 +160,32 @@ export async function recoverCalls(
       if (body.contents) {
         const parts = body.contents.flatMap((content) => content.parts ?? []);
         const results = parts.flatMap((part) => part.functionResponse ?? []);
+        const cells = [...prior.keys()].some(inCell);
         const names = new Set([...prior.values()].map((call) => call.name));
         const candidate = (result: GoogleResult) =>
           result.response.error !== undefined && names.has(result.name);
         let ids = results.map((result) => result.id);
         if (
           request.subagent === null &&
-          results.some((result) => result.id === undefined && candidate(result))
+          results.some((result) => result.id === undefined && (cells || candidate(result)))
         )
           ids = googleIds(
             parts.flatMap((part) => part.functionCall ?? []),
             results,
             (await history()).flatMap(({ item }) =>
-              item.type === "assistant" ? item.toolCalls : [],
+              item.type === "assistant" ? item.toolCalls.filter((call) => !inCell(call.id)) : [],
             ),
           );
         for (const [i, result] of results.entries()) {
           const id = ids[i];
-          if (!id || !candidate(result) || prior.get(id)?.name !== result.name) continue;
+          if (!id) continue;
+          const note = await nested(id);
+          if (note !== undefined) {
+            const { response } = result;
+            if (response.error !== undefined) response.error += "\n\n" + note;
+            else response.output = response.output ? response.output + "\n\n" + note : note;
+          }
+          if (!candidate(result) || prior.get(id)?.name !== result.name) continue;
           const receipt = await resolve(id);
           if (receipt !== undefined) result.response = { output: receipt };
         }
