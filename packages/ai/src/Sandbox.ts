@@ -311,7 +311,7 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
         ? Effect.asVoid(own("writeFile", path, files.write(path, content)))
         : Effect.gen(function* () {
             const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
-            yield* file("writeFile", path, `mkdir -p "$(dirname "$0")" && : >"$0"`);
+            yield* file("writeFile", path, `mkdir -p -- "$(dirname -- "$0")" && : >"$0"`);
             for (let offset = 0; offset < bytes.length; offset += WRITE_BYTES) {
               yield* file(
                 "writeFile",

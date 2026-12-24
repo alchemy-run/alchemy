@@ -37,7 +37,9 @@ export const Bash = AI.Bash.make(
     parameters: Schema.Struct({
       command: Schema.String.annotate({ description: "The shell command to run" }),
       timeout: Schema.optional(
-        Schema.Number.annotate({ description: "Seconds to wait before giving up (default 120)" }),
+        Schema.Number.check(Schema.isGreaterThan(0)).annotate({
+          description: "Seconds to wait before giving up (default 120)",
+        }),
       ),
     }),
     failure: Schema.String,
@@ -119,7 +121,18 @@ export const Write = AI.Write.make(
   inSandbox(
     Effect.fn(function* ({ path, content }) {
       const sandbox = yield* Sandbox;
-      yield* sandbox.exec(["sh", "-c", 'mkdir -p "$(dirname "$1")"', "mkdir", path]);
+      const made = yield* sandbox.exec([
+        "sh",
+        "-c",
+        'mkdir -p -- "$(dirname -- "$1")"',
+        "mkdir",
+        path,
+      ]);
+      if (made.exitCode !== 0) {
+        return yield* Effect.fail(
+          made.stderr.trim() || `could not create the directory of ${path}`,
+        );
+      }
       yield* sandbox.writeFile(path, content);
       return { bytes: new TextEncoder().encode(content).length };
     }),
@@ -142,7 +155,12 @@ export const Edit = AI.Edit.make(
   inSandbox(
     Effect.fn(function* ({ path, oldText, newText }) {
       const sandbox = yield* Sandbox;
-      const before = yield* sandbox.readTextFile(path);
+      const bytes = yield* sandbox.readFile(path);
+      // The whole file is written back, so nothing around the edit may be lost in decoding it.
+      const before = yield* Effect.try({
+        try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+        catch: () => `${path} is not UTF-8 text`,
+      });
       const index = before.indexOf(oldText);
       if (oldText.length === 0 || index === -1) {
         return yield* Effect.fail(`oldText was not found in ${path}`);
@@ -248,7 +266,7 @@ export const Glob = AI.Glob.make(
         "-c",
         // An empty IFS keeps a pattern with spaces whole while it still expands.
         // A pattern with nothing to expand stays as it is, so each path is checked.
-        `${HOME_PATH}; cd "$p" && IFS= && for f in $2; do if [ -e "$f" ] || [ -L "$f" ]; then printf "%s\\n" "$f"; fi; done`,
+        `${HOME_PATH}; cd -- "$p" && IFS= && for f in $2; do if [ -e "$f" ] || [ -L "$f" ]; then printf "%s\\n" "$f"; fi; done`,
         "glob",
         path ?? ".",
         pattern,

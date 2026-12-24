@@ -135,6 +135,71 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.live(
+    "the individual tools keep a file's other bytes, and take a path that starts with a hyphen",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const marked = path.join(root, "marked.txt");
+        const binary = path.join(root, "binary");
+        const bytes = new TextEncoder().encode("\uFEFFdraft\r\n");
+        yield* fs.writeFile(marked, bytes);
+        yield* fs.writeFile(binary, new Uint8Array([100, 0xff, 0xfe]));
+        const script = scripted(`
+          const said = (call) => call.then((value) => value, (error) => String(error));
+          const edit = (path, oldText) => said(tools.edit({ path, oldText, newText: "ready" }));
+          text("<" + JSON.stringify([
+            await edit(${JSON.stringify(marked)}, "draft"),
+            await edit(${JSON.stringify(binary)}, "d"),
+            await said(tools.write({ path: "-data/report.txt", content: "kept" })),
+            await said(tools.glob({ path: "-data", pattern: "*" })),
+            await said(tools.write({ path: "-data/report.txt/below", content: "lost" })),
+            await said(tools.bash({ command: "true", timeout: 0 })),
+          ]) + ">");
+        `);
+        const { text } = yield* Effect.gen(function* () {
+          return yield* (yield* Editor).get("bytes").prompt("Edit.");
+        }).pipe(
+          Effect.provide(
+            Editor.toLayer({
+              description: "Edit.",
+            })`Use ${AI.CodeMode(AI.Edit, AI.Write, AI.Glob, AI.Bash)}.`.pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  HarnessLive,
+                  CodingTools,
+                  AI.DefaultModel(Scripted),
+                  RuntimeContext.phantom,
+                ),
+              ),
+              Layer.provideMerge(
+                Layer.mergeAll(script, localSandboxes(root), SqliteStorage(":memory:")),
+              ),
+            ),
+          ),
+        );
+        expect(JSON.parse(text.slice(text.indexOf("<") + 1, text.lastIndexOf(">")))).toEqual([
+          { bytes: bytes.length },
+          expect.stringContaining("is not UTF-8 text"),
+          { bytes: 4 },
+          { matches: ["report.txt"], truncated: false },
+          expect.stringContaining("mkdir"),
+          expect.stringContaining("greater than 0"),
+        ]);
+        // The session's own directory is the only other entry beside the two files.
+        const [session] = (yield* fs.readDirectory(root)).filter(
+          (name) => name !== "binary" && name !== "marked.txt",
+        );
+        expect(yield* fs.readFileString(path.join(root, session!, "-data/report.txt"))).toBe(
+          "kept",
+        );
+        expect(yield* fs.readFile(marked)).toEqual(new TextEncoder().encode("\uFEFFready\r\n"));
+        expect(yield* fs.readFile(binary)).toEqual(new Uint8Array([100, 0xff, 0xfe]));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 10000 },
+  );
+  test.live(
     "read counts a file's own lines, and takes whole numbers for its range",
     () =>
       Effect.gen(function* () {
