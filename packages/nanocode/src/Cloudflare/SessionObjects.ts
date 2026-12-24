@@ -40,7 +40,11 @@ const { begin, enqueueSteer, cancelTurn } = Base.prototype as unknown as Record<
 const gone = { kind: "deleted" };
 
 export class AgentSession extends Base {
+  /** Whether the request that holds the lease is a turn that runs, which its log then shows. */
+  #running = false;
   published(...args: Parameters<Published>) {
+    const { leaseRequestId } = this.#workspaceLease();
+    this.#running ||= args[1].some(({ request_id }) => request_id === leaseRequestId);
     publish.call(this, ...args);
   }
 
@@ -54,15 +58,20 @@ export class AgentSession extends Base {
       metadata: { insert(key: string, value: string): void };
     };
     if (!deleted) metadata.insert("runner_epoch", String(Date.now()));
-    return begin.call(this, request);
+    const begun = await begin.call(this, request);
+    // A busy session goes on with its turn.
+    if ((begun as { kind: string }).kind === "leased") this.#running = false;
+    return begun;
   }
 
   async enqueueSteer(request: Checked) {
     if (this.alchemyReplaced(request.generation)) return gone;
-    // The SDK stores a steer for any session that ever ran a turn, also when none
-    // is left to read it. This is its own answer when none runs.
+    // The SDK stores a steer for any session that ever took a lease, also when no turn
+    // is left to read it. A request it refuses, or answers with an old report, takes one
+    // too and leaves it fresh. This is the SDK's own answer when no turn runs.
     const session = this.#workspaceLease();
-    if (!session.deleted && !session.describeRead({ scope: "owner" }).lease_fresh)
+    const { lease_fresh } = session.describeRead({ scope: "owner" });
+    if (!session.deleted && !(lease_fresh && this.#running))
       return { accepted: false, running: false };
     return enqueueSteer.call(this, request);
   }
@@ -129,6 +138,7 @@ export class AgentSession extends Base {
   #workspaceLease() {
     return this as unknown as {
       leaseEpoch: number;
+      leaseRequestId: string | null;
       deleted: boolean;
       describeRead(request: { scope: string }): {
         lease_fresh: boolean;

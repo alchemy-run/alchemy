@@ -399,30 +399,51 @@ test(
 );
 
 test(
-  "a steer is refused once no turn is left to read it",
+  "a steer is taken while a turn runs, and refused when none is left to read it",
   Effect.gen(function* () {
     const { native } = yield* deployed;
-    expect(yield* nativeTurn(native, token, "Chat/settled", "claude-haiku-5-5")).toMatchObject({
+    const post = (session: string, body: object, path = "/turns") =>
+      requestWorker(
+        HttpClientRequest.post(`${native}/sessions/${encodeURIComponent(session)}${path}`).pipe(
+          HttpClientRequest.bearerToken(token),
+          HttpClientRequest.bodyJsonUnsafe(body),
+        ),
+      );
+    const input = { provider: "claude", model: "claude-haiku-5-5" };
+    const steer = (session: string) =>
+      Effect.flatMap(
+        post(session, { ...input, prompt: "late", request_id: "late", steer: true }),
+        (response) =>
+          Effect.map(response.json, (body) => ({ status: response.status, body: body as object })),
+      );
+    const refused = {
+      status: 409,
+      body: { error: expect.stringContaining("no running turn takes steering") },
+    };
+    // The runner refuses this model after the session object has given it the lease.
+    const unlisted = { ...input, model: "unlisted", prompt: "one", request_id: "one" };
+    expect((yield* post("Chat/refused", unlisted)).status).toBeGreaterThanOrEqual(400);
+    expect(yield* steer("Chat/refused")).toMatchObject(refused);
+    expect(yield* nativeTurn(native, token, "Chat/settled", input.model)).toMatchObject({
       status: "completed",
     });
-    const steered = yield* requestWorker(
-      HttpClientRequest.post(native + "/sessions/Chat%2Fsettled/turns").pipe(
-        HttpClientRequest.bearerToken(token),
-        HttpClientRequest.bodyJsonUnsafe({
-          provider: "claude",
-          model: "claude-haiku-5-5",
-          prompt: "late",
-          request_id: "late",
-          steer: true,
+    expect(yield* steer("Chat/settled")).toMatchObject(refused);
+    // The first turn of a session, and one that follows another.
+    for (const session of ["Chat/held", "Chat/settled"]) {
+      const held = { ...input, prompt: "hold-for-interrupt", request_id: "held" };
+      expect((yield* post(session, held)).status).toBeLessThan(300);
+      const taken = yield* steer(session).pipe(
+        Effect.repeat({
+          until: ({ status }) => status === 200,
+          schedule: Schedule.spaced("500 millis"),
+          times: 8,
         }),
-      ),
-    );
-    expect(yield* steered.json).toMatchObject({
-      error: expect.stringContaining("no running turn takes steering"),
-    });
-    expect(steered.status).toBe(409);
+      );
+      expect(taken).toMatchObject({ status: 200, body: { status: "steered" } });
+      expect((yield* post(session, {}, "/turns/held/cancel")).status).toBeLessThan(300);
+    }
   }),
-  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+  { timeout: 90000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
 test(
