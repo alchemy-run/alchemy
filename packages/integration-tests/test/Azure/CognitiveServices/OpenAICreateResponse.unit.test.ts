@@ -1,3 +1,4 @@
+import { Providers } from "@alchemy.run/azure";
 import * as CognitiveServices from "@alchemy.run/azure/CognitiveServices";
 import { describe, expect, test } from "@alchemy.run/test";
 import { Credentials } from "@distilled.cloud/azure";
@@ -98,7 +99,7 @@ describe(
       }).pipe(Effect.provide(bound([], [], () => new Response(refusal, { status: 429 }))));
     });
 
-    test.effect("each account a stack does not manage gets a role of its own", () => {
+    test.effect("each account gets a role of its own", () => {
       const resources: Record<string, ResourceLike> = {};
       const stack = { name: "test", stage: "test", resources, bindings: {}, actions: {} };
       const shared = (name: string) => ({ ...account(name), accountId: `/accounts/${name}` });
@@ -144,6 +145,17 @@ describe(
           expect(String(yield* Effect.flip(Effect.sandbox(unnamed)))).toContain("Output.named");
         }
         expect(assignments()).toHaveLength(7);
+        // Declared accounts whose logical IDs differ in punctuation alone.
+        const declared = yield* Effect.forEach(["East-AI", "EastAI"], (id) =>
+          CognitiveServices.Account(id, { resourceGroup: "group", kind: "OpenAI" }),
+        );
+        for (const one of [...declared, ...declared])
+          yield* CognitiveServices.OpenAICreateResponse(one, chat);
+        const owners = assignments().slice(7);
+        expect(owners.map(({ Props }) => Output.ownerOf(Props.scope))).toEqual(
+          declared.map(({ accountId }) => Output.ownerOf(accountId)),
+        );
+        expect(new Set(owners.map(({ LogicalId }) => LogicalId)).size).toBe(2);
       }).pipe(
         Effect.provideService(RuntimeContext, {
           Type: "Fly.Service",
@@ -156,6 +168,7 @@ describe(
         Effect.provide(bound([], [], () => new Response("{}"))),
         Effect.provideService(Stack, stack as never),
         Effect.provideService(State, undefined as never),
+        Effect.provideService(Providers, undefined as never),
       );
     });
 

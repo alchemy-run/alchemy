@@ -78,12 +78,10 @@ export const OpenAICreateResponseHttp = Layer.effect(
     ) {
       // Without a host there is nothing to grant: the caller's own identity is used.
       if (!globalThis.__ALCHEMY_RUNTIME__ && (yield* Binding.Host) !== undefined) {
-        const { accountId } = account;
-        yield* grant(
-          TAG,
-          Config.isConfig(accountId) ? { accountId: yield* configured(accountId) } : account,
-          [OpenAIRole.Response],
-        );
+        // By its ID alone: the logical IDs of two accounts can differ in punctuation only,
+        // which the name of a role assignment drops.
+        const accountId = yield* configured(account.accountId);
+        yield* grant(TAG, { accountId }, [OpenAIRole.Response]);
       }
       const Subdomain = yield* named(account.customSubDomainName);
       const Deployment = yield* named(deployment.deploymentName);
