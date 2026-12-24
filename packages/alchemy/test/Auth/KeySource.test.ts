@@ -3,7 +3,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -35,7 +34,7 @@ const inDefaultHome = (
     readonly home: string;
     readonly keyring: () => Record<string, string>;
     readonly alchemy: (
-      mode: "working" | "broken" | "forgetful" | "failing-clear" | "one-way",
+      mode: "working" | "broken" | "forgetful",
       ...args: string[]
     ) => { status: number | null; output: string };
   }) => void,
@@ -191,81 +190,6 @@ describe("the auto key source", () => {
     slow,
   );
 
-  it.live.skipIf(process.platform !== "linux")(
-    "puts the key back when removing it from the keyring fails after deleting it",
-    () =>
-      Effect.sync(() =>
-        inDefaultHome(({ home, keyring, alchemy }) => {
-          plaintextProfile(home, "work");
-          alchemy("working", "profile", "list");
-          const account = `profile:work:${home}`;
-          const key = keyring()[account];
-          expect(key).toBeDefined();
-
-          // The new place reads the very entry the move removes.
-          const command = `secret-tool lookup service alchemy account 'profile:{profile}:${home}'`;
-          const moved = alchemy(
-            "failing-clear",
-            "profile",
-            "key",
-            "move",
-            "command",
-            "--command",
-            command,
-          );
-          expect(moved.status).not.toBe(0);
-          expect(moved.output).toContain("The old copies and the previous config were put back");
-          expect(keyring()[account]).toBe(key);
-          expect(alchemy("working", "profile", "list").output).toContain("work: Neon (token)");
-        }),
-      ),
-    slow,
-  );
-
-  it.live.skipIf(process.platform !== "linux")(
-    "keeps a key the keyring won't take back beside, never over, a different key file",
-    () =>
-      Effect.sync(() =>
-        inDefaultHome(({ home, keyring, alchemy }) => {
-          plaintextProfile(home, "work");
-          alchemy("working", "profile", "list");
-          expect(
-            alchemy("working", "profile", "key", "move", "keyring", "--profile", "work").status,
-          ).toBe(0);
-          const account = `profile:work:${home}`;
-          const key = keyring()[account]!;
-          // An old, different key left in the key file.
-          const stale = "ab".repeat(32);
-          mkdirSync(path.join(home, "keys"), { recursive: true });
-          writeFileSync(path.join(home, "keys", "work.key"), `${stale}\n`);
-
-          const command = `secret-tool lookup service alchemy account 'profile:{profile}:${home}'`;
-          const moved = alchemy(
-            "one-way",
-            "profile",
-            "key",
-            "move",
-            "command",
-            "--profile",
-            "work",
-            "--command",
-            command,
-          );
-          expect(moved.status).not.toBe(0);
-          expect(readFileSync(path.join(home, "keys", "work.key"), "utf8").trim()).toBe(stale);
-          const recovered = readdirSync(path.join(home, "keys")).filter((file) =>
-            file.startsWith("work.key.recovered-"),
-          );
-          expect(recovered).toHaveLength(1);
-          expect(readFileSync(path.join(home, "keys", recovered[0]!), "utf8").trim()).toBe(
-            key.trim(),
-          );
-          expect(moved.output).toContain(recovered[0]!);
-        }),
-      ),
-    slow,
-  );
-
   it.live.skipIf(keyringPlatform)(
     "moves every key when the keyring can't be reached",
     () =>
@@ -373,7 +297,9 @@ describe("alchemy profile key", () => {
           expect(yield* config(home)).toMatchObject({
             keys: { work: { source: "command", command } },
           });
-          expect(yield* fs.exists(keyFilePath(home, "work"))).toBe(false);
+          // A command may read the old copy, so it stays until the user removes it.
+          expect(moved.output).toContain("The old copies are still there");
+          expect(yield* fs.exists(keyFilePath(home, "work"))).toBe(true);
           expect(keyCommand(home, "show", "--profile", "work").stdout).toContain(
             `- work: command \`${command}\`, key id ${kid}`,
           );
@@ -425,14 +351,12 @@ describe("alchemy profile key", () => {
   );
 
   it.live(
-    "puts the key and the config back when the new place reads the copy being removed",
+    "keeps the old copy when moving to a command, which may read that very copy",
     () =>
       withProfiles((home) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const workKey = yield* fs.readFileString(keyFilePath(home, "work"));
-          const before = yield* config(home).pipe(Effect.orElseSucceed(() => undefined));
-
           const command = `cat ${home}/keys/{profile}.key`;
           const moved = keyCommand(
             home,
@@ -443,45 +367,16 @@ describe("alchemy profile key", () => {
             "--command",
             command,
           );
-          expect(moved.status).not.toBe(0);
-          expect(moved.output).toContain("The old copies and the previous config were put back.");
+          expect(moved.status).toBe(0);
+          expect(moved.output).toContain("The old copies are still there: work (file).");
           expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
-          const after = yield* config(home);
-          expect(after.keys?.work).toEqual(before?.keys?.work);
+          expect(keyCommand(home, "export", "--profile", "work").stdout.trim()).toBe(
+            workKey.trim(),
+          );
         }),
       ),
     { ...options, timeout: 120_000 },
   );
-
-  it.live(
-    "a move of every key that fails partway puts every removed key back",
-    () =>
-      withProfiles((home, external) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const profiles = yield* ProfileStore;
-          const homeKey = yield* fs.readFileString(keyFilePath(home, "home"));
-          const workKey = yield* fs.readFileString(keyFilePath(home, "work"));
-          // Only `home` has a copy of its own; `work` falls back to the file
-          // the move removes, so `home` moves first and `work` then fails.
-          yield* fs.writeFileString(path.join(external, "home"), homeKey);
-          const command = `cat ${external}/{profile} 2>/dev/null || cat ${home}/keys/{profile}.key`;
-
-          const moved = keyCommand(home, "move", "command", "--command", command);
-          expect(moved.status).not.toBe(0);
-          expect(moved.output).toContain("The old copies and the previous config were put back.");
-          expect(yield* fs.readFileString(keyFilePath(home, "home"))).toBe(homeKey);
-          expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
-          expect((yield* config(home)).key).toEqual({ source: "auto" });
-          resetVaults();
-          for (const name of ["home", "work"]) {
-            expect((yield* profiles.getProfile(name))?.providers.Neon).toEqual({ method: "token" });
-          }
-        }),
-      ),
-    { ...options, timeout: 120_000 },
-  );
-
   it.live(
     "never makes a source that isn't installed the place keys live",
     () =>

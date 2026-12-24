@@ -8,7 +8,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { UserFacingError } from "../UserFacingError.ts";
@@ -219,25 +218,6 @@ const credentialsKey = (profile: string) => `credentials/${profile}`;
 
 const fromVault = (message: string) => (cause: VaultError) =>
   ProfileError.make({ message: `${message}: ${cause.message}`, cause });
-
-/**
- * Why a document must be left alone when it is in a profile format newer
- * than this alchemy's, or `undefined`.
- */
-const newerProfileFormat = (text: string): string | undefined => {
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  return Predicate.hasProperty(json, "format") &&
-    typeof json.format === "string" &&
-    json.format.startsWith("alchemy.profile/") &&
-    json.format !== PROFILE_FORMAT
-    ? `it is in a newer format (${json.format}); upgrade alchemy to read it`
-    : undefined;
-};
 
 export const ProfileStoreLive = Layer.effect(
   ProfileStore,
@@ -475,16 +455,7 @@ export const ProfileStoreLive = Layer.effect(
           // Credentials first: until the v0 manifest moves, nothing is sealed,
           // so the backup keeps the original plaintext files.
           if ((yield* list("credentials")).length > 0) {
-            // Moved whole, unless it holds a document alchemy must leave
-            // where it is; then it stays, and so does everything in it.
-            const unreadable = yield* Effect.result(refuseUnreadableTree("credentials"));
-            if (Result.isSuccess(unreadable)) {
-              yield* rename("credentials", `${backup}/credentials`);
-            } else {
-              yield* Effect.logWarning(
-                `Left ${pathService.join(root, "credentials")} in place: ${unreadable.failure.message}`,
-              );
-            }
+            yield* rename("credentials", `${backup}/credentials`);
           }
           yield* rename(legacyKey, `${backup}/profiles.json`);
         }),
@@ -504,17 +475,10 @@ export const ProfileStoreLive = Layer.effect(
         : Effect.tap(migrateCentralManifestLocked, () => Effect.sync(() => (migrated = true))),
     );
 
-    /**
-     * A provider's document, decoded from its text. `Unreadable` when it is
-     * in a newer profile format, which alchemy must leave alone; a failure
-     * when it is invalid.
-     */
+    /** A provider's document, decoded from its text; a failure when it is invalid. */
     const decodeProviderFile = (key: string, file: string, text: string) =>
       Effect.gen(function* () {
         const json = yield* decodeJson(key, text);
-        // A profile format newer than this alchemy is left alone, not backed up as invalid.
-        const newer = newerProfileFormat(text);
-        if (newer !== undefined) return { _tag: "Unreadable", reason: newer } as const;
         const decoded = yield* Schema.decodeUnknownEffect(ProviderProfileFileSchema)(json).pipe(
           Effect.mapError((cause) =>
             ProfileError.make({
@@ -719,61 +683,13 @@ export const ProfileStoreLive = Layer.effect(
         );
       });
 
-    /**
-     * Fail when any of `files` is a document alchemy must leave alone: the
-     * vault guards its own envelopes, this guards newer profile formats.
-     */
-    const refuseUnreadable = (profile: string, files: ReadonlyArray<string>) =>
-      Effect.gen(function* () {
-        for (const file of files) {
-          const result = yield* readProviderFile(profile, file);
-          if (result._tag === "Unreadable") {
-            return yield* ProfileError.make({
-              message: `Refusing to remove '${pathService.join(root, profileKey(profile), file)}': ${result.reason}. Remove it yourself if you mean to.`,
-            });
-          }
-        }
-      });
-
-    /**
-     * Fail when any document under `dir`, at any depth, is one alchemy must
-     * leave alone. Checked for every tree before a delete removes anything.
-     */
-    const refuseUnreadableTree = (dir: string): Effect.Effect<void, ProfileError> =>
-      Effect.gen(function* () {
-        for (const entry of yield* list(dir)) {
-          const key = `${dir}/${entry.name}`;
-          if (entry.kind === "directory") {
-            yield* refuseUnreadableTree(key);
-          } else if (entry.name.endsWith(".json")) {
-            const document = yield* read(key);
-            const reason =
-              document._tag === "Unreadable"
-                ? document.reason
-                : document._tag === "Found"
-                  ? newerProfileFormat(document.text)
-                  : undefined;
-            if (reason !== undefined) {
-              return yield* ProfileError.make({
-                message: `Refusing to remove '${pathService.join(root, key)}': ${reason}. Remove it yourself if you mean to.`,
-              });
-            }
-          }
-        }
-      });
-
     const deleteProviderConfig = (profile: string, provider: string) =>
       Effect.gen(function* () {
         yield* validateProfileName(profile);
         yield* validateProviderName(provider);
+        // The vault refuses to remove a document it can't read.
         return yield* provideLockServices(
-          withLock(
-            "profiles",
-            Effect.gen(function* () {
-              yield* refuseUnreadable(profile, [`${provider.toLowerCase()}.json`]);
-              return yield* remove(providerKey(profile, provider));
-            }),
-          ),
+          withLock("profiles", remove(providerKey(profile, provider))),
         );
       });
 
@@ -788,14 +704,10 @@ export const ProfileStoreLive = Layer.effect(
             "profiles",
             Effect.gen(function* () {
               if (!(yield* exists("profiles", name))) return false;
-              const files = (yield* list(profileKey(name)))
-                .filter((entry) => entry.kind === "file" && entry.name.endsWith(".json"))
-                .map((entry) => entry.name);
-              yield* refuseUnreadable(name, files);
-              yield* refuseUnreadableTree(profileKey(name));
-              yield* refuseUnreadableTree(credentialsKey(name));
-              yield* remove(credentialsKey(name), true);
+              // The vault refuses to remove a document it can't read, before
+              // removing anything of that tree; the profile's own goes first.
               yield* remove(profileKey(name), true);
+              yield* remove(credentialsKey(name), true);
               return true;
             }),
           ),

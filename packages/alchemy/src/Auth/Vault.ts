@@ -333,11 +333,6 @@ export interface ProfileKeySource {
   readonly write?: (key: Uint8Array) => Effect.Effect<void, KeySourceError>;
   /** Forget the key, once no document is sealed with it. */
   readonly remove?: Effect.Effect<void, KeySourceError>;
-  /**
-   * Keep this profile's key where `from`'s is kept, when `from` has a
-   * source of its own: a renamed profile's key stays in its place.
-   */
-  readonly inherit?: (from: string) => Effect.Effect<void, KeySourceError>;
 }
 
 /**
@@ -350,7 +345,7 @@ export interface ProfileKeySource {
  *   profile's documents are sealed, so a lost key is never silently replaced.
  * - A document sealed with another key, or in a newer format, reads as
  *   `Unreadable`; writing over it or removing it is refused.
- * - Renaming a profile takes its key along; deleting it forgets the key.
+ * - Renaming a profile seals its documents again under the new name; deleting it forgets the key.
  */
 export const sealedVault = (
   store: DocumentStore,
@@ -436,100 +431,6 @@ export const sealedVault = (
         }).pipe(Effect.mapError(toVaultError(`Could not load the key for profile '${profile}'`)));
       });
 
-    /**
-     * The key to seal with, read from its source again rather than the
-     * cache: another process may have deleted the profile and made it a new
-     * key since this one loaded it.
-     */
-    const freshKey = (profile: string) =>
-      Effect.suspend(() => {
-        cachedKeys.delete(profile);
-        return key(profile);
-      });
-
-    /**
-     * Why `kid` looks like the wrong key for `profile`: its documents are
-     * sealed, none with `kid`. Sealing more with it would split the profile
-     * across two keys, and restoring the right one would then lose those.
-     * `undefined` when `kid` is fine.
-     */
-    const wrongKey = (profile: string, kid: string, options?: { readonly all?: boolean }) =>
-      Effect.gen(function* () {
-        const kids = new Set<string | undefined>();
-        for (const stored of yield* storedDocuments(store, [
-          `profiles/${profile}`,
-          `credentials/${profile}`,
-        ])) {
-          const text = yield* store.read(stored);
-          if (text === undefined) continue;
-          const kind = classify(text);
-          if (kind._tag === "sealed") kids.add(envelopeKid(kind.envelope));
-          // A newer format's key can't be told: under `all`, it doesn't fit.
-          else if (kind._tag === "unknown" && options?.all)
-            kids.add(`${kind.format} (newer format)`);
-        }
-        const fits = options?.all ? kids.size === 1 && kids.has(kid) : kids.has(kid);
-        if (kids.size === 0 || fits) return undefined;
-        return (
-          `the documents of profile '${profile}' are sealed with ${[...kids].map((k) => k ?? "unnamed").join(", ")}, ` +
-          `and the key its source holds is ${kid}. Restore the right key there, or set where it is under \`keys\` in config.json` +
-          ([...kids].some((k) => k?.endsWith("(newer format)"))
-            ? "; upgrade alchemy to read a newer format"
-            : "")
-        );
-      }).pipe(Effect.mapError(toVaultError(`Could not check the keys of profile '${profile}'`)));
-
-    /**
-     * Give `to` the key `from`'s documents are sealed with, before they move
-     * there. Reads the sources directly: the caller holds the documents lock,
-     * and this takes the key lock.
-     */
-    const carryKey = (from: string, to: string) =>
-      withLock(
-        KEY_LOCK,
-        Effect.gen(function* () {
-          // The new name keeps the old one's own key source, documents or not.
-          const inherit = keySourceFor(to).inherit;
-          if (inherit !== undefined) yield* inherit(from);
-          if (!(yield* sealedDocumentExists(from))) return;
-          const held = yield* keySourceFor(from).read;
-          if (held === undefined) {
-            return yield* new VaultError({
-              message: `There is no key for profile '${from}', so its sealed documents can't move to '${to}'.`,
-            });
-          }
-          // Carry only the key the documents are sealed with: `auto` prefers
-          // a key file, which could be a stale copy beside the right key.
-          // Every document, not just one: the old key is forgotten after.
-          const wrong = yield* wrongKey(from, (yield* importKey(held)).kid, { all: true });
-          if (wrong !== undefined) {
-            return yield* new VaultError({ message: `Nothing was moved: ${wrong}.` });
-          }
-          const target = keySourceFor(to);
-          const existing = yield* target.read;
-          if (existing !== undefined) {
-            if (sameKey(existing, held)) return;
-            return yield* new VaultError({
-              message:
-                `The key source '${target.name}' already holds a different key for profile '${to}'. ` +
-                "Nothing was moved; remove that key yourself if it is not needed.",
-            });
-          }
-          if (target.write === undefined) {
-            return yield* new VaultError({
-              message: `The key source '${target.name}' is read-only; put the key for profile '${from}' there for '${to}' first.`,
-            });
-          }
-          yield* target.write(held);
-          const stored = yield* target.read;
-          if (stored === undefined || !sameKey(stored, held)) {
-            return yield* new VaultError({
-              message: `The key source '${target.name}' did not keep the key for profile '${to}'.`,
-            });
-          }
-        }),
-      ).pipe(Effect.provideContext(services));
-
     /** Forget a profile's key once none of its documents are sealed. */
     const forgetKeyIfUnused = (profile: string) =>
       withLock(
@@ -559,11 +460,8 @@ export const sealedVault = (
             reason: "it is sealed but belongs to no profile",
           } satisfies VaultRead;
         }
+        const profileKey = yield* key(profile);
         const kid = envelopeKid(kind.envelope);
-        let profileKey = yield* key(profile);
-        // Another process may have recreated the profile with a new key
-        // since this one cached the old: look again before giving up.
-        if (kid !== profileKey.kid) profileKey = yield* freshKey(profile);
         if (kid !== profileKey.kid) {
           return {
             _tag: "Unreadable",
@@ -601,29 +499,11 @@ export const sealedVault = (
     const storedForms = (key_: string) =>
       key_.endsWith(".json") ? [key_, sealedName(key_)] : [key_];
 
-    /**
-     * A plaintext `.json` beside a `.sealed` one: an older copy of alchemy
-     * wrote it after sealing. Which is current can't be told, so neither is
-     * read, replaced or removed until the user removes one.
-     */
-    const conflictAt = (key_: string) =>
-      Effect.gen(function* () {
-        if (!key_.endsWith(".json")) return undefined;
-        const plain = yield* store.read(key_);
-        if (plain === undefined) return undefined;
-        const sealedText = yield* store.read(sealedName(key_));
-        return sealedText === undefined
-          ? undefined
-          : `both ${key_} (plaintext, written by an older alchemy) and ${sealedName(key_)} exist; remove the one you don't want`;
-      }).pipe(Effect.mapError(toVaultError(`Could not read ${key_}`)));
-
     const read = (key_: string) =>
       Effect.gen(function* () {
         yield* validateVaultKey(key_);
         yield* ensureSealed(ownerOf(key_));
-        const conflict = yield* conflictAt(key_);
-        if (conflict !== undefined)
-          return { _tag: "Unreadable", reason: conflict } satisfies VaultRead;
+        // Plaintext first: beside a sealed copy, it is the newer (see ensureSealed).
         for (const stored of storedForms(key_)) {
           const document = yield* openStored(stored);
           if (document !== undefined) return document;
@@ -636,11 +516,6 @@ export const sealedVault = (
       Effect.gen(function* () {
         const found: string[] = [];
         for (const document of stored) {
-          const conflict = yield* conflictAt(document);
-          if (conflict !== undefined) {
-            found.push(`${document} (${conflict})`);
-            continue;
-          }
           const opened = yield* openStored(document);
           if (opened?._tag === "Unreadable") found.push(`${document} (${opened.reason})`);
         }
@@ -663,12 +538,7 @@ export const sealedVault = (
             if (profile === undefined) {
               return yield* new VaultError({ message: `'${key_}' belongs to no profile.` });
             }
-            const profileKey = yield* freshKey(profile);
-            const wrong = yield* wrongKey(profile, profileKey.kid);
-            if (wrong !== undefined) {
-              return yield* new VaultError({ message: `Refusing to write ${key_}: ${wrong}.` });
-            }
-            const sealed = yield* seal(profileKey, text).pipe(
+            const sealed = yield* seal(yield* key(profile), text).pipe(
               Effect.mapError(toVaultError(`Could not seal ${key_}`)),
             );
             yield* store
@@ -710,30 +580,24 @@ export const sealedVault = (
                 sealedProfiles.add(profile);
                 return;
               }
-              const profileKey = yield* freshKey(profile);
-              const wrong = yield* wrongKey(profile, profileKey.kid);
-              if (wrong !== undefined) {
-                // Reads still work, each reporting what it can't open.
-                yield* Effect.logWarning(`Left profile '${profile}' in plaintext: ${wrong}.`);
-                return;
-              }
+              const profileKey = yield* key(profile);
               for (const stored of plaintext) {
                 const text = yield* store.read(stored);
                 if (text === undefined) continue;
                 const sealedText = yield* store.read(sealedName(stored));
                 if (sealedText !== undefined) {
-                  // A crash between writing the sealed copy and removing the
-                  // plaintext leaves both; the same text is not a conflict.
+                  // Every write removes the plaintext beside what it seals, so a
+                  // plaintext copy beside a sealed one is the newer: an older
+                  // alchemy wrote it, or a crash came between the two steps. It
+                  // replaces the sealed copy, unless that copy is sealed with
+                  // another key: that one is never touched.
                   const opened = yield* open(sealedName(stored), sealedText);
-                  if (opened._tag === "Found" && opened.text === text) {
-                    yield* store.remove(stored);
+                  if (opened._tag !== "Found") {
+                    yield* Effect.logWarning(
+                      `Left ${stored} in plaintext: ${sealedName(stored)} beside it can't be read (${opened.reason}).`,
+                    );
                     continue;
                   }
-                  // Never seal over a sealed sibling: the pair is a conflict for the user.
-                  yield* Effect.logWarning(
-                    `Left ${stored} in plaintext: ${sealedName(stored)} exists beside it.`,
-                  );
-                  continue;
                 }
                 yield* store.write(sealedName(stored), yield* seal(profileKey, text));
                 yield* store.remove(stored);
@@ -741,6 +605,57 @@ export const sealedVault = (
               sealedProfiles.add(profile);
             }).pipe(Effect.mapError(toVaultError(`Could not seal profile '${profile}'`))),
           );
+
+    /** Every file under `dir`, at any depth. */
+    const allFiles = (dir: string): Effect.Effect<string[], DocumentFailure> =>
+      Effect.gen(function* () {
+        const files: string[] = [];
+        for (const entry of yield* store.list(dir)) {
+          const key_ = `${dir}/${entry.name}`;
+          if (entry.kind === "directory") files.push(...(yield* allFiles(key_)));
+          else files.push(key_);
+        }
+        return files;
+      });
+
+    /**
+     * Copy a profile directory to `to`, which belongs to `toProfile`: each
+     * document opened and sealed with that profile's key. Refuses, with
+     * nothing written, when `to` exists or a document can't be opened.
+     */
+    const resealAs = (from: string, to: string, toProfile: string) =>
+      Effect.gen(function* () {
+        if ((yield* store.list(to)).length > 0) {
+          return yield* new VaultError({ message: `${to} already exists; nothing was moved.` });
+        }
+        const copies: Array<{
+          readonly key: string;
+          readonly text: string;
+          readonly seal: boolean;
+        }> = [];
+        for (const file of yield* allFiles(from)) {
+          const text = yield* store.read(file);
+          if (text === undefined) continue;
+          const dest = `${to}${file.slice(from.length)}`;
+          if (!file.endsWith(".json") && !file.endsWith(".sealed")) {
+            copies.push({ key: dest, text, seal: false });
+            continue;
+          }
+          const opened = yield* open(file, text);
+          if (opened._tag !== "Found") {
+            return yield* new VaultError({
+              message: `Refusing to move ${file}: ${opened.reason}. Nothing was moved.`,
+            });
+          }
+          const document = dest.endsWith(".sealed") ? `${dest.slice(0, -7)}.json` : dest;
+          copies.push({ key: document, text: opened.text, seal: true });
+        }
+        for (const copy of copies) {
+          yield* copy.seal
+            ? store.write(sealedName(copy.key), yield* seal(yield* key(toProfile), copy.text))
+            : store.write(copy.key, copy.text);
+        }
+      });
 
     /** The profile a key or a profile directory belongs to. */
     const profileOf = (key_: string) => ownerOf(key_) ?? profileRootOf(key_);
@@ -798,8 +713,10 @@ export const sealedVault = (
               const fromProfile = ownerOf(from) ?? profileRootOf(from);
               const toProfile = ownerOf(to) ?? profileRootOf(to);
               if (fromProfile !== toProfile) {
-                // Only a profile's whole directory moves to another profile:
-                // its documents stay sealed with the key that comes with them.
+                // Only a profile's whole directory moves to another profile.
+                // Its documents are opened and sealed again with the new
+                // name's key, then the old directory and its key go: a crash
+                // in between leaves two copies, never none.
                 const fromRoot = profileRootOf(from);
                 const toRoot = profileRootOf(to);
                 if (fromRoot === undefined || toRoot === undefined) {
@@ -807,8 +724,8 @@ export const sealedVault = (
                     message: `Can't move ${from} to ${to}: a document can only move within its profile.`,
                   });
                 }
-                yield* carryKey(fromRoot, toRoot);
-                yield* store.rename(from, to);
+                yield* resealAs(from, to, toRoot);
+                yield* store.remove(from, { recursive: true });
                 yield* forgetKeyIfUnused(fromRoot);
                 return;
               }
@@ -915,20 +832,6 @@ export const openCoordinatorVault = Effect.gen(function* () {
                   new KeySourceError({ message: `The key source '${spec.source}' is read-only.` }),
                 ),
           ),
-        profile,
-      ),
-    inherit: (from) =>
-      withConfig(
-        (_, current) =>
-          current.keys[from] === undefined || current.keys[profile] !== undefined
-            ? Effect.void
-            : writeConfig({ keys: { ...current.keys, [profile]: current.keys[from] } }).pipe(
-                Effect.mapError((cause) =>
-                  cause instanceof KeySourceError
-                    ? cause
-                    : new KeySourceError({ message: cause.message, cause }),
-                ),
-              ),
         profile,
       ),
     remove: withConfig(

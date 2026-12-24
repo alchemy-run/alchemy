@@ -226,61 +226,6 @@ it.live(
 );
 
 it.live(
-  "seals with the key the source holds now, not one cached before the profile was recreated",
-  () =>
-    withTempHome((home) =>
-      Effect.gen(function* () {
-        const { BUILTIN_KEY_SOURCES } = yield* Effect.promise(() => import("@/Auth/KeySource.ts"));
-        const file = BUILTIN_KEY_SOURCES.file!.impl;
-        const source = ((profile: string) => ({
-          name: "file",
-          read: file.read({ profile }),
-          write: (key: Uint8Array) => file.write!(key, { profile }),
-          remove: file.remove!({ profile }),
-        })) as never;
-        const open = Effect.flatMap(fileStore(home), (store) => sealedVault(store, source));
-        const [a, b] = yield* Effect.all([open, open]);
-        yield* a.vault.write("profiles/work/a.json", "{}");
-        expect((yield* a.vault.read("profiles/work/a.json"))._tag).toBe("Found");
-        // Another process deletes the profile, which forgets its key.
-        yield* b.vault.remove("profiles/work", { recursive: true });
-        yield* a.vault.write("profiles/work/b.json", '{"after":true}');
-
-        const reopened = yield* open;
-        const read = yield* reopened.vault.read("profiles/work/b.json");
-        expect(read).toEqual({ _tag: "Found", text: '{"after":true}' });
-      }),
-    ),
-  options,
-);
-
-it.live(
-  "refuses to write with a key none of the profile's documents are sealed with",
-  () =>
-    withTempHome((home) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const profiles = yield* ProfileStore;
-        yield* profiles.createProfile("work");
-        yield* profiles.setProviderConfig("work", "Neon", { method: "token" });
-        // The source now hands out another key, as a misconfigured one would.
-        yield* fs.writeFileString(
-          keyFilePath(home, "work"),
-          Buffer.from(yield* generateKeyBytes).toString("hex"),
-        );
-        resetVaults();
-
-        const refused = yield* profiles
-          .setProviderConfig("work", "Cloudflare", { method: "token" })
-          .pipe(Effect.flip);
-        expect(refused.message).toContain("and the key its source holds is");
-        expect(yield* fs.exists(path.join(home, "profiles/work/cloudflare.sealed"))).toBe(false);
-      }),
-    ),
-  options,
-);
-
-it.live(
   "refuses to rename a profile whose documents are sealed with more than one key",
   () =>
     withTempHome((home) =>
@@ -358,32 +303,6 @@ it.live(
 );
 
 it.live(
-  "leaves a provider document in a newer profile format alone",
-  () =>
-    withTempHome((home) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const profiles = yield* ProfileStore;
-        yield* profiles.createProfile("work");
-        const vault = yield* getVault;
-        const document = JSON.stringify({ format: "alchemy.profile/v2", provider: "Cloudflare" });
-        yield* vault.write("profiles/work/cloudflare.json", document);
-
-        expect((yield* profiles.getProfile("work"))?.providers).toEqual({});
-        const entries = yield* fs.readDirectory(path.join(home, "profiles/work"));
-        expect(entries.some((entry) => entry.includes(".invalid-"))).toBe(false);
-        const error = yield* profiles
-          .setProviderConfig("work", "Cloudflare", { method: "x" })
-          .pipe(Effect.flip);
-        expect(error.message).toContain("newer format");
-        const after = yield* vault.read("profiles/work/cloudflare.json");
-        expect(after).toEqual({ _tag: "Found", text: document });
-      }),
-    ),
-  options,
-);
-
-it.live(
   "a key source that errors fails the call instead of serving plaintext",
   () =>
     withTempHome((home) =>
@@ -406,7 +325,7 @@ it.live(
 );
 
 it.live(
-  "a plaintext profile an older alchemy wrote beside a sealed one is a conflict left alone",
+  "a plaintext copy an older alchemy wrote beside a sealed one is the newer, and replaces it",
   () =>
     withTempHome((home) =>
       Effect.gen(function* () {
@@ -414,22 +333,16 @@ it.live(
         const profiles = yield* ProfileStore;
         yield* profiles.createProfile("work");
         yield* profiles.setProviderConfig("work", "Neon", { method: "old" });
-        const sealed = yield* fs.readFileString(path.join(home, "profiles/work/neon.sealed"));
         // What an older copy writes on its next login: plaintext `.json`.
         const plain = path.join(home, "profiles/work/neon.json");
-        const plainText = providerDocument("Neon", { method: "new" });
-        yield* fs.writeFileString(plain, plainText);
+        yield* fs.writeFileString(plain, providerDocument("Neon", { method: "new" }));
+        resetVaults();
 
-        expect((yield* profiles.getProfile("work"))?.providers.Neon).toBeUndefined();
-        const error = yield* profiles
-          .setProviderConfig("work", "Neon", { method: "newer" })
-          .pipe(Effect.flip);
-        expect(error.message).toContain("remove the one you don't want");
+        expect((yield* profiles.getProfile("work"))?.providers.Neon).toEqual({ method: "new" });
+        expect(yield* fs.exists(plain)).toBe(false);
         expect(
-          (yield* profiles.deleteProviderConfig("work", "Neon").pipe(Effect.flip)).message,
-        ).toContain("Refusing to remove");
-        expect(yield* fs.readFileString(plain)).toBe(plainText);
-        expect(yield* fs.readFileString(path.join(home, "profiles/work/neon.sealed"))).toBe(sealed);
+          yield* fs.readFileString(path.join(home, "profiles/work/neon.sealed")),
+        ).not.toContain("new");
       }),
     ),
   options,
@@ -485,33 +398,6 @@ it.live(
 );
 
 it.live(
-  "refuses to delete a provider document in a newer profile format",
-  () =>
-    withTempHome((home) =>
-      Effect.gen(function* () {
-        const profiles = yield* ProfileStore;
-        yield* profiles.createProfile("work");
-        const vault = yield* getVault;
-        const document = JSON.stringify({ format: "alchemy.profile/v2", provider: "Cloudflare" });
-        yield* vault.write("profiles/work/cloudflare.json", document);
-
-        expect(
-          (yield* profiles.deleteProviderConfig("work", "Cloudflare").pipe(Effect.flip)).message,
-        ).toContain("newer format");
-        expect((yield* profiles.deleteProfile("work").pipe(Effect.flip)).message).toContain(
-          "newer format",
-        );
-        expect(yield* vault.read("profiles/work/cloudflare.json")).toEqual({
-          _tag: "Found",
-          text: document,
-        });
-        void home;
-      }),
-    ),
-  options,
-);
-
-it.live(
   "deletes nothing of a profile when any document in it can't be read",
   () =>
     withTempHome((home) =>
@@ -538,30 +424,7 @@ it.live(
 );
 
 it.live(
-  "deletes nothing when a nested document is in a newer profile format",
-  () =>
-    withTempHome(() =>
-      Effect.gen(function* () {
-        const profiles = yield* ProfileStore;
-        yield* profiles.createProfile("work");
-        const vault = yield* getVault;
-        const document = JSON.stringify({ format: "alchemy.profile/v2" });
-        yield* vault.write("profiles/work/nested/cloudflare.json", document);
-
-        expect((yield* profiles.deleteProfile("work").pipe(Effect.flip)).message).toContain(
-          "newer format",
-        );
-        expect(yield* vault.read("profiles/work/nested/cloudflare.json")).toEqual({
-          _tag: "Found",
-          text: document,
-        });
-      }),
-    ),
-  options,
-);
-
-it.live(
-  "the v0 migration leaves credentials it can't read where they are",
+  "the v0 migration keeps credentials it can't read, in its backup",
   () =>
     withTempHome((home) =>
       Effect.gen(function* () {
@@ -580,7 +443,12 @@ it.live(
 
         const profiles = yield* ProfileStore;
         yield* profiles.readManifest;
-        expect(yield* fs.exists(future)).toBe(true);
+        const backup = (yield* fs.readDirectory(home)).find((entry) =>
+          entry.startsWith(".profiles-v0-"),
+        );
+        expect(yield* fs.exists(path.join(home, backup!, "credentials/work/future.sealed"))).toBe(
+          true,
+        );
         expect(yield* fs.exists(path.join(home, "profiles.json"))).toBe(false);
       }),
     ),
@@ -652,7 +520,7 @@ it.live(
 );
 
 it.live(
-  "renaming a profile takes its key along, and deleting one forgets it",
+  "renaming a profile seals it again under the new name, and deleting one forgets its key",
   () =>
     withTempHome((home) =>
       Effect.gen(function* () {
@@ -662,11 +530,12 @@ it.live(
         yield* profiles.setProviderConfig("work", "Neon", { method: "token" });
         const vault = yield* getVault;
         yield* vault.write("credentials/work/neon.json", JSON.stringify({ token: "t" }));
-        const key = yield* fs.readFileString(keyFilePath(home, "work"));
 
         yield* profiles.renameProfile("work", "job");
-        expect(yield* fs.readFileString(keyFilePath(home, "job"))).toBe(key);
+        expect(yield* fs.exists(keyFilePath(home, "job"))).toBe(true);
         expect(yield* fs.exists(keyFilePath(home, "work"))).toBe(false);
+        expect(yield* fs.exists(path.join(home, "profiles/work"))).toBe(false);
+        expect(yield* fs.exists(path.join(home, "credentials/work"))).toBe(false);
         resetVaults();
         expect((yield* profiles.getProfile("job"))?.providers.Neon).toEqual({ method: "token" });
         expect(yield* (yield* getVault).read("credentials/job/neon.json")).toEqual({
@@ -768,7 +637,7 @@ it.live(
 );
 
 it.live(
-  "won't rename a profile onto a name that already has a different key",
+  "renaming onto a name with a key left behind seals with that key and keeps it",
   () =>
     withTempHome((home) =>
       Effect.gen(function* () {
@@ -780,12 +649,10 @@ it.live(
         const stale = "ab".repeat(32);
         yield* fs.writeFileString(keyFilePath(home, "job"), `${stale}\n`);
 
-        const error = yield* profiles.renameProfile("work", "job").pipe(Effect.flip);
-        expect(error.message).toContain("already holds a different key for profile 'job'");
+        yield* profiles.renameProfile("work", "job");
         expect((yield* fs.readFileString(keyFilePath(home, "job"))).trim()).toBe(stale);
-        expect(yield* fs.exists(path.join(home, "profiles/job"))).toBe(false);
         resetVaults();
-        expect((yield* profiles.getProfile("work"))?.providers.Neon).toEqual({ method: "token" });
+        expect((yield* profiles.getProfile("job"))?.providers.Neon).toEqual({ method: "token" });
       }),
     ),
   options,

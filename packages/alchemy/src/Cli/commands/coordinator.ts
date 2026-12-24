@@ -3,16 +3,13 @@ import { Command, Flag } from "effect/cli";
 import * as Argument from "effect/cli/Argument";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import path from "pathe";
 import { serve } from "../../Auth/Coordinator.ts";
 import {
   BUILTIN_KEY_SOURCES,
   type KeySpec,
   keySources,
   keySpecFor,
-  keyFilePath,
   keyringByDefault,
   openKeySource,
   readConfig,
@@ -21,11 +18,10 @@ import {
 import { withLock } from "../../Auth/Lock.ts";
 import { globalDirPath, PROFILE_NAME_PATTERN, rootDir } from "../../Auth/Paths.ts";
 import { DEFAULT_PROFILE_NAME } from "../../Auth/Profile.ts";
-import { encodeKey, importKey } from "../../Auth/Seal.ts";
+import { importKey } from "../../Auth/Seal.ts";
 import { KEY_LOCK, openCoordinatorVault, type Vault } from "../../Auth/Vault.ts";
 import * as Contributions from "../../Contributions.ts";
 import * as Interaction from "../../Interaction.ts";
-import { writeFileAtomic } from "../../Util/AtomicFile.ts";
 import {
   coordinatorCli,
   globalDependencies,
@@ -33,7 +29,6 @@ import {
   installedVersion,
   installGlobal,
   BASE_PACKAGES,
-  packageName,
   profileRole,
 } from "../../Util/GlobalInstall.ts";
 import { PlatformServices } from "../../Util/PlatformServices.ts";
@@ -146,15 +141,6 @@ const sourceFor = (spec: KeySpec, profile: string) =>
       remove: impl.remove(withProfile),
     };
   });
-
-/** Whether `spec` holds `key` for `profile`; a source that fails holds nothing. */
-const holds = (spec: KeySpec, profile: string, key: Uint8Array) =>
-  Effect.gen(function* () {
-    const read = yield* Effect.result((yield* sourceFor(spec, profile)).read);
-    return read._tag === "Success" && read.success !== undefined && sameBytes(read.success, key);
-  });
-
-const sameBytes = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 
 /**
  * The concrete source behind a spec: `auto` resolves to the key file when it
@@ -276,7 +262,7 @@ const keyMoveCommand = Command.make(
       Effect.gen(function* () {
         const profiles = profile === undefined ? yield* storedProfiles(sealed.vault) : [profile];
         const config = yield* readConfig;
-        const moves: Array<{ name: string; from: KeySpec; key: Uint8Array }> = [];
+        const moves: Array<{ name: string; from: KeySpec }> = [];
         // Copy every key first; the config changes only once all are in place.
         for (const name of profiles) {
           // Read through the configured source first: `auto` treats a keyring
@@ -318,7 +304,7 @@ const keyMoveCommand = Command.make(
                 });
               }
             }
-            moves.push({ name, from, key });
+            moves.push({ name, from });
           }
         }
         if (profile === undefined) {
@@ -326,92 +312,31 @@ const keyMoveCommand = Command.make(
         } else {
           yield* writeConfig({ keys: { ...config.keys, [profile]: target } });
         }
-        // Removing old copies, checking the new ones and putting old copies
-        // back run uninterrupted: Ctrl-C in between could leave a key only in
-        // memory.
-        yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            const removed: Array<{ name: string; from: KeySpec; key: Uint8Array }> = [];
-            for (const { name, from, key } of moves) {
-              // The old and new places can be one under two names (`auto` and
-              // `keyring`); removing the old copy there would remove the only one.
-              const to = yield* holderOf(target, name);
-              if (JSON.stringify(to) === JSON.stringify(from)) continue;
-              // A removal that fails may still have happened (its helper was
-              // interrupted after deleting): count it as removed either way.
-              removed.push({ name, from, key });
-              const removal = yield* Effect.result((yield* sourceFor(from, name)).remove);
-              // A command can read the very copy just removed: check the key is
-              // still where it went. A failing read counts as not holding it.
-              if (yield* holds(target, name, key)) {
-                if (removal._tag === "Failure") {
-                  return yield* new UserInputError({
-                    message:
-                      `The keys now live in '${source}', but removing the old copy for profile '${name}' ` +
-                      `from '${from.source}' failed (${removal.failure.message}). It, and the old copies ` +
-                      "of any profiles after it, may still be there; remove them yourself if you want them gone.",
-                  });
-                }
-                continue;
-              }
-              // Put back every copy removed so far, then the config they match.
-              const keys = { ...config.keys };
-              const notes: string[] = [];
-              for (const old of removed) {
-                const recovered = yield* Effect.result(
-                  Effect.gen(function* () {
-                    const back = yield* sourceFor(old.from, old.name);
-                    if (back.writable) yield* Effect.ignore(back.write(old.key));
-                    if (yield* holds(old.from, old.name, old.key)) return;
-                    // The old place didn't take it back: keep it in a key file,
-                    // beside (never over) a different key already there.
-                    const file = { source: "file" } satisfies KeySpec;
-                    const existing = yield* Effect.result((yield* sourceFor(file, old.name)).read);
-                    // A file that can't be read is taken too: it may be a key.
-                    const free =
-                      existing._tag === "Success" &&
-                      (existing.success === undefined || sameBytes(existing.success, old.key));
-                    if (!free) {
-                      // Named after the key, so it can't be a profile's key file
-                      // or another key's recovery copy.
-                      const fs = yield* FileSystem.FileSystem;
-                      const kid = (yield* importKey(old.key)).kid;
-                      const aside = `${keyFilePath(yield* rootDir, old.name)}.recovered-${kid}`;
-                      // The same directory preparation the file source does.
-                      yield* fs.makeDirectory(path.dirname(aside), { recursive: true });
-                      yield* fs.chmod(path.dirname(aside), 0o700);
-                      yield* writeFileAtomic(fs, aside, `${encodeKey(old.key)}\n`, 0o600);
-                      notes.push(`the key for ${old.name} is in ${aside}`);
-                      return;
-                    }
-                    yield* (yield* sourceFor(file, old.name)).write(old.key);
-                    keys[old.name] = file;
-                    notes.push(`the key for ${old.name} is now in its key file`);
-                  }),
-                );
-                if (recovered._tag === "Failure") {
-                  notes.push(
-                    `the key for ${old.name} could not be put back: ${recovered.failure.message}`,
-                  );
-                }
-              }
-              yield* writeConfig(profile === undefined ? { key: config.key, keys } : { keys });
-              return yield* new UserInputError({
-                message:
-                  `'${source}' stopped holding the key for profile '${name}' when its old copy was removed ` +
-                  "(does it read that copy?). The old copies and the previous config were put back" +
-                  (notes.length > 0 ? `, except that ${notes.join("; ")}.` : "."),
-              });
-            }
-          }),
-        );
-        return profiles.length;
+        // Remove old copies only into a built-in place alchemy writes itself,
+        // and never when old and new are one place under two names (`auto`
+        // and `keyring`). A command or a plugin's source may read the very
+        // copy it would replace, so for those the old copy stays.
+        const kept: string[] = [];
+        const removesOld = ["auto", "file", "keyring"].includes(target.source);
+        for (const { name, from } of moves) {
+          const to = yield* holderOf(target, name);
+          if (JSON.stringify(to) === JSON.stringify(from)) continue;
+          if (!removesOld) {
+            kept.push(`${name} (${from.source})`);
+            continue;
+          }
+          yield* (yield* sourceFor(from, name)).remove;
+        }
+        return { count: profiles.length, kept };
       }),
     );
     yield* Interaction.success(
-      profile === undefined
-        ? `${moved} profile key${moved === 1 ? "" : "s"} now live in '${source}', and new profiles' keys will too.`
-        : `The key for profile '${profile}' now lives in '${source}'.`,
+      (profile === undefined
+        ? `${moved.count} profile key${moved.count === 1 ? "" : "s"} now live in '${source}', and new profiles' keys will too.`
+        : `The key for profile '${profile}' now lives in '${source}'.`) +
+        (moved.kept.length > 0
+          ? ` The old copies are still there: ${moved.kept.join(", ")}. Remove them yourself once '${source}' works.`
+          : ""),
     );
   }, inCoordinator),
 ).pipe(Command.withDescription("Move profile keys to another place"));
@@ -459,13 +384,8 @@ const packages = Argument.String("package").pipe(
 const pluginAddCommand = Command.make(
   "add",
   { packages },
+  // `installGlobal` refuses alchemy and its peers before touching anything.
   Effect.fn(function* ({ packages }) {
-    const base = packages.filter((spec) => BASE_PACKAGES.includes(packageName(spec)));
-    if (base.length > 0) {
-      return yield* new UserInputError({
-        message: `${base.join(", ")} is part of the global install, not a plugin. Use \`alchemy upgrade\` to change its version.`,
-      });
-    }
     const version = yield* coordinatorVersion;
     // alchemy's own packages release with it: pin them to the coordinator.
     const add = packages.map((name) =>
@@ -483,15 +403,10 @@ const pluginAddCommand = Command.make(
 const pluginRemoveCommand = Command.make(
   "remove",
   { packages },
+  // `installGlobal` refuses alchemy and its peers before touching anything.
   Effect.fn(function* ({ packages }) {
-    const base = packages.filter((spec) => BASE_PACKAGES.includes(packageName(spec)));
-    if (base.length > 0) {
-      return yield* new UserInputError({
-        message: `${base.join(", ")} is part of the global install, not a plugin.`,
-      });
-    }
     const installed = globalDependencies(yield* rootDir);
-    const remove = packages.filter((name) => name in installed && !BASE_PACKAGES.includes(name));
+    const remove = packages.filter((name) => name in installed);
     if (remove.length === 0) {
       return yield* new UserInputError({ message: `None of ${packages.join(", ")} is installed.` });
     }
