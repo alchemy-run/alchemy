@@ -12,7 +12,8 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
     const cwd = yield* sandbox.exec(["pwd"]);
     if (cwd.exitCode !== 0 || !cwd.stdout.startsWith("/"))
       return yield* failure(cwd.stderr || "Sandbox has no absolute working directory");
-    root = cwd.stdout.trimEnd();
+    // Only the newline `pwd` adds: a directory's name can end in a space.
+    root = cwd.stdout.replace(/\n$/, "");
   }
   const checked = async (args: string[]) => {
     const result = await run(sandbox.exec(args));

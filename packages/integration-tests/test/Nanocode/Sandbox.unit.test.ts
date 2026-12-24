@@ -135,6 +135,101 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.live(
+    "read counts a file's own lines, and takes whole numbers for its range",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const path = yield* Path.Path;
+        const files = {
+          empty: "",
+          ended: "one\n\ntwo\n",
+          open: "one\ntwo",
+          windows: "one\r\ntwo\r\n",
+        };
+        for (const [name, content] of Object.entries(files))
+          yield* fs.writeFileString(path.join(root, name), content);
+        const script = scripted(`
+          const read = (name, range) =>
+            tools.read({ path: ${JSON.stringify(root)} + "/" + name, ...range })
+              .catch(() => "refused");
+          text("<" + JSON.stringify([
+            await read("empty"), await read("ended"), await read("open"), await read("windows"),
+            await read("ended", { offset: 0, limit: 1 }), await read("ended", { offset: 3 }),
+            await read("ended", { offset: 1.5 }), await read("ended", { limit: -1 }),
+          ]) + ">");
+        `);
+        const { text } = yield* Effect.gen(function* () {
+          return yield* (yield* Editor).get("lines").prompt("Read.");
+        }).pipe(
+          Effect.provide(
+            Editor.toLayer({ description: "Read." })`Use ${AI.CodeMode(AI.Read)}.`.pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  HarnessLive,
+                  CodingTools,
+                  AI.DefaultModel(Scripted),
+                  RuntimeContext.phantom,
+                ),
+              ),
+              Layer.provideMerge(
+                Layer.mergeAll(script, localSandboxes(root), SqliteStorage(":memory:")),
+              ),
+            ),
+          ),
+        );
+        expect(JSON.parse(text.slice(text.indexOf("<") + 1, text.lastIndexOf(">")))).toEqual([
+          { content: "", lines: 0 },
+          { content: "1\tone\n2\t\n3\ttwo", lines: 3 },
+          { content: "1\tone\n2\ttwo", lines: 2 },
+          { content: "1\tone\r\n2\ttwo\r", lines: 2 },
+          { content: "1\tone", lines: 3 },
+          { content: "3\ttwo", lines: 3 },
+          "refused",
+          "refused",
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 10000 },
+  );
+  test.live(
+    "a workspace whose directory ends in a space keeps its files there",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = path.join(yield* fs.makeTempDirectoryScoped(), "project ");
+        yield* fs.makeDirectory(root);
+        const workspaces = Layer.succeed(AI.Workspaces, {
+          mount: Effect.succeed({
+            lasting: true,
+            open: () => Effect.succeed({ directory: root }),
+          }),
+        });
+        const sandboxes = AI.LocalSandboxes().pipe(
+          Layer.provide(Layer.merge(workspaces, BunServices.layer)),
+        );
+        yield* Effect.gen(function* () {
+          yield* (yield* Editor).get("spaced").prompt("Set the status.");
+        }).pipe(
+          Effect.provide(
+            EditorLive.pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  HarnessLive,
+                  CodingTools,
+                  AI.DefaultModel(Scripted),
+                  RuntimeContext.phantom,
+                ),
+              ),
+              Layer.provideMerge(Layer.mergeAll(model, sandboxes, SqliteStorage(":memory:"))),
+            ),
+          ),
+        );
+        expect(yield* fs.readFileString(path.join(root, file))).toBe("ready");
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 10000 },
+  );
+  test.live(
     "native cells use structured tool results and the configured fetch policy",
     () =>
       Effect.gen(function* () {

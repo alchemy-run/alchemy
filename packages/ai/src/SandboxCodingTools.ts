@@ -70,10 +70,10 @@ export const Read = AI.Read.make(
     parameters: Schema.Struct({
       path: Schema.String.annotate({ description: "Path of the file" }),
       offset: Schema.optional(
-        Schema.Number.annotate({ description: "First line to return, from 1 (default 1)" }),
+        Schema.Natural.annotate({ description: "First line to return, from 1 (default 1)" }),
       ),
       limit: Schema.optional(
-        Schema.Number.annotate({ description: "How many lines to return (default 2000)" }),
+        Schema.Natural.annotate({ description: "How many lines to return (default 2000)" }),
       ),
     }),
     failure: Schema.String,
@@ -87,7 +87,9 @@ export const Read = AI.Read.make(
   inSandbox(
     Effect.fn(function* ({ path, offset, limit }) {
       const sandbox = yield* Sandbox;
-      const all = (yield* sandbox.readTextFile(path)).split("\n");
+      const text = yield* sandbox.readTextFile(path);
+      // The newline that ends a file starts no line. A `\r` stays: `edit` has to match it.
+      const all = text === "" ? [] : text.replace(/\n$/, "").split("\n");
       const first = Math.max(1, offset ?? 1);
       return {
         content: tail(
