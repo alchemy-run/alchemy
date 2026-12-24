@@ -15,12 +15,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -78,7 +80,7 @@ export type InstanceProps = {
    * `cluster` is a full resource name. Immutable — changing it replaces
    * the instance. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -194,7 +196,7 @@ export type InstanceProps = {
   /**
    * Password of `migrationsUser`.
    */
-  migrationsPassword?: string | Redacted.Redacted<string>;
+  migrationsPassword?: Redacted.Redacted<string>;
 };
 
 export type Instance = Resource<
@@ -255,8 +257,39 @@ export type Instance = Resource<
     migrationsHashes: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  InstanceLookup
 >;
+
+/**
+ * Props for {@link Instance.lookup}: find an instance this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface InstanceLookup {
+  /**
+   * Instance id (the `{instance}` segment of
+   * `.../clusters/{cluster}/instances/{instance}`). Must match
+   * `[a-z]([a-z0-9-]{0,61}[a-z0-9])?`.
+   */
+  instanceId: string;
+  /**
+   * Parent cluster id or full resource name
+   * (`projects/{project}/locations/{location}/clusters/{cluster}`).
+   */
+  cluster: string;
+  /**
+   * Region of the parent cluster (`us-central1`, …). Ignored when `cluster`
+   * is a full resource name. `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An AlloyDB instance (compute attached to a cluster).
@@ -308,7 +341,7 @@ export type Instance = Resource<
  * ```typescript
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * const primary = yield* GCP.AlloyDB.Instance("Primary", {
  *   cluster: cluster.name,
@@ -316,7 +349,7 @@ export type Instance = Resource<
  *   dataApiAccess: "ENABLED",
  *   migrations: "./migrations",
  *   migrationsUser: "postgres",
- *   migrationsPassword: "change-me",
+ *   migrationsPassword: Redacted.make("change-me"),
  * });
  * ```
  *
@@ -324,6 +357,19 @@ export type Instance = Resource<
  * needs no route to the cluster's network. The deploying identity needs
  * `alloydb.instances.executeSql`. Set `migrationsDatabase` to target a
  * database other than `postgres`.
+ *
+ * ### Looking up an existing instance
+ * `Instance.lookup` references an instance Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared instance.
+ *
+ * **Example:** Reference an existing instance
+ * ```typescript
+ * const instance = GCP.AlloyDB.Instance.lookup({
+ *   instanceId: "my-instance",
+ *   cluster: "my-cluster",
+ * });
+ * ```
  *
  * @resource
  * @category AlloyDB
@@ -452,29 +498,6 @@ const toId = (id: string, instanceId: string | undefined, existing?: string) =>
     );
   });
 
-const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
 const specifiedChanged = (
   desired: Record<string, unknown> | undefined,
   observed: Record<string, unknown> | undefined,
@@ -487,7 +510,7 @@ const specifiedChanged = (
     picked[key] = value;
     current[key] = observed?.[key];
   }
-  return fingerprint(picked) !== fingerprint(current);
+  return stablePrunedJson(picked) !== stablePrunedJson(current);
 };
 
 const toMachineConfig = (
@@ -738,6 +761,17 @@ export const InstanceProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ instanceId, cluster, location }) {
+      const env = yield* GcpEnvironment.current;
+      const ref = parseClusterRef(cluster, env.project, location ?? env.region);
+      if (ref.clusterId.length === 0) return undefined;
+      const existing = yield* getByName(
+        resourceName(ref.project, ref.location, ref.clusterId, instanceId),
+      );
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       if (output?.name) {
@@ -812,15 +846,11 @@ export const InstanceProvider = () =>
         yield* (
           instanceType === "SECONDARY"
             ? alloydb.createsecondaryProjectsLocationsClustersInstances({
+                ...body,
                 parent,
                 instanceId,
-                body,
               })
-            : alloydb.createProjectsLocationsClustersInstances({
-                parent,
-                instanceId,
-                body,
-              })
+            : alloydb.createProjectsLocationsClustersInstances({ ...body, parent, instanceId })
         ).pipe(
           Effect.catchTag("Conflict", () => Effect.undefined),
           Effect.tap((created) =>
@@ -855,7 +885,7 @@ export const InstanceProvider = () =>
       const displayNameChanged = (observedDisplayName ?? "") !== (news.displayName ?? "");
       const annotationsChanged =
         news.annotations !== undefined &&
-        fingerprint(stringMapOf(current.annotations)) !== fingerprint(news.annotations);
+        stablePrunedJson(stringMapOf(current.annotations)) !== stablePrunedJson(news.annotations);
       const machineChanged = specifiedChanged(
         news.machineConfig as Record<string, unknown> | undefined,
         current.machineConfig as Record<string, unknown> | undefined,
@@ -869,7 +899,8 @@ export const InstanceProvider = () =>
         (current.activationPolicy ?? "") !== news.activationPolicy;
       const flagsChanged =
         news.databaseFlags !== undefined &&
-        fingerprint(stringMapOf(current.databaseFlags)) !== fingerprint(news.databaseFlags);
+        stablePrunedJson(stringMapOf(current.databaseFlags)) !==
+          stablePrunedJson(news.databaseFlags);
       const readPoolChanged =
         news.readPoolConfig !== undefined &&
         (current.readPoolConfig?.nodeCount ?? 0) !==
@@ -940,27 +971,24 @@ export const InstanceProvider = () =>
 
         const patched = yield* alloydb
           .patchProjectsLocationsClustersInstances({
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: news.annotations,
+            machineConfig,
+            availabilityType: news.availabilityType,
+            gceZone: news.gceZone,
+            activationPolicy: news.activationPolicy,
+            databaseFlags: news.databaseFlags,
+            readPoolConfig,
+            queryInsightsConfig: news.queryInsightsConfig,
+            observabilityConfig: news.observabilityConfig,
+            clientConnectionConfig: news.clientConnectionConfig,
+            networkConfig: news.networkConfig,
+            pscInstanceConfig: news.pscInstanceConfig,
+            connectionPoolConfig: news.connectionPoolConfig,
+            dataApiAccess: news.dataApiAccess,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: news.annotations,
-              machineConfig,
-              availabilityType: news.availabilityType,
-              gceZone: news.gceZone,
-              activationPolicy: news.activationPolicy,
-              databaseFlags: news.databaseFlags,
-              readPoolConfig,
-              queryInsightsConfig: news.queryInsightsConfig,
-              observabilityConfig: news.observabilityConfig,
-              clientConnectionConfig: news.clientConnectionConfig,
-              networkConfig: news.networkConfig,
-              pscInstanceConfig: news.pscInstanceConfig,
-              connectionPoolConfig: news.connectionPoolConfig,
-              dataApiAccess: news.dataApiAccess,
-            },
           })
           .pipe(
             Effect.retry({

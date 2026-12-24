@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -22,7 +23,6 @@ import {
   normalizeLocation,
   parentOf,
   parseName,
-  stableJson,
   toPhysicalId,
   listLocations,
 } from "./names.ts";
@@ -42,7 +42,7 @@ export type ReasoningEngineProps = {
   reasoningEngineId?: string;
   /**
    * Vertex AI location. Immutable — changing it replaces the engine.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -302,8 +302,7 @@ export const ReasoningEngineProvider = () =>
       if (current === undefined) {
         const created = yield* retryWriteQuota(
           aiplatform.createProjectsLocationsReasoningEngines({
-            parent,
-            body: compact({
+            ...compact({
               displayName,
               description: news.description,
               labels: desiredLabels,
@@ -311,6 +310,7 @@ export const ReasoningEngineProvider = () =>
               contextSpec: news.contextSpec,
               encryptionSpec: news.encryptionSpec,
             }),
+            parent,
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -344,9 +344,7 @@ export const ReasoningEngineProvider = () =>
         ].filter((field): field is string => field !== undefined);
         const patched = yield* retryWriteQuota(
           aiplatform.patchProjectsLocationsReasoningEngines({
-            name: observedName,
-            updateMask: updateMask.join(","),
-            body: compact({
+            ...compact({
               name: observedName,
               displayName,
               description: news.description,
@@ -354,6 +352,8 @@ export const ReasoningEngineProvider = () =>
               spec: news.spec,
               etag: current.etag,
             }),
+            name: observedName,
+            updateMask: updateMask.join(","),
           }),
         );
         yield* waitForOperation(patched);

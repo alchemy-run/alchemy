@@ -3,17 +3,18 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   encodeOwnership,
   expandParent,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationParent,
@@ -43,7 +44,7 @@ export type SourceProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * source. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -102,8 +103,32 @@ export type Source = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SourceLookup
 >;
+
+/**
+ * Props for {@link Source.lookup}: find a source this stack doesn't manage
+ * by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface SourceLookup {
+  /**
+   * Source id (the `{source}` segment of
+   * `projects/{project}/locations/{location}/sources/{source}`).
+   */
+  sourceId: string;
+  /**
+   * Region (`us-central1`, …). `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Migration Center source that streams asset frames into a project.
@@ -128,6 +153,16 @@ export type Source = Resource<
  *   type: "SOURCE_TYPE_DISCOVERY_CLIENT",
  *   description: "on-prem scanner",
  * });
+ * ```
+ *
+ * ### Looking up an existing source
+ * `Source.lookup` references a source Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared source.
+ *
+ * **Example:** Reference an existing source
+ * ```typescript
+ * const source = GCP.MigrationCenter.Source.lookup({ sourceId: "my-source" });
  * ```
  *
  * @resource
@@ -217,6 +252,15 @@ export const SourceProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ sourceId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, sourceId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const sourceId = yield* toPhysicalId(id, olds?.sourceId, output?.sourceId, "source");
@@ -250,14 +294,12 @@ export const SourceProvider = () =>
       if (current === undefined) {
         const created = yield* mc
           .createProjectsLocationsSources({
+            type,
+            displayName,
+            description,
+            priority: news.priority,
             parent: locationParent(env.project, location),
             sourceId,
-            body: {
-              type,
-              displayName,
-              description,
-              priority: news.priority,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -272,7 +314,8 @@ export const SourceProvider = () =>
 
       const descriptionChanged = (current.description ?? "") !== description;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
-      const priorityChanged = fingerprint(current.priority) !== fingerprint(news.priority);
+      const priorityChanged =
+        stablePrunedJson(current.priority) !== stablePrunedJson(news.priority);
       const mask = fieldMask([
         descriptionChanged && "description",
         displayNameChanged && "displayName",
@@ -281,14 +324,11 @@ export const SourceProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* mc.patchProjectsLocationsSources({
+          displayName,
+          description,
+          priority: news.priority,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            displayName,
-            description,
-            priority: news.priority,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

@@ -132,6 +132,7 @@ export const withManagedHttpShutdown = (
     yield* Effect.addFinalizer((exit) => Scope.close(dependencies, exit));
     yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
 
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the host runs the user's program and re-raises its first failure as-is
     const fiber = yield* program.pipe(
       Effect.provideService(ManagedHttpShutdown, {
         scope,
@@ -163,9 +164,10 @@ export const withManagedHttpShutdown = (
       }),
       Effect.forkChild,
     );
-    const interrupted = yield* Effect.raceFirst(
-      Deferred.await(signal).pipe(Effect.as(true)),
-      Fiber.await(fiber).pipe(Effect.as(false)),
+    const interrupted = yield* signal.pipe(
+      Deferred.await,
+      Effect.as(true),
+      Effect.raceFirst(Fiber.await(fiber).pipe(Effect.as(false))),
     );
     yield* Effect.sync(beginShutdown);
     // Neither HTTP drain nor one worker's finalizers may delay another's stop.
@@ -194,6 +196,7 @@ export const withManagedHttpShutdown = (
     for (const cause of failures) {
       yield* Effect.logError("Managed process cleanup failed", cause);
     }
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the host runs the user's program and re-raises its first failure as-is
     if (failures.length > 0) return yield* Effect.failCause(failures[0]!);
     if (timedOut) {
       return yield* new ManagedHttpShutdownOperationFailed({

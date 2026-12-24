@@ -1,4 +1,5 @@
 export * as Auth from "./AuthProvider.ts";
+export * from "./BackupPolicy.ts";
 export { type BaseBranchAttributes, type BaseBranchProps, makeBranchProvider } from "./Branch.ts";
 export {
   Credentials,
@@ -11,4 +12,5 @@ export * from "./Database.ts";
 export * from "./MySQL/index.ts";
 export * from "./Postgres/index.ts";
 export * from "./Providers.ts";
+export * from "./ServiceToken.ts";
 export * from "./Util.ts";

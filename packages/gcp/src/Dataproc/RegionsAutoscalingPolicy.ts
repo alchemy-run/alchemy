@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -17,7 +18,6 @@ import {
   defaultWorkerConfig,
   defaultYarnConfig,
   emptyOnMissing,
-  fingerprint,
   hasAlchemyLabelMap,
   normalizeLocation,
   parseResourceName,
@@ -32,7 +32,7 @@ export type RegionsAutoscalingPolicyProps = Omit<AutoscalingPolicyProps, "locati
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * policy. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   region?: string;
 };
@@ -163,7 +163,7 @@ const policyChanged = (current: dataproc.AutoscalingPolicy, desired: dataproc.Au
   !sameJson(current.workerConfig, desired.workerConfig) ||
   !sameJson(current.secondaryWorkerConfig, desired.secondaryWorkerConfig) ||
   (current.clusterType ?? "") !== (desired.clusterType ?? "") ||
-  fingerprint(current.basicAlgorithm) !== fingerprint(desired.basicAlgorithm);
+  stablePrunedJson(current.basicAlgorithm) !== stablePrunedJson(desired.basicAlgorithm);
 
 export const RegionsAutoscalingPolicyProvider = () =>
   Provider.succeed(RegionsAutoscalingPolicy, {
@@ -242,8 +242,8 @@ export const RegionsAutoscalingPolicyProvider = () =>
       if (current === undefined) {
         const created = yield* dataproc
           .createProjectsRegionsAutoscalingPolicies({
+            ...desired,
             parent: regionParent(env.project, region),
-            body: desired,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -259,11 +259,8 @@ export const RegionsAutoscalingPolicyProvider = () =>
 
       if (labelsChanged || policyChanged(current, desired)) {
         current = yield* dataproc.updateProjectsRegionsAutoscalingPolicies({
+          ...desired,
           name: current.name ?? name,
-          body: {
-            ...desired,
-            name: current.name ?? name,
-          },
         });
       }
 

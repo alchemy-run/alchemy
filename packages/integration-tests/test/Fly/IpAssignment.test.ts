@@ -2,14 +2,18 @@ import * as Fly from "@alchemy.run/fly";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { fetchFrom, httpService, nginx } from "./fixtures/flycast.ts";
 import { flyApi } from "./limit.ts";
+import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
@@ -42,6 +46,40 @@ const listedHas = (appName: string, ip: string) =>
     .listAppIPAssignments({ app_name: appName })
     .pipe(Effect.map((res) => (res.ips ?? []).find((item) => item.ip === ip)));
 
+const assignedAddresses = (appName: string) =>
+  machines
+    .listAppIPAssignments({ app_name: appName })
+    .pipe(Effect.map((res) => (res.ips ?? []).filter((item) => item.egress !== true)));
+
+// Fly sometimes answers 500 to an IP allocation. This wraps the real fetch and answers the
+// first allocation with a 500: after sending it to Fly when `allocated` (Fly allocated the
+// address anyway), or without sending it (nothing was allocated).
+const failFirstAllocation = (allocated: boolean) => {
+  let failed = false;
+  const fetch = (
+    input: Parameters<typeof globalThis.fetch>[0],
+    init?: Parameters<typeof globalThis.fetch>[1],
+  ): Promise<Response> => {
+    const isAllocation =
+      init?.method === "POST" &&
+      /\/v1\/apps\/[^/]+\/ip_assignments$/.test(new URL(String(input)).pathname);
+    if (failed || !isAllocation) return globalThis.fetch(input, init);
+    failed = true;
+    const internalError = () =>
+      new Response(JSON.stringify({ error: "internal server error" }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      });
+    return allocated
+      ? globalThis.fetch(input, init).then(internalError)
+      : Promise.resolve(internalError());
+  };
+  return Effect.provideService(
+    FetchHttpClient.Fetch,
+    Object.assign(fetch, { preconnect: globalThis.fetch.preconnect }),
+  );
+};
+
 // Every case deploys its own stack, so they run concurrently; the flyApi limit
 // caps the load on Fly.
 describe.concurrent("IpAssignment", () => {
@@ -60,6 +98,10 @@ describe.concurrent("IpAssignment", () => {
             });
             return { app, ip };
           }),
+        );
+        yield* expectFound(
+          Fly.IpAssignment.lookup({ appName: created.ip.appName, ip: created.ip.ip }),
+          created.ip,
         );
 
         expect(created.ip.ip).toEqual(expect.any(String));
@@ -151,6 +193,24 @@ describe.concurrent("IpAssignment", () => {
 
         const oldGone = yield* waitUntilIpGone(created.app.appName, created.ip.ip);
         expect(oldGone).toEqual("gone");
+
+        // Fly reports region: "" (normalized to undefined) for shared_v4; explicit
+        // region: "global" must stay stable instead of looping replacements.
+        const globalSharedProgram = Effect.gen(function* () {
+          const app = yield* Fly.App("IpReplaceApp");
+          const ip = yield* Fly.IpAssignment("Public", {
+            app,
+            type: "shared_v4",
+            region: "global",
+          });
+          return { app, ip };
+        });
+        const globalSharedPlan = yield* stack.plan(globalSharedProgram);
+        expect(globalSharedPlan.resources.Public?.action).not.toEqual("replace");
+        const globalShared = yield* stack.deploy(globalSharedProgram);
+        expect(globalShared.ip.ip).toEqual(replaced.ip.ip);
+        const globalSharedNoop = yield* stack.plan(globalSharedProgram);
+        expect(globalSharedNoop.resources.Public?.action).toEqual("noop");
 
         yield* stack.destroy();
 
@@ -247,7 +307,7 @@ describe.concurrent("IpAssignment", () => {
   );
 
   test.provider(
-    "an existing Flycast address is adopted and a public v6 is still allocated",
+    "an existing Flycast address requires adopt(true) and a public v6 is still allocated",
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
@@ -259,13 +319,27 @@ describe.concurrent("IpAssignment", () => {
         });
         expect(existing.network).toMatchObject({ name: "" });
 
+        const refused = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("IpFlycastAdoptApp");
+              const flycast = yield* Fly.IpAssignment("Flycast", {
+                app,
+                type: "private_v6",
+              });
+              return { flycast };
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(refused).toBeInstanceOf(OwnedBySomeoneElse);
+
         const deployed = yield* stack.deploy(
           Effect.gen(function* () {
             const app = yield* Fly.App("IpFlycastAdoptApp");
             const flycast = yield* Fly.IpAssignment("Flycast", {
               app,
               type: "private_v6",
-            });
+            }).pipe(adopt(true));
             const publicV6 = yield* Fly.IpAssignment("PublicV6", {
               app,
               type: "v6",
@@ -277,15 +351,22 @@ describe.concurrent("IpAssignment", () => {
         expect(deployed.flycast.type).toEqual("private_v6");
         expect(deployed.publicV6.type).toEqual("v6");
         expect(deployed.publicV6.ip).not.toEqual(existing.ip);
-        expect(yield* observedNetwork(app.appName, deployed.publicV6.ip)).toBeNull();
+        const publicNetwork = yield* observedNetwork(app.appName, deployed.publicV6.ip);
+        expect(publicNetwork).toBeNull();
         const listed = yield* machines.listAppIPAssignments({
           app_name: app.appName,
         });
         expect(listed.ips ?? []).toHaveLength(2);
 
         yield* stack.destroy();
-        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
-      }).pipe(logLevel),
+        const appGone = yield* waitUntilAppGone(app.appName);
+        expect(appGone).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
     { tags, timeout: 120_000 },
   );
 
@@ -558,5 +639,394 @@ describe.concurrent("IpAssignment", () => {
       ],
       timeout: 120_000,
     },
+  );
+
+  test.provider(
+    "a 500 that still allocated the address does not allocate a second one",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const { app, ip } = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("IpAllocated500App");
+              const ip = yield* Fly.IpAssignment("Ip", { app, type: "v6" });
+              return { app, ip };
+            }),
+          )
+          .pipe(failFirstAllocation(true));
+        const assigned = yield* assignedAddresses(app.appName);
+        expect(assigned.map((item) => item.ip)).toEqual([ip.ip]);
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
+      }).pipe(logLevel),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "a 500 that allocated nothing retries the allocation",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const { app, ip } = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("IpFailed500App");
+              const ip = yield* Fly.IpAssignment("Ip", { app, type: "v6" });
+              return { app, ip };
+            }),
+          )
+          .pipe(failFirstAllocation(false));
+        const assigned = yield* assignedAddresses(app.appName);
+        expect(assigned.map((item) => item.ip)).toEqual([ip.ip]);
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
+      }).pipe(logLevel),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "ignores an existing egress_v6 address when allocating and destroying a v6 assignment",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const app = yield* stack.deploy(Fly.App("IpEgressApp"));
+        const egress = yield* machines.createAppIPAssignment({
+          app_name: app.appName,
+          type: "egress_v6",
+          region: "iad",
+        });
+        expect(egress.ip).toEqual(expect.any(String));
+        expect(egress.egress).toBe(true);
+        const egressIp = egress.ip ?? "";
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpEgressApp");
+            const ip = yield* Fly.IpAssignment("PublicV6", {
+              app,
+              type: "v6",
+            });
+            return { app, ip };
+          }),
+        );
+        expect(deployed.ip.type).toEqual("v6");
+        expect(deployed.ip.ip).toContain(":");
+        expect(deployed.ip.ip).not.toEqual(egressIp);
+
+        const listed = yield* machines.listAppIPAssignments({ app_name: app.appName });
+        const allIps = listed.ips ?? [];
+        const observedEgress = allIps.find((item) => item.ip === egressIp);
+        const observedIngress = allIps.find((item) => item.ip === deployed.ip.ip);
+        expect(observedEgress?.egress).toBe(true);
+        expect(observedIngress?.egress).not.toBe(true);
+
+        const provider = yield* Provider.findProvider(Fly.IpAssignment);
+        const managedRows = yield* provider.list();
+        expect(managedRows.find((row) => row.ip === deployed.ip.ip)?.type).toEqual("v6");
+        expect(managedRows.find((row) => row.ip === egressIp)?.type).toEqual("egress_v6");
+
+        // Removing the IpAssignment must release only the ingress v6 and leave egress_v6 intact.
+        yield* stack.deploy(Fly.App("IpEgressApp"));
+        const ingressGone = yield* waitUntilIpGone(app.appName, deployed.ip.ip);
+        expect(ingressGone).toEqual("gone");
+
+        const afterRemove = yield* machines.listAppIPAssignments({ app_name: app.appName });
+        const remainingEgress = (afterRemove.ips ?? []).find((item) => item.ip === egressIp);
+        expect(remainingEgress?.ip).toEqual(egressIp);
+        expect(remainingEgress?.egress).toBe(true);
+
+        yield* stack.destroy();
+        const appGone = yield* waitUntilAppGone(app.appName);
+        expect(appGone).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "egress_v6 allocates a static outbound address, replaces on region change, and releases it",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const program = (region: string) =>
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpEgressOwnedApp");
+            const egress = yield* Fly.IpAssignment("Egress", {
+              app,
+              type: "egress_v6",
+              region,
+            });
+            const publicV6 = yield* Fly.IpAssignment("PublicV6", { app, type: "v6" });
+            return { app, egress, publicV6 };
+          });
+
+        const created = yield* stack.deploy(program("iad"));
+        expect(created.egress.type).toEqual("egress_v6");
+        expect(created.egress.region).toEqual("iad");
+        expect(created.egress.ip).toContain(":");
+        expect(created.publicV6.type).toEqual("v6");
+        expect(created.publicV6.ip).not.toEqual(created.egress.ip);
+
+        const observed = yield* listedHas(created.app.appName, created.egress.ip);
+        expect(observed?.egress).toBe(true);
+        expect(observed?.region).toEqual("iad");
+        const observedPublic = yield* listedHas(created.app.appName, created.publicV6.ip);
+        expect(observedPublic?.egress).not.toBe(true);
+
+        const noop = yield* stack.plan(program("iad"));
+        expect(noop.resources.Egress?.action).toEqual("noop");
+        expect(noop.resources.PublicV6?.action).toEqual("noop");
+
+        const replaced = yield* stack.deploy(program("ord"));
+        expect(replaced.egress.type).toEqual("egress_v6");
+        expect(replaced.egress.region).toEqual("ord");
+        expect(replaced.egress.ip).not.toEqual(created.egress.ip);
+        expect(replaced.publicV6.ip).toEqual(created.publicV6.ip);
+        expect(yield* waitUntilIpGone(created.app.appName, created.egress.ip)).toEqual("gone");
+        const observedReplaced = yield* listedHas(created.app.appName, replaced.egress.ip);
+        expect(observedReplaced?.egress).toBe(true);
+        expect(observedReplaced?.region).toEqual("ord");
+
+        // Removing the egress assignment releases only the egress address.
+        yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpEgressOwnedApp");
+            const publicV6 = yield* Fly.IpAssignment("PublicV6", { app, type: "v6" });
+            return { app, publicV6 };
+          }),
+        );
+        expect(yield* waitUntilIpGone(created.app.appName, replaced.egress.ip)).toEqual("gone");
+        const publicKept = yield* listedHas(created.app.appName, created.publicV6.ip);
+        expect(publicKept?.ip).toEqual(created.publicV6.ip);
+
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(created.app.appName)).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "refuses adopting a foreign egress_v6 without adopt(true) and adopts it with adopt(true)",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const app = yield* stack.deploy(Fly.App("IpForeignEgressApp"));
+        const foreign = yield* machines.createAppIPAssignment({
+          app_name: app.appName,
+          type: "egress_v6",
+          region: "iad",
+        });
+        expect(foreign.ip).toEqual(expect.any(String));
+        const foreignIp = foreign.ip ?? "";
+
+        const program = Effect.gen(function* () {
+          const app = yield* Fly.App("IpForeignEgressApp");
+          return yield* Fly.IpAssignment("Egress", { app, type: "egress_v6", region: "iad" });
+        });
+        const refused = yield* stack.deploy(program).pipe(Effect.flip);
+        expect(refused).toBeInstanceOf(OwnedBySomeoneElse);
+        const stillThere = yield* listedHas(app.appName, foreignIp);
+        expect(stillThere?.ip).toEqual(foreignIp);
+
+        const adopted = yield* stack.deploy(program.pipe(adopt(true)));
+        expect(adopted.ip).toEqual(foreignIp);
+        expect(adopted.type).toEqual("egress_v6");
+
+        yield* stack.destroy();
+        expect(yield* waitUntilIpGone(app.appName, foreignIp)).toEqual("gone");
+        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "refuses adopting a foreign ingress v6 without adopt(true) and adopts it with adopt(true)",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const app = yield* stack.deploy(Fly.App("IpForeignV6App"));
+        const foreign = yield* machines.createAppIPAssignment({
+          app_name: app.appName,
+          type: "v6",
+        });
+        expect(foreign.ip).toEqual(expect.any(String));
+        const foreignIp = foreign.ip ?? "";
+
+        const refused = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("IpForeignV6App");
+              return yield* Fly.IpAssignment("PublicV6", {
+                app,
+                type: "v6",
+              });
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(refused).toBeInstanceOf(OwnedBySomeoneElse);
+
+        const stillThere = yield* listedHas(app.appName, foreignIp);
+        expect(stillThere?.ip).toEqual(foreignIp);
+
+        const adopted = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpForeignV6App");
+            return yield* Fly.IpAssignment("PublicV6", {
+              app,
+              type: "v6",
+            }).pipe(adopt(true));
+          }),
+        );
+        expect(adopted.ip).toEqual(foreignIp);
+        expect(adopted.type).toEqual("v6");
+
+        yield* stack.destroy();
+        const ipGone = yield* waitUntilIpGone(app.appName, foreignIp);
+        expect(ipGone).toEqual("gone");
+        const appGone = yield* waitUntilAppGone(app.appName);
+        expect(appGone).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "clearing region replaces the assignment instead of keeping the regional address",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpRegionClearApp");
+            const ip = yield* Fly.IpAssignment("Regional", {
+              app,
+              type: "v6",
+              region: "iad",
+            });
+            return { app, ip };
+          }),
+        );
+        expect(created.ip.type).toEqual("v6");
+        expect(created.ip.region).toEqual("iad");
+
+        // Clearing region must still plan a replace when an unrelated sibling prop is unresolved.
+        const planWithUnresolvedSibling = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpRegionClearApp");
+            const pendingOrgApp = yield* Fly.App("IpRegionPendingOrgApp");
+            const ip = yield* Fly.IpAssignment("Regional", {
+              app,
+              type: "v6",
+              orgSlug: pendingOrgApp.orgSlug,
+            });
+            return { app, ip };
+          }),
+        );
+        expect(planWithUnresolvedSibling.resources.Regional?.action).toEqual("replace");
+
+        // An unresolved non-replacing sibling prop (orgSlug) alone does not force a replace.
+        const planWithUnresolvedOrgOnly = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpRegionClearApp");
+            const pendingOrgApp = yield* Fly.App("IpRegionPendingOrgApp");
+            const ip = yield* Fly.IpAssignment("Regional", {
+              app,
+              type: "v6",
+              region: "iad",
+              orgSlug: pendingOrgApp.orgSlug,
+            });
+            return { app, ip };
+          }),
+        );
+        expect(planWithUnresolvedOrgOnly.resources.Regional?.action).toEqual("update");
+
+        // An in-place App update keeps appName stable; the address must not be replaced.
+        const planWithAppUpdate = yield* stack.plan(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpRegionClearApp", { enableSubdomains: true });
+            const ip = yield* Fly.IpAssignment("Regional", {
+              app,
+              type: "v6",
+              region: "iad",
+            });
+            return { app, ip };
+          }),
+        );
+        expect(planWithAppUpdate.resources.IpRegionClearApp?.action).toEqual("update");
+        expect(planWithAppUpdate.resources.Regional?.action).not.toEqual("replace");
+
+        // An unresolved immutable app reference must plan a replace.
+        const planWithUnresolvedApp = yield* stack.plan(
+          Effect.gen(function* () {
+            const pendingApp = yield* Fly.App("IpRegionPendingReplacementApp");
+            const ip = yield* Fly.IpAssignment("Regional", {
+              app: pendingApp,
+              type: "v6",
+              region: "iad",
+            });
+            return { app: pendingApp, ip };
+          }),
+        );
+        expect(planWithUnresolvedApp.resources.Regional?.action).toEqual("replace");
+
+        const clearProgram = Effect.gen(function* () {
+          const app = yield* Fly.App("IpRegionClearApp");
+          const ip = yield* Fly.IpAssignment("Regional", {
+            app,
+            type: "v6",
+          });
+          return { app, ip };
+        });
+
+        const clearPlan = yield* stack.plan(clearProgram);
+        expect(clearPlan.resources.Regional?.action).toEqual("replace");
+
+        const replaced = yield* stack.deploy(clearProgram);
+        expect(replaced.ip.ip).not.toEqual(created.ip.ip);
+        expect(replaced.ip.type).toEqual("v6");
+        expect(replaced.ip.region).toEqual("global");
+
+        const oldGone = yield* waitUntilIpGone(created.app.appName, created.ip.ip);
+        expect(oldGone).toEqual("gone");
+
+        const assigned = yield* assignedAddresses(created.app.appName);
+        expect(assigned.map((item) => item.ip)).toEqual([replaced.ip.ip]);
+        expect(assigned[0]?.region).toEqual("global");
+
+        const noopPlan = yield* stack.plan(clearProgram);
+        expect(noopPlan.resources.Regional?.action).toEqual("noop");
+
+        yield* stack.destroy();
+        const ipGone = yield* waitUntilIpGone(replaced.app.appName, replaced.ip.ip);
+        expect(ipGone).toEqual("gone");
+        const appGone = yield* waitUntilAppGone(replaced.app.appName);
+        expect(appGone).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    { tags, timeout: 120_000 },
   );
 });

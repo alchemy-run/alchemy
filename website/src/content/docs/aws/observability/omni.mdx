@@ -1,0 +1,177 @@
+---
+title: CloudWatch Omni
+description: CloudWatch Omni's domains and spaces, where people sign in and own SLOs over your telemetry, plus lookup tables for queries and experiments that score AI agents.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**CloudWatch Omni** is a workspace over your account's telemetry. People sign in to a **domain**, the account's one entry point, with its own sign-in URL. Work happens in **spaces** inside it: each space holds SLOs, alerts and dashboards, and reads the account's telemetry through an IAM role the space assumes, its **operator role**. Beside the domain, the account keeps **lookup tables** that queries join against, and **experiments** that score an AI agent's answers.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["domain lookup", "domain experiment", "role experiment"], colGap: 3 },
+    { id: "domain", label: "acme-observability", type: "domain · sign-in URL", parent: "account", icon: "building" },
+    { id: "space", label: "production", type: "space", parent: "domain", dashed: true },
+    { id: "slo", label: "CheckoutAvailability", type: "SLO", parent: "space", icon: "target", tone: "accent" },
+    { id: "role", label: "SpaceOperator", type: "IAM role", parent: "account", icon: "id-card" },
+    { id: "lookup", label: "service_owners", type: "lookup table", parent: "account", icon: "table" },
+    { id: "experiment", label: "SupportAgent", type: "experiment", parent: "account", icon: "flask-conical" },
+  ]}
+  links={[{ from: "space", to: "role", label: "assumes" }]}
+  caption="People sign in to the domain and work in its spaces. A space reads the account's telemetry as its operator role. Lookup tables and experiments belong to the account, outside any domain."
+/>
+
+## Create a domain and a space
+
+An account has one domain. Its name becomes its sign-in URL (`https://<name>.cloudwatch-omni.global.app.aws`), so it's unique across all of Omni:
+
+```typescript title="alchemy.run.ts"
+const domain = yield* AWS.CloudWatchOmni.Domain("Observability", {
+  domainName: "acme-observability",
+});
+```
+
+A space needs an operator role that trusts CloudWatch and carries AWS's managed `CloudWatchOmniSpaceAccessPolicy`:
+
+```typescript title="alchemy.run.ts"
+const { accountId } = yield* AWS.AWSEnvironment.current;
+
+const operator = yield* AWS.IAM.Role("SpaceOperator", {
+  assumeRolePolicyDocument: {
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Effect: "Allow",
+        Principal: { Service: "cloudwatch.amazonaws.com" },
+        Action: ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity", "sts:SetContext"],
+        Condition: { StringEquals: { "aws:SourceAccount": accountId } },
+      },
+    ],
+  },
+  managedPolicyArns: ["arn:aws:iam::aws:policy/CloudWatchOmniSpaceAccessPolicy"],
+});
+
+const space = yield* AWS.CloudWatchOmni.Space("Production", {
+  domainId: domain.domainId,
+  dataAccessRoleArn: operator.roleArn,
+});
+```
+
+Moving a space to another domain, or giving it another operator role, replaces it. A domain with spaces in it can't be deleted until they are, so destroy deletes the spaces first.
+
+## Own an SLO in a space
+
+A space's SLOs read the OpenTelemetry metrics your code [exports](/aws/observability/opentelemetry), with PromQL:
+
+```typescript title="alchemy.run.ts"
+yield* AWS.CloudWatchOmni.Slo("CheckoutAvailability", {
+  spaceId: space.spaceId,
+  serviceAttributes: { serviceName: "checkout" },
+  sli: {
+    events: {
+      good: { language: "PROMQL", expression: 'sum(rate(checkouts_total{outcome="ok"}[$__interval]))' },
+      total: { language: "PROMQL", expression: "sum(rate(checkouts_total[$__interval]))" },
+    },
+  },
+  objective: { target: 99.9, timeWindow: { rolling: { days: 30 } } },
+});
+```
+
+See [SLOs](/aws/observability/slos) for period-based SLOs and reading the error budget from a runtime.
+
+## Join queries to a lookup table
+
+A **lookup table** is a CSV your telemetry queries can join against, like which team owns each service:
+
+```typescript title="alchemy.run.ts"
+yield* AWS.CloudWatchOmni.Lookup("ServiceOwners", {
+  description: "Which team owns each service",
+  body: ["service,team", "checkout,payments", "search,discovery"].join("\n"),
+});
+```
+
+Changing `body` replaces the table's contents in place. A runtime reads it back with the `GetLookupData` binding.
+
+## Score an AI agent with experiments
+
+An **experiment** evaluates an AI agent against a set of cases. Each **run** records how the agent answered each case, as results in a log group under `/aws/cloudwatch/experiments/`. CloudWatch writes those results as an execution role, which only CloudWatch, acting for this account's experiments, may assume:
+
+```typescript title="alchemy.run.ts"
+const { accountId, region } = yield* AWS.AWSEnvironment.current;
+
+const results = yield* AWS.Logs.LogGroup("ExperimentResults", {
+  logGroupName: "/aws/cloudwatch/experiments/support-agent",
+});
+
+const role = yield* AWS.IAM.Role("ExperimentRole", {
+  assumeRolePolicyDocument: {
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Effect: "Allow",
+        Principal: { Service: "cloudwatch.amazonaws.com" },
+        Action: ["sts:AssumeRole"],
+        Condition: {
+          StringEquals: { "aws:SourceAccount": accountId },
+          ArnLike: { "aws:SourceArn": `arn:aws:cloudwatch:${region}:${accountId}:experiment/*` },
+        },
+      },
+    ],
+  },
+  inlinePolicies: {
+    results: {
+      Version: "2012-10-17",
+      Statement: [
+        { Effect: "Allow", Action: ["logs:DescribeLogGroups"], Resource: ["*"] },
+        {
+          Effect: "Allow",
+          Action: ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+          Resource: [`arn:aws:logs:${region}:${accountId}:log-group:/aws/cloudwatch/experiments/*`],
+        },
+      ],
+    },
+  },
+});
+
+const experiment = yield* AWS.CloudWatchOmni.Experiment("SupportAgent", {
+  target: { serviceName: "support-agent", environment: "production", definition: { custom: {} } },
+  dataset: { executionRoleArn: role.roleArn, resultsLogGroup: results.logGroupName },
+});
+```
+
+With a `custom` target, your own code reports each run. Each case lists the turns of the conversation, each naming the trace your agent recorded for it:
+
+```typescript title="src/evaluate.ts"
+Effect.gen(function* () {
+  const putResults = yield* AWS.CloudWatchOmni.PutExperimentRunResults(SupportAgent);
+  const completeRun = yield* AWS.CloudWatchOmni.CompleteExperimentRun(SupportAgent);
+  return {
+    fetch: Effect.gen(function* () {
+      yield* putResults({
+        runId: "nightly-2026-12-01",
+        run: {
+          producer: { kind: "CUSTOM", name: "nightly-suite" },
+          dataset: { source: "OTHER", name: "golden-set" },
+        },
+        results: [
+          {
+            caseId: "refund-policy",
+            executionStatus: "COMPLETED",
+            turns: [{ traceId, input: "What is the refund window?", output: "30 days." }],
+          },
+        ],
+      });
+      const { run } = yield* completeRun({ runId: "nightly-2026-12-01" });
+      return HttpServerResponse.json(run);
+    }),
+  };
+});
+```
+
+To have CloudWatch call the agent itself, point the target at a Bedrock AgentCore runtime (`definition: { agentCoreRuntime: { runtimeArn } }`) and start runs with `StartExperimentRun`.
+
+## Good to know
+
+- The domain is one per account. A second `Domain` in the same account fails.
+- A freshly created execution role takes a few seconds to be usable, and creating the experiment waits for it.
+- Observations and anomaly detection are in preview, and need Telemetry Intelligence turned on for the account. They aren't covered yet.

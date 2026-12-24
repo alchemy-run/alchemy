@@ -2,9 +2,7 @@ import * as databrew from "@distilled.cloud/aws/databrew";
 import { diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-
-/** ARN partition — the testing account is on the standard AWS partition. */
-const PARTITION = "aws";
+import { partitionOf } from "../Partition.ts";
 
 /** `arn:aws:databrew:{region}:{account}:{type}/{name}` */
 export const databrewArn = (
@@ -12,7 +10,7 @@ export const databrewArn = (
   accountId: string,
   type: "dataset" | "recipe" | "project" | "job" | "ruleset" | "schedule",
   name: string,
-) => `arn:${PARTITION}:databrew:${region}:${accountId}:${type}/${name}`;
+) => `arn:${partitionOf(region)}:databrew:${region}:${accountId}:${type}/${name}`;
 
 /**
  * Fetch the observed DataBrew tags for a resource ARN as a plain record.
@@ -97,23 +95,3 @@ export const cleanMap = (
   Object.fromEntries(
     Object.entries(map ?? {}).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
-
-/**
- * Canonical (key-sorted) JSON — used to compare an observed wire-shaped
- * structure against the desired one so no-op updates can skip API calls
- * and recipe publishing only happens when the working copy actually changed.
- */
-export const canonicalJson = (value: unknown): string => JSON.stringify(sortKeys(value));
-
-const sortKeys = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([k, v]) => [k, sortKeys(v)]),
-    );
-  }
-  return value;
-};

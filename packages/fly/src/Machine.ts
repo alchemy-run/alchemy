@@ -1,4 +1,5 @@
 import type {
+  FlyFile,
   FlyMachineConfig,
   FlyMachineGuest,
   FlyMachineInit,
@@ -7,7 +8,7 @@ import type {
   FlyMachineService,
   Machine as FlyMachine,
 } from "@distilled.cloud/fly-io/machines";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, diffBindings, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
@@ -23,6 +24,7 @@ import {
 } from "./Deployment.ts";
 import { toEnvRecord } from "./hosted.ts";
 import {
+  canonicalContainers,
   sameContainerWorkload,
   toFlyContainers,
   validateMachineContainers,
@@ -33,6 +35,7 @@ import type { Providers } from "./Providers.ts";
 import {
   deleteReplicaSet,
   listReplicaSets,
+  lookupReplicaSet,
   observeReplicaSet,
   reconcileReplicas,
   resolveCount,
@@ -75,10 +78,6 @@ export interface MachineGuest {
    * @default 256
    */
   memoryMb?: number;
-  /** GPU kind, if this Machine should have a GPU. */
-  gpuKind?: string;
-  /** Number of GPUs. */
-  gpus?: number;
 }
 
 export interface MachineInit {
@@ -173,6 +172,14 @@ export interface MachineService {
 
 export type MachineMount = DiskSpec;
 
+/** A file Fly writes into the Machine before its process starts. */
+export interface MachineFile {
+  /** Absolute path in the Machine. */
+  guestPath: string;
+  /** Base64-encoded contents. */
+  rawValue: string;
+}
+
 /** Startup dependency on another named container in the same Machine. */
 export interface MachineContainerDependency {
   /** Name of another container in this Machine. */
@@ -232,7 +239,7 @@ export interface MachineContainer {
   entrypoint?: string[];
   /** Per-container environment variables; Fly applies these over Machine env. */
   env?: Record<string, string>;
-  /** Other named containers that must reach a startup condition first. */
+  /** Other named containers that must reach a startup condition first. Self-dependencies and cycles are rejected. */
   dependsOn?: MachineContainerDependency[];
   /** Native Pilot checks for this container. Deployment readiness is configured separately. */
   healthChecks?: MachineContainerHealthCheck[];
@@ -256,8 +263,8 @@ export interface MachinePropsBase {
    */
   name?: string;
   /**
-   * Region to start the Machine in (`iad`, `ewr`, `ord`, …). Changing it
-   * replaces the Machine.
+   * Region to start the Machine in (`iad`, `fra`, `sjc`, …). Changing it,
+   * including removing it from a Machine outside `iad`, replaces the Machine.
    *
    * @default "iad"
    */
@@ -328,12 +335,19 @@ export type MachineProps =
       containers?: never;
       /** Process init overrides for a single-image Machine. */
       init?: MachineInit;
+      /**
+       * Files Fly writes into a single-image Machine's filesystem before its
+       * process starts. Changing one updates the Machine in place and
+       * restarts it.
+       */
+      files?: MachineFile[];
     })
   | (MachinePropsBase & {
       /** Named containers run together in every Machine replica. */
       containers: MachineContainer[];
       image?: never;
       init?: never;
+      files?: never;
     });
 
 export type MachineImageRef = {
@@ -379,8 +393,24 @@ export type Machine = Resource<
     replicas: Replica[];
   },
   ServiceBinding,
-  Providers
+  Providers,
+  MachineLookup
 >;
+
+/**
+ * Props for {@link Machine.lookup}: find Machines this stack doesn't
+ * manage by their App and name.
+ */
+export interface MachineLookup {
+  /** Fly App name the Machines run in. */
+  appName: string;
+  /**
+   * Machine name (unique per App). Replicas named `{name}-{N}` are
+   * found with it, as are the replicas of an Alchemy Machine whose base
+   * name it is.
+   */
+  name: string;
+}
 
 /**
  * A Fly.Machine is a Firecracker VM running one image or a named container group.
@@ -430,7 +460,7 @@ export type Machine = Resource<
  * Each replica contains the entire group. Container checks and dependencies
  * control Pilot startup; configure Machine or service checks for deployment
  * readiness. Rolling updates can restart the entire group when one image
- * changes. Blue/green requires every named image to use an immutable
+ * changes. Blue/green requires every named image to use an immutable lowercase
  * `repository@sha256:` digest and cannot attach volumes. Alchemy replaces
  * the entire group and applies readiness policy before retiring predecessors.
  *
@@ -472,13 +502,14 @@ export type Machine = Resource<
  * ```typescript
  * const web = yield* Fly.Machine("Web", {
  *   app: Site,
- *   region: "ewr",
+ *   region: "lhr",
  *   image: "nginx:alpine",
  * });
  * ```
  *
  * :::caution[Changing `region` replaces the Machine]
- * The Machine is created in the new region. The old one is deleted.
+ * Unpinned Machines are created in the new region before the old one is deleted.
+ * Keeping the same explicit `name` in the same `App` deletes the old Machine first.
  * :::
  *
  * ### Guest size
@@ -493,26 +524,6 @@ export type Machine = Resource<
  *   region: "iad",
  *   image: "nginx:alpine",
  *   guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
- * });
- * ```
- *
- * ### GPU
- * Set `gpuKind` and `gpus` on `guest` when the Machine should have a
- * GPU.
- *
- * **Example:** GPU guest
- * ```typescript
- * const worker = yield* Fly.Machine("Worker", {
- *   app: Site,
- *   region: "iad",
- *   image: "my-gpu-image:tag",
- *   guest: {
- *     cpuKind: "performance",
- *     cpus: 2,
- *     memoryMb: 4096,
- *     gpuKind: "a10",
- *     gpus: 1,
- *   },
  * });
  * ```
  *
@@ -727,6 +738,28 @@ export type Machine = Resource<
  * });
  * ```
  *
+ * ### Files
+ * `files` are written into the Machine before its process starts, so
+ * configuration can ship with the Machine instead of the image.
+ * `rawValue` is the file's contents, base64-encoded. Changing a file
+ * updates the Machine in place and restarts it. Fly doesn't write them
+ * into named `containers`, so `files` needs `image`.
+ *
+ * **Example:** A config file
+ * ```typescript
+ * const worker = yield* Fly.Machine("Worker", {
+ *   app: Site,
+ *   region: "iad",
+ *   image: "my-image:tag",
+ *   files: [
+ *     {
+ *       guestPath: "/etc/app/config.json",
+ *       rawValue: btoa(JSON.stringify({ logLevel: "info" })),
+ *     },
+ *   ],
+ * });
+ * ```
+ *
  * ### Restart policy
  * `restart.policy` is `"no"`, `"always"`, `"on-failure"`, or
  * `"spot-price"`. `maxRetries` applies when the policy is
@@ -831,12 +864,24 @@ export type Machine = Resource<
  * });
  * ```
  *
- * Every published service needs its own service check. Before promotion, a
+ * Every published TCP service needs its own service check; published UDP
+ * services rely on Machine or sibling TCP readiness checks. Before promotion, a
  * failed candidate leaves the old generation serving. After possible promotion,
  * potentially serving replacements are preserved rather than blindly deleted.
  * Retry an interrupted deploy to finish promotion or retirement; destroy
  * discovers unfinished owned generations.
  * See the [deployment guide](/fly/compute/deployments) for recovery and limits.
+ *
+ * ### Looking up existing Machines
+ * `Machine.lookup` references Machines Alchemy doesn't manage (started with
+ * `fly machine run` or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ *
+ * **Example:** Reference an existing Machine
+ * ```typescript
+ * const worker = Fly.Machine.lookup({ appName: "my-app", name: "worker" });
+ * const address = worker.privateIp;
+ * ```
  *
  * @resource
  * @product Machine
@@ -896,16 +941,11 @@ const mergeDisks = (props: DiskSpec[] | undefined, bindingMounts: DiskSpec[]): D
   return [...byPath.values()];
 };
 
-const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => {
-  const fly: FlyMachineGuest = {
-    cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
-    cpus: guest?.cpus ?? DEFAULT_CPUS,
-    memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
-  };
-  if (guest?.gpuKind !== undefined) fly.gpu_kind = guest.gpuKind;
-  if (guest?.gpus !== undefined) fly.gpus = guest.gpus;
-  return fly;
-};
+const toFlyGuest = (guest: MachineGuest | undefined): FlyMachineGuest => ({
+  cpu_kind: guest?.cpuKind ?? DEFAULT_CPU_KIND,
+  cpus: guest?.cpus ?? DEFAULT_CPUS,
+  memory_mb: guest?.memoryMb ?? DEFAULT_MEMORY_MB,
+});
 
 const toFlyInit = (init: MachineInit): FlyMachineInit => ({
   cmd: init.cmd,
@@ -930,6 +970,9 @@ const desiredMetadata = (
   alchemy: Record<string, string>,
 ): Record<string, string> => ({ ...props.metadata, ...alchemy });
 
+const toFlyFiles = (files: MachineFile[] | undefined): FlyFile[] | undefined =>
+  files?.map((file) => ({ guest_path: file.guestPath, raw_value: file.rawValue }));
+
 const buildConfig = (input: {
   image: string | undefined;
   containers: FlyMachineConfig["containers"];
@@ -941,6 +984,7 @@ const buildConfig = (input: {
   restart: FlyMachineRestart | undefined;
   autoDestroy: boolean | undefined;
   init: FlyMachineInit | undefined;
+  files: FlyFile[] | undefined;
 }): FlyMachineConfig => ({
   image: input.image,
   containers: input.containers,
@@ -952,6 +996,7 @@ const buildConfig = (input: {
   restart: input.restart,
   auto_destroy: input.autoDestroy,
   init: input.init,
+  files: input.files,
 });
 
 const sameImage = (machine: FlyMachine, image: string) => {
@@ -971,9 +1016,7 @@ const sameImage = (machine: FlyMachine, image: string) => {
 const sameGuest = (observed: FlyMachineGuest | undefined, desired: FlyMachineGuest) =>
   (observed?.cpu_kind ?? DEFAULT_CPU_KIND) === desired.cpu_kind &&
   (observed?.cpus ?? DEFAULT_CPUS) === desired.cpus &&
-  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb &&
-  observed?.gpu_kind === desired.gpu_kind &&
-  observed?.gpus === desired.gpus;
+  (observed?.memory_mb ?? DEFAULT_MEMORY_MB) === desired.memory_mb;
 
 const sameEnv = (
   observed: Record<string, string | undefined> | undefined,
@@ -1000,6 +1043,23 @@ const sameRestart = (
 const sameInit = (observed: FlyMachineInit | undefined, desired: FlyMachineInit | undefined) =>
   deepEqual(observed ?? {}, desired ?? {}, { stripNullish: true });
 
+const canonicalFiles = (files: FlyFile[] | undefined) =>
+  [...(files ?? [])].sort((a, b) => (a.guest_path ?? "").localeCompare(b.guest_path ?? ""));
+
+const sameFiles = (observed: FlyFile[] | undefined, desired: FlyFile[] | undefined) =>
+  deepEqual(canonicalFiles(observed), canonicalFiles(desired), { stripNullish: true });
+
+const canonicalMachineProps = (props: MachineProps) => ({
+  ...props,
+  app: appNameOf(props.app),
+  region: props.region ?? DEFAULT_REGION,
+  files: props.files === undefined ? undefined : canonicalFiles(toFlyFiles(props.files)),
+  containers:
+    props.containers === undefined
+      ? undefined
+      : canonicalContainers(toFlyContainers(props.containers)),
+});
+
 const metadataChanged = (
   observed: Record<string, string | undefined> | undefined,
   desired: Record<string, string>,
@@ -1021,6 +1081,7 @@ const configDrifted = (
     restart: FlyMachineRestart | undefined;
     autoDestroy: boolean | undefined;
     init: FlyMachineInit | undefined;
+    files: FlyFile[] | undefined;
   },
 ) => {
   const config = machine.config;
@@ -1037,7 +1098,8 @@ const configDrifted = (
     metadataChanged(config?.metadata, desired.metadata) ||
     !sameRestart(config?.restart, desired.restart) ||
     (desired.autoDestroy ?? false) !== (config?.auto_destroy ?? false) ||
-    !sameInit(config?.init, desired.init)
+    !sameInit(config?.init, desired.init) ||
+    !sameFiles(config?.files, desired.files)
   );
 };
 
@@ -1068,12 +1130,17 @@ export const MachineProvider = () =>
     stables: ["region", "appName"],
     nuke: { dependsOn: ["Fly.App"] },
 
-    diff: Effect.fn(function* ({ news, output }) {
+    diff: Effect.fn(function* ({ olds, news, output, oldBindings, newBindings }) {
       if (news === undefined) return;
       if ("app" in news) {
-        const imageMode = { image: news.image, containers: news.containers, init: news.init };
+        const imageMode = {
+          image: news.image,
+          containers: news.containers,
+          init: news.init,
+          files: news.files,
+        };
         const imageModeResolved =
-          isResolved<Pick<MachineProps, "image" | "containers" | "init">>(imageMode);
+          isResolved<Pick<MachineProps, "image" | "containers" | "init" | "files">>(imageMode);
         if (imageModeResolved) yield* validateMachineContainers(imageMode);
         const settings: Input<
           Pick<
@@ -1133,25 +1200,50 @@ export const MachineProvider = () =>
           );
         }
       }
-      if (!isResolved(news))
-        return output?.rolloutPending ? { action: "update" as const } : undefined;
-      yield* validateMachineContainers(news);
       if (output === undefined) return undefined;
-      const desiredAppName = appNameOf(news.app);
-      const appChanged = desiredAppName !== undefined && desiredAppName !== output.appName;
-      const desiredName =
-        news.name !== undefined ? sanitizeFlyAppName(news.name) : (output.baseName ?? output.name);
-      const nameChanged = desiredName !== (output.baseName ?? output.name);
-      const desiredRegion = news.region ?? DEFAULT_REGION;
-      const regionChanged = desiredRegion !== output.region;
+      const fields = news as {
+        app?: Input<App | undefined>;
+        name?: Input<string | undefined>;
+        region?: Input<string | undefined>;
+      };
+      // A new or replaced App is unknown at plan time; either way the Machine moves.
+      const appChanged =
+        !isResolved(fields.app) || (appNameOf(fields.app) ?? output.appName) !== output.appName;
+      // A name or region that is still an Output is unknown, not changed: only
+      // a resolved value plans a replacement.
+      const nextName = isResolved(fields.name) ? fields.name : undefined;
+      const nameChanged =
+        nextName !== undefined && sanitizeFlyAppName(nextName) !== (output.baseName ?? output.name);
+      // An omitted region means the default, never the deployed one: the
+      // desired state comes from props alone.
+      const nextRegion = isResolved(fields.region) ? (fields.region ?? DEFAULT_REGION) : undefined;
+      const regionChanged = nextRegion !== undefined && nextRegion !== output.region;
       if (appChanged || nameChanged || regionChanged) {
         return {
           action: "replace" as const,
-          // Name is unique per App — same name in a new region cannot coexist.
-          deleteFirst: nameChanged === false && appChanged === false,
+          // Machine names are unique per App: delete first only when the
+          // replacement keeps (or may keep) a pinned name in the same App.
+          deleteFirst: !appChanged && fields.name !== undefined && !nameChanged,
         };
       }
-      return output.rolloutPending ? { action: "update" as const } : undefined;
+      if (output.rolloutPending) return { action: "update" as const };
+      if (
+        olds !== undefined &&
+        isResolved(news) &&
+        isResolved(newBindings) &&
+        deepEqual(canonicalMachineProps(olds), canonicalMachineProps(news)) &&
+        diffBindings(oldBindings ?? [], newBindings ?? []).every(
+          (binding) => binding.action === "noop",
+        )
+      ) {
+        return { action: "noop" as const };
+      }
+      return undefined;
+    }),
+
+    lookup: Effect.fn(function* ({ appName, name }) {
+      const found = yield* lookupReplicaSet({ appName, name });
+      return found === undefined ? undefined : toAttrs(found);
     }),
 
     read: Effect.fn(function* ({ id, fqn, instanceId, olds, output }) {
@@ -1186,7 +1278,7 @@ export const MachineProvider = () =>
         });
       }
       const name = yield* resolveMachineName(id, props.name, output?.baseName ?? output?.name);
-      const region = props.region ?? output?.region ?? DEFAULT_REGION;
+      const region = props.region ?? DEFAULT_REGION;
       const count = resolveCount(props.count);
       const skipLaunch = props.skipLaunch === true;
       const bound = mergeBindings(bindings ?? []);
@@ -1196,6 +1288,7 @@ export const MachineProvider = () =>
       const services = props.services?.map(toFlyService);
       const restart = props.restart ? toFlyRestart(props.restart) : undefined;
       const init = props.init ? toFlyInit(props.init) : undefined;
+      const files = toFlyFiles(props.files);
       const containers =
         props.containers === undefined ? undefined : toFlyContainers(props.containers);
 
@@ -1229,6 +1322,7 @@ export const MachineProvider = () =>
             restart,
             autoDestroy: props.autoDestroy,
             init,
+            files,
           }),
         buildConfig: ({ mounts, metadata }) =>
           buildConfig({
@@ -1242,6 +1336,7 @@ export const MachineProvider = () =>
             restart,
             autoDestroy: props.autoDestroy,
             init,
+            files,
           }),
       }).pipe(
         Effect.catchTag("Fly.ReplicaNotCreated", (error) =>

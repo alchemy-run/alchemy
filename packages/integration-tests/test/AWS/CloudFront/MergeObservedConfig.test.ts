@@ -1,6 +1,7 @@
 import { mergeWithObservedConfig } from "@alchemy.run/aws/CloudFront/Distribution";
 import { describe, expect, test } from "@alchemy.run/test";
 import type * as cloudfront from "@distilled.cloud/aws/cloudfront";
+import * as Redacted from "effect/Redacted";
 
 /**
  * A live distribution config as returned by `GetDistributionConfig` for a
@@ -73,7 +74,7 @@ const observed: cloudfront.DistributionConfig = {
     ],
   },
   CustomErrorResponses: { Quantity: 0 },
-  Comment: "",
+  Comment: Redacted.make(""),
   Logging: { Enabled: false, IncludeCookies: false, Bucket: "", Prefix: "" },
   PriceClass: "PriceClass_100",
   Enabled: true,
@@ -81,6 +82,8 @@ const observed: cloudfront.DistributionConfig = {
     CloudFrontDefaultCertificate: true,
     SSLSupportMethod: "vip",
     MinimumProtocolVersion: "TLSv1",
+    Certificate: "cloudfront-default",
+    CertificateSource: "cloudfront",
   },
   Restrictions: { GeoRestriction: { RestrictionType: "none", Quantity: 0 } },
   WebACLId: "",
@@ -142,7 +145,7 @@ const desired: cloudfront.DistributionConfig = {
       },
     ],
   },
-  Comment: "",
+  Comment: Redacted.make(""),
   Enabled: false,
   Restrictions: { GeoRestriction: { RestrictionType: "none", Quantity: 0 } },
   IsIPV6Enabled: true,
@@ -193,17 +196,126 @@ describe(
       }
     });
 
-    test("partial nested objects are completed member-wise, not replaced", () => {
-      // Desired sets CloudFrontDefaultCertificate only; the observed
-      // SSLSupportMethod / MinimumProtocolVersion carry over.
-      const mergedWithCert = mergeWithObservedConfig(
+    const acmArn = "arn:aws:acm:us-east-1:123456789012:certificate/first";
+    const acmConfig: cloudfront.ViewerCertificate = {
+      CloudFrontDefaultCertificate: false,
+      ACMCertificateArn: acmArn,
+      Certificate: acmArn,
+      CertificateSource: "acm",
+      SSLSupportMethod: "sni-only",
+      MinimumProtocolVersion: "TLSv1.2_2021",
+    };
+
+    test("an omitted certificate or a TLS-only update preserves the selected certificate", () => {
+      const withAcm = { ...observed, ViewerCertificate: acmConfig };
+      expect(mergeWithObservedConfig(desired, withAcm).ViewerCertificate).toEqual(acmConfig);
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { MinimumProtocolVersion: "TLSv1.2_2025" } },
+        withAcm,
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        ...acmConfig,
+        MinimumProtocolVersion: "TLSv1.2_2025",
+      });
+    });
+
+    test("selecting ACM does not inherit the default certificate or its legacy fields", () => {
+      const certificate: cloudfront.ViewerCertificate = {
+        ACMCertificateArn: acmArn,
+        SSLSupportMethod: "sni-only",
+        MinimumProtocolVersion: "TLSv1.2_2021",
+      };
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: certificate },
+        observed,
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        ...certificate,
+        CloudFrontDefaultCertificate: false,
+      });
+      expect(updated.PriceClass).toBe(observed.PriceClass);
+      expect(updated.Origins.Items[0]?.CustomHeaders).toEqual(
+        observed.Origins.Items[0]?.CustomHeaders,
+      );
+    });
+
+    test("selecting a custom certificate does not inherit the default certificate's TLS settings", () => {
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { ACMCertificateArn: acmArn } },
+        observed,
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        ACMCertificateArn: acmArn,
+        CloudFrontDefaultCertificate: false,
+      });
+    });
+
+    test("selecting the default certificate does not retain a custom certificate or its TLS settings", () => {
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { CloudFrontDefaultCertificate: true } },
+        { ...observed, ViewerCertificate: acmConfig },
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: true,
+        MinimumProtocolVersion: "TLSv1",
+      });
+    });
+
+    test("keeping the default certificate keeps its observed TLS settings", () => {
+      // UpdateDistribution rejects a config without MinimumProtocolVersion.
+      const updated = mergeWithObservedConfig(
         { ...desired, ViewerCertificate: { CloudFrontDefaultCertificate: true } },
         observed,
       );
-      expect(mergedWithCert.ViewerCertificate).toEqual({
+      expect(updated.ViewerCertificate).toEqual({
         CloudFrontDefaultCertificate: true,
         SSLSupportMethod: "vip",
         MinimumProtocolVersion: "TLSv1",
+      });
+    });
+
+    test("switching between IAM and ACM replaces the certificate source but preserves omitted TLS settings", () => {
+      const iamCertificateId = "IAMCERTIFICATEID";
+      const iam = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { IAMCertificateId: iamCertificateId } },
+        { ...observed, ViewerCertificate: acmConfig },
+      );
+      expect(iam.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: false,
+        IAMCertificateId: iamCertificateId,
+        SSLSupportMethod: "sni-only",
+        MinimumProtocolVersion: "TLSv1.2_2021",
+      });
+      const acm = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { ACMCertificateArn: acmArn } },
+        {
+          ...observed,
+          ViewerCertificate: {
+            ...iam.ViewerCertificate,
+            Certificate: iamCertificateId,
+            CertificateSource: "iam",
+          },
+        },
+      );
+      expect(acm.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: false,
+        ACMCertificateArn: acmArn,
+        SSLSupportMethod: "sni-only",
+        MinimumProtocolVersion: "TLSv1.2_2021",
+      });
+    });
+
+    test("replacing an ACM certificate does not inherit the old certificate identifier", () => {
+      const replacementArn = "arn:aws:acm:us-east-1:123456789012:certificate/second";
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { ACMCertificateArn: replacementArn } },
+        { ...observed, ViewerCertificate: acmConfig },
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: false,
+        ACMCertificateArn: replacementArn,
+        SSLSupportMethod: "sni-only",
+        MinimumProtocolVersion: "TLSv1.2_2021",
       });
     });
 
@@ -239,13 +351,27 @@ describe(
       });
     });
 
-    test("an origin absent from observed is passed through unchanged", () => {
+    // UpdateDistribution requires every member CloudFront fills on create,
+    // so an origin the update adds is completed with those defaults.
+    test("an origin absent from observed is completed with CloudFront's defaults", () => {
       const withNewOrigin = mergeWithObservedConfig(
         {
           ...desired,
           Origins: {
             Quantity: 1,
-            Items: [{ Id: "brand-new", DomainName: "new.example.com" } as cloudfront.Origin],
+            Items: [
+              {
+                Id: "brand-new",
+                DomainName: "new.example.com",
+                ConnectionAttempts: 2,
+                CustomOriginConfig: {
+                  HTTPPort: 80,
+                  HTTPSPort: 443,
+                  OriginProtocolPolicy: "https-only",
+                  OriginReadTimeout: 60,
+                },
+              } as cloudfront.Origin,
+            ],
           },
         },
         observed,
@@ -253,6 +379,18 @@ describe(
       expect(withNewOrigin.Origins?.Items?.[0]).toEqual({
         Id: "brand-new",
         DomainName: "new.example.com",
+        OriginPath: "",
+        CustomHeaders: { Quantity: 0 },
+        ConnectionAttempts: 2,
+        ConnectionTimeout: 10,
+        OriginShield: { Enabled: false },
+        CustomOriginConfig: {
+          HTTPPort: 80,
+          HTTPSPort: 443,
+          OriginProtocolPolicy: "https-only",
+          OriginReadTimeout: 60,
+          OriginKeepaliveTimeout: 5,
+        },
       });
     });
 
@@ -285,6 +423,10 @@ describe(
       expect(custom?.CustomOriginConfig?.OriginProtocolPolicy).toBe("https-only");
       expect(custom?.CustomHeaders).toEqual({ Quantity: 0 });
       expect(custom?.ConnectionAttempts).toBe(3);
+      // The new kind's config has no observed copy, so CloudFront's
+      // update-required defaults complete it.
+      expect(custom?.CustomOriginConfig?.OriginReadTimeout).toBe(30);
+      expect(custom?.CustomOriginConfig?.OriginKeepaliveTimeout).toBe(5);
     });
   },
 );

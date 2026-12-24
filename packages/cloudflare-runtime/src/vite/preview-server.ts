@@ -9,10 +9,21 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import type { BindingHooks, Module } from "../core/index.ts";
 import { DEFAULT_COMPATIBILITY_DATE } from "../core/internal/constants.ts";
+import { optionalEnv } from "../core/internal/Env.ts";
 import * as Runtime from "../core/Runtime.ts";
 import * as RuntimeServices from "../core/RuntimeServices.ts";
 import { PlatformServices } from "../Platform.ts";
 import type { CloudflareVitePluginOptions } from "./plugin.ts";
+import { workerSocketPath } from "./worker-request.ts";
+
+/**
+ * Cloudflare credentials, resolved on first use. Only remote bindings read
+ * them, so a local-only dev server starts without any.
+ */
+const lazyCredentials = Layer.succeed(
+  Credentials.Credentials,
+  Credentials.resolveFromEnv.pipe(Effect.orDie),
+);
 
 /**
  * The freshly built worker a preview server hosts: which directory holds the
@@ -36,6 +47,8 @@ export interface PreviewWorkerBuild {
 
 export interface PreviewServerHandle {
   readonly address: URL;
+  /** The runtime's Unix socket, when it serves on one; see `workerSocketPath`. */
+  readonly socketPath: string | undefined;
   readonly proxySharedSecret: string;
   readonly close: () => Promise<void>;
 }
@@ -68,7 +81,8 @@ export const startPreviewServer = async <B extends BindingHooks = BindingHooks>(
     const context =
       options.context ??
       (await makePreviewContext().pipe(Layer.buildWithScope(scope), Effect.runPromise));
-    const address = await serve(options, build, proxySharedSecret).pipe(
+    const socketPath = workerSocketPath();
+    const address = await serve(options, build, proxySharedSecret, socketPath).pipe(
       Effect.provide(context),
       Effect.provide(SecureRandom.layerWebCrypto),
       Scope.provide(scope),
@@ -76,6 +90,7 @@ export const startPreviewServer = async <B extends BindingHooks = BindingHooks>(
     );
     return {
       address,
+      socketPath,
       proxySharedSecret,
       close: async () => {
         await closeScope(scope);
@@ -129,9 +144,11 @@ const makeHandleSweep = (): (() => void) => {
 };
 
 const makePreviewContext = () =>
-  RuntimeServices.layerRuntime({ api: { accountId: process.env.CLOUDFLARE_ACCOUNT_ID! } }).pipe(
+  optionalEnv("CLOUDFLARE_ACCOUNT_ID").pipe(
+    Effect.map((accountId) => RuntimeServices.layerRuntime({ api: { accountId: accountId! } })),
+    Layer.unwrap,
     Layer.provideMerge(PlatformServices),
-    Layer.provide(Layer.merge(Credentials.fromEnv(), FetchHttpClient.layer)),
+    Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
   );
 
 const closeScope = async (scope: Scope.Closeable) => {
@@ -148,6 +165,7 @@ const serve = Effect.fn(function* (
   options: CloudflareVitePluginOptions,
   build: PreviewWorkerBuild,
   proxySharedSecret: string,
+  entrySocketPath: string | undefined,
 ) {
   const runtime = yield* Runtime.Runtime;
   const random = yield* SecureRandom.SecureRandom;
@@ -160,6 +178,7 @@ const serve = Effect.fn(function* (
     name: options.worker?.name ?? `vite-preview-${yield* random.uuidV4()}`,
     modules,
     proxySharedSecret,
+    entrySocketPath,
     compatibilityDate: options.compatibilityDate ?? DEFAULT_COMPATIBILITY_DATE,
     compatibilityFlags: options.compatibilityFlags ?? [],
     bindings: options.worker?.bindings ?? [],

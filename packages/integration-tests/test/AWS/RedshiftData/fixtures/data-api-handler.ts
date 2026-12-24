@@ -5,6 +5,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import path from "pathe";
 
@@ -36,7 +37,7 @@ export default RedshiftDataApiFunction.make(
     const namespace = yield* RedshiftServerless.Namespace("DataApiNamespace", {
       namespaceName: "alchemy-test-rsd-ns",
       dbName: "dev",
-      adminUsername: "alchemyadmin",
+      adminUsername: Redacted.make("alchemyadmin"),
       manageAdminPassword: true,
     });
     const workgroup = yield* RedshiftServerless.Workgroup("DataApiWorkgroup", {

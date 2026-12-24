@@ -1,5 +1,5 @@
 import type { RuntimeServices } from "@alchemy.run/cloudflare-runtime/core";
-import * as secretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as secretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
@@ -61,8 +61,33 @@ export type Secret = Resource<
     comment: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SecretLookup
 >;
+
+/**
+ * Props for {@link Secret.lookup}: find a secret this stack doesn't manage,
+ * in a given store, by its id or its name.
+ */
+export type SecretLookup = {
+  /**
+   * The ID of the Secrets Store that holds the secret.
+   */
+  storeId: string;
+} & (
+  | {
+      /**
+       * The Cloudflare-assigned ID of the existing secret.
+       */
+      secretId: string;
+    }
+  | {
+      /**
+       * The name of the existing secret within the store.
+       */
+      name: string;
+    }
+);
 
 export const isSecret = (value: unknown): value is Secret =>
   isResourceOfType(value, "Cloudflare.SecretsStore.Secret");
@@ -94,10 +119,26 @@ const asSecretStatus = (status: string): SecretStatus => status as SecretStatus;
  * **Example:** Reading a secret at runtime
  * ```typescript
  * const apiKey = yield* Cloudflare.SecretsStore.ReadSecret(ApiKey);
- * // `apiKey` is itself an Effect that resolves to the secret value:
- * const value = yield* apiKey;
- * // Or call `.get()` explicitly:
  * const value = yield* apiKey.get();
+ * ```
+ *
+ * ### Looking up an existing Secret
+ * `Secret.lookup` binds a secret Alchemy doesn't manage (created in the
+ * dashboard, with wrangler or by another stack), found in a store by
+ * `secretId` or `name`. It is read during plan/deploy and never created,
+ * updated or deleted; its value never leaves Cloudflare.
+ *
+ * **Example:** A shared API key from the account's store
+ * ```typescript
+ * const store = Cloudflare.SecretsStore.Store.lookup({
+ *   name: "default_secrets_store",
+ * });
+ * const apiKey = yield* Cloudflare.SecretsStore.ReadSecret(
+ *   Cloudflare.SecretsStore.Secret.lookup({
+ *     storeId: store.storeId,
+ *     name: "OPENAI_API_KEY",
+ *   }),
+ * );
  * ```
  *
  * @resource
@@ -144,7 +185,7 @@ export const SecretProviderLive = () =>
         | undefined;
       if (output?.secretId) {
         observed = yield* secretsStore
-          .getStoreSecret({
+          .getSecret({
             accountId: output.accountId,
             storeId: output.storeId,
             secretId: output.secretId,
@@ -169,14 +210,14 @@ export const SecretProviderLive = () =>
       // identically-named secret reflects the same intent.
       if (!observed) {
         const created = yield* secretsStore
-          .createStoreSecret({
+          .createSecret({
             accountId,
             storeId,
             body: [
               {
                 name,
                 scopes,
-                value: Redacted.value(news.value),
+                value: news.value,
                 comment: news.comment,
               },
             ],
@@ -214,13 +255,13 @@ export const SecretProviderLive = () =>
         observed = existing;
       }
 
-      const patched = yield* secretsStore.patchStoreSecret({
+      const patched = yield* secretsStore.editSecret({
         accountId,
         storeId,
         secretId: observed.id,
         scopes,
         comment: news.comment,
-        value: Redacted.value(news.value),
+        value: news.value,
       });
       const status = yield* waitForSecretActive(
         { accountId, storeId, secretId: observed.id },
@@ -238,7 +279,7 @@ export const SecretProviderLive = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* secretsStore
-        .deleteStoreSecret({
+        .deleteSecret({
           accountId: output.accountId,
           storeId: output.storeId,
           secretId: output.secretId,
@@ -253,10 +294,36 @@ export const SecretProviderLive = () =>
           }),
         );
     }),
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const secret =
+        "secretId" in props
+          ? yield* secretsStore
+              .getSecret({ accountId, storeId: props.storeId, secretId: props.secretId })
+              .pipe(
+                Effect.catchTags({
+                  SecretNotFound: () => Effect.undefined,
+                  StoreNotFound: () => Effect.undefined,
+                }),
+              )
+          : yield* findSecretByName({ accountId, storeId: props.storeId, name: props.name }).pipe(
+              Effect.catchTag("StoreNotFound", () => Effect.undefined),
+            );
+      if (!secret) return undefined;
+      return {
+        secretId: secret.id,
+        secretName: secret.name,
+        storeId: secret.storeId,
+        accountId,
+        status: asSecretStatus(secret.status),
+        scopes: resolveScopes((secret as { scopes?: string[] | null }).scopes ?? undefined),
+        comment: secret.comment ?? undefined,
+      };
+    }),
     read: Effect.fn(function* ({ id, olds, output }) {
       if (output?.secretId) {
         return yield* secretsStore
-          .getStoreSecret({
+          .getSecret({
             accountId: output.accountId,
             storeId: output.storeId,
             secretId: output.secretId,
@@ -319,7 +386,7 @@ export const SecretProviderLive = () =>
       const rows = yield* Effect.forEach(
         stores,
         (store) =>
-          secretsStore.listStoreSecrets.pages({ accountId, storeId: store.id }).pipe(
+          secretsStore.listSecrets.pages({ accountId, storeId: store.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -460,7 +527,7 @@ export const waitForSecretActive = (
 ) =>
   initialStatus === "active"
     ? Effect.succeed<SecretStatus>("active")
-    : secretsStore.getStoreSecret(key).pipe(
+    : secretsStore.getSecret(key).pipe(
         Effect.map((s) => asSecretStatus(s.status)),
         Effect.repeat({
           schedule: Schedule.spaced("500 millis"),
@@ -485,7 +552,7 @@ export const waitForSecretActive = (
  * is a substring of many others; the exact-name filter then picks the one.
  */
 const findSecretByName = (key: { accountId: string; storeId: string; name: string }) =>
-  secretsStore.listStoreSecrets
+  secretsStore.listSecrets
     .items({
       accountId: key.accountId,
       storeId: key.storeId,

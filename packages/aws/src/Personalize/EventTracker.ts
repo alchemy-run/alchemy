@@ -7,10 +7,12 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
-import { readPersonalizeTags, syncPersonalizeTags } from "./internal.ts";
+import { readPersonalizeTags, syncPersonalizeTags, toWireTags } from "./internal.ts";
 
 export class EventTrackerNotReady extends Data.TaggedError("EventTrackerNotReady")<{
   readonly message: string;
@@ -33,7 +35,7 @@ export interface EventTrackerProps {
   /**
    * User-defined tags for the event tracker.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface EventTracker extends Resource<
@@ -63,8 +65,18 @@ export interface EventTracker extends Resource<
     datasetGroupArn: string;
   },
   never,
-  Providers
+  Providers,
+  EventTrackerLookup
 > {}
+
+/**
+ * Props for {@link EventTracker.lookup}: find an event tracker this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface EventTrackerLookup {
+  /** The ARN of the existing event tracker. */
+  eventTrackerArn: string;
+}
 
 /**
  * An Amazon Personalize event tracker — the ingestion endpoint for streaming
@@ -92,6 +104,16 @@ export interface EventTracker extends Resource<
  *   userId: "user-1",
  *   eventList: [{ eventType: "click", itemId: "item-42", sentAt: new Date() }],
  * });
+ * ```
+ *
+ * ### Looking up an existing event tracker
+ * `EventTracker.lookup` references an event tracker Alchemy doesn't manage (created in the
+ * console or by another stack), found by `eventTrackerArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing event tracker
+ * ```typescript
+ * const existing = AWS.Personalize.EventTracker.lookup({ eventTrackerArn: "..." });
  * ```
  *
  * @resource
@@ -162,6 +184,13 @@ export const EventTrackerProvider = () =>
           }
         }),
 
+        lookup: Effect.fn(function* ({ eventTrackerArn }) {
+          const tracker = yield* describe(eventTrackerArn);
+          if (tracker === undefined) return undefined;
+          const attrs = toAttrs(tracker);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, output }) {
           if (!output?.eventTrackerArn) return undefined;
           const tracker = yield* describe(output.eventTrackerArn);
@@ -174,7 +203,7 @@ export const EventTrackerProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* createName(id, news);
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
 
           // 1. Observe — cloud state is authoritative; output is an ARN cache.
           let tracker =
@@ -190,10 +219,7 @@ export const EventTrackerProvider = () =>
               .createEventTracker({
                 name,
                 datasetGroupArn: news.datasetGroupArn,
-                tags: Object.entries(desiredTags).map(([tagKey, tagValue]) => ({
-                  tagKey,
-                  tagValue,
-                })),
+                tags: toWireTags(desiredTags),
               })
               .pipe(
                 Effect.map((created) => created.eventTrackerArn!),

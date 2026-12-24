@@ -11,6 +11,7 @@ import { KvNamespace } from "../../../dist/core/node/bindings/index.mjs";
 import * as WorkerProxy from "../../../dist/core/node/proxy/WorkerProxy.mjs";
 import * as Runtime from "../../../dist/core/node/Runtime.mjs";
 import * as RuntimeServices from "../../../dist/core/node/RuntimeServices.mjs";
+import { optionalEnv } from "../internal/Env.ts";
 
 const main = Effect.gen(function* () {
   const runtime = yield* Runtime.Runtime;
@@ -43,9 +44,9 @@ const main = Effect.gen(function* () {
   return res;
 });
 
-const services = RuntimeServices.layerRuntime({
-  api: { accountId: process.env.CLOUDFLARE_ACCOUNT_ID! },
-}).pipe(
+const services = optionalEnv("CLOUDFLARE_ACCOUNT_ID").pipe(
+  Effect.map((accountId) => RuntimeServices.layerRuntime({ api: { accountId: accountId! } })),
+  Layer.unwrap,
   Layer.provideMerge(
     Layer.mergeAll(
       Credentials.fromEnv(),

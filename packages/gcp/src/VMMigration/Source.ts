@@ -4,15 +4,16 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   normalizeLocation,
@@ -42,7 +43,7 @@ export type SourceProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * source. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -105,8 +106,32 @@ export type Source = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SourceLookup
 >;
+
+/**
+ * Props for {@link Source.lookup}: find a source this stack doesn't manage
+ * by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface SourceLookup {
+  /**
+   * Source id (the `{source}` segment of
+   * `projects/{project}/locations/{location}/sources/{source}`).
+   */
+  sourceId: string;
+  /**
+   * Region (`us-central1`, …). `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A VM Migration source environment (AWS, Azure, or VMware vCenter)
@@ -124,8 +149,8 @@ export type Source = Resource<
  *   aws: {
  *     awsRegion: "us-east-1",
  *     accessKeyCreds: {
- *       accessKeyId: process.env.AWS_ACCESS_KEY_ID,
- *       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+ *       accessKeyId: yield* Config.redacted("AWS_ACCESS_KEY_ID"),
+ *       secretAccessKey: yield* Config.redacted("AWS_SECRET_ACCESS_KEY"),
  *     },
  *   },
  *   labels: { env: "test" },
@@ -138,10 +163,20 @@ export type Source = Resource<
  *   vmware: {
  *     vcenterIp: "10.0.0.4",
  *     username: "admin",
- *     password: process.env.VCENTER_PASSWORD,
+ *     password: yield* Config.redacted("VCENTER_PASSWORD"),
  *     thumbprint: process.env.VCENTER_THUMBPRINT,
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing source
+ * `Source.lookup` references a source Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared source.
+ *
+ * **Example:** Reference an existing source
+ * ```typescript
+ * const source = GCP.VMMigration.Source.lookup({ sourceId: "my-source" });
  * ```
  *
  * @resource
@@ -284,6 +319,15 @@ export const SourceProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ sourceId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, sourceId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const sourceId = yield* toPhysicalId(id, olds?.sourceId, output?.sourceId, "source");
@@ -317,16 +361,14 @@ export const SourceProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsSources({
+            description: news.description,
+            labels: desiredLabels,
+            encryption: news.encryption,
+            aws: news.aws,
+            azure: news.azure,
+            vmware: news.vmware,
             parent: locationParent(env.project, location),
             sourceId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-              encryption: news.encryption,
-              aws: news.aws,
-              azure: news.azure,
-              vmware: news.vmware,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -350,15 +392,17 @@ export const SourceProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const awsChanged =
         news.aws !== undefined &&
-        (fingerprint(publicAws(current.aws)) !== fingerprint(publicAws(news.aws)) ||
+        (stablePrunedJson(publicAws(current.aws)) !== stablePrunedJson(publicAws(news.aws)) ||
           news.aws.accessKeyCreds?.secretAccessKey !== undefined);
       const azureChanged =
         news.azure !== undefined &&
-        (fingerprint(publicAzure(current.azure)) !== fingerprint(publicAzure(news.azure)) ||
+        (stablePrunedJson(publicAzure(current.azure)) !==
+          stablePrunedJson(publicAzure(news.azure)) ||
           news.azure.clientSecretCreds?.clientSecret !== undefined);
       const vmwareChanged =
         news.vmware !== undefined &&
-        (fingerprint(publicVmware(current.vmware)) !== fingerprint(publicVmware(news.vmware)) ||
+        (stablePrunedJson(publicVmware(current.vmware)) !==
+          stablePrunedJson(publicVmware(news.vmware)) ||
           news.vmware.password !== undefined);
       const mask = fieldMask([
         labelsChanged && "labels",
@@ -370,16 +414,13 @@ export const SourceProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* vm.patchProjectsLocationsSources({
+          description: news.description,
+          labels: desiredLabels,
+          aws: news.aws,
+          azure: news.azure,
+          vmware: news.vmware,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            description: news.description,
-            labels: desiredLabels,
-            aws: news.aws,
-            azure: news.azure,
-            vmware: news.vmware,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

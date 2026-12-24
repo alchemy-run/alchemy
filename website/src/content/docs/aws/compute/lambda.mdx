@@ -39,6 +39,20 @@ Starting a new environment is a **cold start**: Lambda loads your code and runs 
 
 So a Function scales with no capacity planning, and costs nothing while nothing calls it. In exchange, an invocation can run for at most 15 minutes, and memory, and the CPU that comes with it, is fixed per Function.
 
+## Keep an alias warm
+
+**Provisioned concurrency** keeps a number of execution environments initialized for a version or alias, so invocations through it skip the cold start. Set it on the Alias your callers invoke:
+
+```typescript title="alchemy.run.ts"
+const alias = yield* AWS.Lambda.Alias("Live", {
+  version,
+  aliasName: "live",
+  provisionedConcurrentExecutions: 4,
+});
+```
+
+The capacity follows the alias as `version` changes, and each deploy waits until AWS reports it `READY`. It is billed while it exists; removing the prop or the Alias releases it. Only invocations of the alias are warm, not the unqualified Function or `$LATEST`.
+
 ## Declare a Function
 
 A Function is a class. Its first argument is the id, its second the configuration, and its third the program it runs:

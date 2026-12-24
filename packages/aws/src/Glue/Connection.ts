@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -86,8 +87,18 @@ export interface Connection extends Resource<
     catalogId: string;
   },
   {},
-  Providers
+  Providers,
+  ConnectionLookup
 > {}
+
+/**
+ * Props for {@link Connection.lookup}: find a connection this stack doesn't
+ * manage, in the ambient account's Data Catalog.
+ */
+export interface ConnectionLookup {
+  /** The name of the existing connection. */
+  connectionName: string;
+}
 
 /**
  * An AWS Glue connection — stores the connection details (JDBC URL, VPC
@@ -111,6 +122,17 @@ export interface Connection extends Resource<
  *     availabilityZone: "us-west-2a",
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing connection
+ * `Connection.lookup` references a connection Alchemy doesn't manage (created in the
+ * console or by another stack), found by `connectionName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Run a job through an existing connection
+ * ```typescript
+ * const warehouse = AWS.Glue.Connection.lookup({ connectionName: "warehouse" });
+ * const connectionName = warehouse.connectionName;
  * ```
  *
  * @resource
@@ -146,10 +168,7 @@ export const ConnectionProvider = () =>
         ConnectionType: props.connectionType,
         Description: props.description,
         ConnectionProperties: Object.fromEntries(
-          Object.entries(props.connectionProperties).map(([key, value]) => [
-            key,
-            Redacted.isRedacted(value) ? Redacted.value(value) : value,
-          ]),
+          Object.entries(props.connectionProperties).map(([key, value]) => [key, reveal(value)]),
         ),
         MatchCriteria: props.matchCriteria,
         PhysicalConnectionRequirements: props.physicalConnectionRequirements
@@ -178,6 +197,18 @@ export const ConnectionProvider = () =>
                 catalogId: accountId,
               }));
           }),
+
+        lookup: Effect.fn(function* ({ connectionName }) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const connection = yield* observe(connectionName, accountId);
+          if (connection?.Name === undefined) return undefined;
+          return {
+            connectionName: connection.Name,
+            connectionArn: connectionArn(region, accountId, connection.Name),
+            connectionType: connection.ConnectionType ?? "",
+            catalogId: accountId,
+          };
+        }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
           const { accountId, region } = yield* AWSEnvironment.current;

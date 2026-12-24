@@ -1,18 +1,28 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Fly from "@alchemy.run/fly";
 import { resolveOrgSlug } from "@alchemy.run/fly/Environment";
+import { ACTION_ALL, attenuate } from "@alchemy.run/fly/Macaroon";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import { scratchStack } from "@alchemy.run/test/Core";
+import { Query } from "@distilled.cloud/core/query";
+import { Credentials } from "@distilled.cloud/fly-io";
+import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Provider from "alchemy/Provider";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { testName } from "../names.ts";
+import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../Utils/Telemetry.ts";
 import Api from "./fixtures/api.ts";
+import BoundSecretsApi from "./fixtures/bound-secrets.ts";
 import ChecksApi, { ChecksSite } from "./fixtures/checks-api.ts";
 import { ECHO_BODY, Echo } from "./fixtures/echo.ts";
 import { fetchFrom, fetchOnce, nginx } from "./fixtures/flycast.ts";
@@ -27,10 +37,17 @@ import RpcUsers, { USERS } from "./fixtures/rpc-users.ts";
 import SecureGateway from "./fixtures/secure-gateway.ts";
 import SecureUsers, { SECURE_USERS_BODY } from "./fixtures/secure-users.ts";
 import { API_PORT, MARKER, Site, VOLUME_PATH } from "./fixtures/shared.ts";
+import TracedApi, { TracedSite } from "./fixtures/traced.ts";
 import UnhealthyApi, { UnhealthySite } from "./fixtures/unhealthy-api.ts";
 import { flyApi } from "./limit.ts";
+import { expectFound } from "./lookup.ts";
+import { expectGeneratedAppName, longAppName } from "./names.ts";
+import { waitUntilVolumeGone } from "./volume.ts";
 
-const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
+const { test } = Test.make({
+  limit: flyApi,
+  providers: Layer.mergeAll(Fly.providers(), Cloudflare.providers(), GraphQLLive),
+});
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -104,6 +121,16 @@ describe.concurrent("Service", () => {
             const api = yield* Api;
             return { app, ip, api };
           }),
+        );
+        yield* expectFound(
+          Fly.Service.lookup({
+            appName: deployed.api.appName,
+            name: deployed.api.baseName ?? deployed.api.name,
+          }),
+          deployed.api,
+          // The bundled program's hash and the App secrets the Service
+          // wrote are this stack's record, not Fly's.
+          { ignore: ["code", "secrets", "secretsVersion"] },
         );
 
         expect(deployed.api.machineId).toEqual(expect.any(String));
@@ -322,9 +349,20 @@ describe.concurrent("Service", () => {
         ),
       );
 
+  // Fly's Machines API can keep serving a deleted App as `pending` for hours;
+  // its GraphQL API reports it gone.
   const appGone = (appName: string) =>
     machines.getApp({ app_name: appName }).pipe(
-      Effect.as(false),
+      Effect.flatMap((app) =>
+        app.status === "pending"
+          ? Query.fn(() =>
+              FlyGraphQL.app({ name: appName }).pipe(Query.map((found) => found.id)),
+            )().pipe(
+              Effect.map((id) => !id),
+              Effect.catchTag("FlyNotFound", () => Effect.succeed(true)),
+            )
+          : Effect.succeed(false),
+      ),
       Effect.catchTag("NotFound", () => Effect.succeed(true)),
       Effect.repeat({
         schedule: Schedule.spaced("2 seconds"),
@@ -399,6 +437,7 @@ describe.concurrent("Service", () => {
 
         const owned = yield* stack.deploy(Echo());
         expect(owned.ownsApp).toBe(true);
+        expectGeneratedAppName(stack, "Echo", owned.appName);
         expect(owned.url).toEqual(`https://${owned.appName}.fly.dev`);
         // Public Services get a plain-HTTP binding port for bound callers.
         expect(owned.privateUrl).toEqual(`http://${owned.appName}.flycast:7780`);
@@ -416,6 +455,19 @@ describe.concurrent("Service", () => {
         expect(yield* addressKinds(owned.appName)).toEqual(["flycast", "shared_v4", "v6"]);
         expect(yield* getText(owned.url!)).toEqual(ECHO_BODY);
 
+        // A network change replaces the Service even while another prop
+        // waits on a resource this deploy creates.
+        const moving = yield* stack.plan(
+          Effect.gen(function* () {
+            const peer = yield* Fly.App("EchoPeerSite");
+            return yield* Echo({
+              network: testName("echo-moved"),
+              env: { PEER_URL: peer.url },
+            });
+          }),
+        );
+        expect(moving.resources.Echo?.action).toEqual("replace");
+
         // Moving into a shared App replaces the Service and deletes its App.
         const moved = yield* stack.deploy(
           Effect.gen(function* () {
@@ -431,6 +483,84 @@ describe.concurrent("Service", () => {
 
         yield* stack.destroy();
         expect(yield* appGone(moved.appName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
+  );
+
+  test.provider(
+    "a Service keeps an explicit App name longer than 30 characters",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const name = longAppName(stack.stage, "fly-long-echo");
+        const owned = yield* stack.deploy(Echo({ name }));
+        expect(owned.ownsApp).toBe(true);
+        expect(owned.appName).toEqual(name);
+        expect(owned.url).toEqual(`https://${name}.fly.dev`);
+        expect(yield* getText(owned.url!)).toEqual(ECHO_BODY);
+
+        // Redeploying the same name keeps the Service and its App.
+        const redeployed = yield* stack.deploy(Echo({ name }));
+        expect(redeployed.machineId).toEqual(owned.machineId);
+
+        yield* stack.destroy();
+        expect(yield* appGone(name)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
+  );
+
+  test.provider(
+    "a token restricted to its App deploys a Service into it",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const site = Effect.gen(function* () {
+          const app = yield* Fly.App("RestrictedSite");
+          yield* Fly.IpAssignment("RestrictedShared", { app, type: "shared_v4" });
+          return app;
+        });
+        const app = yield* stack.deploy(site);
+
+        // The org token, narrowed offline to this App as `fly tokens attenuate` would.
+        const { apiKey, apiBaseUrl } = yield* yield* Credentials;
+        const { internal_numeric_id } = yield* machines.getApp({ app_name: app.appName });
+        const restricted = Option.getOrThrow(
+          yield* attenuate(apiKey, [
+            { type: "Apps", apps: new Map([[internal_numeric_id!, ACTION_ALL]]) },
+          ]),
+        );
+        const restrictedCredentials = Effect.succeed({ apiKey: restricted, apiBaseUrl });
+
+        // Fly refuses such a token an App deploy token, so the image push can't need one.
+        const minted = yield* machines
+          .createAppDeployToken({ app_name: app.appName })
+          .pipe(Effect.provideService(Credentials, restrictedCredentials), Effect.flip);
+        expect(minted._tag).toEqual("Unauthorized");
+
+        // Fly won't let a token restricted to Apps manage the org's remote
+        // builders, so the image builds locally.
+        const deployer = scratchStack(
+          {
+            providers: Layer.succeed(Credentials, restrictedCredentials).pipe(
+              Layer.provideMerge(Fly.providers()),
+            ),
+            stage: stack.stage,
+          },
+          "a token restricted to its App deploys a Service into it",
+          "test/Fly/Service.test.ts",
+        );
+        expect(deployer.name).toEqual(stack.name);
+        const echo = yield* deployer.deploy(
+          Effect.gen(function* () {
+            return yield* Echo({ app: yield* site, build: { remote: false } }, "RestrictedEcho");
+          }),
+        );
+        expect(echo.appName).toEqual(app.appName);
+        expect(yield* getText(echo.url!)).toEqual(ECHO_BODY);
+
+        yield* stack.destroy();
+        expect(yield* appGone(app.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 300_000 },
   );
@@ -793,6 +923,89 @@ describe.concurrent("Service", () => {
   );
 
   test.provider(
+    "a cyclic Service refuses to adopt a colliding foreign App and preserves its public IP",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const orgSlug = yield* resolveOrgSlug();
+        const foreignName = testName("fly-svc-foreign");
+        const peerName = testName("fly-svc-peer");
+
+        yield* machines.createApp({
+          name: foreignName,
+          org_slug: orgSlug,
+        });
+
+        yield* Effect.gen(function* () {
+          yield* machines.createAppIPAssignment({
+            app_name: foreignName,
+            type: "shared_v4",
+          });
+          expect(yield* addressKinds(foreignName)).toContain("shared_v4");
+
+          const foreignPingLive = Ping.make(
+            {
+              main: new URL("./fixtures/rpc-ping.ts", import.meta.url).href,
+              name: foreignName,
+              public: false,
+              region: "iad",
+              guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+            },
+            Effect.gen(function* () {
+              yield* Fly.bindService(Pong);
+              return { name: () => Effect.succeed("ping") };
+            }),
+          );
+          const foreignPongLive = Pong.make(
+            {
+              main: new URL("./fixtures/rpc-pong.ts", import.meta.url).href,
+              name: peerName,
+              region: "iad",
+              guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+            },
+            Effect.gen(function* () {
+              yield* Fly.bindService(Ping);
+              return { name: () => Effect.succeed("pong") };
+            }),
+          );
+
+          const failed = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const ping = yield* Ping;
+                const pong = yield* Pong;
+                return { ping, pong };
+              }).pipe(Effect.provide(Layer.mergeAll(foreignPingLive, foreignPongLive))),
+            )
+            .pipe(Effect.flip);
+          expect(failed._tag).toBe("OwnedBySomeoneElse");
+
+          // Precreate must never have stripped the foreign App's public IP.
+          expect(yield* addressKinds(foreignName)).toContain("shared_v4");
+
+          yield* stack.destroy();
+          expect(yield* appGone(peerName)).toBe(true);
+        }).pipe(
+          Effect.ensuring(
+            Effect.all(
+              [
+                stack.destroy().pipe(Effect.ignore),
+                machines.deleteApp({ app_name: foreignName, force: true }).pipe(
+                  Effect.catchTag("NotFound", () => Effect.void),
+                  Effect.ignore,
+                ),
+              ],
+              { discard: true },
+            ),
+          ),
+        );
+        expect(yield* appGone(foreignName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 180_000 },
+  );
+
+  test.provider(
     "Services on the same port in one App are rejected before any Machine exists",
     (stack) =>
       Effect.gen(function* () {
@@ -952,6 +1165,161 @@ describe.concurrent("Service", () => {
   );
 
   test.provider(
+    "moving a Service with MountVolume between regions launches the replacement before retiring the old Machine and deletes the old volume",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const activeVolumes = (appName: string) =>
+          machines
+            .listVolumes({ app_name: appName })
+            .pipe(
+              Effect.map((volumes) =>
+                volumes.filter(
+                  (volume) =>
+                    volume.state !== "destroyed" &&
+                    volume.state !== "pending_destroy" &&
+                    volume.state !== "scheduled_for_destruction",
+                ),
+              ),
+            );
+
+        const eventTimestamp = (
+          appName: string,
+          machineId: string,
+          pick: "first" | "last",
+          predicate: (event: machines.MachineEvent) => boolean,
+        ) =>
+          machines.listMachineEvents({ app_name: appName, machine_id: machineId }).pipe(
+            Effect.map((events) => {
+              const stamps = events
+                .filter(predicate)
+                .map((event) => event.timestamp)
+                .filter((stamp): stamp is number => typeof stamp === "number");
+              if (stamps.length === 0) return undefined;
+              return pick === "first" ? Math.min(...stamps) : Math.max(...stamps);
+            }),
+          );
+
+        const service = (region: Fly.Region | Array<Fly.Region>, body: string) =>
+          Fly.Service(
+            "MoveVolumeSvc",
+            {
+              main: new URL("./fixtures/echo-server.ts", import.meta.url).href,
+              isExternal: true,
+              port: 3000,
+              region,
+              env: { ECHO_BODY: body },
+              guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+            },
+            Effect.gen(function* () {
+              yield* Fly.MountVolume({ path: "/data", sizeGb: 1 });
+              return {};
+            }).pipe(Effect.provide(Fly.MountVolumeLive)),
+          );
+        const deploy = (region: Fly.Region | Array<Fly.Region>, body: string) =>
+          stack.deploy(service(region, body));
+
+        const first = yield* deploy("fra", "fra-v1");
+        expect(first.regions).toEqual(["fra"]);
+        const firstVolumeId = first.mounts[0]!.volumeId;
+        const firstBody = yield* getText(first.url!);
+        expect(firstBody).toEqual("fra-v1");
+
+        // The plan names the Volume the move deletes.
+        const movePlan = yield* stack.plan(service("iad", "iad-v2"));
+        expect(movePlan.resources.MoveVolumeSvc?.action).toEqual("update");
+        expect(
+          (movePlan.resources.MoveVolumeSvc as { deletes?: unknown } | undefined)?.deletes,
+        ).toEqual([{ name: "/data volume in fra", type: "Fly.Volume" }]);
+
+        // Single-replica move: new Machine & volume in iad launch before old fra Machine retires.
+        const moved = yield* deploy("iad", "iad-v2");
+        expect(moved.appName).toEqual(first.appName);
+        expect(moved.regions).toEqual(["iad"]);
+        expect(moved.machineId).not.toEqual(first.machineId);
+        const secondVolumeId = moved.mounts[0]!.volumeId;
+        expect(secondVolumeId).not.toEqual(firstVolumeId);
+        const movedBody = yield* getText(moved.url!);
+        expect(movedBody).toEqual("iad-v2");
+
+        const iadStarted = yield* eventTimestamp(
+          moved.appName,
+          moved.machineId,
+          "first",
+          (event) => event.type === "start" || event.status === "started",
+        );
+        const fraStopped = yield* eventTimestamp(
+          moved.appName,
+          first.machineId,
+          "last",
+          (event) => event.type === "stop" || event.status === "stopping",
+        );
+        expect(iadStarted).toBeDefined();
+        expect(fraStopped).toBeDefined();
+        expect(iadStarted!).toBeLessThanOrEqual(fraStopped!);
+
+        const firstVolGone = yield* waitUntilVolumeGone(moved.appName, firstVolumeId);
+        expect(firstVolGone).toEqual("gone");
+        const volsAfterMove = yield* activeVolumes(moved.appName);
+        expect(volsAfterMove.map((volume) => volume.id)).toEqual([secondVolumeId]);
+        expect(volsAfterMove[0]?.region).toEqual("iad");
+
+        // Multi-region first-slot removal: lhr shifts from slot 1 to slot 0 with
+        // its Machine and Volume intact while fra launches before iad retires.
+        const twoRegions = yield* deploy(["iad", "lhr"], "two-v3");
+        expect(twoRegions.regions).toEqual(["iad", "lhr"]);
+        const iadReplica = twoRegions.replicas.find((replica) => replica.region === "iad")!;
+        const lhrReplica = twoRegions.replicas.find((replica) => replica.region === "lhr")!;
+        expect(iadReplica.machineId).toEqual(moved.machineId);
+        expect(iadReplica.mounts[0]!.volumeId).toEqual(secondVolumeId);
+        const lhrVolumeId = lhrReplica.mounts[0]!.volumeId;
+
+        const shiftPlan = yield* stack.plan(service(["lhr", "fra"], "shift-v4"));
+        expect(
+          (shiftPlan.resources.MoveVolumeSvc as { deletes?: unknown } | undefined)?.deletes,
+        ).toEqual([{ name: "/data volume in iad", type: "Fly.Volume" }]);
+        const shifted = yield* deploy(["lhr", "fra"], "shift-v4");
+        expect(shifted.regions).toEqual(["lhr", "fra"]);
+        const keptLhr = shifted.replicas.find((replica) => replica.region === "lhr")!;
+        const newFra = shifted.replicas.find((replica) => replica.region === "fra")!;
+        expect(keptLhr.machineId).toEqual(lhrReplica.machineId);
+        expect(keptLhr.mounts[0]!.volumeId).toEqual(lhrVolumeId);
+
+        const fraStarted = yield* eventTimestamp(
+          shifted.appName,
+          newFra.machineId,
+          "first",
+          (event) => event.type === "start" || event.status === "started",
+        );
+        const iadStopped = yield* eventTimestamp(
+          shifted.appName,
+          iadReplica.machineId,
+          "last",
+          (event) => event.type === "stop" || event.status === "stopping",
+        );
+        expect(fraStarted).toBeDefined();
+        expect(iadStopped).toBeDefined();
+        expect(fraStarted!).toBeLessThanOrEqual(iadStopped!);
+
+        const iadVolGone = yield* waitUntilVolumeGone(shifted.appName, secondVolumeId);
+        expect(iadVolGone).toEqual("gone");
+        const volsAfterShift = yield* activeVolumes(shifted.appName);
+        expect(volsAfterShift.map((volume) => volume.region).sort()).toEqual(["fra", "lhr"]);
+        expect(volsAfterShift.map((volume) => volume.id).sort()).toEqual(
+          [lhrVolumeId, newFra.mounts[0]!.volumeId].sort(),
+        );
+        const shiftedBody = yield* getText(shifted.url!);
+        expect(shiftedBody).toEqual("shift-v4");
+
+        yield* stack.destroy();
+        const destroyed = yield* appGone(first.appName);
+        expect(destroyed).toBe(true);
+      }).pipe(logLevel),
+    { tags: [...ownedTags, "provider:fly:volume"], timeout: 600_000 },
+  );
+
+  test.provider(
     "a blue/green Service replaces its generation in every region",
     (stack) =>
       Effect.gen(function* () {
@@ -978,5 +1346,278 @@ describe.concurrent("Service", () => {
         expect(yield* appGone(first.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 500_000 },
+  );
+
+  test.provider(
+    "a Service program exports spans to the bound OTLP destination",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        // The traced program binds the collector url at deploy, so it deploys first.
+        const collector = yield* stack.deploy(OtelCollector());
+        const api = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              yield* OtelCollector();
+              // fly.dev routes only once the App has a public address.
+              yield* Fly.IpAssignment("TracedShared", {
+                app: yield* TracedSite,
+                type: "shared_v4",
+              });
+              return yield* TracedApi;
+            }),
+          )
+          .pipe(withCollectorUrl(collector.url!));
+
+        expect(yield* doWork(api.url!, "fly")).toBe("did work fly");
+        const traces = yield* waitForWorkSpan(collector.url!, "fly");
+        expect(traces).toContain("work:fly");
+        expect(traces).toContain("fly-service-e2e");
+
+        yield* stack.destroy();
+        expect(yield* appGone(api.appName)).toBe(true);
+      }).pipe(logLevel),
+    {
+      tags: [...ownedTags, "provider:cloudflare", "provider:cloudflare:worker"],
+      timeout: 300_000,
+    },
+  );
+
+  test.provider(
+    "bound Config values are App secrets, not Machine env",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const ambient = yield* ConfigProvider.ConfigProvider;
+        const deploy = (config: Record<string, string>) =>
+          stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* BoundSecretsApi;
+              }),
+            )
+            .pipe(
+              Effect.provideService(
+                ConfigProvider.ConfigProvider,
+                ConfigProvider.orElse(ConfigProvider.fromUnknown(config), ambient),
+              ),
+            );
+        const client = yield* HttpClient.HttpClient;
+        const readSecret = (url: string | undefined, expected: string) =>
+          client.get(`${url}/secret`).pipe(
+            Effect.flatMap((response) => response.json),
+            Effect.map((body) => (body as { secret: string }).secret),
+            Effect.repeat({
+              schedule: Schedule.spaced("2 seconds"),
+              until: (secret) => secret === expected,
+              times: 15,
+            }),
+          );
+        const secretsOf = (appName: string) =>
+          machines
+            .listSecrets({ app_name: appName, show_secrets: false })
+            .pipe(Effect.map((listed) => (listed.secrets ?? []).map((secret) => secret.name)));
+        const updatedAtOf = (appName: string, name: string) =>
+          machines
+            .listSecrets({ app_name: appName, show_secrets: false })
+            .pipe(
+              Effect.map(
+                (listed) =>
+                  (listed.secrets ?? []).find((secret) => secret.name === name)?.updated_at,
+              ),
+            );
+        const machineOf = (appName: string, machineId: string) =>
+          machines.getMachine({ app_name: appName, machine_id: machineId });
+
+        // A bound value lands in the App vault under a name scoped to the
+        // Service; the Machine maps it back to the env var the program reads.
+        const first = yield* deploy({ BOUND_SECRETS_MODE: "on", BOUND_SECRET: "value-one" });
+        const appName = first.appName;
+        expect(Object.keys(first.secrets ?? {}).sort()).toEqual([
+          "BOUND_SECRET",
+          "BOUND_SECRETS_MODE",
+        ]);
+        const scoped = first.secrets!.BOUND_SECRET!.name;
+        expect(scoped).toMatch(/^ALCHEMY_[0-9A-F]{8}_BOUND_SECRET$/);
+        expect(first.secretsVersion).toEqual(expect.any(Number));
+        const vault = yield* secretsOf(appName);
+        expect(vault).toEqual(
+          expect.arrayContaining([scoped, first.secrets!.BOUND_SECRETS_MODE!.name]),
+        );
+        expect(vault).not.toContain("BOUND_SECRET");
+        const created = yield* machineOf(appName, first.machineId);
+        expect(created.config?.env?.BOUND_SECRET).toBeUndefined();
+        expect(created.config?.env?.BOUND_SECRETS_MODE).toBeUndefined();
+        expect(created.config?.env?.PLAIN_VALUE).toEqual("plain");
+        expect(created.config?.processes?.[0]?.secrets).toEqual(
+          expect.arrayContaining([{ env_var: "BOUND_SECRET", name: scoped }]),
+        );
+        expect(yield* readSecret(first.url, "value-one")).toEqual("value-one");
+
+        // An unchanged value writes nothing and leaves the Machine running.
+        const same = yield* deploy({ BOUND_SECRETS_MODE: "on", BOUND_SECRET: "value-one" });
+        expect(same.secretsVersion).toEqual(first.secretsVersion);
+        expect(same.machineIds).toEqual(first.machineIds);
+        expect((yield* machineOf(appName, same.machineId)).instance_id).toEqual(
+          created.instance_id,
+        );
+
+        // A changed value raises the secrets version and rolls the Machine;
+        // its unchanged neighbour is matched by digest and not rewritten.
+        const modeName = first.secrets!.BOUND_SECRETS_MODE!.name;
+        const modeUpdatedAt = yield* updatedAtOf(appName, modeName);
+        const changed = yield* deploy({ BOUND_SECRETS_MODE: "on", BOUND_SECRET: "value-two" });
+        expect(changed.secretsVersion).toBeGreaterThan(first.secretsVersion!);
+        expect(yield* updatedAtOf(appName, modeName)).toEqual(modeUpdatedAt);
+        expect(yield* readSecret(changed.url, "value-two")).toEqual("value-two");
+
+        // A secret the Service did not write survives; an unbound one is deleted.
+        yield* machines.updateSecrets({
+          app_name: appName,
+          values: { FOREIGN_SECRET: Redacted.make("keep") },
+        });
+        const removed = yield* deploy({ BOUND_SECRETS_MODE: "off" });
+        expect(Object.keys(removed.secrets ?? {})).toEqual(["BOUND_SECRETS_MODE"]);
+        const remaining = yield* secretsOf(appName);
+        expect(remaining).not.toContain(scoped);
+        expect(remaining).toContain("FOREIGN_SECRET");
+        expect(yield* readSecret(removed.url, "unset")).toEqual("unset");
+
+        // The Machine still sees the App's other secrets under their own names.
+        expect((yield* machineOf(appName, removed.machineId)).config?.processes?.[0]).toEqual(
+          expect.objectContaining({
+            ignore_app_secrets: true,
+            secrets: expect.arrayContaining([
+              expect.objectContaining({ env_var: "FOREIGN_SECRET" }),
+            ]),
+          }),
+        );
+
+        // An App secret with a bound env var's name stays in the App, and
+        // the Machine sees the bound value.
+        yield* machines.updateSecrets({
+          app_name: appName,
+          values: { BOUND_SECRET: Redacted.make("someone-else") },
+        });
+        const shadowed = yield* deploy({
+          BOUND_SECRETS_MODE: "on",
+          BOUND_SECRET: "value-three",
+        });
+        expect(yield* readSecret(shadowed.url, "value-three")).toEqual("value-three");
+        expect(yield* secretsOf(appName)).toContain("BOUND_SECRET");
+
+        yield* stack.destroy();
+        expect(yield* appGone(appName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
+  );
+
+  test.provider(
+    "Redacted env values on a shared-App Service become scoped App secrets and clean up on removal",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const site = yield* Fly.App("SharedSecretSite", {
+              enableSubdomains: true,
+            });
+            const ip = yield* Fly.IpAssignment("SharedSecretIp", {
+              app: site,
+              type: "shared_v4",
+            });
+            const api = yield* Echo(
+              {
+                app: site,
+                env: {
+                  ECHO_BODY: Redacted.make("shared-app-secret-v1"),
+                  PLAIN_FLAG: "visible",
+                },
+              },
+              "SharedSecretApi",
+            );
+            // A sibling with no secrets of its own must not see the scoped one.
+            const sibling = yield* Echo(
+              {
+                app: site,
+                env: { PLAIN_FLAG: "sibling" },
+                // The API already uses port 80 and the default binding port.
+                bindingPort: 7781,
+                services: [
+                  {
+                    protocol: "tcp",
+                    internalPort: 3000,
+                    autostop: "off",
+                    ports: [{ port: 8443, handlers: ["tls", "http"] }],
+                  },
+                ],
+              },
+              "SiblingApi",
+            );
+            return { site, ip, api, sibling };
+          }),
+        );
+
+        expect(deployed.api.ownsApp).toBe(false);
+        const scoped = deployed.api.secrets?.ECHO_BODY?.name;
+        expect(scoped).toMatch(/^ALCHEMY_[0-9A-F]{8}_ECHO_BODY$/);
+
+        const listed = yield* machines.listSecrets({
+          app_name: deployed.site.appName,
+          show_secrets: false,
+        });
+        expect((listed.secrets ?? []).map((secret) => secret.name)).toContain(scoped);
+
+        const liveMachine = yield* machines.getMachine({
+          app_name: deployed.site.appName,
+          machine_id: deployed.api.machineId,
+        });
+        expect(liveMachine.config?.env?.ECHO_BODY).toBeUndefined();
+        expect(liveMachine.config?.env?.PLAIN_FLAG).toEqual("visible");
+        expect(liveMachine.config?.processes?.[0]).toEqual(
+          expect.objectContaining({
+            ignore_app_secrets: true,
+            secrets: expect.arrayContaining([{ env_var: "ECHO_BODY", name: scoped }]),
+          }),
+        );
+        expect(yield* getText(deployed.api.url!)).toEqual("shared-app-secret-v1");
+
+        const siblingMachine = yield* machines.getMachine({
+          app_name: deployed.site.appName,
+          machine_id: deployed.sibling.machineId,
+        });
+        expect(siblingMachine.config?.processes?.[0]?.ignore_app_secrets).toBe(true);
+        expect(
+          (siblingMachine.config?.processes?.[0]?.secrets ?? []).map((secret) => secret.name),
+        ).not.toContain(scoped);
+
+        // Removing the Service from the shared App deletes its scoped App
+        // secret while leaving the shared App intact.
+        yield* stack.deploy(
+          Effect.gen(function* () {
+            const site = yield* Fly.App("SharedSecretSite", {
+              enableSubdomains: true,
+            });
+            const ip = yield* Fly.IpAssignment("SharedSecretIp", {
+              app: site,
+              type: "shared_v4",
+            });
+            return { site, ip };
+          }),
+        );
+
+        const afterRemove = yield* machines.listSecrets({
+          app_name: deployed.site.appName,
+          show_secrets: false,
+        });
+        expect((afterRemove.secrets ?? []).map((secret) => secret.name)).not.toContain(scoped);
+
+        yield* stack.destroy();
+        expect(yield* appGone(deployed.site.appName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
   );
 });

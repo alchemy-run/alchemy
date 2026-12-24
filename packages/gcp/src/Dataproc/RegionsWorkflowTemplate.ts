@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -17,7 +18,6 @@ import {
   defaultWorkflowJobs,
   defaultWorkflowPlacement,
   emptyOnMissing,
-  fingerprint,
   hasAlchemyLabelMap,
   normalizeLocation,
   parseResourceName,
@@ -33,7 +33,7 @@ export type RegionsWorkflowTemplateProps = Omit<WorkflowTemplateProps, "location
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * template. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   region?: string;
 };
@@ -163,10 +163,10 @@ const listRegion = (project: string, region: string) =>
   );
 
 const templateChanged = (current: dataproc.WorkflowTemplate, desired: dataproc.WorkflowTemplate) =>
-  fingerprint(current.jobs) !== fingerprint(desired.jobs) ||
-  fingerprint(current.placement) !== fingerprint(desired.placement) ||
+  stablePrunedJson(current.jobs) !== stablePrunedJson(desired.jobs) ||
+  stablePrunedJson(current.placement) !== stablePrunedJson(desired.placement) ||
   (current.dagTimeout ?? "") !== (desired.dagTimeout ?? "") ||
-  fingerprint(current.parameters) !== fingerprint(desired.parameters) ||
+  stablePrunedJson(current.parameters) !== stablePrunedJson(desired.parameters) ||
   (current.encryptionConfig?.kmsKey ?? "") !== (desired.encryptionConfig?.kmsKey ?? "");
 
 export const RegionsWorkflowTemplateProvider = () =>
@@ -245,8 +245,8 @@ export const RegionsWorkflowTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* dataproc
           .createProjectsRegionsWorkflowTemplates({
+            ...desiredBody(news, templateId, name, desiredLabels),
             parent: regionParent(env.project, region),
-            body: desiredBody(news, templateId, name, desiredLabels),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -269,8 +269,8 @@ export const RegionsWorkflowTemplateProvider = () =>
 
       if (labelsChanged || templateChanged(current, desired)) {
         current = yield* dataproc.updateProjectsRegionsWorkflowTemplates({
+          ...desired,
           name: current.name ?? name,
-          body: desired,
         });
       }
 

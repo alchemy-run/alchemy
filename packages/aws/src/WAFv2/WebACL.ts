@@ -8,7 +8,7 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { plainJson } from "../internal/Observe.ts";
+import { plainJson, plainJsonOf, type PlainJson } from "../internal/Observe.ts";
 import type { Providers } from "../Providers.ts";
 import {
   fetchWafTags,
@@ -118,21 +118,37 @@ export interface WebACL extends Resource<
      * out-of-band changes.
      */
     configuration?: {
-      defaultAction?: unknown;
+      defaultAction?: WAFV2.DefaultAction;
       description?: string;
-      rules: unknown[];
-      visibilityConfig?: unknown;
+      rules: PlainJson<WAFV2.Rule>[];
+      visibilityConfig?: WAFV2.VisibilityConfig;
       tokenDomains?: string[];
-      customResponseBodies?: unknown;
-      captchaConfig?: unknown;
-      challengeConfig?: unknown;
-      associationConfig?: unknown;
+      customResponseBodies?: WAFV2.WebACL["CustomResponseBodies"];
+      captchaConfig?: WAFV2.CaptchaConfig;
+      challengeConfig?: WAFV2.ChallengeConfig;
+      associationConfig?: WAFV2.AssociationConfig;
       tags: Record<string, string>;
     };
   },
   never,
-  Providers
+  Providers,
+  WebACLLookup
 > {}
+
+/**
+ * Props for {@link WebACL.lookup}: find a web ACL this stack doesn't
+ * manage, in the ambient account, by name and scope.
+ */
+export interface WebACLLookup {
+  /** The name of the existing web ACL. */
+  webAclName: string;
+  /**
+   * `REGIONAL` for one in the ambient region, `CLOUDFRONT` for one that
+   * protects CloudFront distributions.
+   * @default "REGIONAL"
+   */
+  scope?: "REGIONAL" | "CLOUDFRONT";
+}
 
 /**
  * An AWS WAFv2 Web ACL — a collection of rules that inspect and control web
@@ -214,6 +230,17 @@ export interface WebACL extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing web ACL
+ * `WebACL.lookup` references a web ACL Alchemy doesn't manage (created in the
+ * console or by another stack), found by `webAclName` and `scope`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing web ACL
+ * ```typescript
+ * const firewall = AWS.WAFv2.WebACL.lookup({ webAclName: "edge", scope: "CLOUDFRONT" });
+ * const webAclArn = firewall.webAclArn;
+ * ```
+ *
  * @resource
  */
 export const WebACL = Resource<WebACL>("AWS.WAFv2.WebACL");
@@ -246,7 +273,7 @@ const observeWebACLConfiguration = (
   plainJson({
     defaultAction: acl.DefaultAction,
     description: acl.Description || undefined,
-    rules: acl.Rules ?? [],
+    rules: plainJsonOf(acl.Rules ?? []),
     visibilityConfig: acl.VisibilityConfig,
     tokenDomains: acl.TokenDomains?.length ? acl.TokenDomains : undefined,
     customResponseBodies:
@@ -366,6 +393,20 @@ export const WebACLProvider = () =>
           if ((olds?.scope ?? defaultScope) !== (news.scope ?? defaultScope)) {
             return { action: "replace" } as const;
           }
+        }),
+
+        lookup: Effect.fn(function* ({ webAclName, scope = defaultScope }) {
+          const found = yield* findWebACL(scope, webAclName, undefined);
+          return found?.WebACL
+            ? {
+                ...toAttrs(found.WebACL, scope),
+                configuration: observeWebACLConfiguration(
+                  found.WebACL,
+                  undefined,
+                  yield* fetchWafTags(scope, found.WebACL.ARN),
+                ),
+              }
+            : undefined;
         }),
 
         read: Effect.fn(function* ({ id, olds, output }) {

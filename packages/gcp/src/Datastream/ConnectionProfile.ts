@@ -4,16 +4,17 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   emptyMessage,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   locationParent,
@@ -62,7 +63,7 @@ export type ConnectionProfileProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * profile. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -217,8 +218,33 @@ export type ConnectionProfile = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ConnectionProfileLookup
 >;
+
+/**
+ * Props for {@link ConnectionProfile.lookup}: find a connection profile
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface ConnectionProfileLookup {
+  /**
+   * Connection profile id (the `{connectionProfile}` segment of
+   * `projects/{p
+   * roject}/locations/{location}/connectionProfiles/{connectionProfile}`).
+   */
+  connectionProfileId: string;
+  /**
+   * Region (`us-central1`, …). `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Datastream connection profile: credentials and connectivity for a
@@ -250,7 +276,7 @@ export type ConnectionProfile = Resource<
  *     hostname: "10.0.0.8",
  *     port: 3306,
  *     username: "datastream",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  *   staticServiceIpConnectivity: {},
  *   force: true,
@@ -261,6 +287,19 @@ export type ConnectionProfile = Resource<
  * ```typescript
  * const gcs = yield* GCP.Datastream.ConnectionProfile("GcsDest", {
  *   gcsProfile: { bucket: bucket.bucketName, rootPath: "/data" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing connection profile
+ * `ConnectionProfile.lookup` references a connection profile Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared connection profile.
+ *
+ * **Example:** Reference an existing connection profile
+ * ```typescript
+ * const connectionProfile = GCP.Datastream.ConnectionProfile.lookup({
+ *   connectionProfileId: "my-connection-profile",
  * });
  * ```
  *
@@ -541,7 +580,7 @@ const publicPrivateConnectivity = (
       };
 
 const secretChanged = (newsHasSecret: boolean, publicPrevious: unknown, publicNext: unknown) =>
-  newsHasSecret || fingerprint(publicPrevious) !== fingerprint(publicNext);
+  newsHasSecret || stablePrunedJson(publicPrevious) !== stablePrunedJson(publicNext);
 
 const mysqlHasSecret = (mysql: MysqlProfile | undefined) =>
   mysql?.password !== undefined ||
@@ -689,6 +728,15 @@ export const ConnectionProfileProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ connectionProfileId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, connectionProfileId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, location);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const connectionProfileId = yield* toPhysicalId(
@@ -751,11 +799,11 @@ export const ConnectionProfileProvider = () =>
       if (current === undefined) {
         yield* ds
           .createProjectsLocationsConnectionProfiles({
+            ...body,
             parent: locationParent(env.project, location),
             connectionProfileId,
             force: news.force,
             validateOnly: news.validateOnly,
-            body,
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.undefined),
@@ -816,7 +864,7 @@ export const ConnectionProfileProvider = () =>
         );
       const gcsChanged =
         news.gcsProfile !== undefined &&
-        fingerprint(current.gcsProfile) !== fingerprint(news.gcsProfile);
+        stablePrunedJson(current.gcsProfile) !== stablePrunedJson(news.gcsProfile);
       const salesforceChanged =
         news.salesforceProfile !== undefined &&
         secretChanged(
@@ -852,8 +900,8 @@ export const ConnectionProfileProvider = () =>
       );
       const staticChanged =
         news.staticServiceIpConnectivity !== undefined &&
-        fingerprint(emptyMessage(current.staticServiceIpConnectivity)) !==
-          fingerprint(emptyMessage(news.staticServiceIpConnectivity));
+        stablePrunedJson(emptyMessage(current.staticServiceIpConnectivity)) !==
+          stablePrunedJson(emptyMessage(news.staticServiceIpConnectivity));
       const sshChanged =
         news.forwardSshConnectivity !== undefined &&
         secretChanged(
@@ -863,7 +911,7 @@ export const ConnectionProfileProvider = () =>
         );
       const privateChanged =
         news.privateConnectivity !== undefined &&
-        fingerprint(current.privateConnectivity) !== fingerprint(desiredPrivate);
+        stablePrunedJson(current.privateConnectivity) !== stablePrunedJson(desiredPrivate);
       const mask = fieldMask([
         labelsChanged && "labels",
         displayNameChanged && "displayName",
@@ -908,11 +956,11 @@ export const ConnectionProfileProvider = () =>
           patch.privateConnectivity = connectivity.privateConnectivity;
         }
         const operation = yield* ds.patchProjectsLocationsConnectionProfiles({
+          ...patch,
           name: current.name ?? name,
           updateMask: mask,
           force: news.force,
           validateOnly: news.validateOnly,
-          body: patch,
         });
         yield* settleOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

@@ -3,6 +3,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ps from "@distilled.cloud/planetscale";
 import { adopt } from "alchemy/AdoptPolicy";
+import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Data, Schedule } from "effect";
@@ -10,6 +11,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { MinimumLogLevel } from "effect/References";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: Planetscale.providers() });
 
@@ -88,6 +90,14 @@ describe
 
                 return { database };
               }),
+            );
+            yield* expectFound(
+              Planetscale.PostgresDatabase.lookup({ name: database.name }),
+              database,
+              {
+                // Migrations are this stack's record.
+                ignore: ["migrationsDir", "migrationsTable", "migrationsHashes", "importHashes"],
+              },
             );
 
             expect(database).toMatchObject({
@@ -528,6 +538,145 @@ describe
           }).pipe(logLevel),
         5_000_000,
       );
+
+      test.provider(
+        "parameters converge on the declared set on the database and a branch",
+        (stack) =>
+          Effect.gen(function* () {
+            yield* stack.destroy();
+
+            const program = (
+              databaseParameters: Planetscale.PostgresParameters | undefined,
+              branchParameters: Planetscale.PostgresParameters | undefined,
+            ) =>
+              Effect.gen(function* () {
+                const database = yield* Planetscale.PostgresDatabase("ParametersDatabase", {
+                  clusterSize: "PS_10",
+                  parameters: databaseParameters,
+                });
+                const branch = yield* Planetscale.PostgresBranch("ParametersBranch", {
+                  database,
+                  parameters: branchParameters,
+                });
+                return { database, branch };
+              });
+
+            // Every changeable parameter's live value, keyed `namespace.name`.
+            const liveParameters = (organization: string, database: string, branch: string) =>
+              ps
+                .listParameters({ organization, database, branch, internal: false })
+                .pipe(
+                  Effect.map(
+                    (list) =>
+                      new Map(
+                        list.map((p) => [
+                          `${p.namespace}.${p.name}`,
+                          { value: p.value ?? p.default_value, defaultValue: p.default_value },
+                        ]),
+                      ),
+                  ),
+                );
+
+            const first = yield* stack.deploy(
+              program(
+                {
+                  pgconf: { work_mem: "8MB", jit: true },
+                  pgbouncer: { default_pool_size: 30 },
+                },
+                { pgconf: { work_mem: "12MB" } },
+              ),
+            );
+            expect(first.database.parameters).toEqual({
+              pgconf: { work_mem: "8MB", jit: "on" },
+              pgbouncer: { default_pool_size: "30" },
+            });
+            expect(first.branch.parameters).toEqual({ pgconf: { work_mem: "12MB" } });
+
+            const { organization } = first.database;
+            const databaseLive = yield* liveParameters(organization, first.database.name, "main");
+            expect(databaseLive.get("pgconf.work_mem")?.value).toEqual("8MB");
+            expect(databaseLive.get("pgconf.jit")?.value).toEqual("on");
+            expect(databaseLive.get("pgbouncer.default_pool_size")?.value).toEqual("30");
+            const branchLive = yield* liveParameters(
+              organization,
+              first.branch.database,
+              first.branch.name,
+            );
+            expect(branchLive.get("pgconf.work_mem")?.value).toEqual("12MB");
+
+            // Redeploying the same parameters is a no-op.
+            const unchanged = yield* stack.plan(
+              program(
+                {
+                  pgconf: { work_mem: "8MB", jit: true },
+                  pgbouncer: { default_pool_size: 30 },
+                },
+                { pgconf: { work_mem: "12MB" } },
+              ),
+            );
+            expect(unchanged.resources.ParametersDatabase).toMatchObject({ action: "noop" });
+            expect(unchanged.resources.ParametersBranch).toMatchObject({ action: "noop" });
+
+            // Change an undeclared parameter outside Alchemy, as the dashboard would.
+            const outOfBand = yield* ps.updateBranchChangeRequest({
+              organization,
+              database: first.database.name,
+              branch: "main",
+              parameters: { pgconf: { log_lock_waits: "on" } },
+            });
+            yield* Planetscale.waitForPendingPostgresChanges(
+              organization,
+              first.database.name,
+              "main",
+              outOfBand.id,
+            );
+
+            // `alchemy drift` sees the change and resets it, keeping the
+            // declared parameters.
+            const target = { name: stack.name, stage: stack.stage };
+            const detect = Drift.detect(target).pipe(Effect.provide(stack.state));
+            const drifted = yield* detect;
+            expect(drifted.resources.ParametersDatabase?.action).toEqual("drifted");
+            expect(drifted.resources.ParametersBranch?.action).toEqual("unchanged");
+            const repaired = yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+            expect(repaired.resources.ParametersDatabase?.action).toEqual("repaired");
+            const afterRepair = yield* liveParameters(organization, first.database.name, "main");
+            expect(afterRepair.get("pgconf.log_lock_waits")?.value).toEqual(
+              afterRepair.get("pgconf.log_lock_waits")?.defaultValue,
+            );
+            expect(afterRepair.get("pgconf.work_mem")?.value).toEqual("8MB");
+            expect((yield* detect).resources.ParametersDatabase?.action).toEqual("unchanged");
+
+            // Drop `jit` and the pgbouncer setting, change `work_mem`, and
+            // remove the branch's parameters entirely: everything undeclared
+            // goes back to its default.
+            const second = yield* stack.deploy(
+              program({ pgconf: { work_mem: "16MB" } }, undefined),
+            );
+            expect(second.database.id).toEqual(first.database.id);
+            expect(second.database.parameters).toEqual({ pgconf: { work_mem: "16MB" } });
+            expect(second.branch.name).toEqual(first.branch.name);
+            expect(second.branch.parameters).toEqual({});
+
+            const databaseReset = yield* liveParameters(organization, second.database.name, "main");
+            expect(databaseReset.get("pgconf.work_mem")?.value).toEqual("16MB");
+            for (const key of ["pgconf.jit", "pgbouncer.default_pool_size"]) {
+              expect(databaseReset.get(key)?.value).toEqual(databaseReset.get(key)?.defaultValue);
+            }
+            const branchReset = yield* liveParameters(
+              organization,
+              second.branch.database,
+              second.branch.name,
+            );
+            expect(branchReset.get("pgconf.work_mem")?.value).toEqual(
+              branchReset.get("pgconf.work_mem")?.defaultValue,
+            );
+
+            yield* stack.destroy();
+            yield* waitForDatabaseToBeDeleted(first.database.name, organization);
+          }).pipe(logLevel),
+        5_000_000,
+      );
     },
   );
 
@@ -540,7 +689,7 @@ const waitForDatabaseToBeDeleted = Effect.fn(function* (database: string, organi
     .pipe(
       Effect.flatMap(() => Effect.fail(new DatabaseStillExists())),
       Effect.retry({
-        while: (e): e is DatabaseStillExists => e instanceof DatabaseStillExists,
+        while: (e) => e._tag === "DatabaseStillExists",
         // Bounded so a database that never disappears fails the wait
         // (after about 90 seconds) instead of hanging test cleanup.
         schedule: Schedule.spaced("2 seconds"),

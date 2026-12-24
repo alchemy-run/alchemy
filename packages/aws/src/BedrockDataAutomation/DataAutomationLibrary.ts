@@ -5,12 +5,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readBdaTags, syncBdaTags, toBdaTagList, unredact } from "./internal.ts";
+import { readBdaTags, syncBdaTags, toBdaTagList } from "./internal.ts";
 
 // Explicitly-typed pipeable repeat helper. Inlining `Effect.repeat` in a
 // provider lifecycle op leaks its conditional return type into declaration
@@ -30,11 +32,11 @@ export interface DataAutomationLibraryProps {
    * no rename operation).
    * @default ${app}-${stage}-${id}
    */
-  libraryName?: string;
+  libraryName?: Redacted.Redacted<string>;
   /**
    * Human-readable description of the library. Mutable in place.
    */
-  libraryDescription?: string;
+  libraryDescription?: Redacted.Redacted<string>;
   /**
    * Customer-managed KMS encryption for the library. Create-only — changing
    * the key replaces the library. When omitted, the service uses an
@@ -58,15 +60,25 @@ export interface DataAutomationLibrary extends Resource<
     /**
      * Name of the library.
      */
-    libraryName: string;
+    libraryName: Redacted.Redacted<string>;
     /**
      * Current status of the library (`ACTIVE` or `DELETING`).
      */
     status: string;
   },
   never,
-  Providers
+  Providers,
+  DataAutomationLibraryLookup
 > {}
+
+/**
+ * Props for {@link DataAutomationLibrary.lookup}: find a data automation library this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface DataAutomationLibraryLookup {
+  /** The library arn of the existing data automation library. */
+  libraryArn: string;
+}
 
 /**
  * An Amazon Bedrock Data Automation Library — a store of reusable entities
@@ -83,7 +95,7 @@ export interface DataAutomationLibrary extends Resource<
  * import * as BDA from "@alchemy.run/aws/BedrockDataAutomation";
  *
  * const library = yield* BDA.DataAutomationLibrary("Vocab", {
- *   libraryDescription: "domain vocabulary for invoice extraction",
+ *   libraryDescription: Redacted.make("domain vocabulary for invoice extraction"),
  * });
  * ```
  *
@@ -95,6 +107,16 @@ export interface DataAutomationLibrary extends Resource<
  *     libraries: [{ libraryArn: library.libraryArn }],
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing data automation library
+ * `DataAutomationLibrary.lookup` references a data automation library Alchemy doesn't manage (created in the
+ * console or by another stack), found by `libraryArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing data automation library
+ * ```typescript
+ * const existing = AWS.BedrockDataAutomation.DataAutomationLibrary.lookup({ libraryArn: "my-data-automation-library" });
  * ```
  *
  * @resource
@@ -109,7 +131,7 @@ export const DataAutomationLibrary = Resource<DataAutomationLibrary>(
  */
 export class DataAutomationLibraryNotObservable extends Data.TaggedError(
   "DataAutomationLibraryNotObservable",
-)<{ libraryName: string; message: string }> {}
+)<{ libraryName: Redacted.Redacted<string>; message: string }> {}
 
 export const DataAutomationLibraryProvider = () =>
   Provider.effect(
@@ -119,12 +141,14 @@ export const DataAutomationLibraryProvider = () =>
         id: string,
         props: Pick<DataAutomationLibraryProps, "libraryName">,
       ) {
-        return props.libraryName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
+        return (
+          props.libraryName ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }))
+        );
       });
 
       const toAttributes = (library: bda.DataAutomationLibrary) => ({
         libraryArn: library.libraryArn,
-        libraryName: unredact(library.libraryName),
+        libraryName: library.libraryName,
         status: library.status as string,
       });
 
@@ -135,11 +159,9 @@ export const DataAutomationLibraryProvider = () =>
         );
       });
 
-      const findLibraryArn = Effect.fn(function* (name: string) {
+      const findLibraryArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summaries = yield* bda.listDataAutomationLibraries.items({}).pipe(Stream.runCollect);
-        return Array.from(summaries).find(
-          (s) => s.libraryName !== undefined && unredact(s.libraryName) === name,
-        )?.libraryArn;
+        return Array.from(summaries).find((s) => sameValue(s.libraryName, name))?.libraryArn;
       });
 
       return DataAutomationLibrary.Provider.of({
@@ -161,6 +183,14 @@ export const DataAutomationLibraryProvider = () =>
             return attrs.flat();
           }),
 
+        lookup: Effect.fn(function* ({ libraryArn }) {
+          if (libraryArn === undefined) return undefined;
+          const found = yield* observeLibrary(libraryArn);
+          if (found === undefined) return undefined;
+          const attrs = toAttributes(found);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const libraryArn =
             output?.libraryArn ?? (yield* findLibraryArn(yield* createName(id, olds ?? {})));
@@ -177,7 +207,7 @@ export const DataAutomationLibraryProvider = () =>
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
           if (
-            oldName !== newName ||
+            !sameValue(oldName, newName) ||
             // updateDataAutomationLibrary only takes a description, so a KMS
             // key change can only be honored by replacement.
             olds?.encryptionConfiguration?.kmsKeyId !== news.encryptionConfiguration?.kmsKeyId
@@ -222,16 +252,16 @@ export const DataAutomationLibraryProvider = () =>
           if (live === undefined) {
             return yield* new DataAutomationLibraryNotObservable({
               libraryName,
-              message: `Data Automation library '${libraryName}' was not observable after create`,
+              message: `Data Automation library ${cachedArn ?? id} was not observable after create`,
             });
           }
 
           // 3. SYNC — diff the OBSERVED description against the desired one;
           //    apply the idempotent update only on drift.
-          if (unredact(live.libraryDescription ?? "") !== (news.libraryDescription ?? "")) {
+          if (!sameValue(live.libraryDescription, news.libraryDescription)) {
             yield* bda.updateDataAutomationLibrary({
               libraryArn: live.libraryArn,
-              libraryDescription: news.libraryDescription ?? "",
+              libraryDescription: news.libraryDescription ?? Redacted.make(""),
             });
             live = (yield* observeLibrary(live.libraryArn)) ?? live;
           }
@@ -239,14 +269,21 @@ export const DataAutomationLibraryProvider = () =>
           // 3b. SYNC TAGS against observed cloud tags.
           yield* syncBdaTags(live.libraryArn, desiredTags);
 
-          yield* session.note(libraryName);
+          yield* session.note(live.libraryArn);
           return toAttributes(live);
         }),
 
         delete: Effect.fn(function* ({ output }) {
-          yield* bda
-            .deleteDataAutomationLibrary({ libraryArn: output.libraryArn })
-            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
+          yield* bda.deleteDataAutomationLibrary({ libraryArn: output.libraryArn }).pipe(
+            // A library can't be deleted while an ingestion job runs; wait
+            // for the jobs to finish (bounded: 30 × 10s ≈ 5 min).
+            Effect.retry({
+              while: (e) => e._tag === "LibraryIngestionJobsActive",
+              schedule: Schedule.spaced("10 seconds"),
+              times: 30,
+            }),
+            Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+          );
           // Deletion settles asynchronously (status ACTIVE → DELETING → gone)
           // and library names are unique, so wait for the terminal
           // disappearance — otherwise an immediate same-name re-create

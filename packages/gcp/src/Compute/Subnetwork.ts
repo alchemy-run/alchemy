@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitRegionOperation } from "./operations.ts";
@@ -44,7 +45,7 @@ export type SubnetworkProps = {
   /**
    * Region of the subnetwork. Immutable — changing it replaces the
    * subnetwork. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -81,6 +82,14 @@ export type SubnetworkProps = {
    * subnetwork.
    */
   purpose?: compute.SubnetworkPurposeEnum;
+  /**
+   * Role of a proxy-only subnet (`purpose: "REGIONAL_MANAGED_PROXY"` or
+   * `"INTERNAL_HTTPS_LOAD_BALANCER"`): `ACTIVE` serves the region's
+   * Envoy proxies, `BACKUP` stands by for a swap. Updated in place via
+   * patch (promoting `BACKUP` to `ACTIVE` demotes the current active one).
+   * @default unset — Compute's default on create (`ACTIVE` when required); the observed role is left alone
+   */
+  role?: compute.SubnetworkRoleEnum;
   /**
    * Secondary ranges for alias IPs. Updated in place via patch.
    */
@@ -127,6 +136,8 @@ export type Subnetwork = Resource<
     stackType: string | undefined;
     /** Subnet purpose. */
     purpose: string | undefined;
+    /** Proxy-only subnet role (`ACTIVE` or `BACKUP`). */
+    role: string | undefined;
     /** Secondary alias-IP ranges. */
     secondaryIpRanges: ReadonlyArray<SubnetworkSecondaryRange>;
     /** VPC flow log options. */
@@ -151,8 +162,31 @@ export type Subnetwork = Resource<
     fingerprint: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SubnetworkLookup
 >;
+
+/**
+ * Props for {@link Subnetwork.lookup}: find a subnetwork this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface SubnetworkLookup {
+  /**
+   * Subnetwork name (RFC1035, 1-63 chars).
+   */
+  subnetworkName: string;
+  /**
+   * Region of the subnetwork. `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Compute Engine VPC subnetwork (subnet).
@@ -201,6 +235,34 @@ export type Subnetwork = Resource<
  * });
  * ```
  *
+ * ### Proxy-only subnets
+ * Regional internal and external Application Load Balancers need one
+ * proxy-only subnet per region and VPC. Set `role` to pin it as the
+ * `ACTIVE` subnet, or create a `BACKUP` one to swap in later.
+ *
+ * **Example:** Active proxy-only subnet for regional load balancers
+ * ```typescript
+ * const proxySubnet = yield* GCP.Compute.Subnetwork("ProxyOnly", {
+ *   network: network.networkName,
+ *   ipCidrRange: "10.129.0.0/23",
+ *   purpose: "REGIONAL_MANAGED_PROXY",
+ *   role: "ACTIVE",
+ * });
+ * ```
+ *
+ * ### Looking up an existing subnetwork
+ * `Subnetwork.lookup` references a subnetwork Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * subnetwork.
+ *
+ * **Example:** Reference an existing subnetwork
+ * ```typescript
+ * const subnetwork = GCP.Compute.Subnetwork.lookup({
+ *   subnetworkName: "my-subnetwork",
+ * });
+ * ```
+ *
  * @resource
  * @category Compute
  */
@@ -214,6 +276,11 @@ export class SubnetworkNotResolved extends Data.TaggedError("GCP.Compute.Subnetw
 
 const DEFAULT_STACK_TYPE = "IPV4_ONLY";
 const DEFAULT_PRIVATE_GOOGLE_ACCESS = false;
+const PROXY_ONLY_PURPOSES: ReadonlyArray<string> = [
+  "REGIONAL_MANAGED_PROXY",
+  "GLOBAL_MANAGED_PROXY",
+  "INTERNAL_HTTPS_LOAD_BALANCER",
+];
 
 const OWNERSHIP_KEYS = ["alchemy-stack", "alchemy-stage", "alchemy-id"] as const;
 
@@ -358,6 +425,7 @@ const toAttrs = (subnetwork: compute.Subnetwork, project: string): Subnetwork["A
     privateIpGoogleAccess: subnetwork.privateIpGoogleAccess === true,
     stackType: subnetwork.stackType,
     purpose: subnetwork.purpose,
+    role: subnetwork.role,
     secondaryIpRanges: toSecondaryRanges(subnetwork.secondaryIpRanges),
     logConfig: toLogConfig(subnetwork.logConfig),
     enableFlowLogs: subnetwork.enableFlowLogs,
@@ -439,6 +507,14 @@ export const SubnetworkProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ subnetworkName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, subnetworkName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const subnetworkName = yield* toSubnetworkName(
@@ -489,6 +565,7 @@ export const SubnetworkProvider = () =>
       const network = networkRef(env.project, news.network);
       const privateIpGoogleAccess = news.privateIpGoogleAccess ?? DEFAULT_PRIVATE_GOOGLE_ACCESS;
       const stackType = news.stackType ?? DEFAULT_STACK_TYPE;
+      const proxyOnly = PROXY_ONLY_PURPOSES.includes(news.purpose ?? "");
       const internal = yield* createInternalLabels(id);
       const desiredDescription = encodeDescription(internal, news.description);
 
@@ -500,10 +577,11 @@ export const SubnetworkProvider = () =>
           network,
           ipCidrRange: news.ipCidrRange,
           description: desiredDescription,
-          privateIpGoogleAccess,
           stackType,
         };
+        if (!proxyOnly) body.privateIpGoogleAccess = privateIpGoogleAccess;
         if (news.purpose !== undefined) body.purpose = news.purpose;
+        if (news.role !== undefined) body.role = news.role;
         if (news.secondaryIpRanges !== undefined) {
           body.secondaryIpRanges = [...news.secondaryIpRanges];
         }
@@ -519,29 +597,35 @@ export const SubnetworkProvider = () =>
         if (news.ipv6AccessType !== undefined) {
           body.ipv6AccessType = news.ipv6AccessType;
         }
-        yield* compute
-          .insertSubnetworks({
-            project: env.project,
-            region,
-            body,
-          })
-          .pipe(
-            Effect.flatMap((operation) =>
-              waitRegionOperation(env.project, region, operation, {
-                ignore: ["RESOURCE_ALREADY_EXISTS"],
-              }),
-            ),
-            Effect.catchTag("Conflict", () => Effect.void),
-          );
+        yield* compute.insertSubnetworks({ ...body, project: env.project, region }).pipe(
+          Effect.flatMap((operation) =>
+            waitRegionOperation(env.project, region, operation, {
+              ignore: ["RESOURCE_ALREADY_EXISTS"],
+            }),
+          ),
+          Effect.retry({
+            // A BACKUP proxy-only subnet waits for its region's ACTIVE one,
+            // which the same deploy may still be creating: the insert is
+            // refused while it is missing, and the operation fails while it
+            // is not yet ready.
+            while: (error) =>
+              error._tag === "BackupSubnetworkRequiresActive" ||
+              (error._tag === "GCP.OperationFailed" &&
+                error.message.includes("ACTIVE subnet is in ready state")),
+            times: 24,
+            schedule: Schedule.spaced("5 seconds"),
+          }),
+          Effect.catchTag("Conflict", () => Effect.void),
+        );
         current = yield* requireSubnetwork(env.project, region, subnetworkName);
       }
 
-      if ((current.privateIpGoogleAccess === true) !== privateIpGoogleAccess) {
+      if (!proxyOnly && (current.privateIpGoogleAccess === true) !== privateIpGoogleAccess) {
         const updated = yield* compute.setPrivateIpGoogleAccessSubnetworks({
+          privateIpGoogleAccess,
           project: env.project,
           region,
           subnetwork: subnetworkName,
-          body: { privateIpGoogleAccess },
         });
         yield* waitRegionOperation(env.project, region, updated);
         current = yield* requireSubnetwork(env.project, region, subnetworkName);
@@ -587,13 +671,17 @@ export const SubnetworkProvider = () =>
         patchBody.privateIpv6GoogleAccess = news.privateIpv6GoogleAccess;
       }
 
+      if (news.role !== undefined && current.role !== news.role) {
+        patchBody.role = news.role;
+      }
+
       if (Object.keys(patchBody).length > 0) {
         patchBody.fingerprint = current.fingerprint;
         const patched = yield* compute.patchSubnetworks({
+          ...patchBody,
           project: env.project,
           region,
           subnetwork: subnetworkName,
-          body: patchBody,
         });
         yield* waitRegionOperation(env.project, region, patched);
         current = yield* requireSubnetwork(env.project, region, subnetworkName);
@@ -628,6 +716,13 @@ export const SubnetworkProvider = () =>
                 error.reason === "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE"),
             times: 8,
             schedule: Schedule.spaced("2 seconds"),
+          }),
+          Effect.retry({
+            // The ACTIVE proxy-only subnet outlives its BACKUP, which the
+            // same destroy may still be deleting.
+            while: (error) => error._tag === "ActiveSubnetworkHasBackup",
+            times: 24,
+            schedule: Schedule.spaced("5 seconds"),
           }),
           // Compute rejects the delete while another operation is still in
           // flight on the subnet (e.g. load balancer or packet-mirroring

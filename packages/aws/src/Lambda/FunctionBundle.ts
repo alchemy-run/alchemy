@@ -1,5 +1,3 @@
-/** @effect-diagnostics anyUnknownInErrorContext:off */
-
 /**
  * The Lambda Function code-bundling machinery, extracted from the live
  * provider closure so it is reusable outside `FunctionProvider` — the floci
@@ -17,7 +15,7 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import {
   hashPackageInstallIdentity,
   installResolvedPackages,
-  matchesPackageRoot,
+  externalizeInstalled,
   normalizeInstallTargets,
   resolvePackageInstallIdentity,
 } from "alchemy/Bundle/InstalledPackages";
@@ -33,25 +31,7 @@ import type * as rolldown from "rolldown";
 import { roleHostBundle } from "../AWSBindings.ts";
 import type { FunctionArchitecture, FunctionZipProps } from "./Function.ts";
 
-/**
- * Evaluates a user-supplied Rolldown `external` option (string, RegExp, array,
- * or predicate) for a single module id, preserving its original semantics.
- */
-export const matchesConfiguredExternal = (
-  external: rolldown.InputOptions["external"],
-  moduleId: string,
-  parentId: string | undefined,
-  isResolved: boolean,
-): boolean => {
-  if (external === undefined) return false;
-  if (typeof external === "function") {
-    return external(moduleId, parentId, isResolved) === true;
-  }
-  const matchers = Array.isArray(external) ? external : [external];
-  return matchers.some((matcher) =>
-    typeof matcher === "string" ? matcher === moduleId : matcher.test(moduleId),
-  );
-};
+export { matchesConfiguredExternal } from "alchemy/Bundle/InstalledPackages";
 
 /**
  * The resolved rolldown configuration for a `bundle: true` Function — the
@@ -100,6 +80,10 @@ export interface FunctionBundleOptions {
 export const makeFunctionBundler = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const virtualEntryPlugin = yield* Bundle.virtualEntryPlugin;
+  // The last `install` this bundler ran. A dev watcher owns one bundler and
+  // rebuilds on every code edit, which doesn't change what npm installs, so
+  // keep one install and reuse it while its inputs match (#3566).
+  let lastInstall: { key: string; files: ReadonlyArray<ZipFile> } | undefined;
 
   // Recursively list every file under `root` as sorted POSIX-relative
   // paths (prebuilt-directory packaging).
@@ -175,21 +159,11 @@ export const makeFunctionBundler = Effect.gen(function* () {
 
     // Explicit install roots are excluded from the bundle and installed
     // into the deployment artifact. build.external stays a pure Rolldown
-    // escape hatch and is not installed by Alchemy.
+    // escape hatch and is not installed by Alchemy. The AWS SDK is bundled
+    // like any other dependency: a Web Function's runtime has no copy of it
+    // (#3753), and AWS recommends bundling it on Function runtimes too.
     const requested = yield* normalizeInstallTargets(install);
-    const installRoots = new Set(Object.keys(requested));
-    const configuredExternal = inputOptions.external;
-    const externalOption = (
-      moduleId: string,
-      parentId: string | undefined,
-      isResolved: boolean,
-    ): boolean => {
-      if (moduleId.startsWith("@aws-sdk/")) return true;
-      for (const root of installRoots) {
-        if (matchesPackageRoot(moduleId, root)) return true;
-      }
-      return matchesConfiguredExternal(configuredExternal, moduleId, parentId, isResolved);
-    };
+    const externalOption = externalizeInstalled(requested, inputOptions.external);
 
     const entryPlugin = props.isExternal
       ? undefined
@@ -210,7 +184,7 @@ export default await bootstrap(entrypoint);
         cwd,
         external: externalOption,
         platform: "node",
-        // The zip runtime is Node (`nodejs22.x` | `nodejs24.x`): resolve with
+        // The zip runtime is Node (`nodejs22.x` | `nodejs24.x` | `nodejs26.x`): resolve with
         // the node conditions and let rolldown supply the import kind. A
         // `bun` condition here would hand a Node function any package's
         // bun-specific entry. (Container-image functions are built by the
@@ -285,13 +259,24 @@ export default await bootstrap(entrypoint);
         : bundleOutput.hash;
 
       const buildArchive = Effect.gen(function* () {
-        const installedPackageFiles = hasInstalledPackages
-          ? yield* installResolvedPackages({
-              resolved,
-              overrides: installIdentity.overrides,
-              architecture: plan.architecture,
-            })
-          : [];
+        let installedPackageFiles: ReadonlyArray<ZipFile> = [];
+        if (hasInstalledPackages) {
+          const key = yield* sha256Object({
+            resolved,
+            overrides: installIdentity.overrides,
+            lockfile: installIdentity.lockfile,
+            architecture: plan.architecture,
+          });
+          installedPackageFiles =
+            lastInstall?.key === key
+              ? lastInstall.files
+              : yield* installResolvedPackages({
+                  resolved,
+                  overrides: installIdentity.overrides,
+                  architecture: plan.architecture,
+                });
+          lastInstall = { key, files: installedPackageFiles };
+        }
         const archiveFiles = [...extraFiles, ...installedPackageFiles];
         const archive = yield* zipCode(code, archiveFiles.length > 0 ? archiveFiles : undefined);
         // The S3 asset key is content-addressed, so the archive hash must be a

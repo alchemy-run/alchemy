@@ -5,11 +5,13 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -104,7 +106,7 @@ export type EnvironmentProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the environment. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -166,8 +168,34 @@ export type Environment = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  EnvironmentLookup
 >;
+
+/**
+ * Props for {@link Environment.lookup}: find an environment this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface EnvironmentLookup {
+  /**
+   * Environment id (the `{environment}` segment of
+   * `projects/{project}/locations/{location}/environments/{environment}`).
+   * Must start with a lowercase letter, be 1-63 characters, and match
+   * `[a-z]([-a-z0-9]*[a-z0-9])?`.
+   */
+  environmentId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Composer environment (Managed Apache Airflow).
@@ -230,6 +258,19 @@ export type Environment = Resource<
  *       envVariables: { EXAMPLE_VAR: "test" },
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing environment
+ * `Environment.lookup` references an environment Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * environment.
+ *
+ * **Example:** Reference an existing environment
+ * ```typescript
+ * const environment = GCP.Composer.Environment.lookup({
+ *   environmentId: "my-environment",
  * });
  * ```
  *
@@ -320,22 +361,7 @@ const toId = (id: string, environmentId: string | undefined, existing?: string) 
     );
   });
 
-const comparable = (value: unknown): unknown => {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (Array.isArray(value)) return value.map(comparable);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, item]) => item !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, item]) => [key, comparable(item)]),
-    );
-  }
-  return value;
-};
-
-const jsonKey = (value: unknown) => JSON.stringify(comparable(value) ?? null);
+const jsonKey = (value: unknown) => stableJson(value);
 
 const mapOf = (
   map: Record<string, string | undefined> | null | undefined,
@@ -844,6 +870,15 @@ export const EnvironmentProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ environmentId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, environmentId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const environmentId = yield* toId(id, olds?.environmentId, output?.environmentId);
@@ -881,13 +916,11 @@ export const EnvironmentProvider = () =>
       if (current === undefined) {
         const created = yield* composer
           .createProjectsLocationsEnvironments({
+            name,
+            labels: desiredLabels,
+            config: toCreateConfig(news.config),
+            storageConfig: news.storageConfig,
             parent: `projects/${env.project}/locations/${location}`,
-            body: {
-              name,
-              labels: desiredLabels,
-              config: toCreateConfig(news.config),
-              storageConfig: news.storageConfig,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -924,9 +957,9 @@ export const EnvironmentProvider = () =>
       for (const patch of patches) {
         const operation = yield* composer
           .patchProjectsLocationsEnvironments({
+            ...patch.body,
             name: current.name ?? name,
             updateMask: patch.mask,
-            body: patch.body,
           })
           .pipe(
             Effect.retry({

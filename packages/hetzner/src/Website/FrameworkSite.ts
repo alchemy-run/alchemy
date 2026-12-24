@@ -10,13 +10,14 @@ import {
   type WebsiteAssetsProps,
   type WebsiteNotFoundHandling,
 } from "alchemy/Website/assets";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import { packSiteExtraFiles } from "alchemy/Website/packExtraFiles";
 import { Server as FrameworkServer, type ServerDevProps } from "alchemy/Website/Server";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { RecordSet } from "../RecordSet.ts";
 import { Server } from "../Server.ts";
@@ -32,7 +33,7 @@ export type Ref<T> = T | Effect.Effect<T, never, Providers>;
 const resolveRef = <T>(ref: Ref<T>): Effect.Effect<T, never, Providers> =>
   Effect.isEffect(ref) ? ref : Effect.succeed(ref);
 
-/** Default listen port. Hetzner `deployUnit` curls `/health` whenever `PORT` is set. */
+/** Default listen port. The deploy probes the serve entry's `/__alchemy/health` on it. */
 export const DEFAULT_WEBSITE_PORT = 3000;
 
 export type { ServerDevProps, WebsiteAssetsProps, WebsiteNotFoundHandling };
@@ -183,6 +184,8 @@ export interface FrameworkSiteProps {
 
 /** Per-framework wiring for {@link makeFrameworkSite}. */
 export interface FrameworkSiteConfig {
+  /** The framework's default JS runtime for its dev server; `dev.runtime` overrides it. @default the engine's runtime */
+  runtime?: "node" | "bun";
   /** Display name used in error messages (e.g. `"SvelteKit"`). */
   name: string;
   /** Framework-integration module specifier. */
@@ -239,20 +242,6 @@ export class FrameworkSiteError extends Data.TaggedError("Hetzner.Website.Framew
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-export const unwrapEnv = (
-  env:
-    | Record<string, string | Redacted.Redacted<string> | Output.Output<string | undefined>>
-    | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined => {
-  if (env === undefined) return undefined;
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
-};
 
 export const resolveWebsiteServer = Effect.fn(function* (props: {
   readonly server?: Ref<Server> | undefined;
@@ -329,8 +318,9 @@ const runFrameworkSite = Effect.fn("Hetzner.Website.FrameworkSite")(function* (
   const build = yield* FrameworkServer("Build", {
     framework: config.framework,
     target: config.target,
+    runtime: config.runtime,
     root: props.rootDir,
-    env: unwrapEnv(props.env),
+    env: props.env,
     options: config.options,
     memo: props.memo,
     dev: props.dev,
@@ -381,7 +371,7 @@ const runFrameworkSite = Effect.fn("Hetzner.Website.FrameworkSite")(function* (
 
   const server = yield* resolveWebsiteServer(props);
   const env = {
-    ...unwrapEnv(props.env),
+    ...props.env,
     PORT: String(port),
   };
 
@@ -404,6 +394,7 @@ const runFrameworkSite = Effect.fn("Hetzner.Website.FrameworkSite")(function* (
       destination: string;
     }>,
     port,
+    healthPath: WEBSITE_HEALTH_PATH,
     env,
     isExternal: true,
     build:

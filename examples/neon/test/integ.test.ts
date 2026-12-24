@@ -3,11 +3,11 @@ import * as Neon from "@alchemy.run/neon";
 import * as SQL from "@alchemy.run/sql/Postgres";
 import * as Test from "@alchemy.run/test/Bun";
 import * as SDK from "@distilled.cloud/neon";
+import * as SDKUnstable from "@distilled.cloud/neon/unstable/neon";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Api from "../src/Api.ts";
 import Events from "../src/Events.ts";
@@ -37,14 +37,14 @@ test.provider(
         project_id: project.projectId,
         branch_id: branch.branchId,
       };
-      const observed = yield* SDK.listProjectBranchBuckets(scope);
+      const observed = yield* SDKUnstable.listProjectBranchBuckets(scope);
       expect(
         observed.buckets.find((bucket) => bucket.name === uploads.bucketName)?.access_level,
       ).toBe("private");
       expect(
         observed.buckets.find((bucket) => bucket.name === publicAssets.bucketName)?.access_level,
       ).toBe("public_read");
-      const triggers = yield* SDK.listProjectBranchTriggers(scope);
+      const triggers = yield* SDKUnstable.listProjectBranchTriggers(scope);
       expect(
         triggers.triggers.some(
           (trigger) =>
@@ -85,7 +85,7 @@ test.provider(
       expect((yield* http.post(`${apiUrl}/__alchemy/neon/bucket/ProcessUploads`)).status).toBe(403);
 
       const sql = yield* SQL.Postgres({
-        url: Redacted.make(branch.connectionUri),
+        url: branch.connectionUri,
       });
       const files = yield* Neon.bucketStorageClient(uploads);
       const id = "10000000-0000-4000-8000-000000000001";
@@ -93,12 +93,15 @@ test.provider(
       const body = "real upload event";
       yield* sql`INSERT INTO uploads (id, owner_id, object_key, filename, content_type, expected_bytes)
     VALUES (${id}, 'tutorial-test', ${key}, 'event.txt', 'text/plain', ${body.length})`;
-      const signed = yield* files.presign(key, "PUT", {
-        contentType: "text/plain",
+      const signed = yield* files.presignPut(key, {
+        ContentType: "text/plain",
         expiresIn: 120,
       });
       const put = yield* http.execute(
-        HttpClientRequest.put(signed).pipe(HttpClientRequest.bodyText(body, "text/plain")),
+        HttpClientRequest.put(signed.url).pipe(
+          HttpClientRequest.setHeaders(signed.headers),
+          HttpClientRequest.bodyText(body, "text/plain"),
+        ),
       );
       expect(put.status).toBe(200);
       const [processed] = yield* sql<{
@@ -116,7 +119,7 @@ test.provider(
       expect(
         (yield* sql`SELECT invocation_id FROM upload_events WHERE object_key = ${key}`).length,
       ).toBeGreaterThan(0);
-      const download = yield* files.presign(key, "GET", { expiresIn: 60 });
+      const { url: download } = yield* files.presignGet(key, { expiresIn: 60 });
       const response = yield* http.get(download);
       expect(yield* response.text).toBe(body);
       const anonymousUrl = yield* Effect.sync(() => {

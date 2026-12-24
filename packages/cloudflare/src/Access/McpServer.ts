@@ -1,10 +1,11 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as mcp from "@distilled.cloud/cloudflare/unstable/mcp";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -182,7 +183,33 @@ export type McpServerAttributes = {
   createdAt: string | undefined;
 };
 
-export type McpServer = Resource<TypeId, McpServerProps, McpServerAttributes, never, Providers>;
+export type McpServer = Resource<
+  TypeId,
+  McpServerProps,
+  McpServerAttributes,
+  never,
+  Providers,
+  McpServerLookup
+>;
+
+/**
+ * Props for {@link McpServer.lookup}: find an MCP server this stack doesn't
+ * manage, by its id or its name.
+ */
+export type McpServerLookup =
+  | {
+      /**
+       * The id of the existing server.
+       */
+      serverId: string;
+    }
+  | {
+      /**
+       * The name of the existing server. Names are not unique; the first
+       * server with this exact name is used.
+       */
+      name: string;
+    };
 
 /**
  * A Cloudflare Zero Trust **AI Controls MCP server** — an upstream MCP
@@ -274,6 +301,20 @@ export type McpServer = Resource<TypeId, McpServerProps, McpServerAttributes, ne
  * }).pipe(adopt(true));
  * ```
  *
+ * ### Looking up an existing server
+ * `McpServer.lookup` references a server Alchemy doesn't manage (registered
+ * in the dashboard or by another stack), found by `serverId` or `name`. It
+ * is read during plan/deploy and never created, updated, synced or deleted.
+ *
+ * **Example:** Read an existing server's tools
+ * ```typescript
+ * const server = Cloudflare.Access.McpServer.lookup({ serverId: "docs" });
+ * const worker = yield* Cloudflare.Worker("Agent", {
+ *   main: "./src/agent.ts",
+ *   env: { MCP_SERVER_ID: server.serverId, MCP_HOSTNAME: server.hostname },
+ * });
+ * ```
+ *
  * @see https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/
  *
  * @resource
@@ -299,7 +340,7 @@ export const McpServerProvider = () =>
       // Attributes `read` returns. Accounts without the AI Controls
       // entitlement reject the route with the typed `Forbidden` — treat
       // them as having no servers.
-      return yield* zeroTrust.listAccessAiControlMcpServers.pages({ accountId }).pipe(
+      return yield* mcp.listServers.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -328,6 +369,22 @@ export const McpServerProvider = () =>
         return { action: "replace", deleteFirst: true } as const;
       }
       return undefined;
+    }),
+
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const observed =
+        "serverId" in props
+          ? yield* observeServer(accountId, props.serverId).pipe(
+              // An id Cloudflare would never accept cannot name a server.
+              Effect.catchTag("McpServerInvalidId", () => Effect.undefined),
+            )
+          : yield* mcp.listServers.items({ accountId }).pipe(
+              Stream.filter((server) => server.name === props.name),
+              Stream.runHead,
+              Effect.map(Option.getOrUndefined),
+            );
+      return observed ? toAttributes(observed, accountId) : undefined;
     }),
 
     read: Effect.fn(function* ({ id, output, olds, previous }) {
@@ -366,7 +423,7 @@ export const McpServerProvider = () =>
       // 2. Ensure — immutable changes are handled by engine replacement.
       let changed = false;
       if (observed === undefined) {
-        observed = yield* zeroTrust.createAccessAiControlMcpServer({
+        observed = yield* mcp.createServer({
           accountId,
           id: serverId,
           authType: news.authType,
@@ -395,7 +452,7 @@ export const McpServerProvider = () =>
           secretRotated(news.authCredentials, olds?.authCredentials) ||
           secretRotated(news.clientSecret, olds?.clientSecret);
         if (dirty) {
-          observed = yield* zeroTrust.updateAccessAiControlMcpServer({
+          observed = yield* mcp.updateServer({
             accountId,
             id: serverId,
             ...mutableBody(news, name),
@@ -414,8 +471,8 @@ export const McpServerProvider = () =>
         news.sync !== false &&
         observed.authenticationStatus !== "required"
       ) {
-        yield* zeroTrust
-          .syncAccessAiControlMcpServer({ accountId, id: serverId })
+        yield* mcp
+          .syncServer({ accountId, id: serverId })
           .pipe(
             Effect.catchTag("McpServerSyncFailure", (error) =>
               Effect.logDebug(`capability sync for MCP server ${serverId} failed`, error.body),
@@ -429,8 +486,8 @@ export const McpServerProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* zeroTrust
-        .deleteAccessAiControlMcpServer({
+      yield* mcp
+        .deleteServer({
           accountId: output.accountId,
           id: output.serverId,
         })
@@ -451,14 +508,14 @@ type ObservedOverride = {
 /**
  * Structural shape shared by create/read/update/list responses.
  */
-type ObservedServer = zeroTrust.ReadAccessAiControlMcpServerResponse;
+type ObservedServer = mcp.ReadServerResponse;
 
 /**
  * Read a server by id, mapping "gone" to `undefined`.
  */
 const observeServer = (accountId: string, id: string) =>
-  zeroTrust
-    .readAccessAiControlMcpServer({ accountId, id })
+  mcp
+    .readServer({ accountId, id })
     .pipe(Effect.catchTag("McpServerNotFound", () => Effect.undefined));
 
 const createServerId = (id: string, serverId: string | undefined) =>
@@ -480,10 +537,8 @@ const mutableBody = (news: McpServerProps, name: string) => ({
     : {}),
   ...(news.updatedTools !== undefined ? { updatedTools: news.updatedTools } : {}),
   ...(news.updatedPrompts !== undefined ? { updatedPrompts: news.updatedPrompts } : {}),
-  ...(news.authCredentials !== undefined
-    ? { authCredentials: Redacted.value(news.authCredentials) }
-    : {}),
-  ...(news.clientSecret !== undefined ? { clientSecret: Redacted.value(news.clientSecret) } : {}),
+  ...(news.authCredentials !== undefined ? { authCredentials: news.authCredentials } : {}),
+  ...(news.clientSecret !== undefined ? { clientSecret: news.clientSecret } : {}),
 });
 
 /**

@@ -4,16 +4,17 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   ResourceNotResolved,
   collectPages,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   normalizeLocation,
   parentOf,
@@ -53,7 +54,7 @@ export type SaaProps = {
    * Region of the SaaS resource (`us-central1`, …). Immutable —
    * changing it replaces the SaaS. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -103,8 +104,31 @@ export type Saa = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SaaLookup
 >;
+
+/**
+ * Props for {@link Saa.lookup}: find a saa this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface SaaLookup {
+  /**
+   * SaaS id (the `{saas}` segment of
+   * `projects/{project}/locations/{location}/saas/{saas}`).
+   */
+  saasId: string;
+  /**
+   * Region of the SaaS resource (`us-central1`, …). `US-CENTRAL1` is
+   * accepted and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An App Lifecycle Manager SaaS product definition.
@@ -138,6 +162,16 @@ export type Saa = Resource<
  *   locations: [{ name: "us-central1" }, { name: "us-east1" }],
  *   labels: { env: "prod", role: "saas" },
  * });
+ * ```
+ *
+ * ### Looking up an existing saa
+ * `Saa.lookup` references a saa Alchemy doesn't manage (created in the
+ * console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared saa.
+ *
+ * **Example:** Reference an existing saa
+ * ```typescript
+ * const saa = GCP.SaasServiceManagement.Saa.lookup({ saasId: "my-saas" });
  * ```
  *
  * @resource
@@ -226,6 +260,15 @@ export const SaaProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ saasId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceName(env.project, location, COLLECTION, saasId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const saasId = yield* toPhysicalId(id, olds?.saasId, output?.saasId, "saa");
@@ -261,13 +304,11 @@ export const SaaProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsSaas({
+            locations,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             saasId,
-            body: {
-              locations,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         // The create response omits server fields such as createTime.
@@ -282,10 +323,11 @@ export const SaaProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const locationsChanged =
-        news.locations !== undefined && fingerprint(current.locations) !== fingerprint(locations);
+        news.locations !== undefined &&
+        stablePrunedJson(current.locations) !== stablePrunedJson(locations);
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const mask = fieldMask([
         labelsChanged && "labels",
         locationsChanged && "locations",
@@ -294,15 +336,12 @@ export const SaaProvider = () =>
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsSaas({
+          etag: current.etag,
+          locations,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            locations,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 

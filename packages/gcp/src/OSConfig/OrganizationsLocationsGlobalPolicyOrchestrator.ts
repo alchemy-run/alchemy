@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -16,7 +17,6 @@ import {
   collectOrchestrators,
   defaultOrchestratedResource,
   fieldMask,
-  fingerprint,
   globalParent,
   hasAlchemyLabelMap,
   orchestratedPayload,
@@ -285,9 +285,9 @@ export const OrganizationsLocationsGlobalPolicyOrchestratorProvider = () =>
       if (current === undefined) {
         const created = yield* osconfig
           .createOrganizationsLocationsGlobalPolicyOrchestrators({
+            ...desired,
             parent,
             policyOrchestratorId,
-            body: desired,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -308,11 +308,12 @@ export const OrganizationsLocationsGlobalPolicyOrchestratorProvider = () =>
       const stateChanged = (current.state ?? DEFAULT_STATE) !== (desired.state ?? DEFAULT_STATE);
       const descriptionChanged = (current.description ?? "") !== (desired.description ?? "");
       const resourceChanged =
-        fingerprint(orchestratedPayload(current.orchestratedResource)) !==
-        fingerprint(desired.orchestratedResource);
+        stablePrunedJson(orchestratedPayload(current.orchestratedResource)) !==
+        stablePrunedJson(desired.orchestratedResource);
       const scopeChanged =
         desired.orchestrationScope !== undefined &&
-        fingerprint(current.orchestrationScope) !== fingerprint(desired.orchestrationScope);
+        stablePrunedJson(current.orchestrationScope) !==
+          stablePrunedJson(desired.orchestrationScope);
       const mask = fieldMask([
         labelsChanged && "labels",
         actionChanged && "action",
@@ -324,13 +325,10 @@ export const OrganizationsLocationsGlobalPolicyOrchestratorProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* osconfig.patchOrganizationsLocationsGlobalPolicyOrchestrators({
+          ...desired,
+          etag: current.etag,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            ...desired,
-            name: current.name ?? name,
-            etag: current.etag,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

@@ -185,7 +185,7 @@ export const Website = Prisma.Website.Foldkit("Website", {
 
 ## Local dev
 
-`bun alchemy dev` runs Vite with Foldkit live reload and devtools. The Website
+`alchemy dev` runs Vite with Foldkit live reload and devtools. The Website
 creates no Prisma resources. `.pipe(Alchemy.remote())` selects the live
 path during dev. Pin the local address when running several apps:
 
@@ -203,9 +203,7 @@ const site = yield* Prisma.Website.Foldkit("Web", {
 });
 ```
 
-This creates `Prisma.CustomDomain`. Configure the returned DNS records yourself
-and verify status before cutover. See
-[Custom domains](/prisma/frontend/websites#custom-domains).
+`domain` saves the hostname as a `Prisma.RoutingUrl`, with a `Prisma.DomainOwnership` that proves your workspace owns it, and makes `site.url` the HTTPS hostname. The deploy does not wait for the hostname to serve: `site.domain.status` is `pending` until the records in `site.domain.records` are published. Pass `dns` to publish them in the same deploy. See [Custom domains](/prisma/frontend/websites#custom-domains).
 
 ## Where next
 

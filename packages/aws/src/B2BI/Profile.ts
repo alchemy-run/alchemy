@@ -5,6 +5,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -24,11 +25,11 @@ export interface ProfileProps {
    * The phone number associated with the business, in E.164 format
    * (e.g. `+1234567890`).
    */
-  phone: string;
+  phone: Redacted.Redacted<string>;
   /**
    * The email address associated with this customer profile.
    */
-  email?: string;
+  email?: Redacted.Redacted<string>;
   /**
    * Whether Amazon Web Services logs each event in an Amazon CloudWatch log
    * group for the profile. Immutable after creation — changing it replaces
@@ -68,8 +69,18 @@ export interface Profile extends Resource<
     logGroupName: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ProfileLookup
 > {}
+
+/**
+ * Props for {@link Profile.lookup}: find a profile this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ProfileLookup {
+  /** The id of the existing profile. */
+  profileId: string;
+}
 
 /**
  * An AWS B2B Data Interchange (B2BI) customer profile. A profile is the
@@ -82,8 +93,8 @@ export interface Profile extends Resource<
  * const profile = yield* B2BI.Profile("Acme", {
  *   name: "Acme Trading",
  *   businessName: "Acme Corp",
- *   phone: "+15555550100",
- *   email: "edi@acme.example",
+ *   phone: Redacted.make("+15555550100"),
+ *   email: Redacted.make("edi@acme.example"),
  * });
  * ```
  *
@@ -93,9 +104,19 @@ export interface Profile extends Resource<
  * const profile = yield* B2BI.Profile("Acme", {
  *   name: "Acme Trading",
  *   businessName: "Acme Corp",
- *   phone: "+15555550100",
+ *   phone: Redacted.make("+15555550100"),
  *   logging: "DISABLED",
  * });
+ * ```
+ *
+ * ### Looking up an existing profile
+ * `Profile.lookup` references a profile Alchemy doesn't manage (created in the
+ * console or by another stack), found by `profileId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing profile
+ * ```typescript
+ * const existing = AWS.B2BI.Profile.lookup({ profileId: "..." });
  * ```
  *
  * @resource
@@ -141,6 +162,15 @@ export const ProfileProvider = () =>
           }
         }),
 
+        lookup: Effect.fn(function* ({ profileId }) {
+          const found = yield* b2bi
+            .getProfile({ profileId: profileId })
+            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
+          if (found === undefined) return undefined;
+          const attrs = toAttrs(found);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, olds, output, previous }) {
           const found = output?.profileId
             ? yield* b2bi
@@ -180,13 +210,11 @@ export const ProfileProvider = () =>
           } else {
             // 3. Sync — converge mutable settings (name/businessName/phone/
             // email). logging is immutable after create (diff replaces).
-            // phone/email are sensitive members that may decode as Redacted.
-            const unwrap = (v: string | Redacted.Redacted<string> | undefined) =>
-              Redacted.isRedacted(v) ? Redacted.value(v) : v;
+            // phone/email are sensitive members, so the SDK returns them Redacted.
             const nameDrift = live.name !== news.name;
             const bizDrift = live.businessName !== news.businessName;
-            const phoneDrift = unwrap(live.phone) !== news.phone;
-            const emailDrift = news.email !== undefined && unwrap(live.email) !== news.email;
+            const phoneDrift = !sameValue(live.phone, news.phone);
+            const emailDrift = news.email !== undefined && !sameValue(live.email, news.email);
             if (nameDrift || bizDrift || phoneDrift || emailDrift) {
               yield* b2bi.updateProfile({
                 profileId: live.profileId,

@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   clusterIdOf,
@@ -109,8 +110,38 @@ export type InstancesClustersBackup = Resource<
     encryptionInfo: bigtable.EncryptionInfo | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstancesClustersBackupLookup
 >;
+
+/**
+ * Props for {@link InstancesClustersBackup.lookup}: find an instances
+ * clusters backup this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface InstancesClustersBackupLookup {
+  /**
+   * Backup id (the `{backup}` segment of
+   * `.../clusters/{cluster}/backups/{backup}`). Must be 1-50 characters.
+   */
+  backupId: string;
+  /**
+   * Parent instance. Full name `projects/{project}/instances/{instance}` or
+   * the instance id.
+   */
+  instance: string;
+  /**
+   * Cluster that stores the backup. Full name
+   * `projects/{project}/instances/{instance}/clusters/{cluster}` or the
+   * cluster id.
+   */
+  cluster: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Bigtable backup of a table, stored on one cluster.
@@ -143,6 +174,21 @@ export type InstancesClustersBackup = Resource<
  *   backupId: "nightly",
  *   expireTime: "2026-12-31T00:00:00Z",
  *   backupType: "STANDARD",
+ * });
+ * ```
+ *
+ * ### Looking up an existing instances clusters backup
+ * `InstancesClustersBackup.lookup` references an instances clusters backup
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared instances clusters backup.
+ *
+ * **Example:** Reference an existing instances clusters backup
+ * ```typescript
+ * const instancesClustersBackup = GCP.Bigtable.InstancesClustersBackup.lookup({
+ *   backupId: "my-backup",
+ *   instance: "my-instance",
+ *   cluster: "my-cluster",
  * });
  * ```
  *
@@ -311,6 +357,18 @@ export const InstancesClustersBackupProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ backupId, instance, cluster }) {
+      const env = yield* GcpEnvironment.current;
+      const name =
+        instance && cluster
+          ? `${clusterNameOf(env.project, instance, cluster)}/backups/${backupId}`
+          : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const backupId = yield* toId(id, olds?.backupId, output?.backupId);
@@ -363,14 +421,12 @@ export const InstancesClustersBackupProvider = () =>
       if (current === undefined) {
         const created = yield* bigtable
           .createProjectsInstancesClustersBackups({
+            sourceTable,
+            expireTime,
+            backupType: news.backupType,
+            hotToStandardTime: news.hotToStandardTime,
             parent,
             backupId,
-            body: {
-              sourceTable,
-              expireTime,
-              backupType: news.backupType,
-              hotToStandardTime: news.hotToStandardTime,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -399,9 +455,9 @@ export const InstancesClustersBackupProvider = () =>
 
       if (mask.length > 0) {
         current = yield* bigtable.patchProjectsInstancesClustersBackups({
+          ...patchBody,
           name,
           updateMask: mask.join(","),
-          body: patchBody,
         });
       }
 

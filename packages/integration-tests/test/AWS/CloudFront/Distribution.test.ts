@@ -15,12 +15,15 @@ import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
+import { repairDrift, waitForDrift } from "../drift.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -38,6 +41,118 @@ const webFunctionMain = fileURLToPath(new URL("./fixtures/web-function.ts", impo
 // measured ~570s — right at the old 600s cap, so attempts timed out
 // mid-teardown. 15 min covers the platform floor with headroom.
 const DEPLOY_DELETE_TIMEOUT = 900_000;
+
+// Floci can issue a certificate for an isolated test domain; a live account
+// would require control of a real public domain and DNS validation.
+test.provider.skipIf(process.env.ALCHEMY_TEST_DEV !== "1")(
+  "switches between default and ACM viewer certificates on the same distribution",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const domain = `${testName("cloudfront-certificate")}.example.com`;
+      const program = (certificateSource: "default" | "acm" | "observed") =>
+        Effect.gen(function* () {
+          const zone = yield* AWS.Route53.HostedZone("CertificateZone", {
+            name: domain,
+            forceDestroy: true,
+          });
+          const certificate = yield* AWS.ACM.Certificate("Certificate", {
+            domainName: domain,
+            region: "us-east-1",
+            hostedZoneId: zone.hostedZoneId,
+          });
+          const distribution = yield* Distribution("CertificateDistribution", {
+            origins: [{ id: "site", domainName: "example.com" }],
+            defaultCacheBehavior: {
+              targetOriginId: "site",
+              viewerProtocolPolicy: "redirect-to-https",
+              cachePolicyId: MANAGED_CACHING_DISABLED_POLICY_ID,
+            },
+            aliases:
+              certificateSource === "acm"
+                ? [domain]
+                : certificateSource === "default"
+                  ? []
+                  : undefined,
+            viewerCertificate:
+              certificateSource === "acm"
+                ? {
+                    acmCertificateArn: certificate.certificateArn,
+                    sslSupportMethod: "sni-only",
+                    minimumProtocolVersion: "TLSv1.2_2021",
+                  }
+                : undefined,
+          });
+          return { distribution, certificate };
+        });
+
+      const created = yield* stack.deploy(program("default"));
+      const id = created.distribution.distributionId;
+      const initial = yield* cloudfront.getDistributionConfig({ Id: id });
+      expect(initial.DistributionConfig?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(
+        true,
+      );
+
+      const updated = yield* stack.deploy(program("acm"));
+      expect(updated.distribution.distributionId).toBe(id);
+      const attached = (yield* cloudfront.getDistributionConfig({ Id: id })).DistributionConfig;
+      expect(attached?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(false);
+      expect(attached?.ViewerCertificate?.ACMCertificateArn).toBe(
+        updated.certificate.certificateArn,
+      );
+      expect(attached?.Aliases?.Items).toContain(domain);
+      expect(attached?.DefaultCacheBehavior?.CachePolicyId).toBe(
+        MANAGED_CACHING_DISABLED_POLICY_ID,
+      );
+
+      // An out-of-band change to the certificate and aliases is repaired
+      // from the stored desired props, not from the previous source.
+      const live = yield* cloudfront.getDistributionConfig({ Id: id });
+      yield* cloudfront.updateDistribution({
+        Id: id,
+        IfMatch: live.ETag,
+        DistributionConfig: {
+          ...live.DistributionConfig!,
+          Aliases: { Quantity: 0 },
+          ViewerCertificate: { CloudFrontDefaultCertificate: true },
+        },
+      });
+      expect((yield* waitForDrift(stack, "CertificateDistribution", "drifted"))?.action).toBe(
+        "drifted",
+      );
+      yield* repairDrift(stack);
+      const repaired = (yield* cloudfront.getDistributionConfig({ Id: id })).DistributionConfig;
+      expect(repaired?.ViewerCertificate?.ACMCertificateArn).toBe(
+        updated.certificate.certificateArn,
+      );
+      expect(repaired?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(false);
+      expect(repaired?.Aliases?.Items).toEqual([domain]);
+
+      // With neither source nor aliases declared, a forced update must not
+      // manufacture a default certificate for the observed custom domain.
+      const preserved = yield* stack.deploy(program("observed"), { force: true });
+      expect(preserved.distribution.distributionId).toBe(id);
+      const observedConfig = (yield* cloudfront.getDistributionConfig({ Id: id }))
+        .DistributionConfig;
+      expect(observedConfig?.ViewerCertificate).toEqual(repaired?.ViewerCertificate);
+      expect(observedConfig?.Aliases?.Items).toEqual([domain]);
+
+      const restored = yield* stack.deploy(program("default"));
+      expect(restored.distribution.distributionId).toBe(id);
+      const current = (yield* cloudfront.getDistributionConfig({ Id: id })).DistributionConfig;
+      expect(current?.ViewerCertificate?.CloudFrontDefaultCertificate).toBe(true);
+      expect(current?.ViewerCertificate?.ACMCertificateArn).toBeUndefined();
+      expect(current?.Aliases?.Quantity).toBe(0);
+      expect(current?.DefaultCacheBehavior?.CachePolicyId).toBe(MANAGED_CACHING_DISABLED_POLICY_ID);
+
+      yield* stack.destroy();
+      yield* assertDistributionDeleted(id);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:cloudfront", "provider:aws:acm", "local"],
+    timeout: DEPLOY_DELETE_TIMEOUT,
+  },
+);
 
 describe(
   "AWS.CloudFront.Distribution",
@@ -286,6 +401,57 @@ describe(
       { tags: ["provider:aws:s3"], timeout: DEPLOY_DELETE_TIMEOUT },
     );
 
+    // Regression: CloudFront fills a custom origin's timeouts on create but
+    // requires them on update, so an origin added by an update (a website
+    // gaining its server) failed with `IllegalUpdate: OriginKeepaliveTimeout
+    // is required for updates`.
+    test.provider.skipIf(!runLive)(
+      "an update adds a custom origin",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const site = (extraOrigin: boolean) =>
+            Effect.gen(function* () {
+              const bucket = yield* Bucket("AddOriginBucket", { forceDestroy: true });
+              const oac = yield* OriginAccessControl("AddOriginOac", { originType: "s3" });
+              return yield* Distribution("AddOriginDistribution", {
+                origins: [
+                  {
+                    id: "site",
+                    domainName: bucket.bucketRegionalDomainName,
+                    s3Origin: true,
+                    originAccessControlId: oac.originAccessControlId,
+                  },
+                  ...(extraOrigin ? [{ id: "api", domainName: "example.com" }] : []),
+                ],
+                defaultCacheBehavior: {
+                  targetOriginId: "site",
+                  viewerProtocolPolicy: "redirect-to-https",
+                  compress: true,
+                },
+              });
+            });
+
+          const created = yield* stack.deploy(site(false));
+          yield* stack.deploy(site(true));
+
+          const updated = yield* cloudfront.getDistributionConfig({
+            Id: created.distributionId,
+          });
+          const api = updated.DistributionConfig?.Origins.Items?.find(
+            (origin) => origin.Id === "api",
+          );
+          expect(api?.DomainName).toEqual("example.com");
+          expect(api?.CustomOriginConfig?.OriginKeepaliveTimeout).toEqual(5);
+          expect(api?.CustomOriginConfig?.OriginReadTimeout).toEqual(30);
+
+          yield* stack.destroy();
+          yield* assertDistributionDeleted(created.distributionId);
+        }),
+      { tags: ["provider:aws:s3"], timeout: DEPLOY_DELETE_TIMEOUT },
+    );
+
     // Regression for the UpdateDistribution full-config-replacement failure:
     // members the props don't express (DefaultRootObject, per-origin
     // CustomHeaders) are set on the live distribution out-of-band, then an
@@ -337,7 +503,7 @@ describe(
                   ...origin,
                   CustomHeaders: {
                     Quantity: 1,
-                    Items: [{ HeaderName: "x-out-of-band", HeaderValue: "kept" }],
+                    Items: [{ HeaderName: "x-out-of-band", HeaderValue: Redacted.make("kept") }],
                   },
                 })),
               },
@@ -358,10 +524,7 @@ describe(
           expect(config?.DefaultRootObject).toEqual("index.html");
           const headers = config?.Origins?.Items?.[0]?.CustomHeaders?.Items?.map((header) => ({
             name: header.HeaderName,
-            value:
-              typeof header.HeaderValue === "string"
-                ? header.HeaderValue
-                : Redacted.value(header.HeaderValue),
+            value: reveal(header.HeaderValue),
           }));
           expect(headers).toEqual([{ name: "x-out-of-band", value: "kept" }]);
 
@@ -548,8 +711,115 @@ describe(
         }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
       { tags: ["provider:aws:lambda"], timeout: DEPLOY_DELETE_TIMEOUT },
     );
+
+    // https://github.com/alchemy-run/alchemy/issues/3976
+    test.provider.skipIf(!runLive)(
+      "adopts a distribution another tool created by its distributionId",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          // A distribution created outside Alchemy (Terraform, the console).
+          const foreign = yield* cloudfront.createDistribution({
+            DistributionConfig: {
+              CallerReference: `alchemy-test-adopt-${Date.now().toString(36)}`,
+              Comment: Redacted.make("created by another tool"),
+              Enabled: true,
+              Origins: {
+                Quantity: 1,
+                Items: [
+                  {
+                    Id: "origin",
+                    DomainName: "example.com",
+                    CustomOriginConfig: {
+                      HTTPPort: 80,
+                      HTTPSPort: 443,
+                      OriginProtocolPolicy: "https-only",
+                    },
+                  },
+                ],
+              },
+              DefaultCacheBehavior: {
+                TargetOriginId: "origin",
+                ViewerProtocolPolicy: "redirect-to-https",
+                CachePolicyId: MANAGED_CACHING_DISABLED_POLICY_ID,
+              },
+            },
+          });
+          const distributionId = foreign.Distribution!.Id;
+          const domainName = foreign.Distribution!.DomainName;
+          yield* Effect.addFinalizer(() => deleteForeignDistribution(distributionId));
+
+          const cdn = Effect.gen(function* () {
+            return yield* Distribution("Cdn", {
+              distributionId,
+              comment: Redacted.make("adopted by alchemy"),
+              origins: [{ id: "origin", domainName: "example.com" }],
+              defaultCacheBehavior: {
+                targetOriginId: "origin",
+                viewerProtocolPolicy: "redirect-to-https",
+                cachePolicyId: MANAGED_CACHING_DISABLED_POLICY_ID,
+              },
+            });
+          });
+
+          // The first deploy takes over the existing distribution, keeping
+          // its ID and domain, instead of creating a second one.
+          const adopted = yield* stack.deploy(cdn);
+          expect(adopted.distributionId).toBe(distributionId);
+          expect(adopted.domainName).toBe(domainName);
+
+          const config = yield* cloudfront.getDistributionConfig({ Id: distributionId });
+          const comment = config.DistributionConfig?.Comment;
+          expect(comment?.pipe(Redacted.value)).toBe("adopted by alchemy");
+          const tags = yield* cloudfront.listTagsForResource({
+            Resource: foreign.Distribution!.ARN,
+          });
+          expect(
+            Object.fromEntries((tags.Tags.Items ?? []).map((t) => [t.Key, t.Value]))["alchemy::id"],
+          ).toBe("Cdn");
+
+          // Redeploying is stable.
+          expect((yield* stack.deploy(cdn)).distributionId).toBe(distributionId);
+
+          // Destroy deletes the adopted distribution.
+          yield* stack.destroy();
+          yield* assertDistributionDeleted(distributionId);
+
+          // An ID that no longer exists fails instead of creating a new one.
+          const error = yield* stack.deploy(cdn).pipe(Effect.flip);
+          expect(error._tag).toBe("AdoptedDistributionNotFound");
+          yield* stack.destroy();
+        }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+      { timeout: DEPLOY_DELETE_TIMEOUT },
+    );
   },
 );
+
+/**
+ * Best-effort teardown of an out-of-band distribution, for a test that fails
+ * before Alchemy adopts it. CloudFront deletes only a disabled, deployed
+ * distribution.
+ */
+const deleteForeignDistribution = (distributionId: string) =>
+  Effect.gen(function* () {
+    const current = yield* cloudfront.getDistributionConfig({ Id: distributionId });
+    if (current.DistributionConfig?.Enabled) {
+      yield* cloudfront.updateDistribution({
+        Id: distributionId,
+        IfMatch: current.ETag,
+        DistributionConfig: { ...current.DistributionConfig, Enabled: false },
+      });
+    }
+    yield* cloudfront.getDistribution({ Id: distributionId }).pipe(
+      Effect.flatMap((r) =>
+        r.Distribution?.Status === "Deployed" ? Effect.void : Effect.fail("InProgress" as const),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("15 seconds"), times: 40 }),
+    );
+    const latest = yield* cloudfront.getDistributionConfig({ Id: distributionId });
+    yield* cloudfront.deleteDistribution({ Id: distributionId, IfMatch: latest.ETag });
+  }).pipe(Effect.ignore);
 
 const assertDistributionDeleted = (distributionId: string) =>
   cloudfront.getDistribution({ Id: distributionId }).pipe(

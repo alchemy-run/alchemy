@@ -3,6 +3,8 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as datastream from "@distilled.cloud/gcp/datastream_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { expectFound } from "../lookup.ts";
 import { LOCATION, logLevel, currentProject, runLifecycle, waitUntilGone } from "./common.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -45,7 +47,7 @@ test.provider.skipIf(!runLifecycle)(
               hostname: "10.0.0.8",
               port: 3306,
               username: "alchemy",
-              password: "AlchemyTestPass1",
+              password: Redacted.make("AlchemyTestPass1"),
             },
             staticServiceIpConnectivity: {},
             force: true,
@@ -81,6 +83,13 @@ test.provider.skipIf(!runLifecycle)(
           });
           return { source, dest, stream };
         }),
+      );
+      yield* expectFound(
+        GCP.Datastream.Stream.lookup({
+          streamId: created.stream.streamId,
+          location: created.stream.location,
+        }),
+        created.stream,
       );
 
       expect(created.stream.streamId).toEqual(expect.any(String));

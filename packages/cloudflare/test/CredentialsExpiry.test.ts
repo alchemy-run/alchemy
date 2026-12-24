@@ -9,8 +9,7 @@ import {
 } from "@alchemy.run/cloudflare/Auth/AuthConfig";
 import { CloudflareAuth } from "@alchemy.run/cloudflare/Auth/AuthProvider";
 import { CloudflareEnvironment, fromProfile } from "@alchemy.run/cloudflare/CloudflareEnvironment";
-import { fromAuthProvider } from "@alchemy.run/cloudflare/Credentials";
-import { cacheUntilExpiry } from "@alchemy.run/cloudflare/Credentials";
+import { cacheUntilExpiry, fromAuthProvider } from "@alchemy.run/cloudflare/Credentials";
 import { describe, expect, it } from "@alchemy.run/test";
 import { apiTokenCredentials, Credentials } from "@distilled.cloud/cloudflare/Credentials";
 import { AlchemyContextLive } from "alchemy/AlchemyContext";
@@ -22,6 +21,7 @@ import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -101,16 +101,12 @@ describe("expiring API token credentials", { tags: ["unit", "provider:cloudflare
   });
 });
 
-it(
+it.effect(
   "expires and replaces a stored profile through both real credential consumers",
-  async () => {
-    const { mkdtemp, rm } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
-    const home = await mkdtemp(join(tmpdir(), "alchemy-token-expiry-"));
-    const previous = process.env.ALCHEMY_HOME;
-    process.env.ALCHEMY_HOME = home;
-    try {
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-token-expiry-" });
       const program = Effect.gen(function* () {
         const profile = yield* ProfileStore;
         yield* profile.createProfile("expiry-test");
@@ -157,7 +153,6 @@ it(
         Layer.provideMerge(AuthProvidersLive),
         Layer.provideMerge(AlchemyContextLive),
         Layer.provideMerge(layerNonInteractive()),
-        Layer.provideMerge(PlatformServices),
         Layer.provideMerge(
           Layer.succeed(
             HttpClient.HttpClient,
@@ -166,18 +161,16 @@ it(
         ),
         Layer.provideMerge(
           ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { ALCHEMY_PROFILE: "expiry-test", CI: "false" } }),
+            ConfigProvider.fromUnknown({
+              ALCHEMY_HOME: home,
+              ALCHEMY_DIR: home,
+              ALCHEMY_PROFILE: "expiry-test",
+              CI: "false",
+            }),
           ),
         ),
       );
-      await Effect.runPromise(
-        program.pipe(Effect.provide(runtime), Effect.provide(TestClock.layer()), Effect.scoped),
-      );
-    } finally {
-      if (previous === undefined) delete process.env.ALCHEMY_HOME;
-      else process.env.ALCHEMY_HOME = previous;
-      await rm(home, { recursive: true, force: true });
-    }
-  },
-  { tags: ["unit", "provider:cloudflare"], exclusive: true },
+      return yield* program.pipe(Effect.provide(runtime));
+    }).pipe(Effect.provide(PlatformServices)),
+  { tags: ["unit", "provider:cloudflare"] },
 );

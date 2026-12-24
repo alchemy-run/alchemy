@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { parsePolicyDocument, stringifyPolicyDocument } from "./common.ts";
-import type { PolicyDocument } from "./Policy.ts";
+import { policyDocumentsEqual, type PolicyDocument } from "./Policy.ts";
 
 export interface GroupProps {
   /**
@@ -47,8 +47,18 @@ export interface Group extends Resource<
     inlinePolicies: Record<string, PolicyDocument>;
   },
   never,
-  Providers
+  Providers,
+  GroupLookup
 > {}
+
+/**
+ * Props for {@link Group.lookup}: find an IAM group this stack doesn't
+ * manage, in the ambient account, by name.
+ */
+export interface GroupLookup {
+  /** The name of the existing group. */
+  groupName: string;
+}
 
 /**
  * An IAM group that can own managed and inline policies.
@@ -70,6 +80,20 @@ export interface Group extends Resource<
  *       }],
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing group
+ * `Group.lookup` references an IAM group Alchemy doesn't manage (created in the console or by another stack), found by `groupName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Add a new user to an existing group
+ * ```typescript
+ * const admins = AWS.IAM.Group.lookup({ groupName: "admins" });
+ *
+ * yield* AWS.IAM.GroupMembership("BobAdmins", {
+ *   groupName: admins.groupName,
+ *   userNames: [bob.userName],
  * });
  * ```
  *
@@ -162,7 +186,8 @@ export const GroupProvider = () =>
         news: Record<string, PolicyDocument>;
       }) {
         for (const [policyName, document] of Object.entries(news)) {
-          if (JSON.stringify(olds[policyName] ?? null) !== JSON.stringify(document)) {
+          const observed = olds[policyName];
+          if (observed === undefined || !policyDocumentsEqual(observed, document)) {
             yield* iam.putGroupPolicy({
               GroupName: groupName,
               PolicyName: policyName,
@@ -228,6 +253,28 @@ export const GroupProvider = () =>
           if ((olds?.path ?? "/") !== (news.path ?? "/")) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* ({ groupName }) {
+          const response = yield* iam
+            .getGroup({
+              GroupName: groupName,
+            })
+            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+          if (!response?.Group?.Arn) {
+            return undefined;
+          }
+          const [managedPolicyArns, inlinePolicies] = yield* Effect.all([
+            readManagedPolicies(groupName),
+            readInlinePolicies(groupName),
+          ]);
+          return {
+            groupArn: response.Group.Arn,
+            groupName: response.Group.GroupName,
+            groupId: response.Group.GroupId,
+            path: response.Group.Path,
+            managedPolicyArns,
+            inlinePolicies,
+          };
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const groupName = output?.groupName ?? (yield* toName(id, olds ?? ({} as GroupProps)));

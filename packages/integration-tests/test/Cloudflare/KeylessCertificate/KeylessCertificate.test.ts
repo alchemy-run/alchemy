@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as keylessCertificates from "@distilled.cloud/cloudflare/keyless-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -40,7 +40,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getKeyless = (zoneId: string, keylessCertificateId: string) =>
-  keylessCertificates.getKeylessCertificate({ zoneId, keylessCertificateId }).pipe(
+  ssl.getKeylessCertificate({ zoneId, keylessCertificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -75,7 +75,7 @@ test.provider(
 
       // Listing works on every plan — verifies token scope and the typed
       // pagination surface out of band.
-      const existing = yield* keylessCertificates.listKeylessCertificates.items({ zoneId }).pipe(
+      const existing = yield* ssl.listKeylessCertificates.items({ zoneId }).pipe(
         Stream.runCollect,
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
@@ -95,7 +95,7 @@ test.provider(
       // Deleting a non-existent configuration converges idempotently once
       // the typed not-found tag is absorbed — exactly what the provider's
       // delete does.
-      yield* keylessCertificates
+      yield* ssl
         .deleteKeylessCertificate({
           zoneId,
           keylessCertificateId: "00000000000000000000000000000000",
@@ -111,7 +111,7 @@ test.provider(
 
       // Creating on a non-Enterprise zone fails with the typed entitlement
       // tag (Cloudflare code 1067).
-      const createError = yield* keylessCertificates
+      const createError = yield* ssl
         .createKeylessCertificate({
           zoneId,
           certificate: CERT_1,

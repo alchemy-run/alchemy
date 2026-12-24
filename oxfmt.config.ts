@@ -23,6 +23,9 @@ export default defineConfig({
     "**/mdx/**",
     "**/*.mdx",
     "**/*.md",
+    // oxfmt 0.83 formats Astro natively and breaks inline elements across
+    // lines, which renders the added whitespace. Astro was never formatted.
+    "**/*.astro",
     "**/__snapshots__/**",
     "**/.svelte-kit/**",
     "**/routeTree.gen.ts",
@@ -30,5 +33,9 @@ export default defineConfig({
     "examples/prisma-tanstack-start/src/prisma/contract.d.ts",
     "examples/prisma-tanstack-start/src/prisma/contract.json",
     "**/fixtures/chart/templates/**",
+    // Written by the BuildKit oracle; regenerated, never edited.
+    "packages/integration-tests/test/Docker/dockerfile-conformance/cases/**",
+    "packages/integration-tests/test/Docker/dockerfile-conformance/cases.json",
+    "packages/integration-tests/test/Docker/dockerfile-conformance/words/**",
   ],
 } satisfies OxfmtConfig);

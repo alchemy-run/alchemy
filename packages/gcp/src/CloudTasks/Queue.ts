@@ -4,9 +4,11 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 
 const DEFAULT_STATE = "RUNNING" as const;
@@ -54,7 +56,7 @@ export type QueueProps = {
    * Location of the queue (e.g. `us-central1`). Immutable — changing it
    * replaces the queue. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -119,8 +121,31 @@ export type Queue = Resource<
     purgeTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  QueueLookup
 >;
+
+/**
+ * Props for {@link Queue.lookup}: find a queue this stack doesn't manage by
+ * its identifiers, in the ambient project unless `project` names another.
+ */
+export interface QueueLookup {
+  /**
+   * Queue id (the `{queue}` segment of
+   * `projects/{project}/locations/{location}/queues/{queue}`).
+   */
+  queueId: string;
+  /**
+   * Location of the queue (e.g. `us-central1`). `US-CENTRAL1` is accepted
+   * and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Cloud Tasks queue.
@@ -162,6 +187,16 @@ export type Queue = Resource<
  * const queue = yield* GCP.CloudTasks.Queue("jobs", {
  *   state: "PAUSED",
  * });
+ * ```
+ *
+ * ### Looking up an existing queue
+ * `Queue.lookup` references a queue Alchemy doesn't manage (created in the
+ * console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared queue.
+ *
+ * **Example:** Reference an existing queue
+ * ```typescript
+ * const queue = GCP.CloudTasks.Queue.lookup({ queueId: "my-queue" });
  * ```
  *
  * @resource
@@ -222,18 +257,6 @@ const sortHeaderOverrides = (
     }))
     .sort((left, right) => (left.header?.key ?? "").localeCompare(right.header?.key ?? ""));
 
-const stable = (value: unknown): string =>
-  JSON.stringify(value, (_key, current) => {
-    if (current && typeof current === "object" && !Array.isArray(current)) {
-      return Object.fromEntries(
-        Object.entries(current as Record<string, unknown>)
-          .filter(([, item]) => item !== undefined)
-          .sort(([a], [b]) => a.localeCompare(b)),
-      );
-    }
-    return current;
-  });
-
 const normalizeDuration = (value: string | undefined) => {
   if (value === undefined) return undefined;
   const match = /^([0-9]+(?:\.[0-9]+)?)s$/.exec(value.trim());
@@ -260,7 +283,7 @@ const overlayChanged = (
   for (const key of Object.keys(desired)) {
     picked[key] = source[key];
   }
-  return stable(normalize(desired)) !== stable(normalize(picked));
+  return stableJson(normalize(desired)) !== stableJson(normalize(picked));
 };
 
 const toRateLimits = (
@@ -317,7 +340,7 @@ const sameHttpTarget = (left: cloudtasks.HttpTarget, right: cloudtasks.HttpTarge
       headerOverrides: sortHeaderOverrides(target.headerOverrides),
     };
   };
-  return stable(normalize(left)) === stable(normalize(right));
+  return stableJson(normalize(left)) === stableJson(normalize(right));
 };
 
 export const QueueProvider = () =>
@@ -338,6 +361,15 @@ export const QueueProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ queueId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, queueId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -382,10 +414,7 @@ export const QueueProvider = () =>
         // CreateQueue can appear to succeed for a tombstoned name. GetQueue
         // is the source of truth (up to ~3 days after delete).
         yield* cloudtasks
-          .createProjectsLocationsQueues({
-            parent,
-            body,
-          })
+          .createProjectsLocationsQueues({ ...body, parent })
           .pipe(Effect.catchTag("Conflict", () => Effect.void));
         current = yield* getByName(name);
       }
@@ -444,9 +473,9 @@ export const QueueProvider = () =>
 
       if (mask.length > 0) {
         current = yield* cloudtasks.patchProjectsLocationsQueues({
+          ...patchBody,
           name,
           updateMask: mask.join(","),
-          body: patchBody,
         });
       }
 

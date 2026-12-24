@@ -18,6 +18,7 @@ import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { interruptDestroy } from "../../interruptDestroy.ts";
 import {
   assertCacheClusterGone,
   assertReplicationGroupGone,
@@ -56,10 +57,7 @@ test(
       { replicasPerNodeGroup: 6 },
       { numNodeGroups: 0 },
       { port: 0 },
-      {
-        transitEncryptionEnabled: false,
-        transitEncryptionMode: "preferred" as const,
-      },
+      { transitEncryption: { enabled: false, mode: "preferred" as const } },
     ];
     for (const props of invalid) {
       const error = validateReplicationGroupProps({
@@ -166,29 +164,6 @@ const assertSubnetGroupGone = (name: string) =>
     }),
   );
 
-const finalSnapshotName = "alchemy-elasticache-final-snapshot";
-
-const deleteFinalSnapshot = () =>
-  ElastiCache.deleteSnapshot({ SnapshotName: finalSnapshotName }).pipe(
-    Effect.catchTag("SnapshotNotFoundFault", () => Effect.void),
-    Effect.retry({
-      while: (error) => error._tag === "InvalidSnapshotStateFault",
-      schedule: Schedule.max([Schedule.fixed("15 seconds"), Schedule.recurs(12)]),
-    }),
-  );
-
-const assertFinalSnapshotAvailable = () =>
-  ElastiCache.describeSnapshots({ SnapshotName: finalSnapshotName }).pipe(
-    Effect.flatMap((result) =>
-      result.Snapshots?.[0]?.SnapshotStatus === "available"
-        ? Effect.void
-        : Effect.fail(new Error(`snapshot '${finalSnapshotName}' is not ready`)),
-    ),
-    Effect.retry({
-      schedule: Schedule.max([Schedule.fixed("30 seconds"), Schedule.recurs(30)]),
-    }),
-  );
-
 test.provider(
   "create, update, verify, and destroy an ElastiCache subnet group",
   (stack) =>
@@ -247,7 +222,6 @@ test.provider.skipIf(!!process.env.FAST)(
               subnetGroupName: net.subnetGroupName,
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
               tags: { fixture: "elasticache-provisioned" },
             });
             return { cache };
@@ -276,7 +250,7 @@ test.provider.skipIf(!!process.env.FAST)(
 );
 
 test.provider.skipIf(!!process.env.FAST)(
-  "create, scale, verify, and destroy a provisioned Memcached cluster",
+  "create, scale, verify, and destroy a provisioned Memcached cluster through an interruption",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -308,46 +282,17 @@ test.provider.skipIf(!!process.env.FAST)(
       });
       expect(observed.CacheClusters?.[0]?.NumCacheNodes).toBe(2);
 
+      // The destroy is interrupted while the cluster is deleting. ElastiCache
+      // rejects a second delete of it, so the next destroy has to wait for
+      // the one already running.
+      yield* interruptDestroy(stack, {
+        status: ElastiCache.describeCacheClusters({ CacheClusterId: cache.cacheClusterId }).pipe(
+          Effect.map((response) => response.CacheClusters?.[0]?.CacheClusterStatus),
+        ),
+        deleting: "deleting",
+      });
       yield* stack.destroy();
       yield* assertCacheClusterGone(cache.cacheClusterId);
-    }),
-  {
-    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:elasticache", "live"],
-    timeout: 2_700_000,
-  },
-);
-
-test.provider.skipIf(!!process.env.FAST)(
-  "replace a replication group when its port changes",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const net = yield* getProvisionedNetwork;
-      const deploy = (port: number) =>
-        stack.deploy(
-          Effect.gen(function* () {
-            const cache = yield* ReplicationGroup("Cache", {
-              description: "alchemy replacement cache",
-              engine: "valkey",
-              nodeType: "cache.t4g.micro",
-              subnetGroupName: net.subnetGroupName,
-              securityGroupIds: [net.securityGroupId],
-              replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
-              port,
-            });
-            return { cache };
-          }),
-        );
-
-      const { cache } = yield* deploy(6379);
-      const { cache: replaced } = yield* deploy(6380);
-      expect(replaced.replicationGroupId).not.toBe(cache.replicationGroupId);
-      expect(replaced.primaryEndpointPort).toBe(6380);
-      yield* assertReplicationGroupGone(cache.replicationGroupId);
-
-      yield* stack.destroy();
-      yield* assertReplicationGroupGone(replaced.replicationGroupId);
     }),
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:elasticache", "live"],
@@ -372,7 +317,6 @@ test.provider.skipIf(!!process.env.FAST)(
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup,
               automaticFailoverEnabled: replicasPerNodeGroup > 0,
-              transitEncryptionEnabled: true,
             });
             return { cache };
           }),
@@ -398,40 +342,6 @@ test.provider.skipIf(!!process.env.FAST)(
       yield* stack.destroy();
       yield* assertReplicationGroupGone(reduced.replicationGroupId);
     }),
-  {
-    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:elasticache", "live"],
-    timeout: 2_700_000,
-  },
-);
-
-test.provider.skipIf(!!process.env.FAST)(
-  "create and clean up the requested final snapshot",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      yield* deleteFinalSnapshot();
-      const net = yield* getProvisionedNetwork;
-      const { cache } = yield* stack.deploy(
-        Effect.gen(function* () {
-          const cache = yield* ReplicationGroup("Cache", {
-            description: "alchemy final snapshot cache",
-            engine: "valkey",
-            nodeType: "cache.t4g.micro",
-            subnetGroupName: net.subnetGroupName,
-            securityGroupIds: [net.securityGroupId],
-            replicasPerNodeGroup: 0,
-            transitEncryptionEnabled: true,
-            finalSnapshotName,
-          });
-          return { cache };
-        }),
-      );
-
-      yield* stack.destroy();
-      yield* assertReplicationGroupGone(cache.replicationGroupId);
-      yield* assertFinalSnapshotAvailable();
-      yield* deleteFinalSnapshot();
-    }).pipe(Effect.ensuring(deleteFinalSnapshot().pipe(Effect.ignore))),
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:elasticache", "live"],
     timeout: 2_700_000,

@@ -1,0 +1,40 @@
+[package]
+name = "symbolic"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Checks a Domain model natively: reads its TypeScript with oxc, and runs it through whichever engine is fastest."
+
+[[bin]]
+name = "symbolic"
+path = "src/main.rs"
+
+[dependencies]
+oxc_allocator = "0.161"
+oxc_ast = { version = "0.161", features = ["serialize"] }
+oxc_parser = "0.161"
+oxc_span = "0.161"
+serde = { version = "1", features = ["derive", "rc"] }
+# Numbers are read back as exactly the ones written: the default reads some a digit off.
+# And an object keeps the order its fields were written in, which JavaScript does too.
+# And code nested deeper than a hundred and twenty-eight levels is read all the same: a sum
+# of two hundred terms is nested two hundred deep.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "unbounded_depth"] }
+# A schema's fields in the order they are declared: the order a state holds them in.
+indexmap = { version = "2", features = ["serde"] }
+rustc-hash = "2"
+# Whole numbers of any size, as JavaScript's `bigint` is. Both are already built: oxc reads
+# a model's own with them.
+num-bigint = "0.5"
+num-traits = "0.2"
+rayon = "1.12"
+mimalloc = { version = "0.1", default-features = false }
+# The solver, where it is built in: see `src/linked.rs`.
+z3-sys = { version = "0.14", optional = true }
+
+[features]
+# Carry z3 in the program, linked to the one installed where it is built.
+linked = ["dep:z3-sys"]
+# Carry it whole, built from its source: a program that needs nothing installed where it runs.
+bundled = ["linked", "z3-sys/vendored"]

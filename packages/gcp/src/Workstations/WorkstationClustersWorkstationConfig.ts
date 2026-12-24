@@ -4,15 +4,16 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -296,7 +297,7 @@ export type WorkstationClustersWorkstationConfigProps = {
   workstationConfigId?: string;
   /**
    * Region used when `workstationCluster` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -435,8 +436,37 @@ export type WorkstationClustersWorkstationConfig = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  WorkstationClustersWorkstationConfigLookup
 >;
+
+/**
+ * Props for {@link WorkstationClustersWorkstationConfig.lookup}: find a
+ * workstation clusters workstation config this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface WorkstationClustersWorkstationConfigLookup {
+  /**
+   * Configuration id (the `{workstationConfig}` segment).
+   */
+  workstationConfigId: string;
+  /**
+   * Parent workstation cluster. Full name
+   * `projects/{project}/locations/{loc
+   * ation}/workstationClusters/{workstationCluster}` or a cluster id
+   * (combined with `location`).
+   */
+  workstationCluster: string;
+  /**
+   * Region used when `workstationCluster` is a bare id.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Workstations configuration — the template for workstation VMs
@@ -481,6 +511,21 @@ export type WorkstationClustersWorkstationConfig = Resource<
  *     idleTimeout: "3600s",
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing workstation clusters workstation config
+ * `WorkstationClustersWorkstationConfig.lookup` references a workstation
+ * clusters workstation config Alchemy doesn't manage (created in the
+ * console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared workstation
+ * clusters workstation config.
+ *
+ * **Example:** Reference an existing workstation clusters workstation config
+ * ```typescript
+ * const workstationClustersWorkstationConfig = GCP.Workstations.WorkstationClustersWorkstationConfig.lookup({
+ *   workstationConfigId: "my-workstation-config",
+ *   workstationCluster: "my-workstation-cluster",
+ * });
  * ```
  *
  * @resource
@@ -553,7 +598,7 @@ const hostMatches = (observed: workstations.Host | undefined, desired: Host): bo
   return Object.entries(want).every(([key, value]) => {
     if (value === undefined) return true;
     const current = have[key as keyof GceInstance];
-    return isZero(value) ? isZero(current) : fingerprint(current) === fingerprint(value);
+    return isZero(value) ? isZero(current) : stablePrunedJson(current) === stablePrunedJson(value);
   });
 };
 
@@ -624,7 +669,7 @@ const listOwned = (project: string, region: string) =>
   );
 
 const replicaKey = (zones: string[] | undefined) =>
-  fingerprint([...(zones ?? [])].map((zone) => zone.toLowerCase()).sort());
+  stablePrunedJson([...(zones ?? [])].map((zone) => zone.toLowerCase()).sort());
 
 export const WorkstationClustersWorkstationConfigProvider = () =>
   Provider.succeed(WorkstationClustersWorkstationConfig, {
@@ -663,6 +708,27 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
             replicaKey(previousZones) !== replicaKey(news.replicaZones)),
       });
     }),
+
+    lookup: Effect.fn(function* ({
+      workstationConfigId,
+      workstationCluster,
+      location: lookupLocation,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      // A config cannot exist before its cluster's name resolved.
+      if (!workstationCluster) return undefined;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const cluster = expandParent(
+        workstationCluster ?? "",
+        env.project,
+        location,
+        "workstationClusters",
+      );
+      const name = resourceName(cluster, workstationConfigId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -718,27 +784,25 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
       if (current === undefined) {
         const created = yield* workstations
           .createProjectsLocationsWorkstationClustersWorkstationConfigs({
+            displayName: news.displayName,
+            labels: desiredLabels,
+            annotations: desiredAnnotations,
+            container: news.container,
+            host: news.host,
+            readinessChecks: news.readinessChecks,
+            idleTimeout: news.idleTimeout,
+            runningTimeout: news.runningTimeout,
+            persistentDirectories: news.persistentDirectories,
+            ephemeralDirectories: news.ephemeralDirectories,
+            encryptionKey: news.encryptionKey,
+            replicaZones: news.replicaZones,
+            maxUsableWorkstations: news.maxUsableWorkstations,
+            enableAuditAgent: news.enableAuditAgent,
+            disableTcpConnections: news.disableTcpConnections,
+            allowedPorts: news.allowedPorts,
+            grantWorkstationAdminRoleOnCreate: news.grantWorkstationAdminRoleOnCreate,
             parent: cluster,
             workstationConfigId,
-            body: {
-              displayName: news.displayName,
-              labels: desiredLabels,
-              annotations: desiredAnnotations,
-              container: news.container,
-              host: news.host,
-              readinessChecks: news.readinessChecks,
-              idleTimeout: news.idleTimeout,
-              runningTimeout: news.runningTimeout,
-              persistentDirectories: news.persistentDirectories,
-              ephemeralDirectories: news.ephemeralDirectories,
-              encryptionKey: news.encryptionKey,
-              replicaZones: news.replicaZones,
-              maxUsableWorkstations: news.maxUsableWorkstations,
-              enableAuditAgent: news.enableAuditAgent,
-              disableTcpConnections: news.disableTcpConnections,
-              allowedPorts: news.allowedPorts,
-              grantWorkstationAdminRoleOnCreate: news.grantWorkstationAdminRoleOnCreate,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -761,15 +825,15 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.displayName, news.displayName) && "displayName",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         news.container !== undefined &&
-          fingerprint(toContainer(current.container)) !==
-            fingerprint(toContainer(news.container)) &&
+          stablePrunedJson(toContainer(current.container)) !==
+            stablePrunedJson(toContainer(news.container)) &&
           "container",
         news.host !== undefined && !hostMatches(current.host, news.host) && "host",
         news.readinessChecks !== undefined &&
-          fingerprint(current.readinessChecks) !== fingerprint(news.readinessChecks) &&
+          stablePrunedJson(current.readinessChecks) !== stablePrunedJson(news.readinessChecks) &&
           "readinessChecks",
         news.idleTimeout !== undefined &&
           !sameText(current.idleTimeout, news.idleTimeout) &&
@@ -778,12 +842,12 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
           !sameText(current.runningTimeout, news.runningTimeout) &&
           "runningTimeout",
         news.persistentDirectories !== undefined &&
-          fingerprint(current.persistentDirectories?.map(toPersistent)) !==
-            fingerprint(news.persistentDirectories.map(toPersistent)) &&
+          stablePrunedJson(current.persistentDirectories?.map(toPersistent)) !==
+            stablePrunedJson(news.persistentDirectories.map(toPersistent)) &&
           "persistentDirectories",
         news.ephemeralDirectories !== undefined &&
-          fingerprint(current.ephemeralDirectories?.map(toEphemeral)) !==
-            fingerprint(news.ephemeralDirectories.map(toEphemeral)) &&
+          stablePrunedJson(current.ephemeralDirectories?.map(toEphemeral)) !==
+            stablePrunedJson(news.ephemeralDirectories.map(toEphemeral)) &&
           "ephemeralDirectories",
         news.maxUsableWorkstations !== undefined &&
           !sameNumber(current.maxUsableWorkstations, news.maxUsableWorkstations) &&
@@ -795,7 +859,7 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
           !sameBool(current.disableTcpConnections, news.disableTcpConnections) &&
           "disableTcpConnections",
         news.allowedPorts !== undefined &&
-          fingerprint(current.allowedPorts) !== fingerprint(news.allowedPorts) &&
+          stablePrunedJson(current.allowedPorts) !== stablePrunedJson(news.allowedPorts) &&
           "allowedPorts",
         news.grantWorkstationAdminRoleOnCreate !== undefined &&
           !sameBool(
@@ -808,26 +872,24 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
       if (mask.length > 0) {
         const operation = yield* workstations
           .patchProjectsLocationsWorkstationClustersWorkstationConfigs({
+            etag: current.etag,
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: desiredAnnotations,
+            container: news.container,
+            host: news.host,
+            readinessChecks: news.readinessChecks,
+            idleTimeout: news.idleTimeout,
+            runningTimeout: news.runningTimeout,
+            persistentDirectories: news.persistentDirectories,
+            ephemeralDirectories: news.ephemeralDirectories,
+            maxUsableWorkstations: news.maxUsableWorkstations,
+            enableAuditAgent: news.enableAuditAgent,
+            disableTcpConnections: news.disableTcpConnections,
+            allowedPorts: news.allowedPorts,
+            grantWorkstationAdminRoleOnCreate: news.grantWorkstationAdminRoleOnCreate,
             name: current.name ?? name,
             updateMask: mask,
-            body: {
-              etag: current.etag,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: desiredAnnotations,
-              container: news.container,
-              host: news.host,
-              readinessChecks: news.readinessChecks,
-              idleTimeout: news.idleTimeout,
-              runningTimeout: news.runningTimeout,
-              persistentDirectories: news.persistentDirectories,
-              ephemeralDirectories: news.ephemeralDirectories,
-              maxUsableWorkstations: news.maxUsableWorkstations,
-              enableAuditAgent: news.enableAuditAgent,
-              disableTcpConnections: news.disableTcpConnections,
-              allowedPorts: news.allowedPorts,
-              grantWorkstationAdminRoleOnCreate: news.grantWorkstationAdminRoleOnCreate,
-            },
           })
           .pipe(
             Effect.retry({

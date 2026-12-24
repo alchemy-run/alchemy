@@ -5,8 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import { toWireDays } from "alchemy/Util/Duration";
+import { sameValue } from "alchemy/Util/equal";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -15,7 +17,6 @@ import {
   readAgentCoreTags,
   retryWhileConflict,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 /**
@@ -35,7 +36,7 @@ export interface MemoryProps {
   /**
    * A description of the memory.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * How long until short-term memory events expire (7-365 days), e.g.
    * `"30 days"` or `Duration.days(30)` (a bare number is milliseconds).
@@ -85,8 +86,20 @@ export interface Memory extends Resource<
      * Current status of the memory (e.g. `ACTIVE`).
      */
     status: string;
-  }
+  },
+  never,
+  undefined,
+  MemoryLookup
 > {}
+
+/**
+ * Props for {@link Memory.lookup}: find a memory this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface MemoryLookup {
+  /** The id of the existing memory. */
+  memoryId: string;
+}
 
 /**
  * An Amazon Bedrock AgentCore Memory — managed short- and long-term memory
@@ -154,6 +167,16 @@ export interface Memory extends Resource<
  *     return HttpServerResponse.json({ count: events.events.length });
  *   }),
  * };
+ * ```
+ *
+ * ### Looking up an existing memory
+ * `Memory.lookup` references a memory Alchemy doesn't manage (created in the
+ * console or by another stack), found by `memoryId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing memory
+ * ```typescript
+ * const existing = AWS.BedrockAgentCore.Memory.lookup({ memoryId: "..." });
  * ```
  *
  * @resource
@@ -228,6 +251,15 @@ export const MemoryProvider = () =>
             );
             return hydrated.filter((m) => m !== undefined).map(toAttributes);
           }),
+
+        lookup: Effect.fn(function* ({ memoryId }) {
+          const memory = yield* getMemoryOrUndefined(memoryId);
+          if (memory === undefined || memory.status === "DELETING") {
+            return undefined;
+          }
+          const attrs = toAttributes(memory);
+          return attrs;
+        }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
           const memory = output?.memoryId
@@ -311,8 +343,8 @@ export const MemoryProvider = () =>
 
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
-            (unredact(memory.description) ?? undefined) !==
-              (props.description ?? unredact(memory.description)) ||
+            (props.description !== undefined &&
+              !sameValue(memory.description, props.description)) ||
             memory.eventExpiryDuration !== eventExpiryDuration ||
             (memory.memoryExecutionRoleArn ?? undefined) !==
               (props.memoryExecutionRoleArn ?? memory.memoryExecutionRoleArn);
