@@ -34,8 +34,14 @@ function reply(body: string): { tool?: string; input?: object; text?: string } {
     if (!answered) return { tool: "whoami" };
     return { text: body.includes("owner-alice") ? "verified" : "incorrect" };
   }
-  if (body.includes("check-mcp-discovery"))
-    return body.includes("found-record") ? { text: "mcp-ok" } : { tool: "mcp__catalog__lookup" };
+  if (body.includes("check-mcp-discovery")) {
+    if (body.includes("found-record")) return { text: "mcp-ok" };
+    // Asking again would hide why the call failed.
+    const result = body.indexOf("tool_result");
+    return result < 0
+      ? { tool: "mcp__catalog__lookup" }
+      : { text: body.slice(result, result + 500) };
+  }
   if (body.includes("check-private-tools") && !body.includes("confirmed-record"))
     return { tool: body.includes("found-record") ? "confirm" : "mcp__catalog__lookup" };
   return { text: "split-ok" };

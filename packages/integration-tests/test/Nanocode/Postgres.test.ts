@@ -44,7 +44,7 @@ const node = Effect.fn(function* (fixture: string, args: string[], timeout: Dura
 });
 
 describe("Nanocode PostgreSQL", { tags: ["local", "provider:nanocode"] }, () => {
-  test.effect.skipIf(gated)(
+  test.live.skipIf(gated)(
     "native PostgreSQL gates survive a Node restart and fence competing writers",
     () =>
       Effect.gen(function* () {
@@ -56,7 +56,7 @@ describe("Nanocode PostgreSQL", { tags: ["local", "provider:nanocode"] }, () => 
     { timeout: 25000 },
   );
 
-  test.effect.skipIf(gated)(
+  test.live.skipIf(gated)(
     "PostgreSQL resumes a harness and rejects stale session deletion",
     () =>
       Effect.gen(function* () {
@@ -71,7 +71,7 @@ describe("Nanocode PostgreSQL", { tags: ["local", "provider:nanocode"] }, () => 
     { timeout: 25000 },
   );
 
-  test.effect.skipIf(gated)(
+  test.live.skipIf(gated)(
     "a PostgreSQL Effect Cluster alarm finishes an interrupted Nanocode turn exactly once",
     () =>
       Effect.gen(function* () {

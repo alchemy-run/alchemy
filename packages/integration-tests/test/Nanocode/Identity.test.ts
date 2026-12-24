@@ -62,7 +62,7 @@ const greeted = <E>(model: Layer.Layer<Direct, E>) =>
   );
 
 describe("Native providers by identity", { tags: ["provider:nanocode", "live"] }, () => {
-  test.effect.skipIf(noAws)(
+  test.live.skipIf(noAws)(
     "claude responds from Bedrock, signed as the caller's AWS identity",
     () =>
       greeted(
@@ -84,7 +84,7 @@ describe("Native providers by identity", { tags: ["provider:nanocode", "live"] }
     { timeout: 60000 },
   );
 
-  test.effect.skipIf(noAzure)(
+  test.live.skipIf(noAzure)(
     "codex responds from an Azure OpenAI deployment, with the caller's Entra ID token",
     () =>
       greeted(

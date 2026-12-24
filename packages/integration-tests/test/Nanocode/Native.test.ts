@@ -25,7 +25,7 @@ class Agent extends (AI.Process<Agent>()("NativeLive", {
 })`Answer briefly.`) {}
 
 describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
-  test.effect.skipIf(!process.env.OPENAI_API_KEY)(
+  test.live.skipIf(!process.env.OPENAI_API_KEY)(
     "a native vision model identifies the color returned only in an MCP image",
     () => {
       const calls: string[] = [];
@@ -123,7 +123,7 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
       egress: azureRoute,
     },
   ] as const) {
-    test.effect.skipIf(!gate)(
+    test.live.skipIf(!gate)(
       `${name} responds through AI.Process`,
       () => {
         let status: number | undefined;

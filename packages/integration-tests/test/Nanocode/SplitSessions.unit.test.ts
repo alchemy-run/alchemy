@@ -1195,6 +1195,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
     }).pipe(
       Effect.provide(
         client(async (request) => {
+          if (request.url.includes("/turns/")) return Response.json({ status: "running" });
           if (request.method === "GET")
             return pages.shift() ?? new Response("unexpected", { status: 500 });
           bodies.push((await request.json()) as (typeof bodies)[number]);
@@ -1303,6 +1304,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
     let lost: string[] = [];
     let streams = 0;
     let asked: string[] = [];
+    const posted: object[] = [];
     const statuses = (count: number) =>
       Effect.flatMap(Notes, (notes) =>
         notes
@@ -1327,6 +1329,10 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       lost = ["turn/a", "turn/b"];
       expect(yield* session.status).toEqual(ended);
       expect(yield* statuses(1)).toMatchObject([ended]);
+      // Nothing is left to read a steer, so it starts a turn.
+      yield* session.steer("still there?", { requestId: "turn/d" });
+      expect(posted).toMatchObject([{ request_id: "turn/d", prompt: "still there?" }]);
+      expect(posted[0]).not.toHaveProperty("steer");
       // Only a message was waiting.
       events = [waiting];
       expect(yield* session.status).toEqual(ended);
@@ -1353,6 +1359,11 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(
         client(async (request) => {
           const url = new URL(request.url);
+          if (request.method === "POST") {
+            const body = (await request.json()) as { request_id: string };
+            posted.push(body);
+            return Response.json({ request_id: body.request_id, status: "running" });
+          }
           const turn = /\/turns\/(.+)$/.exec(url.pathname)?.[1];
           if (turn) {
             const request_id = decodeURIComponent(turn);
