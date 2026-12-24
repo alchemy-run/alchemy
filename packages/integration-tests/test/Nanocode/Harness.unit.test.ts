@@ -880,6 +880,73 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       );
     }),
   );
+  for (const held of ["open", "delete"])
+    test.live(
+      `a delete that finds no session leaves one started beside it, held at its ${held}`,
+      () => {
+        const reached = Deferred.makeUnsafe<void>();
+        const release = Deferred.makeUnsafe<void>();
+        let hold = false;
+        return Effect.gen(function* () {
+          yield* Notes;
+          const engine = yield* (yield* AI.Harness).open;
+          const session = () =>
+            engine.session("one", { instructions: "", tools: [], model: Canned });
+          const stale = session();
+          yield* stale.open();
+          yield* session().delete;
+          hold = true;
+          const started = session();
+          const events: string[] = [];
+          const follow = started.events().pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                if (event.type === "item" && event.item.type === "assistant")
+                  events.push(event.item.text);
+              }),
+            ),
+          );
+          // What waits for storage, and what waits for that.
+          const [first, second] =
+            held === "open" ? [started.open(), stale.delete] : [stale.delete, follow];
+          const one = yield* Effect.forkChild(first);
+          yield* Deferred.await(reached);
+          const two = yield* Effect.forkChild(second);
+          yield* Effect.sleep("20 millis");
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(one);
+          if (held === "open") {
+            yield* Fiber.join(two);
+            yield* Effect.forkChild(follow);
+          }
+          yield* session().prompt("Hello.");
+          yield* session().prompt("Again.");
+          expect(yield* session().exists).toBe(true);
+          expect((yield* session().history()).items).toHaveLength(4);
+          expect(events).toHaveLength(2);
+        }).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.provide(
+            Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  cannedLive(Effect.void),
+                  intercepted(async (statements, run) => {
+                    const at = held === "open" ? "SELECT" : "DELETE FROM alchemy_nanocode";
+                    if (hold && statements.some(([query]) => query.startsWith(at))) {
+                      hold = false;
+                      Deferred.doneUnsafe(reached, Effect.void);
+                      await Effect.runPromise(Deferred.await(release));
+                    }
+                    return run();
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   for (const written of ["named", "inline"])
     test.live(
       `a session started before its tool needed an identity never runs that tool, in a process written ${written}`,

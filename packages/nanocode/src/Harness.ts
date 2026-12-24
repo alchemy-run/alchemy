@@ -147,7 +147,11 @@ interface Session {
 
 /** One session in memory, shared by everything that uses it at once. */
 interface Held {
-  readonly session: ManagedSession;
+  readonly session: Omit<ManagedSession, "delete">;
+  /** Delete the stored session, if there is one and `claim` accepts its id. */
+  readonly remove: (
+    claim: (id: string) => Effect.Effect<void, HarnessError>,
+  ) => Effect.Effect<void, HarnessError, RuntimeContext>;
   /** The stored session's id, or nothing when there is none. */
   readonly id: Effect.Effect<string | undefined, HarnessError, RuntimeContext>;
   /** The id as this last saw it, without reading storage. */
@@ -351,10 +355,13 @@ function makeEngine(
       const emit = (event: SessionEvent) => {
         for (const listener of followers.keys()) listener(event);
       };
-      const forget = (reason = "Session was deleted") => {
-        sessions.delete(name);
+      const unfollow = (reason = "Session was deleted") => {
         for (const queue of followers.values())
           Queue.failCauseUnsafe(queue, Cause.fail(failure(reason)));
+      };
+      const forget = (reason?: string) => {
+        sessions.delete(name);
+        unfollow(reason);
       };
       const status = () => {
         const { live: _, ...rest } = state;
@@ -1264,7 +1271,7 @@ function makeEngine(
         interrupt: (id) => child((runtime) => attempt(() => runtime.subagents.interrupt(id))),
         close: (id) => child((runtime) => attempt(() => runtime.subagents.close(id))),
       };
-      const session: ManagedSession = {
+      const session: Held["session"] = {
         subagents,
         snapshot: task(
           Effect.gen(function* () {
@@ -1398,15 +1405,19 @@ function makeEngine(
               (follow) => Effect.sync(() => void followers.delete(follow)),
             ),
           ),
-        delete: task(
+      };
+      const remove: Held["remove"] = (claim) =>
+        task(
           Effect.gen(function* () {
             const row = yield* identity;
             if (!row) {
               yield* forgetStored(name);
-              forget();
+              // Whoever waits for this can still start one here, so it stays in `sessions`.
+              unfollow();
               if (alarm) yield* alarm.cancel(name);
               return;
             }
+            yield* claim(row.id);
             deleted = true;
             let unknown = false;
             yield* Effect.gen(function* () {
@@ -1448,10 +1459,10 @@ function makeEngine(
             // The session is gone whether or not this succeeds: an alarm that finds none stops.
             if (alarm) yield* alarm.cancel(name);
           }),
-        ),
-      };
+        );
       return {
         session,
+        remove,
         id: identity.pipe(
           Effect.map((entry) => entry?.id),
           task,
@@ -1486,7 +1497,7 @@ function makeEngine(
           return Effect.void;
         }),
       );
-      const on = <A, E>(use: (session: ManagedSession) => Effect.Effect<A, E, RuntimeContext>) =>
+      const on = <A, E>(use: (session: Held["session"]) => Effect.Effect<A, E, RuntimeContext>) =>
         same.pipe(
           Effect.flatMap((held) =>
             Effect.ensuring(
@@ -1517,12 +1528,11 @@ function makeEngine(
           ),
         delete: hold.pipe(
           Effect.flatMap((held) =>
-            Effect.flatMap(held.id, (id) => {
+            held.remove((id) => {
               // Deleting twice is fine, but not deleting the one started since.
-              if (seen !== undefined && id !== undefined && id !== seen)
-                return refuse("Session was deleted");
-              seen ??= id;
-              return held.session.delete;
+              if (seen !== undefined && id !== seen) return refuse("Session was deleted");
+              seen = id;
+              return Effect.void;
             }),
           ),
           Effect.scoped,
