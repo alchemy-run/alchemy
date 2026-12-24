@@ -430,11 +430,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               };
             if (response.status !== 200) return yield* refused(response.status, response.text);
             const found = response.json as Snapshot;
-            const { checkpoint, entries, next, completed, generation } = found;
+            const { checkpoint, entries, next, completed, steers, generation } = found;
             const size =
               found.contextWindow ?? contextWindow(options.provider, found.model ?? options.model);
             return {
-              log: new SplitLog(size, checkpoint, new Set(completed)),
+              log: new SplitLog(size, checkpoint, new Set(completed), new Set(steers)),
               entries,
               next,
               generation,

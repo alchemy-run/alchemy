@@ -533,7 +533,10 @@ test(
         ),
       ).pipe(
         Effect.flatMap((response) => response.json),
-        Effect.map((page) => page as { entries: unknown[]; next?: number; completed?: string[] }),
+        Effect.map(
+          (page) =>
+            page as { entries: unknown[]; next?: number; completed?: string[]; steers?: string[] },
+        ),
       );
     const chat = yield* SessionClient.connect(new URL("/replaced-socket", client).href);
     yield* chat.send("Socket", { requestId: "early" });
@@ -548,6 +551,7 @@ test(
     const last = yield* history("take=1&after=" + first.next);
     expect(last.next).toBeUndefined();
     expect(last.completed).toHaveLength(1);
+    expect(last.steers).toEqual([]);
     const removed = yield* requestWorker(
       HttpClientRequest.delete(session + "?reuse").pipe(HttpClientRequest.bearerToken(token)),
     );

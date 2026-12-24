@@ -13,23 +13,55 @@ const event = (seq: number, type: string, payload: unknown = {}) =>
     event: { source: "agent", event: { type, payload } },
   }) as unknown as Append["events"][number];
 
+/** A session object's storage, over an empty SQLite database. */
+const database = Effect.gen(function* () {
+  const db = yield* Effect.acquireRelease(
+    Effect.sync(() => new Database(":memory:")),
+    (open) => Effect.sync(() => open.close()),
+  );
+  const storage = {
+    transactionSync: <A>(run: () => A) => db.transaction(run)(),
+    sql: {
+      exec: (query: string, ...values: SQLQueryBindings[]) => {
+        const rows = db.query(query).all(...values);
+        return { toArray: () => rows };
+      },
+    },
+  } as unknown as NativeDurableObjectState["storage"];
+  return { db, storage };
+});
+
+test.effect(
+  "a steer read from an earlier page is one item, and its ID is kept beside the checkpoint",
+  () =>
+    Effect.gen(function* () {
+      const { storage } = yield* database;
+      const steer = (seq: number) =>
+        event(seq, "input.accepted", { kind: "steer", request_id: "steer-1", input: "stop" });
+      const read = (events: Append["events"], completed?: boolean) =>
+        index(storage, { head: index(storage)!.head, events, history: { take: 10 }, completed })!
+          .snapshot!;
+      read([
+        event(10, "input.accepted", { kind: "prompt", input: "hi" }),
+        event(20, "run.started"),
+        steer(30),
+      ]);
+      const { entries, checkpoint, steers } = read([steer(40)], true);
+      expect(entries.map(({ item }) => item)).toMatchObject([{ text: "hi" }, { text: "stop" }]);
+      expect(steers).toEqual(["steer-1"]);
+      expect(JSON.stringify(checkpoint)).not.toContain("steer-1");
+      expect(read([])).not.toHaveProperty("steers");
+      const log = new SplitLog(undefined, checkpoint, undefined, new Set(steers));
+      expect(log.knows("steer-1")).toBe(true);
+    }).pipe(Effect.scoped),
+  { tags: ["unit", "provider:nanocode"] },
+);
+
 test.effect(
   "a page read from a deleted session is not added to the one that has its key",
   () =>
     Effect.gen(function* () {
-      const db = yield* Effect.acquireRelease(
-        Effect.sync(() => new Database(":memory:")),
-        (open) => Effect.sync(() => open.close()),
-      );
-      const storage = {
-        transactionSync: <A>(run: () => A) => db.transaction(run)(),
-        sql: {
-          exec: (query: string, ...values: SQLQueryBindings[]) => {
-            const rows = db.query(query).all(...values);
-            return { toArray: () => rows };
-          },
-        },
-      } as unknown as NativeDurableObjectState["storage"];
+      const { db, storage } = yield* database;
       const { head } = index(storage)!;
       const page = {
         head,

@@ -81,7 +81,7 @@ Cloudflare runner keeps child event history, so `events` fails on a local runtim
 
 When handling `AI.HarnessError`, inspect its `cause` for `AuthorizationError`,
 `ModelUnavailable`, `StorageError` or `RecoveryError` where applicable.
-The [GitHub issue bot](../../examples/cloudflare-nanocode-github)
+The [GitHub issue bot](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-nanocode-github)
 uses this API in a Durable Object. For native model layers, pass an entry such
 as `Nanocode.Models.claude["claude-sonnet-5-5"]` to `Nanocode.configuredModel`
 as the second argument.
@@ -105,10 +105,10 @@ Use `@alchemy.run/nanocode/Client` for the native SDK transport.
 It also re-exports the SDK's browser utilities unchanged: `Config` for chat state,
 `TabLeader` for tab coordination, `Capabilities` for browser hand tools, `Subagents`
 for the subagent tree, `Retry`, and the rendering helpers.
-Use [`Nanocode.Api`](../../examples/nanocode/remote.ts) for the Distilled Effect
+Use [`Nanocode.Api`](https://github.com/alchemy-run/alchemy/blob/main/examples/nanocode/remote.ts) for the Distilled Effect
 client. It covers session and turn operations, cancellation, event streams,
 files, blobs, hands, side questions and subagent management. Provide a credentials layer per caller.
-The [deployment examples](../../examples/nanocode) cover a multi-account API,
+The [deployment examples](https://github.com/alchemy-run/alchemy/tree/main/examples/nanocode) cover a multi-account API,
 an E2B coding sandbox and a PostgreSQL-backed Effect Cluster.
 
 To call an `Agent` from another Worker, bind its runner with `ReadSessions` or
@@ -155,7 +155,7 @@ that mentions `AI.Grep` and `AI.Read` gets just those sandbox handlers, even
 when the model sets a workspace root. The handlers run in the sandbox's
 working directory and need the corresponding shell utilities. Mention the
 full `AI.CodingTools` group to use the backend's native workspace tools.
-Split [`AgentSessions`](SPLIT.md#deploy-a-declared-process) also supports
+Split [`AgentSessions`](https://github.com/alchemy-run/alchemy/blob/main/packages/nanocode/SPLIT.md#deploy-a-declared-process) also supports
 individual sandbox tools and Effect model layers.
 
 Use `mcpHttp` for Effect MCP servers that deduplicate writes by session and call ID.

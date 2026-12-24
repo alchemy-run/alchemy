@@ -5,7 +5,7 @@ import type {
   SessionState,
 } from "@alchemy.run/ai/Session";
 import type { Contracts } from "nanocode-ts";
-import { agentEvent, itemOf, Progress } from "./history.ts";
+import { agentEvent, itemOf, Progress, type RequestIds } from "./history.ts";
 import { modelCall } from "./telemetry.ts";
 
 // The pinned runner appends child logs in a separate sequence space.
@@ -25,10 +25,9 @@ export class SplitLog {
     private readonly contextWindow = 128_000,
     saved?: Checkpoint,
     /** The requests that finished: GateLog can republish their events when it reopens. */
-    private readonly completed: {
-      has(id: string): boolean;
-      add(id: string): unknown;
-    } = new Set<string>(),
+    private readonly completed: RequestIds = new Set<string>(),
+    /** The steers that turns were given. Both only grow, so neither is in the checkpoint. */
+    private readonly steers: RequestIds = new Set<string>(),
   ) {
     if (!saved) return;
     this.cursor = saved.cursor;
@@ -38,7 +37,6 @@ export class SplitLog {
     this.live = saved.live;
     this.outcome = saved.outcome;
     if (saved.used !== undefined) this.usage = { used: saved.used, size: contextWindow };
-    for (const id of saved.steers) this.steers.add(id);
     for (const message of saved.pending) this.pending.set(message.id, message);
   }
 
@@ -51,7 +49,6 @@ export class SplitLog {
       live: this.live,
       outcome: this.outcome,
       used: this.usage?.used,
-      steers: [...this.steers],
       pending: [...this.pending.values()],
     };
   }
@@ -64,7 +61,6 @@ export class SplitLog {
   private latest?: string;
   private ordinal = 0;
   private live: SessionLive = { text: "", tools: [] };
-  private readonly steers = new Set<string>();
   private readonly pending = new Map<string, QueuedMessage>();
 
   /** Whether the session was given this request, as a turn or as a steer that a turn read. */

@@ -288,6 +288,58 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 10000 },
   );
   test.live(
+    "a sandbox that failed to open is opened again by the next tool call, and then kept",
+    () => {
+      let opens = 0;
+      const script = scripted(`
+        const said = (call) => call.then((value) => value.stdout, (error) => String(error));
+        text("<" + JSON.stringify([
+          await said(tools.bash({ command: "one" })),
+          await said(tools.bash({ command: "two" })),
+          await said(tools.bash({ command: "three" })),
+        ]) + ">");
+      `);
+      const sandboxes = Layer.succeed(AI.Sandboxes, {
+        open: () =>
+          Effect.suspend(() =>
+            ++opens === 1
+              ? Effect.fail("the platform is busy")
+              : Effect.succeed({
+                  exec: (command) =>
+                    Effect.succeed({ exitCode: 0, stdout: [command].flat().at(-1)! }),
+                  start: () => Effect.die("unexpected"),
+                } satisfies AI.SandboxHandle),
+          ),
+        suspend: () => Effect.void,
+        remove: () => Effect.void,
+      });
+      return Effect.gen(function* () {
+        const { text } = yield* (yield* Editor).get("busy").prompt("Run.");
+        expect(JSON.parse(text.slice(text.indexOf("<") + 1, text.lastIndexOf(">")))).toEqual([
+          expect.stringContaining("the platform is busy"),
+          "two",
+          "three",
+        ]);
+        expect(opens).toBe(2);
+      }).pipe(
+        Effect.provide(
+          Editor.toLayer({ description: "Run." })`Use ${AI.CodeMode(AI.Bash)}.`.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                HarnessLive,
+                CodingTools,
+                AI.DefaultModel(Scripted),
+                RuntimeContext.phantom,
+              ),
+            ),
+            Layer.provideMerge(Layer.mergeAll(script, sandboxes, SqliteStorage(":memory:"))),
+          ),
+        ),
+      );
+    },
+    { timeout: 10000 },
+  );
+  test.live(
     "nanocode's own edit keeps a file's other bytes, and a directory is not read as an empty file",
     () =>
       Effect.gen(function* () {

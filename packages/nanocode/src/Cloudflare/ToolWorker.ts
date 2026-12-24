@@ -39,7 +39,7 @@ import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import { describe, hostTools, mixedTools, resolveHostTool } from "../internal/hostTools.ts";
 import { limitsOf } from "../internal/model.ts";
 import { pdfPagesClient } from "../internal/pdfPages.ts";
-import { sessionSandbox } from "../internal/sessionSandbox.ts";
+import { openedOnce, sessionSandbox } from "../internal/sessionSandbox.ts";
 import { hasActor, sessionObject, stateStore, type Result } from "../internal/sessionState.ts";
 import {
   CurrentWorkspace,
@@ -368,9 +368,7 @@ export function makeToolService<R>(
           }
 
           const open = workspaceForTool(env, call.stateBinding, call.authority);
-          const workspace = open
-            ? { key: session_id, handle: yield* Effect.cached(open) }
-            : undefined;
+          const workspace = open ? { key: session_id, handle: yield* openedOnce(open) } : undefined;
           let sandbox = noSandbox;
           if (options.sandboxes && declaration && session_name) {
             const namespace = env[declaration.binding] as App.Env["SESSIONS"];

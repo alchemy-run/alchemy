@@ -34,7 +34,13 @@ function toolResult(p: Record<string, unknown>) {
   };
 }
 
-export function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): SessionItem | undefined {
+/** Request IDs a log has recorded, however they are kept. */
+export interface RequestIds {
+  has(id: string): boolean;
+  add(id: string): unknown;
+}
+
+export function itemOf(event: Contracts.LoggedEvent, steers: RequestIds): SessionItem | undefined {
   const agent = agentEvent(event);
   if (!agent) return;
   const { type, payload: p } = agent;
