@@ -158,5 +158,16 @@ for (const [name, tools] of [
         }),
       ),
     );
+
+    it.live.skipIf(!globstar)("glob lists a path named in full only when it is there", () =>
+      run((call) =>
+        Effect.gen(function* () {
+          const glob = (pattern: string) =>
+            Effect.map(call("glob", { pattern, path: "~/repo" }), ({ text }) => JSON.parse(text));
+          expect(yield* glob("missing.ts")).toEqual({ matches: [], truncated: false });
+          expect(yield* glob("README.md")).toEqual({ matches: ["README.md"], truncated: false });
+        }),
+      ),
+    );
   });
 }

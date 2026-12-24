@@ -132,7 +132,8 @@ export const Glob = AI.Glob.make(
           "nullglob",
           "-c",
           // An empty IFS keeps a pattern with spaces whole while it still expands.
-          `${HOME_PATH}; cd "$p" && IFS= && printf "%s\\n" $2`,
+          // A pattern with nothing to expand stays as it is, so each path is checked.
+          `${HOME_PATH}; cd "$p" && IFS= && for f in $2; do if [ -e "$f" ] || [ -L "$f" ]; then printf "%s\\n" "$f"; fi; done`,
           "glob",
           path ?? ".",
           pattern,
