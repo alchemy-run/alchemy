@@ -111,6 +111,18 @@ for (const [name, tools] of [
       ),
     );
 
+    it.live("grep names the file also when it searches only one", () =>
+      run((call) =>
+        Effect.gen(function* () {
+          const path = "~/repo/src/export.ts";
+          const found = yield* call("grep", { pattern: "needle", path });
+          const { matches } = JSON.parse(found.text) as { matches: string[] };
+          expect(matches).toHaveLength(1);
+          expect(matches[0]).toMatch(/\/repo\/src\/export\.ts:1:export const needle = 7391;$/);
+        }),
+      ),
+    );
+
     it.live("a parameter a model sends as null is read as left out", () =>
       run((call) =>
         Effect.gen(function* () {

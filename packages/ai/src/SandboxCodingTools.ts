@@ -179,7 +179,7 @@ const Found = Schema.Struct({
   truncated: Schema.Boolean,
 });
 
-/** `AI.Grep`: `grep -rnE` in the sandbox. */
+/** `AI.Grep`: `grep -rnHE` in the sandbox. */
 export const Grep = AI.Grep.make(
   {
     description: `Search file contents with a regular expression. Returns matching lines as path:line:text, at most ${MAX_LINES}. Narrow the search with path or include when there are more.`,
@@ -204,7 +204,7 @@ export const Grep = AI.Grep.make(
       const result = yield* sandbox.exec([
         "bash",
         "-c",
-        `${HOME_PATH}; shift; exec grep -rnE --exclude-dir=.git --exclude-dir=node_modules "$@" "$p"`,
+        `${HOME_PATH}; shift; exec grep -rnHE --exclude-dir=.git --exclude-dir=node_modules "$@" "$p"`,
         "grep",
         path ?? ".",
         ...(include === undefined ? [] : [`--include=${include}`]),
