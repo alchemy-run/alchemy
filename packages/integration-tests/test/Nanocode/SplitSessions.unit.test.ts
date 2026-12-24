@@ -1116,6 +1116,39 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("a steer the session was already given is not sent again", () => {
+    const bodies: Array<{ steer?: boolean; request_id: string }> = [];
+    const read = logged(150, "input.accepted", { kind: "steer", request_id: "s", input: "hi" });
+    const page = (events: unknown[]) =>
+      Response.json({ events, next_cursor: 200, has_more: false });
+    const ended = [...running, read, logged(160, "run.completed", { status: "completed" })];
+    let pages: Response[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      // Its turn has ended, or it was that turn.
+      for (const requestId of ["s", "turn/a"]) {
+        pages = [page(ended)];
+        yield* session.steer("hi", { requestId });
+      }
+      expect(bodies).toEqual([]);
+      // Its turn read it and ended after this attempt looked.
+      pages = [page(running), page(ended)];
+      yield* session.steer("hi", { requestId: "s" });
+      expect(bodies).toMatchObject([{ steer: true, request_id: "s" }]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          if (request.method === "GET")
+            return pages.shift() ?? new Response("unexpected", { status: 500 });
+          bodies.push((await request.json()) as (typeof bodies)[number]);
+          return Response.json(
+            { error: "no running turn takes steering; submit the message as a turn" },
+            { status: 409 },
+          );
+        }),
+      ),
+    );
+  });
   test.effect("a steer sent again as a turn retries a busy runner and stops on a refusal", () => {
     const bodies: Array<{ steer?: boolean }> = [];
     let fallback: Response[] = [];

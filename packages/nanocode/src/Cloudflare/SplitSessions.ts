@@ -629,8 +629,13 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               }),
             );
           const requestId = given?.requestId ?? SecureRandom.uuidV4Unsafe();
+          // The SDK gives a steer and a turn of one ID separate identities, and forgets both in
+          // time, so the session's own log says whether a steer was sent before.
+          const sent = snapshot(key, { take: 0 }, true).pipe(Effect.map(({ log }) => log));
+          const log = delivery === "steer" ? yield* sent : undefined;
+          if (log?.knows(requestId)) return pending(requestId);
           // The SDK accepts steers for an idle session while its lease is warm.
-          const steer = delivery === "steer" && (yield* snapshot(key)).log.active !== undefined;
+          const steer = log?.active !== undefined;
           const body = {
             ...(bound ? {} : first),
             ...turn,
@@ -648,8 +653,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return yield* (
             delivery === "prompt" ? Retry.retryTransient(promptTurn(session, body)) : send(body)
           ).pipe(
-            Effect.catchTag("SteeringUnavailable", (error) =>
-              steer ? send({ ...body, steer: false }) : Effect.fail(error),
+            // The turn it was for has ended. An earlier attempt can have reached that turn.
+            Effect.catchTag(
+              "SteeringUnavailable",
+              Effect.fnUntraced(function* (error) {
+                if (!steer) return yield* error;
+                if ((yield* sent).knows(requestId)) return pending(requestId);
+                return yield* send({ ...body, steer: false });
+              }),
             ),
             Effect.mapError(remoteFailure),
           );

@@ -56,6 +56,13 @@ export class SplitLog {
   private readonly steers = new Set<string>();
   private readonly pending = new Map<string, QueuedMessage>();
 
+  /** Whether the session was given this request, as a turn or as a steer that a turn read. */
+  knows(id: string): boolean {
+    return (
+      id === this.active || this.pending.has(id) || this.steers.has(id) || this.completed.has(id)
+    );
+  }
+
   state(): SessionState {
     return {
       ...this.outcome,
@@ -83,14 +90,11 @@ export class SplitLog {
       const id = event.request_id;
       if (id && this.completed.has(id)) return updates;
       const agent = agentEvent(event);
+      const prompt = agent?.type === "input.accepted" && agent.payload.kind !== "steer";
+      // A cold runner was seen to record the prompt of an unfinished turn twice.
+      if (id && prompt && (id === this.active || this.pending.has(id))) return updates;
       const item = itemOf(event, this.steers);
-      if (
-        id &&
-        agent?.type === "input.accepted" &&
-        item?.type === "user" &&
-        agent.payload.kind !== "steer" &&
-        id !== this.active
-      ) {
+      if (id && prompt && item?.type === "user") {
         this.pending.set(id, { id, text: item.text, delivery: "queue" });
         updates.push(this.status());
       }

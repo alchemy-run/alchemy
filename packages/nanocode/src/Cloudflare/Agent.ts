@@ -65,9 +65,9 @@ export interface AgentRuntime {
    */
   isolateMemoryBudgetBytes?: RunnerOptions["isolateMemoryBudgetBytes"];
   /**
-   * Completed turns the runner keeps in full in a session's working log, to
-   * resend to the model when it reopens the session. This does not limit the
-   * stored history: a session keeps its whole transcript.
+   * How many completed turns back the runner recognizes a request sent again
+   * with its ID and answers it without running it twice. This does not limit
+   * the stored history or what the model reads.
    * @default the Nanocode runtime's own number
    */
   retainedTurns?: RunnerOptions["retainedTurns"];

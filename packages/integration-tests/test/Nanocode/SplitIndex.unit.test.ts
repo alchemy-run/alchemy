@@ -3,6 +3,7 @@ import { expect, test } from "@alchemy.run/test";
 import type { NativeDurableObjectState } from "alchemy/Workers/Workerd/DurableObjectState";
 import * as Effect from "effect/Effect";
 import { index, type Append } from "../../../nanocode/src/internal/splitIndex.ts";
+import { SplitLog } from "../../../nanocode/src/internal/splitLog.ts";
 
 const event = (seq: number, type: string, payload: unknown = {}) =>
   ({
@@ -61,5 +62,28 @@ test.effect(
       expect(next.cursor).toBe(0);
       expect(next.generation).not.toBe(head.generation);
     }).pipe(Effect.scoped),
+  { tags: ["unit", "provider:nanocode"] },
+);
+
+test(
+  "a prompt recorded again before its turn finished is one item",
+  () => {
+    const accepted = (seq: number) => event(seq, "input.accepted", { kind: "prompt", input: "hi" });
+    const log = new SplitLog();
+    const updates = [
+      accepted(10),
+      accepted(20),
+      event(30, "run.started"),
+      accepted(40),
+      event(50, "run.started"),
+      event(60, "assistant.message", { text: "ok" }),
+      event(70, "run.completed"),
+    ].flatMap((recorded) => log.accept(recorded));
+    expect(updates.filter((update) => update.type === "item")).toMatchObject([
+      { seq: 1, item: { type: "user", text: "hi" } },
+      { seq: 2, item: { type: "assistant", text: "ok" } },
+    ]);
+    expect(log.state()).toMatchObject({ status: "idle", queued: [] });
+  },
   { tags: ["unit", "provider:nanocode"] },
 );
