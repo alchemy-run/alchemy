@@ -351,10 +351,10 @@ function makeEngine(
       const emit = (event: SessionEvent) => {
         for (const listener of followers.keys()) listener(event);
       };
-      const forget = () => {
+      const forget = (reason = "Session was deleted") => {
         sessions.delete(name);
         for (const queue of followers.values())
-          Queue.failCauseUnsafe(queue, Cause.fail(failure("Session was deleted")));
+          Queue.failCauseUnsafe(queue, Cause.fail(failure(reason)));
       };
       const status = () => {
         const { live: _, ...rest } = state;
@@ -1402,6 +1402,7 @@ function makeEngine(
               return;
             }
             deleted = true;
+            let unknown = false;
             yield* Effect.gen(function* () {
               if (pool.idle?.entry === row) {
                 opened = pool.idle;
@@ -1413,12 +1414,28 @@ function makeEngine(
               driving = false;
               yield* closeIdle;
               if (sandboxes) yield* sandboxes.remove("nc-" + row.id);
-              yield* attempt(() => tables(row.id).remove(name));
+              yield* attempt(() => tables(row.id).remove(name)).pipe(
+                // A lost reply doesn't say whether the session is gone, so ask the store.
+                Effect.catch((failed) =>
+                  values.get(key).pipe(
+                    Effect.tapError(() =>
+                      Effect.sync(() => {
+                        // Still unknown: whoever uses the session next reads it from the store.
+                        unknown = true;
+                        forget("The session may have been deleted");
+                      }),
+                    ),
+                    Effect.flatMap((stored) =>
+                      stored === undefined ? Effect.void : Effect.fail(failed),
+                    ),
+                  ),
+                ),
+              );
               forget();
             }).pipe(
               Effect.tapCause(() =>
                 Effect.sync(() => {
-                  deleted = false;
+                  deleted = unknown;
                 }),
               ),
             );

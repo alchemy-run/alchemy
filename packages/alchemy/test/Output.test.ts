@@ -1393,6 +1393,12 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
         expect(String(yield* Effect.flip(Effect.sandbox(west as Effect.Effect<void>)))).toContain(
           "bound to this host as Chat_deploymentName",
         );
+      // So can a name have the text of another stack's output.
+      const backend = Output.stackRef<string>("Backend");
+      yield* (yield* backend).asEffect();
+      yield* (yield* backend).asEffect();
+      const alias = Output.named(Output.literal("other"), "stackRef(Backend)").asEffect();
+      expect(String(yield* Effect.flip(Effect.sandbox(alias)))).toContain("bound to this host as");
       // A reference to a resource of this stack is that resource, and one to another stack's isn't.
       const ref = (options?: { stack?: string; stage?: string }) =>
         (LookupTarget.ref("East/Chat", options) as Effect.Effect<any>).pipe(

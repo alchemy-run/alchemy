@@ -553,6 +553,7 @@ const identityOf = (output: Output | Expr): unknown => {
   if (isResourceExpr(expr)) return { resource: expr.src.FQN };
   // The FQN of a resource. Without a stack and a stage, it is one of this stack.
   if (isRefExpr(expr)) return { resource: expr.resourceId, stack: expr.stack, stage: expr.stage };
+  if (isStackRefExpr(expr)) return { stackRef: expr.stack, stage: expr.stage };
   if (isNamedExpr(expr)) return expr.derived ?? text;
   if (isAllExpr(expr)) return expr.outs.map(identityOf);
   if (isPropExpr(expr)) return { of: identityOf(expr.expr), attr: expr.identifier };

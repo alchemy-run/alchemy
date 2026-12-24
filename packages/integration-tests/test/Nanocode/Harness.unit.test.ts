@@ -344,6 +344,69 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(live));
       }).pipe(Effect.provide(SqliteStorage(":memory:"))),
     );
+  for (const [outcome, stored, lookup] of [
+    ["is final when its reply is lost", false, "answers"],
+    ["ends its followers when its reply and lookup are lost", false, "fails"],
+    ["that failed leaves the session and its followers", true, "answers"],
+  ] as const)
+    test.live(`a delete ${outcome}`, () =>
+      Effect.gen(function* () {
+        const storage = yield* Storage;
+        const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+        let fail: "remove" | "lookup" | undefined = "remove";
+        yield* Effect.gen(function* () {
+          const notes: AI.ProcessClient & {
+            "~exists"?: (key: string) => Effect.Effect<boolean, Error, RuntimeContext>;
+          } = yield* Notes;
+          yield* notes.get("gone").prompt("first-marker");
+          const subscribed = yield* Deferred.make<void>();
+          const reader = yield* notes
+            .get("gone")
+            .events()
+            .pipe(
+              Stream.runForEach(() => Deferred.succeed(subscribed, undefined)),
+              Effect.flip,
+              Effect.forkChild,
+            );
+          yield* Deferred.await(subscribed);
+          const deleted = yield* Effect.result(notes.delete("gone"));
+          expect(deleted._tag).toBe(stored || lookup === "fails" ? "Failure" : "Success");
+          expect(fail).toBeUndefined();
+          expect(yield* notes["~exists"]!("gone")).toBe(stored);
+          if (!stored) {
+            const ended = yield* Fiber.join(reader).pipe(Effect.timeout("5 seconds"));
+            expect(ended.message).toContain("deleted");
+          } else expect(reader.pollUnsafe()).toBeUndefined();
+          yield* notes.get("gone").prompt("second-marker");
+          expect((yield* notes.get("gone").history()).items).toHaveLength(stored ? 4 : 2);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  cannedLive(Effect.void),
+                  Layer.succeed(Storage, {
+                    ...storage,
+                    sql: {
+                      ...host,
+                      transaction: async (kind, op, statements, ...rest) => {
+                        const removes = statements.some(([query]) => query.startsWith("DROP"));
+                        const hit = fail === (removes ? "remove" : "lookup");
+                        if (hit) fail = removes && lookup === "fails" ? "lookup" : undefined;
+                        if (hit && stored) throw new Error("storage unavailable");
+                        const rows = await host.transaction(kind, op, statements, ...rest);
+                        if (hit) throw new Error("reply lost");
+                        return rows;
+                      },
+                    },
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+    );
   test.live(
     "a closing host opens no session again",
     () =>
