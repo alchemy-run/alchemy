@@ -10,7 +10,7 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
   const run = Effect.runPromiseWith(yield* Effect.context<RuntimeContext>());
   if (!root) {
     const cwd = yield* sandbox.exec(["pwd"]);
-    if (cwd.exitCode !== 0 || !cwd.stdout.startsWith("/"))
+    if (cwd.exitCode !== 0 || cwd.truncated || !cwd.stdout.startsWith("/"))
       return yield* failure(cwd.stderr || "Sandbox has no absolute working directory");
     // Only the newline `pwd` adds: a directory's name can end in a space.
     root = cwd.stdout.replace(/\n$/, "");
@@ -18,6 +18,7 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
   const checked = async (args: string[]) => {
     const result = await run(sandbox.exec(args));
     if (result.exitCode !== 0) throw new Error(result.stderr || args[0] + " failed");
+    if (result.truncated) throw new Error(args[0] + "'s output was cut off");
     return result.stdout;
   };
   const withInput = async <A>(data: Uint8Array | string, use: (file: string) => Promise<A>) => {

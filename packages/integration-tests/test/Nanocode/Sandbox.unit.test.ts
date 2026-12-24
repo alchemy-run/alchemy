@@ -1,4 +1,5 @@
 import * as AI from "@alchemy.run/ai";
+import { sandboxOf } from "@alchemy.run/ai/Sandbox";
 import { CodingTools, HarnessLive, harness, nativeModel } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { describe, expect, test } from "@alchemy.run/test";
@@ -13,6 +14,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { workspaceForTool } from "../../../nanocode/src/internal/toolSandbox.ts";
+import { workspaceHost } from "../../../nanocode/src/internal/workspace.ts";
 import { Editor, EditorLive, model, scripted, Scripted, file } from "./fixtures/Editor.ts";
 import { usage } from "./fixtures/Vision.ts";
 
@@ -279,6 +281,35 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
       );
     },
     { timeout: 10000 },
+  );
+  test.effect("a file or path the sandbox cut off is refused, not taken as whole", () =>
+    Effect.gen(function* () {
+      const commands: string[] = [];
+      const cutOff = (stdout: string) =>
+        sandboxOf({
+          exec: (command) =>
+            Effect.sync(() => {
+              commands.push([command].flat().join(" "));
+              return { exitCode: 0, stdout, truncated: true };
+            }),
+          start: () => Effect.die("unexpected"),
+        });
+      // The first half of a file's base64, which decodes on its own.
+      const read = yield* cutOff("YWJj").readFile("letters").pipe(Effect.flip);
+      expect(read.message).toContain("cut the file off");
+
+      const root = yield* workspaceHost(cutOff("/workspace")).pipe(Effect.flip);
+      expect(root.message).toContain("no absolute working directory");
+      const { host } = yield* workspaceHost(cutOff("/tmp/nano"), "/workspace");
+      commands.length = 0;
+      const stdin = { command: "cat", cwd: "/workspace", timeout_ms: null, stdin: "text" };
+      const refused = yield* Effect.tryPromise({
+        try: () => host.run(stdin, new AbortController().signal),
+        catch: String,
+      }).pipe(Effect.flip);
+      expect(refused).toContain("mktemp's output was cut off");
+      expect(commands).toEqual(["mktemp /tmp/nanocode.XXXXXXXXXX"]);
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
   );
   test.live(
     "read counts a file's own lines, and takes whole numbers for its range",

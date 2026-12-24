@@ -266,13 +266,16 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
       ) as unknown as Effect.Effect<ExecResult, SandboxError>;
   const file = (operation: string, path: string, script: string, ...args: ReadonlyArray<string>) =>
     Effect.flatMap(run(operation, ["sh", "-c", script, path, ...args], undefined, path), (result) =>
-      result.exitCode === 0
+      result.exitCode === 0 && !result.truncated
         ? Effect.succeed(result.stdout)
         : Effect.fail(
             new SandboxError({
               operation,
               code: "unknown",
-              message: result.stderr.trim() || `exited ${result.exitCode}`,
+              // Part of a file must not pass for the whole: an edit would write it back.
+              message: result.truncated
+                ? "the sandbox cut the file off at its output limit"
+                : result.stderr.trim() || `exited ${result.exitCode}`,
               path,
             }),
           ),
