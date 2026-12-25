@@ -72,6 +72,7 @@ export interface ReadSessionsClient extends Bound<ReadOperations, AuthorizationE
  *
  * **Example:** Follow the live event stream
  * ```typescript
+ * // The `seq` of the last event this stream sent. `listEvents` counts differently.
  * yield* sessions
  *   .streamEvents({ session: "demo", accept: "text/event-stream", live: "1", after: cursor })
  *   .pipe(Stream.runForEach((frame) => Effect.log(frame.event)));

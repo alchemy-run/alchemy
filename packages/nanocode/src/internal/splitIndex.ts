@@ -1,7 +1,7 @@
 import type { HistoryOptions, SessionEntry } from "@alchemy.run/ai/Session";
 import type { NativeDurableObjectState } from "alchemy/Workers/Workerd/DurableObjectState";
 import type { Contracts } from "nanocode-ts";
-import { takeRunning, type Feed } from "./feed.ts";
+import { takeRunning, type Feed, type FeedPosition } from "./feed.ts";
 import type { RequestIds } from "./history.ts";
 import { SplitLog, type Checkpoint } from "./splitLog.ts";
 
@@ -16,7 +16,7 @@ export interface Snapshot {
   contextWindow?: number;
   generation?: string;
   /** Where the live feed goes on from this snapshot. */
-  feed: number;
+  feed: FeedPosition;
 }
 type Head = {
   generation: string;
@@ -168,7 +168,7 @@ export function index(storage: NativeDurableObjectState["storage"], feed: Feed, 
         checkpoint: now.checkpoint(),
         entries: entries.slice(0, take),
         next,
-        feed: live.seq,
+        feed: live.position,
         ...known,
       },
     };

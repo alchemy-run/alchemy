@@ -432,7 +432,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 entries: [] as SessionEntry[],
                 next: undefined,
                 generation: undefined,
-                feed: 0,
+                feed: { id: "", seq: 0 },
                 absent: true,
               };
             if (response.status !== 200) return yield* refused(response.status, response.text);
@@ -474,7 +474,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             entries: all.slice(0, take),
             next: all.length > take ? all[take - 1]?.seq : undefined,
             generation: undefined,
-            feed: live.seq,
+            feed: live.position,
           };
         });
 
@@ -826,8 +826,14 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 // The feed went on meanwhile, so sending these items would repeat some.
                 // A later check finds what is still missing.
                 if (log.ordinal !== from) return ahead ? [] : end(log, lost);
-                if (!ahead) return end(log, lost);
-                if (next.feed < feed) return [];
+                const restarted = next.feed.id !== feed.id;
+                if (!ahead) {
+                  // What this stream delivered came from the object that restarted.
+                  if (restarted)
+                    feed = { id: next.feed.id, seq: delivered === reading ? feed.seq : 0 };
+                  return end(log, lost);
+                }
+                if (!restarted && next.feed.seq < feed.seq) return [];
                 ({ log, feed } = next);
                 const ended = end(log, lost);
                 const items = next.entries.map((entry): SessionEvent => ({
@@ -836,12 +842,16 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 }));
                 return [...items, log.status(), log.draft(), ...ended];
               };
+              /** The stream being read, and the last one that delivered an event. */
               let reading = 0;
+              let delivered = 0;
               const reopen = yield* Queue.unbounded<void>();
               const live = Stream.concat(Stream.succeed(undefined), Stream.fromQueue(reopen)).pipe(
                 Stream.switchMap(() => {
                   const source = ++reading;
-                  return follow(key, feed).pipe(Stream.map((update) => ({ ...update, source })));
+                  return follow(key, feed.seq).pipe(
+                    Stream.map((update) => ({ ...update, source })),
+                  );
                 }),
               );
               const checks = Stream.fromEffect(Effect.sleep("30 seconds")).pipe(
@@ -853,11 +863,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               const following = Stream.merge(live, checks).pipe(
                 Stream.map((update): SessionEvent[] => {
                   if ("next" in update) {
-                    const before = log;
+                    const before = feed;
                     const updates = caughtUp(update);
                     // The SDK sends nothing more on a stream that fell behind the events it keeps,
                     // and sends the draft from its start only on a new one.
-                    if (log !== before) {
+                    if (feed !== before) {
                       reading++;
                       Queue.offerUnsafe(reopen, undefined);
                     }
@@ -866,14 +876,16 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                   const { event, live, source } = update;
                   if (source !== reading) return [];
                   if (live) return log.accept(event, true);
-                  if (event.seq <= feed) return [];
-                  feed = event.seq;
+                  if (event.seq <= feed.seq) return [];
+                  delivered = source;
+                  feed = { ...feed, seq: event.seq };
                   return log.accept(event);
                 }),
                 Stream.flatMap(Stream.fromIterable),
               );
               let first = true;
               const updates = Stream.suspend(() => {
+                reading++;
                 if (!first)
                   return check.pipe(
                     Effect.map(caughtUp),
@@ -898,7 +910,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                           input.cause instanceof SessionDeleted
                         )
                           return false;
-                        const now = feed + ":" + log.ordinal;
+                        const now = feed.seq + ":" + log.ordinal;
                         if (reached !== now) {
                           reached = now;
                           attempt = 0;

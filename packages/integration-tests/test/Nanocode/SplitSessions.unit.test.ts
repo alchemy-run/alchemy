@@ -304,7 +304,7 @@ function client(
   answer: (request: Request) => Promise<Response>,
   models?: readonly string[],
   /** What the session object still holds of the runner's events. */
-  live: () => object = () => ({ seq: 0, rows: [] }),
+  live: () => object = () => ({ position: { id: "one", seq: 0 }, rows: [] }),
 ) {
   const fetch = async (request: Request) =>
     new URL(request.url).pathname.endsWith("/metrics") ? Response.json(live()) : answer(request);
@@ -525,7 +525,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             },
             undefined,
             () => ({
-              seq: 4,
+              position: { id: "one", seq: 4 },
               rows: [
                 logged(1, "input.accepted", { kind: "prompt", input: "test" }),
                 logged(2, "run.started"),
@@ -650,7 +650,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
               return Response.json({ request_id: "turn/b", status: "completed", ok: {} });
             },
             undefined,
-            () => ({ seq: 3, rows }),
+            () => ({ position: { id: "one", seq: 3 }, rows }),
           ),
         ),
         Effect.provide(TestClock.layer()),
@@ -765,7 +765,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             return Response.json({ events: running, has_more: false, next_cursor: 140 });
           },
           undefined,
-          () => ({ seq: held.length, rows: held }),
+          () => ({ position: { id: "one", seq: held.length }, rows: held }),
         ),
       ),
       Effect.provide(TestClock.layer()),
@@ -796,7 +796,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         { seq: 2, item: { text: "first" } },
         { seq: 3, item: { text: "second" } },
       ]);
-      expect(cursors).toEqual(["40", "41"]);
+      expect(cursors).toEqual(["40", "0"]);
     }).pipe(
       Effect.provide(
         client(
@@ -810,12 +810,12 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
                   : [],
                 completed: [],
                 steers: [],
-                feed: cursors.length ? 43 : 40,
+                feed: cursors.length ? { id: "new", seq: 7 } : { id: "old", seq: 40 },
               });
             if (!params.has("live"))
               return Response.json({ request_id: "turn/a", status: "running" });
             cursors.push(params.get("after")!);
-            const [seq, text] = cursors.length === 1 ? [41, "first"] : [50, "second"];
+            const [seq, text] = cursors.length === 1 ? [41, "first"] : [7, "second"];
             return sse(
               "data: " + JSON.stringify(logged(seq, "assistant.message", { text })) + "\n\n",
             );
@@ -823,6 +823,67 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           ["claude-haiku-5-5"],
         ),
       ),
+    );
+  });
+  test.effect("a follower that opened its stream on a restarted object gets no item twice", () => {
+    const encoder = new TextEncoder();
+    const cursors: string[] = [];
+    const first = logged(41, "assistant.message", { text: "first" });
+    const second = logged(42, "assistant.message", { text: "second" });
+    return Effect.gen(function* () {
+      const read = yield* (yield* Notes)
+        .get("one")
+        .events()
+        .pipe(
+          Stream.filter((event) => event.type === "item"),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+      yield* wait;
+      // The check finds another object than the one the first snapshot came from.
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Fiber.join(read)).toMatchObject([
+        { seq: 1, item: { text: "test" } },
+        { seq: 2, item: { text: "first" } },
+        { seq: 3, item: { text: "second" } },
+      ]);
+      expect(cursors).toEqual(["40", "41"]);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const url = new URL(request.url);
+            if (url.pathname.includes("/turns/"))
+              return Response.json({ request_id: "turn/a", status: "running" });
+            if (!url.searchParams.has("live"))
+              return Response.json({ events: [], has_more: false, next_cursor: 0 });
+            cursors.push(url.searchParams.get("after")!);
+            const events = (cursors.length === 1 ? [first] : [first, second]).filter(
+              ({ seq }) => seq > Number(cursors.at(-1)),
+            );
+            const start = (stream: ReadableStreamDefaultController<Uint8Array>) => {
+              for (const event of events)
+                stream.enqueue(encoder.encode("data: " + JSON.stringify(event) + "\n\n"));
+            };
+            return new Response(new ReadableStream({ start }), {
+              headers: { "content-type": "text/event-stream" },
+            });
+          },
+          undefined,
+          () =>
+            cursors.length === 0
+              ? {
+                  position: { id: "one", seq: 40 },
+                  rows: [
+                    logged(1, "input.accepted", { kind: "prompt", input: "test" }),
+                    logged(2, "run.started"),
+                  ],
+                }
+              : { position: { id: "two", seq: 41 }, rows: [first] },
+        ),
+      ),
+      Effect.provide(TestClock.layer()),
     );
   });
   test.live("a follower misses no item when the session object lost the start of a turn", () => {
@@ -867,13 +928,13 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           () =>
             streams === 0
               ? {
-                  seq: 40,
+                  position: { id: "one", seq: 40 },
                   rows: [
                     logged(1, "input.accepted", { kind: "prompt", input: "test" }),
                     logged(2, "run.started"),
                   ],
                 }
-              : { seq: 51, rows: [read, answer] },
+              : { position: { id: "two", seq: 51 }, rows: [read, answer] },
         ),
       ),
     );
@@ -906,7 +967,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             if (url.pathname.endsWith("/alchemy")) {
               expect(url.searchParams.get("completed")).toBe("1");
               return Response.json({
-                feed: 190,
+                feed: { id: "one", seq: 190 },
                 checkpoint: {
                   ordinal: 2,
                   live: { text: "", tools: [] },
@@ -1271,7 +1332,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             }
             const { searchParams } = new URL(request.url);
             if (searchParams.has("history"))
-              return Response.json({ entries: [], feed: 0, generation: live });
+              return Response.json({ entries: [], feed: { id: "one", seq: 0 }, generation: live });
             if (searchParams.has("live")) {
               live = "second";
               return sse("");
@@ -1388,7 +1449,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
               if (url.searchParams.has("history"))
                 return Response.json({
                   entries: [],
-                  feed: 0,
+                  feed: { id: "one", seq: 0 },
                   generation: live,
                 });
               if (url.searchParams.has("live")) {

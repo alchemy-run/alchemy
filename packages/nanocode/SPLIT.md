@@ -418,8 +418,11 @@ const client = create({
 `create` is the SDK's own transport. It streams turns, reconnects from the
 saved cursor and replays what it missed. It also handles attachments, hands and
 subagent controls. `load()` and `save()` keep the session and its cursor across
-restarts. Follow a session without sending turns with `Api.streamEvents`, after
-paging `Api.listEvents` to catch up.
+restarts. To follow a session without sending turns, use `Api.streamEvents`, and
+pass the `seq` of the last event it sent as `after` to go on from there. The log
+that `Api.listEvents` pages numbers the same events differently, so a cursor from
+one doesn't work in the other. `SplitSessions` joins the two: its `events()`
+starts from the history and goes on live.
 
 ## Split an Alchemy process across Workers
 
