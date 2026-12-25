@@ -819,7 +819,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               // Read what the session holds, and go on from there if that is more.
               const caughtUp = Effect.gen(function* () {
                 const updates: SessionEvent[] = [];
-                const next = yield* snapshotAfter(key, log.ordinal);
+                const from = log.ordinal;
+                const next = yield* snapshotAfter(key, from);
+                // The feed went on during the read, so sending its items would repeat some.
+                // A later check finds what is still missing.
+                if (log.ordinal !== from) return updates;
                 const restarted = next.feed.id !== feed.id;
                 const ahead =
                   next.log.ordinal > log.ordinal ||

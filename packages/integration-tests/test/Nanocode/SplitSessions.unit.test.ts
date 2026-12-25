@@ -572,6 +572,58 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(TestClock.layer()),
     );
   });
+  test.effect("a check that overlaps the live feed sends no item twice", () => {
+    const encoder = new TextEncoder();
+    const wait = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let held: Array<object> = [
+      logged(1, "input.accepted", { kind: "prompt", input: "test" }),
+      logged(2, "run.started"),
+    ];
+    return Effect.gen(function* () {
+      const read = yield* (yield* Notes)
+        .get("one")
+        .events({ after: 1 })
+        .pipe(
+          Stream.filter((event) => event.type === "item"),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+      yield* wait;
+      // The first check reads both messages, and the feed delivers one of them meanwhile.
+      yield* TestClock.adjust("30 seconds");
+      yield* wait;
+      yield* TestClock.adjust("30 seconds");
+      yield* wait;
+      expect(yield* Fiber.join(read)).toMatchObject([
+        { seq: 2, item: { text: "live" } },
+        { seq: 3, item: { text: "missed" } },
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const params = new URL(request.url).searchParams;
+            if (params.has("live"))
+              return new Response(new ReadableStream({ start: (stream) => void (feed = stream) }), {
+                headers: { "content-type": "text/event-stream" },
+              });
+            if (feed && held.length === 2) {
+              const live = logged(3, "assistant.message", { text: "live" });
+              held = [...held, live, logged(4, "assistant.message", { text: "missed" })];
+              feed.enqueue(encoder.encode("data: " + JSON.stringify(live) + "\n\n"));
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            return Response.json({ events: running, has_more: false, next_cursor: 140 });
+          },
+          undefined,
+          () => ({ position: { id: "one", seq: held.length }, rows: held }),
+        ),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
   test.live("a follower goes on in a session object that restarted during a turn", () => {
     const cursors: string[] = [];
     const checkpoint = (ordinal: number) => ({

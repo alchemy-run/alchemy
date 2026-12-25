@@ -171,7 +171,7 @@ const maxOpened = 1000;
 const openedKey = (account: string, name: string) => account + "\0" + name;
 
 /**
- * The SDK answers a read from the session this isolate holds in memory, and a
+ * The SDK answers turns, side questions and subagent reads from the session this isolate holds in memory, and a
  * delete clears only the isolate that served it. Drop a held session that is not
  * the object's any more, so a read never answers from a deleted one.
  */
@@ -326,7 +326,7 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     return this.#entry();
   }
   async events(...args: Parameters<Entry["events"]>) {
-    return (await this.#reader(args[0])).events(...args);
+    return (await this.#entry()).events(...args);
   }
   async evict(...args: Parameters<Entry["evict"]>) {
     return (await this.#entry()).evict(...args);
@@ -425,7 +425,7 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
         return new Response(null, { status: 400 });
       const completed = url.searchParams.has("completed");
       const order = url.searchParams.get("order") === "desc" ? "desc" : "asc";
-      let head = (await stub.alchemyIndex())?.head;
+      const head = (await stub.alchemyIndex())?.head;
       if (!head || (generation !== undefined && head.generation !== generation)) return gone();
       url.pathname = path.slice(0, -"alchemy".length) + "events";
       const rows: Contracts.LoggedEvent[] = [];
@@ -466,7 +466,6 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
               }),
         });
         if (!result) return gone();
-        head = result.head;
         // Workers' RPC types drop a value that holds `unknown`, as a tool's input does.
         const snapshot = result.snapshot as Snapshot | undefined;
         if (snapshot) {
