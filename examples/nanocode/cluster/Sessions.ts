@@ -13,7 +13,7 @@ const pool = Cluster.SwarmPool("NotesPool", {
   replicas: 2,
   dockerfile: `FROM node:26-slim
 WORKDIR /app
-RUN npm install --ignore-scripts --omit=dev https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz
+RUN npm install --ignore-scripts --omit=dev https://github.com/Plana-Solutions/nanocode-ts/releases/download/build-6c7052a/nanocode-ts-6c7052a.tgz
 COPY *.mjs /app/
 ENV NODE_ENV=production
 ENTRYPOINT ["node","/app/runner.mjs"]`,

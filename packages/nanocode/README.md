@@ -1,7 +1,7 @@
 # @alchemy.run/nanocode
 
 Run [Nanocode 1.0](https://nanocode.xyz/) in an Alchemy process. The npm package includes
-the [pinned SDK and WebAssembly runtime](https://github.com/nanocodexyz/nanocode-ts/releases/tag/build-a4c8bfd)
+the [pinned SDK and WebAssembly runtime](https://github.com/Plana-Solutions/nanocode-ts/releases/tag/build-6c7052a)
 and its licenses. Consumers install the SDK from the package itself.
 
 ```sh
@@ -56,12 +56,15 @@ const answer = yield* session.prompt("Compare the screenshot with the report.", 
 const checkpoint = yield* session.snapshot;
 ```
 
-Both `send` and `prompt` persist image inputs with the queued message. A PDF
-is written to the turn's own directory under `uploads/` in the session workspace and referenced in the prompt,
-except on Antigravity without a workspace, where it is sent inline. The SDK
-formats file references as prompt text. A reference does not upload data or
-grant file access. No native backend's read tool opens a PDF today;
-give the model a tool or shell command that can. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
+Both `send` and `prompt` persist the bytes with the queued message. The model
+gets images and PDFs whole, up to 20 MiB a message. On Claude one PDF can be
+10 MiB. A larger PDF, or any PDF on Codex, is written to the turn's own
+directory under `uploads/` in the session workspace and referenced in the prompt;
+a session without a workspace refuses it. The read tools of Claude, Pi and
+Antigravity open PDFs. Nanocode does not send Codex files yet, so give a Codex
+model a tool or shell command that reads them. The SDK formats file
+references as prompt text. A reference does not upload data or grant file
+access. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
 `{ snapshot: false }` when no checkpoint is due. If it returns
 `{ busy: true }`, wait until the turn finishes before trying again.
 
@@ -205,7 +208,7 @@ const read = Effect.gen(function* () {
 Within the scope of `open`, use `Nanocode.controls(agent)` for typed Effects
 over submissions, drive steps, hands, snapshots, branch transfer, settings,
 `sideQuestion(text)`, `compact` and `setThinking(level)`. The SDK's minimum
-write set [rejects queued edits](https://github.com/nanocodexyz/nanocode-ts/blob/a4c8bfd3ce63a74e23c2ba884a1228bd9d620918/src/wasm/logs.rs#L151-L161)
+write set [rejects queued edits](https://github.com/nanocodexyz/nanocode-ts/blob/6c7052afcde6b83c63ca5120838db9a599571964/src/wasm/logs.rs#L151-L161)
 with a `HarnessError` on SQLite, Durable Objects and PostgreSQL. The original
 message stays queued. The pinned SDK can publish branch lineage with zero
 inherited turns even after a successful snapshot. Managed sessions therefore

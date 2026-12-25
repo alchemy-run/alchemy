@@ -4,6 +4,7 @@ import { threadStateKey } from "@alchemy.run/ai/ThreadState";
 import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
 import { storageError as failure } from "../Errors.ts";
+import { forgetLog } from "./postgres.ts";
 
 // GateLog 1.0 uses these identifiers in both SQL and sqlite_master lookups.
 // Reject new DDL before it can create shared state in a multi-session database.
@@ -35,11 +36,15 @@ export type Outcome = Pick<Contracts.TurnReport, "request_id" | "status"> & {
   error?: unknown;
 };
 
+/** The images and PDFs of a message, as Nanocode takes them with its prompt. */
+export interface Media {
+  readonly images: string[];
+  readonly files: Contracts.PromptFile[];
+}
+
 export function store(sql: Contracts.SqlHost, entity = "") {
   const postgres = sql.dialect === "postgres";
   const run = async (...statements: Contracts.Statement[]) => {
-    if (!sql.sole_writer)
-      throw new Error("Nanocode.HarnessLive requires exclusive database ownership");
     if (postgres)
       return sql.transaction(
         "store",
@@ -165,9 +170,11 @@ export function store(sql: Contracts.SqlHost, entity = "") {
       "turns",
       "id TEXT PRIMARY KEY, outcome TEXT NOT NULL, start INTEGER NOT NULL, size INTEGER NOT NULL",
     );
-    const messages = rows(
-      "inbox",
-      "id TEXT UNIQUE, prompt TEXT, model TEXT, images TEXT, steer TEXT",
+    const messages = rows("inbox", "id TEXT UNIQUE, prompt TEXT, model TEXT, steer TEXT");
+    // A message's images and PDFs, split so that each part fits the host's value limit.
+    const media = rows(
+      "media",
+      "id TEXT NOT NULL, part INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(id,part)",
     );
     const receipts = rows(
       "calls",
@@ -196,9 +203,9 @@ export function store(sql: Contracts.SqlHost, entity = "") {
             historyRows.remove(),
             turns.remove(),
             messages.remove(),
+            media.remove(),
             receipts.remove(),
-            ["DELETE FROM alchemy_nc_gate WHERE id=?", session],
-            ["DELETE FROM alchemy_nc_head WHERE id=?", session],
+            forgetLog(id),
           );
         } else {
           const [, names] = await run([
@@ -271,7 +278,8 @@ export function store(sql: Contracts.SqlHost, entity = "") {
               ),
             ),
             ["UPDATE alchemy_nanocode SET value=? WHERE key=?", checkpoint, entity + key],
-            ...[request_id, ...steered].map((id) => messages.remove("id=?", id)),
+            ...media.init,
+            ...[request_id, ...steered].flatMap(taken),
           ];
           if (recover) statements.push(receipts.remove("turn=? AND receipt IS NULL", request_id));
           await sql.transaction("store", "checkpoint", statements);
@@ -290,6 +298,10 @@ export function store(sql: Contracts.SqlHost, entity = "") {
           };
         },
       };
+    }
+    /** Forget a message that a turn holds now. */
+    function taken(request: string) {
+      return [messages.remove("id=?", request), media.remove("id=?", request)];
     }
     function calls() {
       const execute = (statement: Contracts.Statement) => receipts.execute("calls", statement);
@@ -339,17 +351,15 @@ export function store(sql: Contracts.SqlHost, entity = "") {
         request: string,
         text: string,
         model?: string,
-        images?: string[],
         /** The running turn a steered message is for. */
         steer?: string,
       ) =>
         messages.insert(
-          "id,prompt,model,images,steer",
+          "id,prompt,model,steer",
           " ON CONFLICT DO NOTHING",
           request,
           text,
           model ?? null,
-          images ? JSON.stringify(images) : null,
           steer ?? null,
         );
       return {
@@ -366,24 +376,56 @@ export function store(sql: Contracts.SqlHost, entity = "") {
           return bytes <= sql.value_limit;
         },
         pending: async () => (await execute(messages.select("1", "", " LIMIT 1"))).length > 0,
-        add: (...args: Parameters<typeof entry>) => execute(entry(...args)),
-        clear: (request: string) => execute(messages.remove("id=?", request)),
-        list: async () => {
-          if (!postgres) {
-            const columns = await execute(["PRAGMA table_info(" + prefix + "inbox)"]);
-            for (const name of ["images", "steer"])
-              if (!columns.some((column) => column[1] === name))
-                await execute(["ALTER TABLE " + prefix + "inbox ADD COLUMN " + name + " TEXT"]);
+        add: async (
+          request: string,
+          text: string,
+          { model, steer, media: attached }: { model?: string; steer?: string; media?: Media } = {},
+        ) => {
+          const parts: Contracts.Statement[] = [];
+          if (attached) {
+            // Data URLs and their file names are ASCII. Half the limit leaves room for the keys.
+            const data = JSON.stringify(attached);
+            const size = Math.floor((sql.value_limit ?? Infinity) / 2);
+            for (let at = 0; at < data.length; at += size)
+              parts.push(
+                media.insert(
+                  "id,part,data",
+                  " ON CONFLICT DO NOTHING",
+                  request,
+                  parts.length,
+                  data.slice(at, at + size),
+                ),
+              );
           }
-          return (
-            await execute(messages.select("id,prompt,model,images,steer", "", " ORDER BY rowid"))
-          ).map(([id, text, model, images, steer]) => ({
-            images: typeof images === "string" ? (JSON.parse(images) as string[]) : undefined,
+          await sql.transaction("store", "inbox", [
+            ...messages.init,
+            ...media.init,
+            entry(request, text, model, steer),
+            ...parts,
+          ]);
+        },
+        clear: async (request: string) =>
+          sql.transaction("store", "inbox", [...messages.init, ...media.init, ...taken(request)]),
+        list: async () => {
+          const found = await execute(
+            messages.select("id,prompt,model,steer", "", " ORDER BY rowid"),
+          );
+          return found.map(([id, text, model, steer]) => ({
             id: id as string,
             text: text as string,
             model: typeof model === "string" ? model : undefined,
             steer: typeof steer === "string" ? steer : undefined,
           }));
+        },
+        /** What a stored message carries beside its text. */
+        media: async (request: string): Promise<Media | undefined> => {
+          const parts = await media.execute(
+            "inbox",
+            media.select("data", "id=?", " ORDER BY part", request),
+          );
+          return parts.length
+            ? JSON.parse(parts.map(([data]) => String(data)).join(""))
+            : undefined;
         },
       };
     }

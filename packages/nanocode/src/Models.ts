@@ -4,6 +4,8 @@ import { models } from "nanocode-ts/models";
 // The SDK types every id as string. Preserve completion for the pinned release.
 interface ModelIds {
   claude:
+    | "claude-opus-5-6"
+    | "claude-sonnet-5-6"
     | "claude-opus-5-5"
     | "claude-sonnet-5-5"
     | "claude-haiku-5-5"

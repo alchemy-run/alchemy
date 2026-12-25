@@ -1,47 +1,38 @@
 import { strict as assert } from "node:assert";
 import { PostgresStorage } from "@alchemy.run/nanocode/Postgres";
-import { controls, open, Storage } from "@alchemy.run/nanocode/Runtime";
+import { controls, open } from "@alchemy.run/nanocode/Runtime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { databaseUrl } from "./databaseUrl.ts";
 import model from "./ModelWorker.ts";
 
 const [id, phase, schema] = process.argv.slice(2);
 if (!id || !phase || !schema) throw new Error("Missing session ID, test phase or schema");
 
+const opened = (session_id: string) =>
+  open(
+    {
+      scope: "test",
+      session_id,
+      provider: "claude",
+      model: "claude-haiku-5-5",
+      claude_orchestration: "direct",
+      subscription: false,
+      endpoint: "https://example.com",
+    },
+    { dispatch: async () => model.fetch() },
+  );
+const turn = Effect.fnUntraced(function* (
+  { submit, drive }: ReturnType<typeof controls>,
+  request_id: string,
+) {
+  yield* submit("test", { request_id, prompt: request_id, metadata: {} });
+  return (yield* drive(request_id)).finished?.report.status;
+});
+
 await Effect.runPromise(
   Effect.gen(function* () {
-    const storage = yield* Storage;
-    const session = { id: "fence-" + id, key: 1n };
-    const shard = storage.gates!.namespace.getByName("0");
-    yield* Effect.promise(async () => {
-      const first = await shard.claim(session);
-      const second = await shard.claim(session);
-      const write = (head: typeof first) =>
-        shard.append({
-          session,
-          head,
-          epoch: head.epoch,
-          seq: head.last + 1,
-          compaction: false,
-          gate: new Uint8Array(8),
-          chunks: new Uint8Array(),
-        });
-      assert.equal((await write(first)).status, "fenced");
-      const competing = await Promise.all([write(second), write(second)]);
-      assert.deepEqual(competing.map((result) => result.status).sort(), ["committed", "fenced"]);
-    });
-    const runtime = yield* open(
-      {
-        scope: "test",
-        session_id: id,
-        provider: "claude",
-        model: "claude-haiku-5-5",
-        claude_orchestration: "direct",
-        subscription: false,
-        endpoint: "https://example.com",
-      },
-      { dispatch: async () => model.fetch() },
-    );
+    const runtime = yield* opened(id);
     const sessionControls = controls(runtime);
     yield* Effect.gen(function* () {
       if (phase !== "first") {
@@ -66,6 +57,14 @@ await Effect.runPromise(
       assert.equal((yield* sessionControls.drive(phase)).finished?.report.status, "completed");
       assert.equal((yield* sessionControls.submit("test", input)).submitted, "existing");
     });
+    if (phase === "first") {
+      // The runtime that wrote last owns the session's log.
+      const first = controls(yield* opened("fence-" + id));
+      assert.equal(yield* turn(first, "one"), "completed");
+      const second = controls(yield* opened("fence-" + id));
+      assert.equal(yield* turn(second, "two"), "completed");
+      assert.ok(Exit.isFailure(yield* Effect.exit(turn(first, "three"))));
+    }
     if (phase === "second") {
       assert.deepEqual(yield* sessionControls.pending("test"), []);
       assert.ok("snapshot" in (yield* sessionControls.snapshot()));

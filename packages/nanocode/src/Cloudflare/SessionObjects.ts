@@ -40,11 +40,7 @@ const { begin, enqueueSteer, cancelTurn } = Base.prototype as unknown as Record<
 const gone = { kind: "deleted" };
 
 export class AgentSession extends Base {
-  /** Whether the request that holds the lease is a turn that runs, which its log then shows. */
-  #running = false;
   published(...args: Parameters<Published>) {
-    const { leaseRequestId } = this.#workspaceLease();
-    this.#running ||= args[1].some(({ request_id }) => request_id === leaseRequestId);
     publish.call(this, ...args);
   }
 
@@ -58,20 +54,16 @@ export class AgentSession extends Base {
       metadata: { insert(key: string, value: string): void };
     };
     if (!deleted) metadata.insert("runner_epoch", String(Date.now()));
-    const begun = await begin.call(this, request);
-    // A busy session goes on with its turn.
-    if ((begun as { kind: string }).kind === "leased") this.#running = false;
-    return begun;
+    return begin.call(this, request);
   }
 
   async enqueueSteer(request: Checked) {
     if (this.alchemyReplaced(request.generation)) return gone;
-    // The SDK stores a steer for any session that ever took a lease, also when no turn
-    // is left to read it. A request it refuses, or answers with an old report, takes one
-    // too and leaves it fresh. This is the SDK's own answer when no turn runs.
+    // The SDK accepts a steer for an idle session, and runs it when its recovery alarm
+    // fires 30 seconds later. This is its own answer when no turn takes steering, after
+    // which the message is sent as a turn and runs at once.
     const session = this.#workspaceLease();
-    const { lease_fresh } = session.describeRead({ scope: "owner" });
-    if (!session.deleted && !(lease_fresh && this.#running))
+    if (!session.deleted && !session.describeRead({ scope: "owner" }).lease_fresh)
       return { accepted: false, running: false };
     return enqueueSteer.call(this, request);
   }
@@ -138,7 +130,6 @@ export class AgentSession extends Base {
   #workspaceLease() {
     return this as unknown as {
       leaseEpoch: number;
-      leaseRequestId: string | null;
       deleted: boolean;
       describeRead(request: { scope: string }): {
         lease_fresh: boolean;

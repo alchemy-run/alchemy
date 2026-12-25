@@ -13,12 +13,10 @@ export class Storage extends Context.Service<
   {
     readonly module: () => Parameters<typeof AgentRuntime.instantiate>[0];
     readonly sql: Contracts.SqlHost | Effect.Effect<Contracts.SqlHost>;
-    readonly harness?: () => Promise<{
-      sql: Contracts.SqlHost;
-      gates: Contracts.GateShardHost;
-      prefix: string;
-    }>;
-    readonly gates?: Contracts.GateShardHost;
+    /** Take over every session a harness keeps here, on a database that others can write to. */
+    readonly harness?: () => Promise<Contracts.SqlHost>;
+    /** Names this storage's rows in a database that it shares. */
+    readonly prefix?: string;
     readonly callbacks?: Layer.Layer<Callbacks>;
     readonly waitUntil?: (work: Promise<void>) => void;
   }
@@ -56,17 +54,21 @@ export const open: (
   const sql = yield* sqlHost(storage);
   const agent = yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () =>
-        AgentRuntime.instantiate(
-          storage.module(),
-          sql,
-          storage.gates ? { ...host, gate_shard: storage.gates, log_model_boundaries: true } : host,
-        ),
+      try: () => AgentRuntime.instantiate(storage.module(), sql, host),
       catch: failure,
     }),
-    (agent) => Effect.promise(() => agent.dispose()),
+    // A runtime that another writer fenced off cannot shut down cleanly, and has nothing to save.
+    (agent) =>
+      Effect.ignore(
+        Effect.tryPromise(() => agent.dispose()),
+        { log: "Debug" },
+      ),
   );
-  yield* Effect.tryPromise({ try: () => agent.open(config, options), catch: failure });
+  const session_id = (storage.prefix ?? "") + config.session_id;
+  yield* Effect.tryPromise({
+    try: () => agent.open({ ...config, session_id }, options),
+    catch: failure,
+  });
   return agent;
 });
 

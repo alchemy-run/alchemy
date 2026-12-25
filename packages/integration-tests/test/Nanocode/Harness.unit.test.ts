@@ -16,7 +16,7 @@ import * as BunServices from "@effect/platform-bun/BunServices";
 import { make as RequestContext } from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
-import { AiError, LanguageModel, Response } from "effect/ai";
+import { AiError, LanguageModel, type Prompt, Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -28,7 +28,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as Stream from "effect/Stream";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
-import { report } from "./fixtures/Pdf.ts";
+import { report, reportBase64 } from "./fixtures/Pdf.ts";
 import { intercepted } from "./fixtures/Storage.ts";
 import { Vision, vision, draw, pixel, usage } from "./fixtures/Vision.ts";
 
@@ -38,6 +38,9 @@ const layer = (path: string, wait: Effect.Effect<void> = Effect.void) =>
   );
 const png = { mediaType: "image/png", data: base64ToBytes(pixel) } as const;
 const pdf = { mediaType: "application/pdf", data: report, fileName: "q3.pdf" } as const;
+const large = new Uint8Array(20 * 1024 * 1024 + 1);
+large.set(report);
+const largePdf = { mediaType: "application/pdf", data: large } as const;
 
 class Owner extends RequestContext<Owner>()("Test/Owner", Schema.String) {}
 class Desk extends AI.Process<Desk>()("OwnedDesk", { as: [Owner] }) {}
@@ -186,9 +189,9 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     ["an image for a model without images", {}, png, "does not accept images"],
     ["a PDF for a model without pdfs", { images: true }, pdf, "does not accept PDFs"],
     [
-      "a PDF the backend cannot carry without a workspace",
+      "a PDF too large for the model without a workspace",
       { pdfs: true },
-      pdf,
+      largePdf,
       "without a workspace",
     ],
   ] as const)
@@ -216,6 +219,34 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         expect(rounds).toBe(0);
       }).pipe(Effect.provide(live));
     });
+
+  test.live("sends a PDF to a model with pdfs whole, without a workspace", () => {
+    const prompts: Prompt.Prompt[] = [];
+    const live = Layer.mergeAll(
+      HarnessLive,
+      RuntimeContext.phantom,
+      vision(
+        (request) => {
+          prompts.push(request.prompt);
+          return draw(request);
+        },
+        { pdfs: true },
+      ),
+    ).pipe(Layer.provide(SqliteStorage(":memory:")));
+    return Effect.gen(function* () {
+      const session = (yield* Harness({ models: [Vision] })).session("attachments");
+      yield* session.prompt("Describe it.", { attachments: [pdf] });
+      const files = prompts[0]!.content.flatMap((message) =>
+        message.role === "user" ? message.content.filter((part) => part.type === "file") : [],
+      );
+      expect(files).toHaveLength(1);
+      expect(files[0]).toMatchObject({
+        mediaType: "application/pdf",
+        fileName: "q3.pdf",
+        data: reportBase64,
+      });
+    }).pipe(Effect.provide(live));
+  });
 
   test.live(
     "a checkpoint failure stays paused across readers until an explicit retry",
@@ -454,6 +485,51 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         );
       }).pipe(Effect.provide(SqliteStorage(":memory:"))),
     );
+  test.live("a turn goes on in a new runtime when its store fails once", () =>
+    Effect.gen(function* () {
+      const storage = yield* Storage;
+      const host = Effect.isEffect(storage.sql) ? yield* storage.sql : storage.sql;
+      let answering = false;
+      let failures = 0;
+      let opens = 0;
+      yield* Effect.gen(function* () {
+        const session = (yield* Notes).get("flaky");
+        expect((yield* session.prompt("first-marker")).text).toBe("first-marker");
+        expect({ failures, opens }).toEqual({ failures: 1, opens: 2 });
+        expect((yield* session.history()).items).toHaveLength(2);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                cannedLive(
+                  Effect.sync(() => {
+                    answering = true;
+                  }),
+                ),
+                Layer.succeed(Storage, {
+                  module: () => {
+                    opens++;
+                    return storage.module();
+                  },
+                  sql: {
+                    ...host,
+                    transaction: (...args) => {
+                      if (answering && failures === 0) {
+                        failures++;
+                        throw new Error("storage unavailable");
+                      }
+                      return host.transaction(...args);
+                    },
+                  },
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(SqliteStorage(":memory:"))),
+  );
   test.live(
     "a closing host opens no session again",
     () =>

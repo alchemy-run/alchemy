@@ -333,7 +333,7 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     return (await this.#entry()).files(...args);
   }
   async readTurn(...args: Parameters<Entry["readTurn"]>) {
-    return (await this.#reader(args[0])).readTurn(...args);
+    return (await this.#entry()).readTurn(...args);
   }
   async resume(...args: Parameters<Entry["resume"]>) {
     return (await this.#entry()).resume(...args);

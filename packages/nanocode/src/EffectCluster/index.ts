@@ -21,7 +21,7 @@ import { Storage } from "../Runtime.ts";
  * const pool = ClusterRailway.ServicePool("Notes", {
  *   dockerfile: ClusterRailway.RUNNER_DOCKERFILE.replace(
  *     "WORKDIR /app\n",
- *     "WORKDIR /app\nRUN npm install --ignore-scripts --omit=dev https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz\n",
+ *     "WORKDIR /app\nRUN npm install --ignore-scripts --omit=dev https://github.com/Plana-Solutions/nanocode-ts/releases/download/build-6c7052a/nanocode-ts-6c7052a.tgz\n",
  *   ),
  * }).pipe(Layer.provide(Database));
  * ```

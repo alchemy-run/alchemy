@@ -11,7 +11,6 @@ import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { databaseUrl as url } from "./databaseUrl.ts";
 import model from "./ModelWorker.ts";
@@ -58,7 +57,7 @@ await Effect.runPromise(
 
 await Effect.runPromise(
   Effect.gen(function* () {
-    const sql = yield* SqlClient;
+    const sql = yield* PgClient.PgClient;
     const prefixA = (yield* sha256(schema + "a")) + ":";
     const prefixB = (yield* sha256(schema + "b")) + ":";
     const entity = (object: string) =>
@@ -91,27 +90,27 @@ await Effect.runPromise(
       assert.equal((yield* resumed.history()).items.length, 2);
       yield* resumed.delete;
     }).pipe(Effect.provide(entity("a")));
-    for (const table of [
-      "alchemy_nc_history",
-      "alchemy_nc_turns",
-      "alchemy_nc_inbox",
-      "alchemy_nc_calls",
-      "alchemy_nc_head",
-      "alchemy_nc_gate",
-      "alchemy_nanocode",
+    for (const [table, column] of [
+      ["alchemy_nc_history", "session"],
+      ["alchemy_nc_turns", "session"],
+      ["alchemy_nc_inbox", "session"],
+      ["alchemy_nc_media", "session"],
+      ["alchemy_nc_calls", "session"],
+      ["alchemy_nanocode", "key"],
     ]) {
-      const column =
-        table === "alchemy_nanocode"
-          ? "key"
-          : table.endsWith("head") || table.endsWith("gate")
-            ? "id"
-            : "session";
       const leftovers = yield* sql.unsafe(
         "SELECT 1 FROM " + table + " WHERE " + column + " LIKE $1 OR " + column + " LIKE $2",
         [prefixA + "%", prefixB + "%"],
       ).values;
       assert.equal(leftovers.length, 0, table);
     }
+    // Every session is deleted, so Nanocode's own log holds nothing but shared templates.
+    for (const table of ["mws_log_owner", "mws_log", "mws_log_base", "mws_log_chunk"])
+      assert.deepEqual(yield* sql.unsafe("SELECT 1 FROM " + table).values, [], table);
+    assert.deepEqual(
+      yield* sql.unsafe("SELECT 1 FROM mws_log_template WHERE length(digest) <> 32").values,
+      [],
+    );
   }).pipe(
     Effect.provide(
       PgClient.layer({

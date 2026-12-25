@@ -51,7 +51,7 @@ import { limitsOf, messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
 import { refuseBlankId, unusableRequestId } from "./internal/requestId.ts";
 import * as Retry from "./internal/retry.ts";
-import { store, type Outcome } from "./internal/store.ts";
+import { store, type Media, type Outcome } from "./internal/store.ts";
 import { modelCall, timings, type SessionMetric, type Metric } from "./internal/telemetry.ts";
 import { toolset } from "./internal/tools.ts";
 import { Native, ToolSession } from "./Native.ts";
@@ -171,15 +171,19 @@ const attempt = <A>(call: () => PromiseLike<A>) => Effect.tryPromise({ try: call
 const refuse = (message: string) => Effect.fail(failure(new Error(message)));
 
 const images = /^image\/(png|jpeg|gif|webp)$/;
+// The media Nanocode takes in one prompt, and the largest document its Claude driver takes.
+const promptBytes = 20 * 1024 * 1024;
+const claudeDocumentBytes = 10 * 1024 * 1024;
+const pdfHeader = new TextEncoder().encode("%PDF-");
 type Workspace = Effect.Success<ReturnType<typeof toolset>>["workspace"];
 
 /**
- * The prompt and inline images that carry `attachments` to `model`. Nanocode
- * takes inline PDFs only from Antigravity; elsewhere a PDF is written to the
- * session's workspace and named in the prompt, for the model's read tool. Each
- * turn has its own directory, so an equal file name never replaces a document
- * that a queued or finished turn refers to. `write` stores those PDFs, once
- * the message is known to fit.
+ * The prompt and media that carry `attachments` to `model`. A PDF goes to the
+ * model whole. One that is too large, or for a model that takes no files, is
+ * written to the session's workspace and named in the prompt, for the model's
+ * read tool. Each turn has its own directory, so an equal file name never
+ * replaces a document that a queued or finished turn refers to. `write` stores
+ * those PDFs, once the message is known to fit.
  */
 const attach = Effect.fnUntraced(function* (
   id: string,
@@ -189,12 +193,18 @@ const attach = Effect.fnUntraced(function* (
   model: ModelService,
   workspace: Workspace,
 ) {
-  const inline: string[] = [];
-  const files: Transport.Attachment[] = [];
+  const media: Media = { images: [], files: [] };
+  const uploads: Transport.Attachment[] = [];
   const writes: (readonly [path: string, data: Uint8Array])[] = [];
   const native = model.options instanceof Native ? model.options.identity : undefined;
-  const antigravity =
-    !!native && Contracts.wireProvider(native.provider, native.model) === "antigravity";
+  const wire = native && Contracts.wireProvider(native.provider, native.model);
+  // The pinned Nanocode replaces a file in a Codex prompt with a notice (its `codex_input_file`).
+  const documentBytes =
+    wire === "codex" ? 0 : wire === "claude" ? claudeDocumentBytes : promptBytes;
+  // Only a PDF has another way to the model, so images take their room first.
+  let room = promptBytes;
+  for (const { mediaType, data } of attachments)
+    if (images.test(mediaType)) room -= data.byteLength;
   const taken = new Set<string>();
   for (const { mediaType, data, fileName } of attachments) {
     const unsupported = (detail: string) =>
@@ -204,30 +214,41 @@ const attach = Effect.fnUntraced(function* (
       return yield* unsupported("Unsupported attachment type " + mediaType);
     if (!(pdf ? model.options.pdfs : model.options.images))
       return yield* unsupported(`Model ${name} does not accept ${pdf ? "PDFs" : "images"}`);
-    if (!pdf || (antigravity && !workspace)) {
-      inline.push("data:" + mediaType + ";base64," + bytesToBase64(data));
+    // Nanocode accepts any bytes here, and then cannot open the session again.
+    if (pdf && !pdfHeader.every((byte, at) => data[at] === byte))
+      return yield* unsupported("The attachment is not a PDF");
+    if (room < 0) return yield* unsupported("A message carries at most 20 MiB of images");
+    const url = () => "data:" + mediaType + ";base64," + bytesToBase64(data);
+    if (!pdf) {
+      media.images.push(url());
       continue;
     }
-    if (!workspace)
-      return yield* unsupported(
-        `Nanocode cannot send model ${name} a PDF without a workspace to read it from`,
-      );
     const safe =
       (fileName ?? "")
         .replace(/^.*\//, "")
         .replace(/[^\w.-]+/g, "_")
-        .replace(/^[._-]+/, "") || "attachment.pdf";
+        .replace(/^[._-]+/, "")
+        .slice(-200) || "attachment.pdf";
+    if (data.byteLength <= Math.min(documentBytes, room)) {
+      room -= data.byteLength;
+      media.files.push({ file_data: url(), filename: safe });
+      continue;
+    }
+    if (!workspace)
+      return yield* unsupported(
+        `Nanocode cannot send model ${name} this PDF without a workspace to read it from`,
+      );
     let file = safe;
     for (let n = 2; taken.has(file); n++) file = n + "-" + safe;
     taken.add(file);
     const turn = (yield* sha256(id)).slice(0, 16);
     const path = workspace.root.replace(/\/$/, "") + "/uploads/" + turn + "/" + file;
     writes.push([path, data]);
-    files.push({ name: file, path, type: mediaType, size: data.byteLength });
+    uploads.push({ name: file, path, type: mediaType, size: data.byteLength });
   }
   return {
-    prompt: Transport.prompt(text, { attachments: files }),
-    images: inline.length ? inline : undefined,
+    prompt: Transport.prompt(text, { attachments: uploads }),
+    media,
     write: Effect.forEach(
       writes,
       ([path, data]) => attempt(() => workspace!.host.writeBytes(path, data, false)),
@@ -310,12 +331,14 @@ function makeEngine(
   pool: Pool,
 ) {
   return Effect.gen(function* () {
-    const base = yield* Storage;
-    const claimed = base.harness ? yield* Effect.promise(base.harness) : undefined;
-    const storage = claimed ? { ...base, ...claimed } : base;
-    const { waitUntil } = storage;
-    const sql = yield* sqlHost(storage);
-    const { tables, values, create, forget: forgetStored } = store(sql, claimed?.prefix);
+    const shared = yield* Storage;
+    const { waitUntil, prefix, harness } = shared;
+    const sql = yield* harness ? Effect.promise(harness) : sqlHost(shared);
+    if (!harness && !sql.sole_writer)
+      return yield* Effect.die("Nanocode.HarnessLive requires exclusive database ownership");
+    // A session's id is a UUID, so its log needs no prefix of the storage's own.
+    const storage = { ...shared, sql, prefix: undefined };
+    const { tables, values, create, forget: forgetStored } = store(sql, prefix);
     const context = yield* Effect.context<RuntimeContext>();
     const run = Effect.runPromiseWith(context);
     const emitMetric = telemetry ? Effect.runSyncWith(context) : undefined;
@@ -373,7 +396,7 @@ function makeEngine(
       let driving = false;
       let wake = Deferred.makeUnsafe<void>();
       let interrupted = Deferred.makeUnsafe<void>();
-      let inFlight: Fiber.Fiber<Contracts.Driven> | undefined;
+      let inFlight: Fiber.Fiber<unknown> | undefined;
       const waiters = new Map<string, Deferred.Deferred<Reply, HarnessError>>();
 
       let deleted = false;
@@ -490,13 +513,13 @@ function makeEngine(
         id: string,
         text: string,
         model?: string,
-        images?: string[],
+        media?: Media,
       ) {
         const result = yield* attempt(() =>
           runtime.submit(name, {
             request_id: id,
             prompt: text,
-            images,
+            ...media,
             metadata: { text, model },
           }),
         );
@@ -779,7 +802,10 @@ function makeEngine(
               text: row.text,
               given: yield* attempt(() => runtime.steered(row.id, row.text)),
             });
-          else if (!turn) yield* submit(session, row.id, row.text, row.model, row.images);
+          else if (!turn) {
+            const media = yield* attempt(() => inbox.media(row.id));
+            yield* submit(session, row.id, row.text, row.model, media);
+          }
         }
         return session;
       });
@@ -1011,8 +1037,11 @@ function makeEngine(
               interrupted = Deferred.makeUnsafe<void>();
               timing?.start();
               const requestId = entry.active;
-              // A rejected drive pauses the session with the SDK's own error as its text.
-              const drive = Effect.promise(() => runtime.drive(requestId));
+              // The SDK disposes a runtime whose drive rejects. The turn goes on in one opened anew.
+              const drive: Effect.Effect<Contracts.Driven & { cause?: unknown }> =
+                Effect.tryPromise(() => runtime.drive(requestId)).pipe(
+                  Effect.catch(({ cause }) => Effect.succeed({ retry: true, cause })),
+                );
               // The drive starts under the lock and is awaited after the lock is released.
               const driven = yield* Effect.forkDetach(
                 telemetry ? Effect.withSpan(drive, "nanocode.drive") : drive,
@@ -1047,9 +1076,10 @@ function makeEngine(
             if (result.retry || result.busy) {
               if (++retries > Retry.retries)
                 return yield* pause(
-                  new Error(
-                    `Nanocode paused after ${Retry.retries} retries. Retry the request or interrupt it.`,
-                  ),
+                  result.cause ??
+                    new Error(
+                      `Nanocode paused after ${Retry.retries} retries. Retry the request or interrupt it.`,
+                    ),
                 );
               yield* interrupted.pipe(Deferred.await, Effect.timeoutOption(Retry.backoff(retries)));
             } else {
@@ -1125,8 +1155,8 @@ function makeEngine(
               if (delivery === "steer") {
                 if (yield* attempt(() => runtime.steered(id, text))) return accepted;
                 const active = driving && entry.active;
-                if (active && inbox.fits(id, text, undefined, undefined, active)) {
-                  yield* attempt(() => inbox.add(id, text, undefined, undefined, active));
+                if (active && inbox.fits(id, text, undefined, active)) {
+                  yield* attempt(() => inbox.add(id, text, { steer: active }));
                   const steer = { text, given: false };
                   session.steers.set(id, steer);
                   yield* give(session, id, active);
@@ -1136,9 +1166,9 @@ function makeEngine(
               }
             }
             const turnModel = sent.model?.modelName ?? entry.model;
-            const { prompt, images, write } =
+            const { prompt, media, write } =
               known || !sent.attachments?.length
-                ? { prompt: text, images: undefined, write: Effect.void }
+                ? { prompt: text, media: undefined, write: Effect.void }
                 : yield* attach(
                     id,
                     text,
@@ -1151,20 +1181,19 @@ function makeEngine(
             if (
               !known &&
               sent.attachments?.length &&
-              !inbox.fits(id, prompt, sent.model?.modelName, images)
+              !inbox.fits(id, prompt, sent.model?.modelName)
             )
               return yield* new UnsupportedAttachment({
                 mediaType: sent.attachments[0]!.mediaType,
                 model: turnModel,
-                detail:
-                  "This message with its attachments is too large for the session's storage. Shorten it, or attach fewer or smaller files",
+                detail: "This message is too large for the session's storage. Shorten it",
               });
             yield* write;
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
             if (!known) {
-              yield* attempt(() => inbox.add(id, prompt, sent.model?.modelName, images));
-              yield* submit(session, id, prompt, sent.model?.modelName, images);
+              yield* attempt(() => inbox.add(id, prompt, { model: sent.model?.modelName, media }));
+              yield* submit(session, id, prompt, sent.model?.modelName, media);
             }
             if (entry.paused) {
               entry.paused = undefined;

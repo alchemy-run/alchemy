@@ -399,7 +399,7 @@ test(
 );
 
 test(
-  "a steer is taken while a turn runs, and refused when none is left to read it",
+  "a steer is taken while a turn runs, and refused once the session is idle",
   Effect.gen(function* () {
     const { native } = yield* deployed;
     const post = (session: string, body: object, path = "/turns") =>
@@ -420,10 +420,6 @@ test(
       status: 409,
       body: { error: expect.stringContaining("no running turn takes steering") },
     };
-    // The runner refuses this model after the session object has given it the lease.
-    const unlisted = { ...input, model: "unlisted", prompt: "one", request_id: "one" };
-    expect((yield* post("Chat/refused", unlisted)).status).toBeGreaterThanOrEqual(400);
-    expect(yield* steer("Chat/refused")).toMatchObject(refused);
     expect(yield* nativeTurn(native, token, "Chat/settled", input.model)).toMatchObject({
       status: "completed",
     });

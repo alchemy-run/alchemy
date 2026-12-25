@@ -25,6 +25,19 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { report } from "./fixtures/Pdf.ts";
 
+const MiB = 1024 * 1024;
+/** The report, padded to `size` bytes. A reader ignores what follows a PDF's end. */
+const padded = (size: number) => {
+  const data = new Uint8Array(size);
+  data.set(report);
+  return data;
+};
+const pdfOf = (data: Uint8Array, fileName?: string) => ({
+  mediaType: "application/pdf" as const,
+  data,
+  fileName,
+});
+
 class Direct extends AI.Model<Direct>()("direct") {}
 class Agent extends (AI.Process<Agent>()("Native", {
   description: "Test native dispatch.",
@@ -221,73 +234,166 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
-  test.live("a native model reads an attached PDF from the session workspace", () => {
-    const written = new Map<string, Uint8Array>();
-    const sandboxes = Layer.succeed(AI.Sandboxes, {
-      open: () =>
-        Effect.succeed({
-          exec: () => Effect.die("Unexpected shell command"),
-          start: () => Effect.die("Unexpected background command"),
-          files: {
-            read: () => Effect.die("Unexpected read"),
-            write: (path, data) =>
-              Effect.sync(() => {
-                written.set(path, typeof data === "string" ? new TextEncoder().encode(data) : data);
-              }),
-          },
-        }),
-      suspend: () => Effect.void,
-      remove: () => Effect.void,
+  for (const [name, provider, id, large] of [
+    ["larger than Claude takes", "claude", "claude-haiku-5-5", padded(10 * MiB + 1)],
+    ["for Codex", "codex", "gpt-6.1-sol", report],
+  ] as const)
+    test.live(`a PDF ${name} is read from the session workspace`, () => {
+      const written = new Map<string, Uint8Array>();
+      const sandboxes = Layer.succeed(AI.Sandboxes, {
+        open: () =>
+          Effect.succeed({
+            exec: () => Effect.die("Unexpected shell command"),
+            start: () => Effect.die("Unexpected background command"),
+            files: {
+              read: () => Effect.die("Unexpected read"),
+              write: (path, data) =>
+                Effect.sync(() => {
+                  written.set(
+                    path,
+                    typeof data === "string" ? new TextEncoder().encode(data) : data,
+                  );
+                }),
+            },
+          }),
+        suspend: () => Effect.void,
+        remove: () => Effect.void,
+      });
+      const bodies: string[] = [];
+      const model = nativeModel(Direct, {
+        provider,
+        model: id,
+        workspace: "/workspace",
+        code_mode: false,
+        claude_orchestration: "direct",
+        web_search: false,
+        egress: { type: "direct", apiKey: Redacted.make("test-key") },
+        fetch: async (request) => {
+          bodies.push(await request.text());
+          return stream(provider === "claude" ? claude : codex);
+        },
+      });
+      return Effect.gen(function* () {
+        const session = (yield* Harness({ models: [Direct] })).session("pdf");
+        yield* session.prompt("Read the report.", { attachments: [pdfOf(large, "q3 report.pdf")] });
+        const [path] = written.keys();
+        expect(path).toMatch(/^\/workspace\/uploads\/[0-9a-f]{16}\/q3_report\.pdf$/);
+        expect(written.get(path!)).toEqual(large);
+        expect(bodies).toHaveLength(1);
+        expect(bodies[0]).toContain(`Attached: ${path} (application/pdf`);
+        expect(bodies[0]).not.toContain(bytesToBase64(report).slice(0, 100));
+
+        // An equal name in the same or a later turn keeps every earlier document.
+        const revised = padded(large.length + 1);
+        yield* session.prompt("Compare them.", {
+          requestId: "compare",
+          attachments: [pdfOf(large, "q3 report.pdf"), pdfOf(revised, "q3 report.pdf")],
+        });
+        expect(written.size).toBe(3);
+        expect(written.get(path!)).toEqual(large);
+        expect([...written.values()].at(-1)).toEqual(revised);
+        yield* session.prompt("Compare them.", { requestId: "compare" });
+        expect(written.size).toBe(3);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+            Layer.provideMerge(Layer.mergeAll(model, sandboxes, SqliteStorage(":memory:"))),
+          ),
+        ),
+      );
     });
-    const bodies: string[] = [];
+  test.live("Claude reads attached PDFs whole, and other bytes are refused", () => {
+    const documents: unknown[] = [];
     const model = nativeModel(Direct, {
       provider: "claude",
       model: "claude-haiku-5-5",
-      workspace: "/workspace",
       code_mode: false,
-      claude_orchestration: "direct",
-      web_search: false,
       egress: { type: "direct", apiKey: Redacted.make("test-key") },
       fetch: async (request) => {
-        bodies.push(await request.text());
+        const body = (await request.json()) as {
+          messages: { content: string | { type: string; source?: { data: string } }[] }[];
+        };
+        documents.push(
+          body.messages.flatMap(({ content }) =>
+            typeof content === "string"
+              ? []
+              : content.flatMap(({ type, source }) => (type === "document" ? [source!.data] : [])),
+          ),
+        );
         return stream(claude);
       },
     });
     return Effect.gen(function* () {
-      const session = (yield* Harness({ models: [Direct] })).session("pdf");
-      yield* session.prompt("Read the report.", {
-        attachments: [{ mediaType: "application/pdf", data: report, fileName: "q3 report.pdf" }],
+      const session = (yield* Harness({ models: [Direct] })).session("whole");
+      yield* session.prompt("Read them.", {
+        attachments: [1, 2, 3, 4, 5].map((n) => pdfOf(report, `part ${n}.pdf`)),
       });
-      const [path] = written.keys();
-      expect(path).toMatch(/^\/workspace\/uploads\/[0-9a-f]{16}\/q3_report\.pdf$/);
-      expect(written.get(path!)).toEqual(report);
-      expect(bodies).toHaveLength(1);
-      expect(bodies[0]).toContain(`Attached: ${path} (application/pdf`);
-      expect(bodies[0]).not.toContain(bytesToBase64(report));
-
-      // An equal name in the same or a later turn keeps every earlier document.
-      const revised = new Uint8Array([...report, 10]);
-      yield* session.prompt("Compare them.", {
-        requestId: "compare",
-        attachments: [
-          { mediaType: "application/pdf", data: report, fileName: "q3 report.pdf" },
-          { mediaType: "application/pdf", data: revised, fileName: "q3 report.pdf" },
-        ],
-      });
-      expect(written.size).toBe(3);
-      expect(written.get(path!)).toEqual(report);
-      expect([...written.values()].at(-1)).toEqual(revised);
-      yield* session.prompt("Compare them.", { requestId: "compare" });
-      expect(written.size).toBe(3);
+      expect(documents).toEqual([Array(5).fill(bytesToBase64(report))]);
+      const broken = pdfOf(new TextEncoder().encode("not a PDF"));
+      const refused = yield* Effect.flip(session.prompt("Read it.", { attachments: [broken] }));
+      expect(refused.cause).toMatchObject({ _tag: "UnsupportedAttachment" });
+      expect((yield* session.prompt("Go on.")).text).toBe("Hello");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
-          Layer.provideMerge(Layer.mergeAll(model, sandboxes, SqliteStorage(":memory:"))),
+          Layer.provideMerge(Layer.mergeAll(model, SqliteStorage(":memory:"))),
         ),
       ),
     );
   });
-  for (const reason of ["does not fit", "does not fit with their paths", "is not all stored"])
+  test.live("Antigravity takes a 20 MiB PDF whole, stored within the host's value limit", () => {
+    const data = padded(20 * MiB);
+    const limit = 2 * MiB;
+    const bounded = Layer.effect(
+      Storage,
+      Effect.map(Storage, (storage) => ({
+        ...storage,
+        sql: Effect.map(sqlHost(storage), (sql) => ({
+          ...sql,
+          value_limit: limit,
+          transaction(...args: Parameters<typeof sql.transaction>) {
+            for (const [, ...values] of args[2])
+              for (const value of values) {
+                const size =
+                  typeof value === "string"
+                    ? Buffer.byteLength(value)
+                    : value instanceof ArrayBuffer
+                      ? value.byteLength
+                      : 0;
+                if (size > limit) throw new Error("A value exceeds the storage limit");
+              }
+            return sql.transaction(...args);
+          },
+        })),
+      })),
+    ).pipe(Layer.provide(SqliteStorage(":memory:")));
+    let received: string | undefined;
+    const model = nativeModel(Direct, {
+      provider: "antigravity",
+      model: "gemini-3.1-flash-lite",
+      egress: { type: "direct", apiKey: Redacted.make("test-key") },
+      fetch: async (request) => {
+        const { contents } = (await request.json()) as {
+          contents: { parts: { inlineData?: { data: string } }[] }[];
+        };
+        received = contents.flatMap(({ parts }) => parts).find((part) => part.inlineData)
+          ?.inlineData!.data;
+        return stream(gemini);
+      },
+    });
+    return Effect.gen(function* () {
+      const session = (yield* Harness({ models: [Direct] })).session("pdf");
+      yield* session.prompt("Read the report.", { attachments: [pdfOf(data, "report.pdf")] });
+      expect(received === bytesToBase64(data)).toBe(true);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+          Layer.provideMerge(Layer.mergeAll(model, bounded)),
+        ),
+      ),
+    );
+  });
+  for (const reason of ["does not fit with their paths", "is not all stored"])
     test.live(`a message that ${reason} leaves none of its PDFs in the workspace`, () => {
       const files = new Set<string>();
       const sandboxes = Layer.succeed(AI.Sandboxes, {
@@ -337,15 +443,12 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           sql: Effect.map(sqlHost(storage), (sql) => ({ ...sql, value_limit: 100_000 })),
         })),
       ).pipe(Layer.provide(SqliteStorage(":memory:")));
-      const pdf = { mediaType: "application/pdf" as const, data: report };
+      const pdf = pdfOf(padded(10 * MiB + 1));
       return Effect.gen(function* () {
         const session = (yield* Harness({ models: [Direct] })).session("refused");
         const refused = yield* Effect.flip(
           session.prompt(reason.endsWith("paths") ? "a".repeat(99_950) : "Read it.", {
-            attachments:
-              reason === "does not fit"
-                ? [pdf, { mediaType: "image/png", data: new Uint8Array(100_000) }]
-                : [pdf, pdf],
+            attachments: [pdf, pdf],
           }),
         );
         expect(refused.message).toContain(
@@ -360,84 +463,6 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
         ),
       );
     });
-  test.live("Antigravity without a workspace sends an attached PDF inline", () => {
-    const bodies: string[] = [];
-    const model = nativeModel(Direct, {
-      provider: "antigravity",
-      model: "gemini-3.1-flash-lite",
-      egress: { type: "direct", apiKey: Redacted.make("test-key") },
-      fetch: async (request) => {
-        bodies.push(await request.text());
-        return stream(gemini);
-      },
-    });
-    return Effect.gen(function* () {
-      const session = (yield* Harness({ models: [Direct] })).session("inline");
-      yield* session.prompt("Read the report.", {
-        attachments: [{ mediaType: "application/pdf", data: report }],
-      });
-      const [request] = bodies.map(
-        (body) => JSON.parse(body) as { contents: { parts: { inlineData?: unknown }[] }[] },
-      );
-      expect(request!.contents[0]!.parts).toContainEqual({
-        inlineData: { mimeType: "application/pdf", data: bytesToBase64(report) },
-      });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
-          Layer.provideMerge(Layer.mergeAll(model, SqliteStorage(":memory:"))),
-        ),
-      ),
-    );
-  });
-  test.live("inline attachments past the storage limit are refused before they are queued", () => {
-    let calls = 0;
-    const model = nativeModel(Direct, {
-      provider: "antigravity",
-      model: "gemini-3.1-flash-lite",
-      egress: { type: "direct", apiKey: Redacted.make("test-key") },
-      fetch: async () => {
-        calls++;
-        return stream(gemini);
-      },
-    });
-    // The limit `Sql.create` reports for a SQLite-backed Durable Object.
-    const limited = Layer.effect(
-      Storage,
-      Effect.map(Storage, (storage) => ({
-        ...storage,
-        sql: Effect.map(sqlHost(storage), (sql) => ({ ...sql, value_limit: 2_097_152 })),
-      })),
-    ).pipe(Layer.provide(SqliteStorage(":memory:")));
-    const pdf = (bytes: number) => ({
-      mediaType: "application/pdf" as const,
-      data: new Uint8Array(bytes),
-    });
-    return Effect.gen(function* () {
-      const session = (yield* Harness({ models: [Direct] })).session("large");
-      for (const attachments of [
-        // Base64 takes this one past the limit, though its bytes are within it.
-        [pdf(1_600_000)],
-        [pdf(800_000), { mediaType: "image/png" as const, data: new Uint8Array(800_000) }],
-      ]) {
-        const refused = yield* Effect.flip(session.prompt("Read it.", { attachments }));
-        expect(refused.cause).toMatchObject({
-          _tag: "UnsupportedAttachment",
-          mediaType: "application/pdf",
-        });
-      }
-      expect(calls).toBe(0);
-      expect((yield* session.status).queued).toEqual([]);
-      yield* session.prompt("Read it.", { attachments: [pdf(800_000)] });
-      expect(calls).toBe(1);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
-          Layer.provideMerge(Layer.mergeAll(model, limited)),
-        ),
-      ),
-    );
-  });
   test.live("Bedrock uses the regional Messages endpoint and only its configured key", () => {
     const requests: Request[] = [];
     const model = "us.anthropic.claude-sonnet-5-5";

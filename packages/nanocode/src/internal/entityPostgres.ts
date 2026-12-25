@@ -3,10 +3,24 @@ import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
 import type { Storage } from "../Runtime.ts";
-import { postgresStorage } from "./postgresGates.ts";
+import { postgresStorage } from "./postgres.ts";
 import { compileWasm } from "./wasm.ts";
 
 let compiled: Promise<WebAssembly.Module> | undefined;
+
+/** A column as `nanocode-ts/postgres` reads it: Nanocode's own log takes integers as their bytes. */
+function cell(text: string | null, type: number, native: boolean): Contracts.SqlValue {
+  if (text === null) return null;
+  if (type === 17) return Uint8Array.from(Buffer.from(text.slice(2), "hex")).buffer;
+  if (native && type === 20) {
+    const bytes = new ArrayBuffer(8);
+    new DataView(bytes).setBigInt64(0, BigInt(text));
+    return bytes;
+  }
+  if (type === 16)
+    return native ? Uint8Array.of(text === "t" ? 1 : 0).buffer : Number(text === "t");
+  return text;
+}
 
 export async function entityStorage(db: InstanceDatabase["Service"]): Promise<Storage["Service"]> {
   if (db.kind !== "postgres") throw new Error("The Node runner requires PostgreSQL");
@@ -15,7 +29,7 @@ export async function entityStorage(db: InstanceDatabase["Service"]): Promise<St
   const entity = await Effect.runPromise(sha256(object));
   const host: Contracts.SqlHost = {
     dialect: "postgres",
-    transaction: (_kind, _operation, statements, access) =>
+    transaction: (_kind, operation, statements, access) =>
       Effect.runPromise(
         sql.withTransaction(
           Effect.gen(function* () {
@@ -28,17 +42,14 @@ export async function entityStorage(db: InstanceDatabase["Service"]): Promise<St
               yield* sql.unsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [object]);
             const result: Contracts.SqlValue[][][] = [];
             for (const [query, ...params] of statements) {
-              const rows = yield* sql.unsafe(
+              const { fields, values } = yield* sql.queryTextValues(
                 Sql.translate(query),
                 params.map((p) => (p instanceof ArrayBuffer ? Buffer.from(p) : p)),
-              ).values;
+              );
+              const native = operation.startsWith("mws_");
               result.push(
-                rows.map((row) =>
-                  row.map((value) =>
-                    value instanceof Uint8Array
-                      ? Uint8Array.from(value).buffer
-                      : (value as Contracts.SqlValue),
-                  ),
+                values.map((row) =>
+                  row.map((text, i) => cell(text, fields[i]!.dataTypeId, native)),
                 ),
               );
             }
@@ -48,7 +59,7 @@ export async function entityStorage(db: InstanceDatabase["Service"]): Promise<St
       ),
   };
   return {
-    ...(await postgresStorage(host, entity)),
+    ...postgresStorage(host, entity),
     module: () => () => (compiled ??= compileWasm()),
   };
 }

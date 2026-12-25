@@ -7,7 +7,8 @@ import * as Alchemy from "alchemy";
 import type * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
 import {
   anthropicModel,
@@ -19,41 +20,22 @@ import {
   geminiModel,
   openaiModel,
 } from "./fixtures/LiveModels.ts";
-import { report, reportBase64 } from "./fixtures/Pdf.ts";
+import { report } from "./fixtures/Pdf.ts";
 import PdfAnthropic from "./fixtures/PdfAnthropic.ts";
 import PdfOpenAI from "./fixtures/PdfOpenAI.ts";
 import { AnthropicPdf, OpenAiPdf, PdfReader, token, WorkersAiPdf } from "./fixtures/PdfReader.ts";
 import PdfWorkersAI from "./fixtures/PdfWorkersAI.ts";
 
-// NANOCODE_TEST_PDF_PHASE2=1 runs the cases that wait on Nanocode (nanocode-ts)
-// taking a PDF in the prompt or reading one in the workspace. The pinned SDK
-// closes a Claude runtime on a PDF prompt image (so the Effect route, which runs
-// Claude's backend, too), replaces it with "image content omitted" on Codex, and
-// sends it to Pi as an image block. Its Claude host Read and Antigravity
-// read_file return a workspace PDF's bytes as text, and Codex view_image fails
-// to decode one (fixed in nanocode 0d6a8d14a). Pi gets no document either: its
-// model answers only when it manages to decompress the page streams by hand.
-const phase2 = process.env.NANOCODE_TEST_PDF_PHASE2 === "1";
-// NANOCODE_TEST_CODEX_AGENT=1 runs Codex on a deployed Agent. The pinned
-// Nanocode (7bd9f4040) sends a Codex request with tools as Responses-Lite with
-// `parallel_tool_calls: true`, which the API rejects with HTTP 400 (fixed in
-// nanocode#1559). Codex does not mark that rejection final, so a durable
-// runner reopens the turn every 30 seconds and it stays "queued".
-const codexAgent = process.env.NANOCODE_TEST_CODEX_AGENT === "1";
-
 const env = process.env;
 const bedrock = env.AWS_BEARER_TOKEN_BEDROCK;
 const azure = env.AZURE_OPENAI_API_KEY;
-type Mode = "prompt" | "workspace";
 interface Row {
   readonly name: string;
   readonly id: string;
   readonly provider: Contracts.ModelProvider;
   readonly model: Config.Config<string>;
-  /** The credential the row needs, when it is missing here. */
+  /** What the row needs, when it is missing here. */
   readonly missing: string | undefined;
-  /** Modes that wait on Phase 2. */
-  readonly waits: readonly Mode[];
   /** A native Agent's model route; Effect rows deploy their own Agent. */
   readonly egress?: Config.Config<Egress>;
   readonly agent?: typeof PdfOpenAI.agent;
@@ -66,7 +48,6 @@ const rows: readonly Row[] = [
     provider: "claude",
     model: bedrock ? bedrockModel : anthropicModel,
     missing: bedrock || env.ANTHROPIC_API_KEY ? undefined : "AWS_BEARER_TOKEN_BEDROCK",
-    waits: ["prompt", "workspace"],
     egress: bedrock ? bedrockRoute : direct("ANTHROPIC_API_KEY"),
   },
   {
@@ -74,8 +55,7 @@ const rows: readonly Row[] = [
     id: "PdfCodex",
     provider: "codex",
     model: azure ? azureModel : openaiModel,
-    missing: azure || env.OPENAI_API_KEY ? undefined : "AZURE_OPENAI_API_KEY or OPENAI_API_KEY",
-    waits: ["prompt", "workspace"],
+    missing: "a Nanocode that sends Codex a file (its codex_input_file)",
     egress: azure ? azureRoute : direct("OPENAI_API_KEY"),
   },
   {
@@ -84,7 +64,6 @@ const rows: readonly Row[] = [
     provider: "antigravity",
     model: geminiModel,
     missing: env.GEMINI_API_KEY ? undefined : "GEMINI_API_KEY",
-    waits: ["workspace"],
     egress: direct("GEMINI_API_KEY"),
   },
   {
@@ -95,7 +74,6 @@ const rows: readonly Row[] = [
     model: azure ? azureModel : anthropicModel,
     missing:
       azure || env.ANTHROPIC_API_KEY ? undefined : "AZURE_OPENAI_API_KEY or ANTHROPIC_API_KEY",
-    waits: ["prompt", "workspace"],
     egress: azure ? azureRoute : direct("ANTHROPIC_API_KEY"),
   },
   {
@@ -104,7 +82,6 @@ const rows: readonly Row[] = [
     provider: "claude",
     model: Config.succeed(OpenAiPdf.modelName),
     missing: azure || env.OPENAI_API_KEY ? undefined : "AZURE_OPENAI_API_KEY or OPENAI_API_KEY",
-    waits: ["prompt", "workspace"],
     agent: PdfOpenAI.agent,
   },
   {
@@ -113,7 +90,6 @@ const rows: readonly Row[] = [
     provider: "claude",
     model: Config.succeed(AnthropicPdf.modelName),
     missing: bedrock || env.ANTHROPIC_API_KEY ? undefined : "AWS_BEARER_TOKEN_BEDROCK",
-    waits: ["prompt", "workspace"],
     agent: PdfAnthropic.agent,
   },
   {
@@ -124,17 +100,11 @@ const rows: readonly Row[] = [
     provider: "claude",
     model: Config.succeed(WorkersAiPdf.modelName),
     missing: undefined,
-    waits: ["prompt", "workspace"],
     agent: PdfWorkersAI.agent,
   },
 ];
 
 const modes = ["prompt", "workspace"] as const;
-const skipped = (row: Row, mode: Mode) =>
-  !!row.missing ||
-  (row.waits.includes(mode) && !phase2) ||
-  (row.provider === "codex" && !codexAgent);
-const runs = (row: Row) => modes.some((mode) => !skipped(row, mode));
 
 const providers = Cloudflare.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
@@ -144,7 +114,7 @@ const stack = Alchemy.Stack(
   Effect.gen(function* () {
     const urls: Record<string, Output.Output<string>> = {};
     for (const row of rows) {
-      if (!runs(row)) continue;
+      if (row.missing) continue;
       const { runner } = row.agent
         ? yield* row.agent
         : yield* Agent(row.id, {
@@ -160,7 +130,7 @@ const stack = Alchemy.Stack(
     return urls;
   }),
 );
-const live = rows.some(runs);
+const live = rows.some(({ missing }) => !missing);
 // No `beforeAll.skipIf`: deploy only when a row can run, else hand the skipped tests an empty handle.
 const deployed = beforeAll(
   live ? Effect.andThen(destroy(stack), deploy(stack)) : Effect.succeed({}),
@@ -172,18 +142,29 @@ const question =
   "What is the revenue on page 1 of the report, and which invoice is overdue on page 2? " +
   "Reply on one line as: revenue; invoice number.";
 
-const ask = Effect.fn(function* (row: Row, session: string, prompt: string, images?: string[]) {
-  yield* Api.createTurn({
-    session,
-    provider: row.provider,
-    model: yield* row.model,
-    request_id: "ask",
-    prompt,
-    images,
-    ...(row.provider === "codex"
-      ? { codex_orchestration: "direct" as const }
-      : { claude_orchestration: "direct" as const }),
-  });
+const ask = Effect.fn(function* (
+  row: Row,
+  baseUrl: string,
+  session: string,
+  prompt: string,
+  files?: string[],
+) {
+  // The Distilled operation has no `files` yet, so this posts the turn itself.
+  const client = yield* HttpClient.HttpClient;
+  yield* HttpClientRequest.post(
+    baseUrl + "/sessions/" + encodeURIComponent(session) + "/turns",
+  ).pipe(
+    HttpClientRequest.bearerToken(token),
+    HttpClientRequest.bodyJsonUnsafe({
+      provider: row.provider,
+      model: yield* row.model,
+      request_id: "ask",
+      prompt,
+      files,
+      [row.provider === "codex" ? "codex_orchestration" : "claude_orchestration"]: "direct",
+    }),
+    HttpClient.filterStatusOk(client).execute,
+  );
   return yield* Api.getTurn({ session, request_id: "ask" }).pipe(
     Effect.repeat({
       while: ({ status }) => ["queued", "running", "waiting"].includes(status),
@@ -199,26 +180,30 @@ describe(
   () => {
     for (const row of rows)
       for (const mode of modes)
-        test.skipIf(skipped(row, mode))(
+        test.skipIf(!!row.missing)(
           `${row.name} reads a PDF ${mode === "prompt" ? "attached to the prompt" : "from /workspace/uploads"}`,
           Effect.gen(function* () {
             const urls: Record<string, string> = yield* deployed;
             // A process runner only opens sessions named after its process.
             const session =
               (row.agent ? PdfReader.processName + "/" : "") + row.id.toLowerCase() + "-" + mode;
-            const turn = yield* (
-              mode === "prompt"
-                ? ask(row, session, question, ["data:application/pdf;base64," + reportBase64])
-                : Api.uploadFile({ session, name: "report.pdf", replace: "1", body: report }).pipe(
-                    Effect.flatMap((file) =>
-                      ask(
-                        row,
-                        session,
-                        `Read the PDF at ${file.path} with your tools. ${question}`,
-                      ),
-                    ),
-                  )
-            ).pipe(Effect.provide(Api.fromToken({ baseUrl: urls[row.id]!, token })));
+            const baseUrl = urls[row.id]!;
+            const turn = yield* Effect.gen(function* () {
+              const { path } = yield* Api.uploadFile({
+                session,
+                name: "report.pdf",
+                replace: "1",
+                body: report,
+              });
+              return yield* mode === "prompt"
+                ? ask(row, baseUrl, session, question, [path])
+                : ask(
+                    row,
+                    baseUrl,
+                    session,
+                    `Read the PDF at ${path} with your tools. ${question}`,
+                  );
+            }).pipe(Effect.provide(Api.fromToken({ baseUrl, token })));
             const text = JSON.stringify(turn);
             expect(turn.status, text).toBe("completed");
             const reply = (turn.ok as { message?: string } | null | undefined)?.message ?? "";

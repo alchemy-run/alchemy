@@ -99,7 +99,7 @@
     "@distilled.cloud/nanocode": "workspace:*",
     "@distilled.cloud/s3": "workspace:*",
     "@hyzyla/pdfium": "^3.0.1",
-    "nanocode-ts": "https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz"
+    "nanocode-ts": "https://github.com/Plana-Solutions/nanocode-ts/releases/download/build-6c7052a/nanocode-ts-6c7052a.tgz"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
