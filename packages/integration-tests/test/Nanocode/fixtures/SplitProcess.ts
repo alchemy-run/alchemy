@@ -251,6 +251,28 @@ export default class SplitProcess extends Worker<SplitProcess>()(
           const history = yield* session.history();
           return yield* HttpServerResponse.json({ turns: [first, second], items: history.items });
         }
+        if (path === "/stops") {
+          // Each message follows the interrupt of the one before at once, on the session the runner holds.
+          const session = notes.get("stops");
+          const reasons = yield* Effect.forEach([1, 2, 3, 4], () =>
+            Effect.gen(function* () {
+              const { items } = yield* session.history();
+              yield* session.send("hold-for-interrupt");
+              yield* session.events({ after: items.at(-1)?.seq ?? 0 }).pipe(
+                Stream.takeUntil((event) => event.type === "live" && event.text === "split-ok"),
+                Stream.runDrain,
+                Effect.timeout("12 seconds"),
+              );
+              yield* session.interrupt;
+              return (yield* session.status).stopReason;
+            }),
+          );
+          const { items } = yield* session.history();
+          return yield* HttpServerResponse.json({
+            reasons,
+            sent: items.filter((e) => e.item.type === "user").length,
+          });
+        }
         const session = notes.get("process");
         const reply = yield* session.prompt("Hello", { requestId: "process-first" });
         yield* session.steer("Again", { requestId: "process-next" });

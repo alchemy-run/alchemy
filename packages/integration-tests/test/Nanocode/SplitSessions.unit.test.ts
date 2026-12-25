@@ -751,28 +751,35 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       );
     },
   );
-  test.effect("a fresh client interrupts only the running ID and refuses unsafe withdrawal", () => {
-    const calls: string[] = [];
-    let active = true;
-    return Effect.gen(function* () {
-      const session = (yield* Notes).get("one");
-      yield* session.interrupt;
-      active = false;
-      yield* session.interrupt;
-      yield* Effect.flip(session.withdraw("queued"));
-      expect(calls).toEqual(["turns/turn%2Fa/cancel"]);
-    }).pipe(
-      Effect.provide(
-        client(async (request) => {
-          const path = new URL(request.url).pathname.split("/").slice(3).join("/");
-          if (path === "events")
-            return Response.json({ events: running, next_cursor: 140, has_more: false });
-          if (request.method === "POST") calls.push(path);
-          return Response.json({ request_id: "turn/a", status: active ? "running" : "completed" });
-        }),
-      ),
-    );
-  });
+  test.live(
+    "a fresh client interrupts only the running ID, waits for it to stop and refuses unsafe withdrawal",
+    () => {
+      const calls: string[] = [];
+      // A turn that waited behind another is still reported as queued while it runs.
+      let status = "queued";
+      let stopping = 3;
+      return Effect.gen(function* () {
+        const session = (yield* Notes).get("one");
+        yield* session.interrupt;
+        expect(status).toBe("cancelled");
+        yield* session.interrupt;
+        yield* Effect.flip(session.withdraw("queued"));
+        expect(calls).toEqual(["turns/turn%2Fa/cancel"]);
+      }).pipe(
+        Effect.provide(
+          client(async (request) => {
+            const path = new URL(request.url).pathname.split("/").slice(3).join("/");
+            if (path === "events")
+              return Response.json({ events: running, next_cursor: 140, has_more: false });
+            if (request.method === "POST") calls.push(path);
+            // The runner goes on reporting a turn it cancelled until it has let go of it.
+            else if (calls.length && !--stopping) status = "cancelled";
+            return Response.json({ request_id: "turn/a", status });
+          }),
+        ),
+      );
+    },
+  );
   test.effect(
     "steering falls back only on explicit rejection and deletion propagates refusal",
     () => {

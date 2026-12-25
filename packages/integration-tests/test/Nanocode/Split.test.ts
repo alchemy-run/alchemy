@@ -205,6 +205,16 @@ test(
 );
 
 test(
+  "each turn of a session can be interrupted and followed by the next at once",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const response = yield* requestWorker(HttpClientRequest.get(client + "/stops"));
+    expect(yield* response.json).toEqual({ reasons: Array(4).fill("cancelled"), sent: 4 });
+  }),
+  { timeout: 90_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
   "AI.SessionClient can send, follow and resume a split session with read-only permissions",
   Effect.gen(function* () {
     const { client } = yield* deployed;

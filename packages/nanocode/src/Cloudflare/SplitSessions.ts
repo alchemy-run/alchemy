@@ -746,8 +746,17 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           const turn = { session: nameOf(key), request_id: log.active };
           yield* Effect.gen(function* () {
             const current = yield* remote(Remote.getTurn(turn));
-            if (current.status !== "running" && current.status !== "waiting") return;
+            if (!unfinished.has(current.status)) return;
             yield* remote(Remote.cancelTurn(turn));
+            // The runner reports the turn until it let go of it. It can't take the next message
+            // before that: Cloudflare ends the request that joins one being stopped.
+            yield* Retry.retryTransient(remote(Remote.getTurn(turn))).pipe(
+              Effect.repeat({
+                while: (report) => unfinished.has(report.status),
+                schedule: Schedule.spaced("50 millis"),
+              }),
+              Effect.timeoutOption("5 seconds"),
+            );
           }).pipe(Effect.mapError(remoteFailure), Effect.provideService(Generation, generation));
         }),
         status: Effect.gen(function* () {

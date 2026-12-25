@@ -79,7 +79,15 @@ export class AgentSession extends Base {
     const { pathname, search } = new URL(request.url);
     if (pathname === "/internal/metrics" && search === liveQuery && !this.#workspaceLease().deleted)
       return Response.json(this.#feed.read());
-    return super.fetch!(request);
+    if (pathname !== "/internal/control") return super.fetch!(request);
+    // A runner that goes on with a session it held opens a new control socket, and can't close
+    // the one of the request before. Left open, that would take the cancel of the new turn too,
+    // in a request that can't stop it.
+    const previous = this.state.getWebSockets("control");
+    const response = await super.fetch!(request);
+    if (response.status === 101)
+      for (const socket of previous) socket.close(1000, "Control socket replaced");
+    return response;
   }
   /** Whether the session of this generation, if one is given, is not here any more. */
   alchemyReplaced(generation: string | undefined) {

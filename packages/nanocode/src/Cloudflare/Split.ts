@@ -33,7 +33,7 @@ export interface SplitProps extends Pick<
  * The runner is private by default. Supply a domain or enable workersDev to
  * accept external requests. Create the runner with `Split.create` from
  * `@alchemy.run/nanocode/Cloudflare/SessionRunner`, with hands set to "attached".
- * Configure authentication and model egress there. The SESSIONS binding is reserved.
+ * Configure authentication and model egress there. The SESSIONS and SELF bindings are reserved.
  *
  * ### Deploying a runner
  * **Example:** A runner behind a private gateway
@@ -46,6 +46,7 @@ export interface SplitProps extends Pick<
  */
 export const Split = (id: string, { authority, ...props }: SplitProps) =>
   Effect.gen(function* () {
+    const self = yield* siblingWorker(id);
     const objects = yield* Worker(`${id}Objects`, {
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/SessionObjects"),
       workersDev: false,
@@ -53,7 +54,7 @@ export const Split = (id: string, { authority, ...props }: SplitProps) =>
       env: {
         ...(authority ? { AUTH: authority } : {}),
         AgentSession: DurableObject("AgentSession"),
-        RUNNER: WorkerEntrypoint(yield* siblingWorker(id), "SessionRunner"),
+        RUNNER: WorkerEntrypoint(self, "SessionRunner"),
       },
     });
     const runner = yield* Worker(id, {
@@ -61,6 +62,10 @@ export const Split = (id: string, { authority, ...props }: SplitProps) =>
       workersDev: props.workersDev ?? false,
       env: {
         ...props.env,
+        // With it the SDK starts a turn that waited for another in a request of its own, by the
+        // session object's alarm. Without it the turn runs in the request that queued it, which
+        // can hang, and which no cancel reaches.
+        SELF: WorkerEntrypoint(self),
         SESSIONS: DurableObject("AgentSession", { scriptName: objects.workerName }),
       },
     });
