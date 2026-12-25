@@ -6,15 +6,9 @@ import type { SplitLog } from "./splitLog.ts";
 /** Asks the session object's `metrics` route for its {@link Live} events instead. */
 export const liveQuery = "?alchemy=live";
 
-/** A place in the live feed of one instance of the session object. */
-export interface FeedPosition {
-  id: string;
-  seq: number;
-}
-
-/** What a reader goes on from: the events of the last turns, up to a place in the feed. */
+/** What a reader goes on from: the events of the last turns, up to number `seq` of the feed. */
 export interface Live {
-  position: FeedPosition;
+  seq: number;
   rows: Contracts.LoggedEvent[];
 }
 
@@ -23,21 +17,19 @@ export interface Live {
  * turn's events only once its runner commits them, often when the turn is over.
  */
 export class Feed {
-  private readonly id = crypto.randomUUID();
-  private seq = 0;
-  private shift = 0;
+  private seq = Date.now();
   private rows: Contracts.LoggedEvent[] = [];
 
   /**
    * Keep the last two turns: the running one, and the one before while the log takes it in.
-   * Returns the events with numbers that only grow. The runner's own start over when it
-   * reopens a session, and the SDK's live feed then drops what comes under old numbers.
+   * Returns the events with numbers that only grow, also from one instance to the next. The
+   * runner's own start over when it reopens a session, and the SDK's live feed then drops
+   * what comes under old numbers.
    */
   add(events: Contracts.LoggedEvent[]) {
     return events.map((event) => {
       if (event.seq <= 0) return event;
-      if (event.seq + this.shift <= this.seq) this.shift = this.seq + 1 - event.seq;
-      this.seq = event.seq + this.shift;
+      this.seq = Math.max(this.seq + 1, Date.now());
       const id = event.request_id;
       const type = agentEvent(event)?.type;
       if (id && type && !type.endsWith(".delta")) {
@@ -50,7 +42,7 @@ export class Feed {
   }
 
   read(): Live {
-    return { position: { id: this.id, seq: this.seq }, rows: this.rows };
+    return { seq: this.seq, rows: this.rows };
   }
 }
 
@@ -91,6 +83,7 @@ export function takeRunning(
   ];
   const updates = running.flatMap((event) => log.accept(event));
   // An object that restarted during a turn knows of it only from what came after.
+  log.partial = rows.some((row) => !whole.has(row.request_id));
   const last = running.at(-1)?.request_id;
   if (last && !log.knows(last)) log.active ??= last;
   return updates.flatMap((update) =>

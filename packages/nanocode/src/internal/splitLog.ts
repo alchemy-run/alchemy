@@ -36,6 +36,7 @@ export class SplitLog {
   ) {
     if (!saved) return;
     this.ordinal = saved.ordinal;
+    this.partial = saved.partial;
     this.active = saved.active;
     this.latest = saved.latest;
     this.live = saved.live;
@@ -47,6 +48,7 @@ export class SplitLog {
   checkpoint() {
     return {
       ordinal: this.ordinal,
+      partial: this.partial,
       active: this.active,
       latest: this.latest,
       live: this.live,
@@ -63,6 +65,8 @@ export class SplitLog {
   private latest?: string;
   /** The `seq` of the last item. */
   ordinal = 0;
+  /** Whether it lacks the start of the running turn, so its items are numbered too low. */
+  partial = false;
   private live: SessionLive = { text: "", tools: [] };
   private readonly pending = new Map<string, QueuedMessage>();
 

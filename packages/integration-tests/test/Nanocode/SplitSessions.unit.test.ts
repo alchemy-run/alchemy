@@ -304,7 +304,7 @@ function client(
   answer: (request: Request) => Promise<Response>,
   models?: readonly string[],
   /** What the session object still holds of the runner's events. */
-  live: () => object = () => ({ position: { id: "one", seq: 0 }, rows: [] }),
+  live: () => object = () => ({ seq: 0, rows: [] }),
 ) {
   const fetch = async (request: Request) =>
     new URL(request.url).pathname.endsWith("/metrics") ? Response.json(live()) : answer(request);
@@ -525,7 +525,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             },
             undefined,
             () => ({
-              position: { id: "one", seq: 4 },
+              seq: 4,
               rows: [
                 logged(1, "input.accepted", { kind: "prompt", input: "test" }),
                 logged(2, "run.started"),
@@ -650,13 +650,76 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
               return Response.json({ request_id: "turn/b", status: "completed", ok: {} });
             },
             undefined,
-            () => ({ position: { id: "one", seq: 3 }, rows }),
+            () => ({ seq: 3, rows }),
           ),
         ),
         Effect.provide(TestClock.layer()),
       );
     },
   );
+  test.effect("a draft keeps its start when a check opens the live feed again", () => {
+    const encoder = new TextEncoder();
+    const text = "a long answer";
+    const draft = (offset: number) => {
+      const { seq: _, ...event } = logged(0, "assistant.delta", {
+        item_id: "m",
+        text: text.slice(offset),
+        offset,
+      });
+      return encoder.encode("event: live\ndata: " + JSON.stringify(event) + "\n\n");
+    };
+    const feeds: ReadableStreamDefaultController<Uint8Array>[] = [];
+    let cancelled = false;
+    let log = running;
+    return Effect.gen(function* () {
+      let shown = "";
+      yield* (yield* Notes)
+        .get("one")
+        .events()
+        .pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              if (event.type === "live") shown = event.text;
+            }),
+          ),
+          Effect.forkChild,
+        );
+      yield* wait;
+      log = [...running, logged(180, "assistant.message", { text: "missed" })];
+      yield* TestClock.adjust("30 seconds");
+      yield* wait;
+      expect(shown).toBe(text);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const url = new URL(request.url);
+          if (url.pathname.includes("/turns/")) {
+            // The first stream delivers until the check's answer opens the next.
+            const deliver = () => {
+              if (cancelled) return;
+              for (let frame = 0; frame < 20; frame++) feeds[0]!.enqueue(draft(7));
+              setImmediate(deliver);
+            };
+            if (log !== running) deliver();
+            return Response.json({ request_id: "turn/a", status: "running" });
+          }
+          if (!url.searchParams.has("live"))
+            return Response.json({ events: log, has_more: false, next_cursor: 180 });
+          const start = (stream: ReadableStreamDefaultController<Uint8Array>) => {
+            feeds.push(stream);
+            if (feeds.length > 1) stream.enqueue(draft(0));
+          };
+          return new Response(
+            new ReadableStream({ start, cancel: () => void (cancelled = true) }),
+            {
+              headers: { "content-type": "text/event-stream" },
+            },
+          );
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
   test.effect("a check that overlaps the live feed sends no item twice", () => {
     const encoder = new TextEncoder();
     let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -702,7 +765,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             return Response.json({ events: running, has_more: false, next_cursor: 140 });
           },
           undefined,
-          () => ({ position: { id: "one", seq: held.length }, rows: held }),
+          () => ({ seq: held.length, rows: held }),
         ),
       ),
       Effect.provide(TestClock.layer()),
@@ -733,7 +796,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         { seq: 2, item: { text: "first" } },
         { seq: 3, item: { text: "second" } },
       ]);
-      expect(cursors).toEqual(["40", "0"]);
+      expect(cursors).toEqual(["40", "41"]);
     }).pipe(
       Effect.provide(
         client(
@@ -747,17 +810,70 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
                   : [],
                 completed: [],
                 steers: [],
-                feed: cursors.length ? { id: "new", seq: 7 } : { id: "old", seq: 40 },
+                feed: cursors.length ? 43 : 40,
               });
             if (!params.has("live"))
               return Response.json({ request_id: "turn/a", status: "running" });
             cursors.push(params.get("after")!);
-            const [seq, text] = cursors.length === 1 ? [41, "first"] : [7, "second"];
+            const [seq, text] = cursors.length === 1 ? [41, "first"] : [50, "second"];
             return sse(
               "data: " + JSON.stringify(logged(seq, "assistant.message", { text })) + "\n\n",
             );
           },
           ["claude-haiku-5-5"],
+        ),
+      ),
+    );
+  });
+  test.live("a follower misses no item when the session object lost the start of a turn", () => {
+    let streams = 0;
+    const read = logged(50, "assistant.message", { text: "first" });
+    const answer = logged(51, "assistant.message", { text: "second" });
+    return Effect.gen(function* () {
+      const items = yield* (yield* Notes)
+        .get("one")
+        .events()
+        .pipe(
+          Stream.filter((event) => event.type === "item"),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.timeout("30 seconds"),
+        );
+      expect(items).toMatchObject([
+        { seq: 1, item: { text: "test" } },
+        { seq: 2, item: { text: "first" } },
+        { seq: 3, item: { text: "second" } },
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const url = new URL(request.url);
+            if (url.pathname.includes("/turns/"))
+              return Response.json({ request_id: "turn/a", status: "running" });
+            if (!url.searchParams.has("live"))
+              return Response.json({ events: [], has_more: false, next_cursor: 0 });
+            if (++streams === 1) return sse("");
+            const after = Number(url.searchParams.get("after"));
+            return sse(
+              [read, answer]
+                .filter(({ seq }) => seq > after)
+                .map((event) => "data: " + JSON.stringify(event) + "\n\n")
+                .join(""),
+            );
+          },
+          undefined,
+          // The object restarts after the first stream, and knows only what came since.
+          () =>
+            streams === 0
+              ? {
+                  seq: 40,
+                  rows: [
+                    logged(1, "input.accepted", { kind: "prompt", input: "test" }),
+                    logged(2, "run.started"),
+                  ],
+                }
+              : { seq: 51, rows: [read, answer] },
         ),
       ),
     );
@@ -790,7 +906,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             if (url.pathname.endsWith("/alchemy")) {
               expect(url.searchParams.get("completed")).toBe("1");
               return Response.json({
-                feed: { id: "one", seq: 190 },
+                feed: 190,
                 checkpoint: {
                   ordinal: 2,
                   live: { text: "", tools: [] },
@@ -1155,7 +1271,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             }
             const { searchParams } = new URL(request.url);
             if (searchParams.has("history"))
-              return Response.json({ entries: [], feed: { id: "one", seq: 0 }, generation: live });
+              return Response.json({ entries: [], feed: 0, generation: live });
             if (searchParams.has("live")) {
               live = "second";
               return sse("");
@@ -1272,7 +1388,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
               if (url.searchParams.has("history"))
                 return Response.json({
                   entries: [],
-                  feed: { id: "one", seq: 0 },
+                  feed: 0,
                   generation: live,
                 });
               if (url.searchParams.has("live")) {

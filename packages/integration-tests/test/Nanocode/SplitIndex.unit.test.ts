@@ -65,10 +65,10 @@ test.effect(
       const first = turn(65536, "a");
       readLog(storage, feed, first);
       const [prompt, started, answer, completed] = turn(14, "b");
-      feed.add([prompt!, started!, answer!]);
+      const last = feed.add([prompt!, started!, answer!]).at(-1)!.seq;
       const during = readLog(storage, feed, []).snapshot!;
       expect(during.checkpoint).toMatchObject({ active: "b", ordinal: 4 });
-      expect(during.feed).toEqual({ id: expect.any(String), seq: 16 });
+      expect(during.feed).toBe(last);
       const all = [
         [1, "ask a"],
         [2, "answer a"],
@@ -166,14 +166,17 @@ test.effect(
 
 test(
   "a runner that numbers its events from the start again does not move the feed back",
-  () => {
-    const feed = new Feed();
-    const numbers = (...seqs: number[]) =>
+  async () => {
+    const add = (feed: Feed, ...seqs: number[]) =>
       feed.add(seqs.map((seq) => event(seq, "context.notice"))).map(({ seq }) => seq);
-    expect(numbers(1, 2, 0, 20)).toEqual([1, 2, 0, 20]);
-    expect(numbers(13, 14)).toEqual([21, 22]);
-    expect(numbers(15, 18)).toEqual([23, 26]);
-    expect(numbers(4)).toEqual([27]);
+    const feed = new Feed();
+    const numbers = [...add(feed, 1, 2, 20), ...add(feed, 13, 14), ...add(feed, 4)];
+    // An object that restarts goes on above the numbers of the one before.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const restarted = new Feed();
+    numbers.push(restarted.read().seq, ...add(restarted, 5, 6));
+    expect(numbers).toEqual([...new Set(numbers)].sort((a, b) => a - b));
+    expect(add(feed, 0)).toEqual([0]);
   },
   { tags: ["unit", "provider:nanocode"] },
 );
