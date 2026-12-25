@@ -187,9 +187,12 @@ export const DevProviderLocal = () =>
               }),
             );
           }
-          const child = yield* spawn(
-            port === undefined ? props : { ...props, env: { ...props.env, PORT: `${port}` } },
-          );
+          const devEnv = {
+            ...(props.env?.NODE_ENV === undefined ? { NODE_ENV: "development" } : {}),
+            ...props.env,
+            ...(port === undefined ? {} : { PORT: `${port}` }),
+          };
+          const child = yield* spawn({ ...props, env: devEnv });
           const redactor = makeCommandRedactor(props.env);
           // Through the logger, never a raw fd write: the process that owns
           // the terminal renders the records and writes them to the run log
