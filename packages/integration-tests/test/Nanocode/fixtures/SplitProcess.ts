@@ -221,33 +221,35 @@ export default class SplitProcess extends Worker<SplitProcess>()(
         }
         if (path === "/control") {
           const session = notes.get("control");
-          const stream = yield* session.events().pipe(
-            Stream.takeUntil((event) => event.type === "live" && event.text === "split-ok"),
-            Stream.runCollect,
-            Effect.timeout("12 seconds"),
-            Effect.forkChild,
-          );
-          yield* Effect.sleep("900 millis");
-          const reply = yield* session
-            .prompt("hold-for-interrupt", { requestId: "stop-me" })
-            .pipe(Effect.result, Effect.forkChild);
-          const events = yield* Fiber.join(stream);
-          const item = events.find((event) => event.type === "item");
-          const state = yield* session.status.pipe(
-            Effect.repeat({
-              until: (status) => status.status === "working" && status.queued.length === 0,
-              schedule: Schedule.spaced("150 millis"),
-              times: 8,
-            }),
-          );
-          yield* session.interrupt;
-          const outcome = yield* Fiber.join(reply);
-          return yield* HttpServerResponse.json({
-            item,
-            state,
-            outcome: outcome._tag,
-            reason: outcome._tag === "Failure" ? outcome.failure.message : undefined,
+          // The second turn is followed from where the first one ended.
+          const follow = Effect.fn(function* (requestId: string, after: number) {
+            const stream = yield* session.events({ after }).pipe(
+              Stream.takeUntil((event) => event.type === "live" && event.text === "split-ok"),
+              Stream.runCollect,
+              Effect.timeout("12 seconds"),
+              Effect.forkChild,
+            );
+            yield* Effect.sleep("900 millis");
+            const reply = yield* session
+              .prompt("hold-for-interrupt", { requestId })
+              .pipe(Effect.result, Effect.forkChild);
+            const events = yield* Fiber.join(stream);
+            const items = events.filter((event) => event.type === "item");
+            const state = yield* session.status;
+            yield* session.interrupt;
+            const outcome = yield* Fiber.join(reply);
+            return {
+              items,
+              state,
+              outcome: outcome._tag,
+              reason: outcome._tag === "Failure" ? outcome.failure.message : undefined,
+            };
           });
+          const first = yield* follow("stop-me", 0);
+          const { items } = yield* session.history();
+          const second = yield* follow("stop-me-too", items.at(-1)!.seq);
+          const history = yield* session.history();
+          return yield* HttpServerResponse.json({ turns: [first, second], items: history.items });
         }
         const session = notes.get("process");
         const reply = yield* session.prompt("Hello", { requestId: "process-first" });

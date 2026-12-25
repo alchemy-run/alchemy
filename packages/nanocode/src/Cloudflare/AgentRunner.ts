@@ -1,13 +1,15 @@
 import { env, WorkerEntrypoint } from "cloudflare:workers";
 import { Contracts } from "nanocode-ts";
-import { type App, Forward, Gateway, Split } from "nanocode-ts/cloudflare";
+import { type App, Forward, Gateway } from "nanocode-ts/cloudflare";
 import type { Service } from "nanocode-ts/cloudflare/sandbox";
 import { active, post } from "../internal/authority.ts";
 import { blobs, type BlobEnv } from "../internal/blobs.ts";
 import { denyNetwork } from "../internal/denyNetwork.ts";
 import { declaredBackend, httpsOnly, outbound } from "../internal/endpoints.ts";
+import { over } from "../internal/feed.ts";
 import { generationHeader, heldTo, noGeneration } from "../internal/generation.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
+import * as Split from "../internal/runner.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
 import {
   hasActor,
@@ -412,13 +414,13 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
       return Response.json({ exists: await stub.alchemyExists() });
     if (readModel && url.searchParams.has("history")) {
       const take = Number(url.searchParams.get("take") ?? 50);
-      const after = url.searchParams.has("after")
+      const from = url.searchParams.has("after")
         ? Number(url.searchParams.get("after"))
         : undefined;
       if (
         !Number.isSafeInteger(take) ||
         take < 0 ||
-        (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
+        (from !== undefined && (!Number.isSafeInteger(from) || from < 0))
       )
         return new Response(null, { status: 400 });
       const completed = url.searchParams.has("completed");
@@ -426,8 +428,9 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
       let head = (await stub.alchemyIndex())?.head;
       if (!head || (generation !== undefined && head.generation !== generation)) return gone();
       url.pathname = path.slice(0, -"alchemy".length) + "events";
-      for (;;) {
-        url.search = "?after=" + head.cursor;
+      const rows: Contracts.LoggedEvent[] = [];
+      for (let after = head.cursor, more = true; more;) {
+        url.search = "?after=" + after;
         const stream: NonNullable<Env["stream"]> = {};
         const response = await runner.fetch(
           new Request(url, {
@@ -445,14 +448,25 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
         if (stream.principal?.account !== principal.account)
           return new Response(null, { status: 403 });
         const page: Contracts.LogPage = await response.json();
-        const more = page.has_more && page.next_cursor < childSequence;
+        more = page.has_more && page.next_cursor < childSequence;
+        if (more && page.next_cursor <= after) return new Response(null, { status: 502 });
+        after = page.next_cursor;
+        rows.push(...page.events.filter(({ seq }) => seq < childSequence));
+        const events = rows.splice(0, over(rows));
+        if (more && events.length === 0) continue;
         const result = await stub.alchemyIndex({
           head,
-          events: page.events,
-          history: more ? undefined : { order, take: Math.min(take, 500), after },
-          completed,
+          events,
+          ...(more
+            ? {}
+            : {
+                running: rows,
+                history: { order, take: Math.min(take, 500), after: from },
+                completed,
+              }),
         });
         if (!result) return gone();
+        head = result.head;
         // Workers' RPC types drop a value that holds `unknown`, as a tool's input does.
         const snapshot = result.snapshot as Snapshot | undefined;
         if (snapshot) {
@@ -463,8 +477,6 @@ async function route(request: Request, bindings: Env, ctx: Parameters<Runner["fe
           snapshot.contextWindow = limits?.[snapshot.model]?.contextWindow;
           return Response.json(snapshot);
         }
-        if (result.head.cursor <= head.cursor) return new Response(null, { status: 502 });
-        head = result.head;
       }
     }
     const action = readModel ? { op: "model" } : await request.json().catch(() => undefined);

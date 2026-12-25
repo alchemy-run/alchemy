@@ -4,6 +4,7 @@ import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import * as Objects from "nanocode-ts/cloudflare/objects";
 import { active } from "../internal/authority.ts";
+import { Feed, liveQuery } from "../internal/feed.ts";
 import { generationHeader, noGeneration } from "../internal/generation.ts";
 import {
   startedAs,
@@ -40,8 +41,9 @@ const { begin, enqueueSteer, cancelTurn } = Base.prototype as unknown as Record<
 const gone = { kind: "deleted" };
 
 export class AgentSession extends Base {
-  published(...args: Parameters<Published>) {
-    publish.call(this, ...args);
+  readonly #feed = new Feed();
+  published(...[scope, events, bytes]: Parameters<Published>) {
+    publish.call(this, scope, scope === "owner" ? this.#feed.add(events) : events, bytes);
   }
 
   // The SDK counts leases from 1 and forgets the count when a session is deleted.
@@ -71,9 +73,13 @@ export class AgentSession extends Base {
     return this.alchemyReplaced(request.generation) ? gone : cancelTurn.call(this, request);
   }
   override async fetch(request: Request) {
-    return this.alchemyReplaced(request.headers.get(generationHeader) ?? undefined)
-      ? Response.json({ error: "session deleted" }, { status: 410 })
-      : super.fetch!(request);
+    if (this.alchemyReplaced(request.headers.get(generationHeader) ?? undefined))
+      return Response.json({ error: "session deleted" }, { status: 410 });
+    // The runner of a custom Split forwards this native route, once it let the caller in.
+    const { pathname, search } = new URL(request.url);
+    if (pathname === "/internal/metrics" && search === liveQuery && !this.#workspaceLease().deleted)
+      return Response.json(this.#feed.read());
+    return super.fetch!(request);
   }
   /** Whether the session of this generation, if one is given, is not here any more. */
   alchemyReplaced(generation: string | undefined) {
@@ -189,7 +195,7 @@ export class AgentSession extends Base {
     await this.storage.put("alchemy:mcp", { value, expires: Date.now() + ttlMs });
   }
   async alchemyIndex(page?: Append) {
-    return index(this.storage, page);
+    return index(this.storage, this.#feed, page);
   }
   async alchemyState(action: Operation, sessionId?: string): Promise<Result> {
     return this.#state(action, () => this.#requireSession(sessionId));

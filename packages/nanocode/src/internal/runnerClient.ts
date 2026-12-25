@@ -9,6 +9,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import { AuthorizationError, SessionDeleted, harnessError } from "../Errors.ts";
+import { liveQuery } from "./feed.ts";
 import { generationHeader } from "./generation.ts";
 import { bindingFetch, connect, http } from "./sessionsClient.ts";
 import type { Operation, SessionStart } from "./sessionState.ts";
@@ -73,10 +74,12 @@ export const runnerClient = Effect.fn(function* (
     session: string,
     method: "GET" | "POST" | "DELETE",
     {
+      route = method === "DELETE" ? "" : "/alchemy",
       query,
       body,
       send = fetchRunner,
     }: {
+      route?: string;
       query?: string;
       body?: Operation | SessionStart;
       send?: typeof fetchRunner;
@@ -85,8 +88,7 @@ export const runnerClient = Effect.fn(function* (
     Effect.flatMap(Effect.all([credential, Generation]), ([token, generation]) =>
       Effect.tryPromise({
         try: async (signal) => {
-          const url = new URL("/sessions/" + encodeURIComponent(session), baseUrl);
-          if (method !== "DELETE") url.pathname += "/alchemy";
+          const url = new URL("/sessions/" + encodeURIComponent(session) + route, baseUrl);
           if (query) url.search = query;
           const headers = new Headers({ accept: "application/json" });
           if (token) headers.set("authorization", "Bearer " + Redacted.value(token));
@@ -113,6 +115,7 @@ export const runnerClient = Effect.fn(function* (
     remote,
     stream,
     read: (session: string, query?: string) => request(session, "GET", { query }),
+    live: (session: string) => request(session, "GET", { route: "/metrics", query: liveQuery }),
     write: (session: string, body: Operation) => request(session, "POST", { body }),
     // Only the private SessionStart entrypoint may set or compare an actor.
     start: (session: string, body: SessionStart) =>

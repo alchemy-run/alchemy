@@ -168,17 +168,25 @@ test(
 );
 
 test(
-  "a service-bound stream sees a new user item and interrupts its active turn",
+  "a service-bound stream sees each new user item and interrupts the active turn",
   Effect.gen(function* () {
     const { client, url } = yield* deployed;
     const control = yield* requestWorker(HttpClientRequest.get(new URL("/control", client).href));
-    const observed = (yield* control.json) as { reason?: string };
-    expect(observed).toMatchObject({
-      state: { status: "working", queued: [] },
-      outcome: "Failure",
-      item: { type: "item", seq: 1, item: { text: "hold-for-interrupt" } },
-    });
-    expect(observed.reason).toContain("cancel");
+    const { turns, items } = (yield* control.json) as {
+      turns: { items: { seq: number }[]; reason?: string }[];
+      items: { seq: number; item: object }[];
+    };
+    const user = { type: "user", text: "hold-for-interrupt" };
+    expect(turns).toMatchObject(
+      [1, 2].map(() => ({
+        state: { status: "working", queued: [] },
+        outcome: "Failure",
+        reason: expect.stringContaining("cancel"),
+        items: [{ type: "item", item: user }],
+      })),
+    );
+    const asked = items.filter(({ item }) => "text" in item && item.text === user.text);
+    expect(turns.map((turn) => turn.items[0]!.seq)).toEqual(asked.map(({ seq }) => seq));
     const report = HttpClientRequest.bearerToken(
       HttpClientRequest.get(url + "/sessions/SplitNotes%2Fcontrol/turns/stop-me"),
       token,

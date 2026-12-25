@@ -300,7 +300,14 @@ test.effect(
   { tags: ["unit", "provider:nanocode"] },
 );
 
-function client(fetch: (request: Request) => Promise<Response>, models?: readonly string[]) {
+function client(
+  answer: (request: Request) => Promise<Response>,
+  models?: readonly string[],
+  /** What the session object still holds of the runner's events. */
+  live: () => object = () => ({ position: { id: "one", seq: 0 }, rows: [] }),
+) {
+  const fetch = async (request: Request) =>
+    new URL(request.url).pathname.endsWith("/metrics") ? Response.json(live()) : answer(request);
   const host = { workerName: Output.literal("runner"), bind: () => () => Effect.void };
   return SplitSessions(Notes, {
     runner: Worker,
@@ -405,7 +412,6 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
               return Response.json({ exists: pathname.includes("one") });
             return Response.json({
               checkpoint: {
-                cursor: 190,
                 ordinal: 2,
                 live: { text: "", tools: [] },
                 outcome: { stopReason: "end_turn" },
@@ -453,116 +459,170 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
-  test.live("resumes from the native cursor and publishes each transcript item once", () => {
+  test.live(
+    "a custom runner's log and feed number a turn their own way, and each item is sent once",
+    () => {
+      const cursors: string[] = [];
+      const frame = (event: unknown) => "data: " + JSON.stringify(event) + "\n\n";
+      return Effect.gen(function* () {
+        const session = (yield* Notes).get("one");
+        expect(yield* session.status).toMatchObject({ status: "working", queued: [] });
+        const events = yield* session
+          .events({ after: 1 })
+          .pipe(Stream.take(12), Stream.runCollect, Effect.timeout("30 seconds"));
+        expect(cursors).toEqual(["4", "4"]);
+        expect(events.filter((event) => event.type === "item")).toMatchObject([
+          { seq: 2, item: { text: "first" } },
+          { seq: 3, item: { text: "ok" } },
+        ]);
+        expect(events.filter((event) => event.type !== "item")).toMatchObject([
+          { type: "status", status: "working" },
+          { type: "live", text: "" },
+          { type: "live", text: "o" },
+          { type: "live", text: "ok" },
+          { type: "live", tools: [{ input: "ab" }] },
+          { type: "live", tools: [{ input: "abc" }] },
+          { type: "live", reasoning: "th" },
+          { type: "live", reasoning: "think" },
+          { type: "live", text: "" },
+          { type: "status", status: "idle" },
+        ]);
+      }).pipe(
+        Effect.provide(
+          client(
+            async (request) => {
+              const params = new URL(request.url).searchParams;
+              // The log holds the running turn as far as it was committed.
+              if (!params.has("live"))
+                return Response.json({ events: running, has_more: false, next_cursor: 140 });
+              cursors.push(params.get("after")!);
+              if (cursors.length === 1)
+                return sse(
+                  [
+                    logged(0, "assistant.delta", { item_id: "a", text: "o", offset: 0 }),
+                    logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
+                    logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
+                    logged(0, "tool.input.delta", { call_id: "t", text: "ab", offset: 10 }),
+                    logged(0, "tool.input.delta", { call_id: "t", text: "bc", offset: 11 }),
+                    logged(0, "reasoning.summary.delta", { item_id: "r", text: "th", offset: 0 }),
+                    logged(0, "reasoning.summary.delta", {
+                      item_id: "r",
+                      text: "think",
+                      offset: 0,
+                    }),
+                  ]
+                    .map(({ seq: _, ...event }) => "event: live\n" + frame(event))
+                    .join(""),
+                );
+              return sse(
+                frame(logged(4, "assistant.message", { text: "first" })) +
+                  frame(logged(5, "assistant.message", { text: "ok" })) +
+                  frame(logged(6, "run.completed")),
+              );
+            },
+            undefined,
+            () => ({
+              position: { id: "one", seq: 4 },
+              rows: [
+                logged(1, "input.accepted", { kind: "prompt", input: "test" }),
+                logged(2, "run.started"),
+                logged(4, "assistant.message", { text: "first" }),
+              ],
+            }),
+          ),
+        ),
+      );
+    },
+  );
+  test.effect("a follower reads what a custom runner's feed left out", () => {
     const cursors: string[] = [];
+    let log = running;
     return Effect.gen(function* () {
-      const session = (yield* Notes).get("one");
-      expect(yield* session.status).toMatchObject({ status: "working", queued: [] });
-      const events = yield* session
-        .events({ after: 1 })
-        .pipe(Stream.take(11), Stream.runCollect, Effect.timeout("30 seconds"));
-      expect(cursors).toEqual(["140", "180"]);
-      // The persisted item can reach the stream from the catch-up read before the last delta.
-      expect(events.filter((event) => event.type === "item")).toMatchObject([
-        { seq: 2, item: { text: "ok" } },
-      ]);
-      expect(events.filter((event) => event.type !== "item")).toMatchObject([
-        { type: "status", status: "working" },
-        { type: "live", text: "" },
-        { type: "live", text: "o" },
-        { type: "live", text: "ok" },
-        { type: "live", tools: [{ input: "ab" }] },
-        { type: "live", tools: [{ input: "abc" }] },
-        { type: "live", reasoning: "th" },
-        { type: "live", reasoning: "think" },
-        { type: "live", text: "" },
-        { type: "status", status: "idle" },
-      ]);
-    }).pipe(
-      Effect.provide(
-        client(async (request) => {
-          const params = new URL(request.url).searchParams;
-          if (!params.has("live")) {
-            if (params.get("after") === "140")
-              return Response.json({
-                events: [logged(180, "assistant.message", { text: "ok" })],
-                has_more: false,
-                next_cursor: 180,
-              });
-            return Response.json({ events: running, has_more: false, next_cursor: 140 });
-          }
-          cursors.push(params.get("after")!);
-          const message =
-            "data: " + JSON.stringify(logged(180, "assistant.message", { text: "ok" })) + "\n\n";
-          if (cursors.length === 1)
-            return sse(
-              [
-                logged(0, "assistant.delta", { item_id: "a", text: "o", offset: 0 }),
-                logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
-                logged(0, "assistant.delta", { item_id: "a", text: "ok", offset: 0 }),
-                logged(0, "tool.input.delta", { call_id: "t", text: "ab", offset: 10 }),
-                logged(0, "tool.input.delta", { call_id: "t", text: "bc", offset: 11 }),
-                logged(0, "reasoning.summary.delta", { item_id: "r", text: "th", offset: 0 }),
-                logged(0, "reasoning.summary.delta", { item_id: "r", text: "think", offset: 0 }),
-              ]
-                .map(
-                  ({ seq: _, ...event }) => "event: live\ndata: " + JSON.stringify(event) + "\n\n",
-                )
-                .join(""),
-            );
-          return sse(message + "data: " + JSON.stringify(logged(190, "run.completed")) + "\n\n");
-        }),
-      ),
-    );
-  });
-  test.live("a stream the runner is too far ahead of is opened again after what it missed", () => {
-    const cursors: string[] = [];
-    const frame = (event: unknown) => "data: " + JSON.stringify(event) + "\n\n";
-    const missed = logged(180, "assistant.message", { text: "missed" });
-    return Effect.gen(function* () {
-      const texts = yield* (yield* Notes)
+      const read = yield* (yield* Notes)
         .get("one")
         .events({ after: 1 })
         .pipe(
-          Stream.filterMap((event) =>
-            event.type === "item" && "text" in event.item
-              ? Result.succeed(event.item.text)
-              : Result.failVoid,
-          ),
-          Stream.take(2),
+          Stream.filter((event) => event.type === "item"),
+          Stream.take(1),
           Stream.runCollect,
-          Effect.timeout("20 seconds"),
+          Effect.forkChild,
         );
-      expect(texts).toEqual(["missed", "later"]);
-      expect(cursors).toEqual(["140", "180"]);
+      yield* TestClock.adjust("10 seconds");
+      log = [...running, logged(180, "assistant.message", { text: "missed" })];
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Fiber.join(read)).toMatchObject([{ seq: 2, item: { text: "missed" } }]);
+      expect(cursors).toEqual(["0"]);
     }).pipe(
       Effect.provide(
         client(async (request) => {
           const params = new URL(request.url).searchParams;
-          const after = params.get("after")!;
-          if (!params.has("live")) {
-            const events = [...running, missed].slice(0, after === "140" ? 3 : 2);
+          if (!params.has("live"))
             return Response.json({
-              events: events.filter(({ seq }) => seq > Number(after)),
+              events: log,
               has_more: false,
-              next_cursor: events.at(-1)!.seq,
+              next_cursor: log.at(-1)!.seq,
             });
-          }
-          cursors.push(after);
-          // Neither closes, as the runner's own streams don't.
-          return new Response(
-            new ReadableStream({
-              start(controller) {
-                const text =
-                  after === "140"
-                    ? ": keepalive\n\n"
-                    : frame(logged(190, "assistant.message", { text: "later" }));
-                controller.enqueue(new TextEncoder().encode(text));
-              },
-            }),
-            { headers: { "content-type": "text/event-stream" } },
-          );
+          cursors.push(params.get("after")!);
+          // It stays open, as the runner's own streams do.
+          return new Response(new ReadableStream(), {
+            headers: { "content-type": "text/event-stream" },
+          });
         }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
+  test.live("a follower goes on in a session object that restarted during a turn", () => {
+    const cursors: string[] = [];
+    const checkpoint = (ordinal: number) => ({
+      ordinal,
+      active: "turn/a",
+      live: { text: "", tools: [] },
+      outcome: {},
+      pending: [],
+    });
+    return Effect.gen(function* () {
+      const items = yield* (yield* Notes)
+        .get("one")
+        .events()
+        .pipe(
+          Stream.filter((event) => event.type === "item"),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.timeout("30 seconds"),
+        );
+      // The log did not hold "first" yet when the object lost it.
+      expect(items).toMatchObject([
+        { seq: 1, item: { text: "test" } },
+        { seq: 2, item: { text: "first" } },
+        { seq: 3, item: { text: "second" } },
+      ]);
+      expect(cursors).toEqual(["40", "0"]);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const params = new URL(request.url).searchParams;
+            if (params.has("history"))
+              return Response.json({
+                checkpoint: checkpoint(1),
+                entries: params.has("after", "0")
+                  ? [{ seq: 1, item: { type: "user", text: "test" } }]
+                  : [],
+                completed: [],
+                steers: [],
+                feed: cursors.length ? { id: "new", seq: 7 } : { id: "old", seq: 40 },
+              });
+            if (!params.has("live"))
+              return Response.json({ request_id: "turn/a", status: "running" });
+            cursors.push(params.get("after")!);
+            const [seq, text] = cursors.length === 1 ? [41, "first"] : [7, "second"];
+            return sse(
+              "data: " + JSON.stringify(logged(seq, "assistant.message", { text })) + "\n\n",
+            );
+          },
+          ["claude-haiku-5-5"],
+        ),
       ),
     );
   });
@@ -594,8 +654,8 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             if (url.pathname.endsWith("/alchemy")) {
               expect(url.searchParams.get("completed")).toBe("1");
               return Response.json({
+                feed: { id: "one", seq: 190 },
                 checkpoint: {
-                  cursor: 190,
                   ordinal: 2,
                   live: { text: "", tools: [] },
                   outcome: { stopReason: "end_turn" },
@@ -954,7 +1014,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             }
             const { searchParams } = new URL(request.url);
             if (searchParams.has("history"))
-              return Response.json({ entries: [], checkpoint: undefined, generation: live });
+              return Response.json({ entries: [], feed: { id: "one", seq: 0 }, generation: live });
             if (searchParams.has("live")) {
               live = "second";
               return sse("");
@@ -1070,7 +1130,11 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
                 return Response.json({ error: "session deleted" }, { status: 410 });
               const url = new URL(request.url);
               if (url.searchParams.has("history"))
-                return Response.json({ entries: [], generation: live });
+                return Response.json({
+                  entries: [],
+                  feed: { id: "one", seq: 0 },
+                  generation: live,
+                });
               if (url.searchParams.has("live")) {
                 live = "second";
                 reconnecting.resolve();

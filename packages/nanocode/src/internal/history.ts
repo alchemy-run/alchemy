@@ -10,6 +10,12 @@ export function agentEvent(event: Contracts.LoggedEvent) {
   if (envelope?.source === "agent" && envelope.event?.payload) return envelope.event;
 }
 
+/** Whether the event starts a request's own turn, as a steer does not. */
+export function isPrompt(event: Contracts.LoggedEvent) {
+  const agent = agentEvent(event);
+  return agent?.type === "input.accepted" && agent.payload.kind !== "steer";
+}
+
 /** What stands for a block without text. The backends name an image or a PDF differently. */
 const placeholders: Record<string, string> = { input_image: "image", input_file: "document" };
 

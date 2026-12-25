@@ -23,7 +23,6 @@ import { escapeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import type * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
-import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -44,6 +43,7 @@ import {
   storageError,
 } from "../Errors.ts";
 import { type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
+import { over, takeRunning, type Live } from "../internal/feed.ts";
 import { unusableRequestId } from "../internal/requestId.ts";
 import * as Retry from "../internal/retry.ts";
 import { Generation, refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
@@ -351,39 +351,41 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return { ...chosen, generation };
         });
 
-      const follow = (key: string, log: SplitLog) =>
+      /** The runner's live feed after `after`, and each event with whether it is only live. */
+      const follow = (key: string, after: number) =>
         stream(
           Remote.streamEvents({
             session: nameOf(key),
             accept: "text/event-stream",
             live: "1",
-            after: log.cursor,
+            after,
           }),
         ).pipe(
-          Stream.mapEffect((frame) =>
-            Schema.decodeEffect(frame.event === "live" ? LiveEvent : LoggedEvent)(frame.data).pipe(
-              Effect.map((event) => log.accept(event, frame.event === "live")),
-            ),
-          ),
+          Stream.mapEffect((frame) => {
+            const live = frame.event === "live";
+            return Schema.decodeEffect(live ? LiveEvent : LoggedEvent)(frame.data).pipe(
+              Effect.map((event) => ({ event, live })),
+            );
+          }),
           Stream.mapError(remoteFailure),
-          Stream.flatMap(Stream.fromIterable),
           Stream.concat(Stream.fail(new HarnessError({ message: "Nanocode event stream ended" }))),
         );
 
-      const replay = (key: string, log: SplitLog) =>
-        Stream.paginate(log.cursor, (after) =>
+      /** All of a custom Split's log, which has no index to ask. */
+      const readLog = (key: string) =>
+        Stream.paginate(0, (after) =>
           Effect.gen(function* () {
             const page = yield* remote(Remote.listEvents({ session: nameOf(key), after })).pipe(
               Effect.mapError(remoteFailure),
             );
-            const updates = page.events.flatMap((event) => log.accept(event));
+            const rows = page.events.filter(({ seq }) => seq < childSequence);
             if (!page.has_more || page.next_cursor >= childSequence)
-              return [updates, Option.none<number>()] as const;
-            if (log.cursor <= after)
+              return [rows, Option.none<number>()] as const;
+            if (page.next_cursor <= after)
               return yield* new HarnessError({ message: "Nanocode log cursor did not advance" });
-            return [updates, Option.some(log.cursor)] as const;
+            return [rows, Option.some(page.next_cursor)] as const;
           }),
-        );
+        ).pipe(Stream.runCollect);
 
       // The runner gives a turn up when its session keeps crashing, and says so in the
       // turn's report alone. The log then still shows it as running, or as queued.
@@ -426,11 +428,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 entries: [] as SessionEntry[],
                 next: undefined,
                 generation: undefined,
+                feed: { id: "", seq: 0 },
                 absent: true,
               };
             if (response.status !== 200) return yield* refused(response.status, response.text);
             const found = response.json as Snapshot;
-            const { checkpoint, entries, next, completed, steers, generation } = found;
+            const { checkpoint, entries, next, completed, steers, generation, feed } = found;
             const size =
               found.contextWindow ?? contextWindow(options.provider, found.model ?? options.model);
             return {
@@ -438,17 +441,24 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               entries,
               next,
               generation,
+              feed,
             };
           }
-          const log = new SplitLog(contextWindow(options.provider, options.model));
-          const entries: SessionEntry[] = [];
-          yield* replay(key, log).pipe(
-            Stream.runForEach((update) =>
-              Effect.sync(() => {
-                if (update.type === "item") entries.push({ seq: update.seq, item: update.item });
-              }),
-            ),
-          );
+          const logged = Array.from(yield* readLog(key));
+          const answer = yield* runner.live(nameOf(key));
+          if (answer.status !== 200) return yield* refused(answer.status, answer.text);
+          const live = answer.json as Live;
+          const finished = new Set<string>();
+          const size = contextWindow(options.provider, options.model);
+          const log = new SplitLog(size, undefined, finished);
+          const entries = logged
+            .splice(0, over(logged))
+            .flatMap((event) => log.accept(event))
+            .flatMap((update) =>
+              update.type === "item" ? [{ seq: update.seq, item: update.item }] : [],
+            );
+          log.settle();
+          entries.push(...takeRunning(log, live.rows, logged, finished));
           const { order, after, take = 50 } = history;
           const desc = order === "desc";
           if (desc) entries.reverse();
@@ -460,7 +470,24 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             entries: all.slice(0, take),
             next: all.length > take ? all[take - 1]?.seq : undefined,
             generation: undefined,
+            feed: live.position,
           };
+        });
+
+      /** All a session holds after `after`, to go on from with its live feed. */
+      const snapshotAfter = (key: string, after: number) =>
+        Effect.gen(function* () {
+          // The runner's index caps a page. A custom Split has none, so each page reads its whole log.
+          const take = options.models ? 500 : Infinity;
+          let page = yield* snapshot(key, { after, take }, true);
+          const { entries, generation } = page;
+          while (page.next !== undefined) {
+            page = yield* snapshot(key, { after: page.next, take }, true).pipe(
+              Effect.provideService(Generation, generation),
+            );
+            entries.push(...page.entries);
+          }
+          return { ...page, entries, generation };
         });
 
       const settle = (session: string, request_id: string) =>
@@ -761,68 +788,61 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         events: ({ after = 0 } = {}) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              // The runner's index caps a page. A custom Split has none, so each page reads its whole log.
-              const take = options.models ? 500 : Infinity;
-              let page = yield* snapshot(key, { after, take }, true);
-              if (page.absent) return yield* unstarted;
-              const { entries, generation } = page;
-              while (page.next !== undefined) {
-                page = yield* snapshot(key, { after: page.next, take }, true).pipe(
-                  Effect.provideService(Generation, generation),
-                );
-                entries.push(...page.entries);
-              }
-              const log = page.log;
+              const opened = yield* snapshotAfter(key, after);
+              if (opened.absent) return yield* unstarted;
+              const { generation } = opened;
+              let { log, feed } = opened;
               yield* Effect.provideService(givenUp(key, log), Generation, generation);
               const initial: SessionEvent[] = [log.status()];
-              for (const entry of entries)
-                if (entry.seq > after) initial.push({ type: "item", ...entry });
+              for (const entry of opened.entries) initial.push({ type: "item", ...entry });
               initial.push(log.draft());
-              // After eviction the live hub may have lost its recent events.
-              // Catch up from the persisted log before reopening the stream.
+
+              const live = Stream.suspend(() => follow(key, feed.seq)).pipe(
+                Stream.map(({ event, live }) => {
+                  if (live) return log.accept(event, true);
+                  if (event.seq <= feed.seq) return [];
+                  feed = { ...feed, seq: event.seq };
+                  return log.accept(event);
+                }),
+                Stream.flatMap(Stream.fromIterable),
+              );
+              // The feed can miss what a runner published as it or the session object restarted.
+              // Read what the session holds, and go on from there if that is more.
+              const caughtUp = Effect.gen(function* () {
+                const updates: SessionEvent[] = [];
+                const next = yield* snapshotAfter(key, log.ordinal);
+                const restarted = next.feed.id !== feed.id;
+                const ahead =
+                  next.log.ordinal > log.ordinal ||
+                  (next.log.ordinal === log.ordinal && next.log.active !== log.active);
+                if (ahead && (restarted || next.feed.seq >= feed.seq)) {
+                  ({ log, feed } = next);
+                  for (const entry of next.entries) updates.push({ type: "item", ...entry });
+                  updates.push(log.status(), log.draft());
+                } else if (restarted) feed = { id: next.feed.id, seq: 0 };
+                updates.push(...(yield* givenUp(key, log)));
+                return updates;
+              });
+              const checks = Stream.fromEffect(Effect.sleep("30 seconds")).pipe(
+                Stream.filter(() => log.state().status === "working"),
+                Stream.flatMap(() => Stream.fromIterableEffect(caughtUp)),
+                Stream.forever,
+              );
               let first = true;
-              const lost = Stream.fromIterableEffect(Effect.suspend(() => givenUp(key, log)));
               const updates = Stream.suspend(() => {
-                const live = Stream.suspend(() => follow(key, log));
-                const behind = Deferred.makeUnsafe<void>();
-                // A turn admitted before the runner observes the subscription can
-                // finish without publishing to the live hub. Read only new log rows.
-                // The hub sends nothing more to a stream it is that far ahead of, and
-                // keeps it open, so one that missed rows is opened again after them.
-                const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
-                  Stream.flatMap(() => {
-                    const before = log.cursor;
-                    return Stream.onEnd(
-                      replay(key, log),
-                      Effect.suspend(() =>
-                        log.cursor === before ? Effect.void : Deferred.succeed(behind, undefined),
-                      ),
-                    );
-                  }),
-                );
-                const following = live.pipe(
-                  Stream.interruptWhen(Deferred.await(behind)),
-                  Stream.concat(live),
-                  Stream.merge(catchUp),
-                  Stream.merge(
-                    Stream.fromEffect(Effect.sleep("30 seconds")).pipe(
-                      Stream.flatMap(() => lost),
-                      Stream.forever,
-                    ),
-                  ),
-                );
+                const following = Stream.merge(live, checks);
                 if (!first)
-                  return replay(key, log).pipe(Stream.concat(lost), Stream.concat(following));
+                  return caughtUp.pipe(Stream.fromIterableEffect, Stream.concat(following));
                 first = false;
                 return following;
               });
               let attempt = 0;
-              let cursor = log.cursor;
+              let reached = "";
               return Stream.concat(
                 Stream.fromArray(initial),
                 updates.pipe(
                   Stream.filter((update) => update.type !== "item" || update.seq > after),
-                  // Reconnect while the log advances between failures, within Retry.retries otherwise.
+                  // Reconnect while the session goes on between failures, within Retry.retries otherwise.
                   Stream.retry(
                     Schedule.forever.pipe(
                       Schedule.while(({ input }: { input: HarnessError }) => {
@@ -831,8 +851,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                           input.cause instanceof SessionDeleted
                         )
                           return false;
-                        if (cursor !== log.cursor) {
-                          cursor = log.cursor;
+                        const now = feed.seq + ":" + log.ordinal;
+                        if (reached !== now) {
+                          reached = now;
                           attempt = 0;
                         }
                         return ++attempt <= Retry.retries;

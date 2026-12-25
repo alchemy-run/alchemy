@@ -5,7 +5,7 @@ import type {
   SessionState,
 } from "@alchemy.run/ai/Session";
 import type { Contracts } from "nanocode-ts";
-import { agentEvent, itemOf, Progress, type RequestIds } from "./history.ts";
+import { agentEvent, isPrompt, itemOf, Progress, type RequestIds } from "./history.ts";
 import { modelCall } from "./telemetry.ts";
 
 // The pinned runner appends child logs in a separate sequence space.
@@ -20,6 +20,11 @@ const failed = (detail: unknown): Outcome => ({
   error: typeof detail === "string" ? detail : JSON.stringify(detail),
 });
 
+/**
+ * A session's transcript and state, from its events in the order they happened. It
+ * goes by request, never by `seq`: a warm runtime, a reopened one and the live feed
+ * each number the same event their own way (nanocodexyz/nanocode#1589).
+ */
 export class SplitLog {
   constructor(
     private readonly contextWindow = 128_000,
@@ -30,7 +35,6 @@ export class SplitLog {
     private readonly steers: RequestIds = new Set<string>(),
   ) {
     if (!saved) return;
-    this.cursor = saved.cursor;
     this.ordinal = saved.ordinal;
     this.active = saved.active;
     this.latest = saved.latest;
@@ -42,7 +46,6 @@ export class SplitLog {
 
   checkpoint() {
     return {
-      cursor: this.cursor,
       ordinal: this.ordinal,
       active: this.active,
       latest: this.latest,
@@ -55,11 +58,11 @@ export class SplitLog {
   private readonly progress = new Progress();
   private outcome: Outcome = {};
   private usage?: SessionState["usage"];
-  cursor = 0;
   active?: string;
   /** The prompt that was accepted last. */
   private latest?: string;
-  private ordinal = 0;
+  /** The `seq` of the last item. */
+  ordinal = 0;
   private live: SessionLive = { text: "", tools: [] };
   private readonly pending = new Map<string, QueuedMessage>();
 
@@ -112,17 +115,21 @@ export class SplitLog {
     return updates;
   }
 
+  /** End a turn that never said it was over, once the log goes on with the next one. */
+  settle() {
+    if (this.active) this.end(this.active, {});
+  }
+
   accept(event: Contracts.LoggedEvent, transient = false): SessionEvent[] {
     const updates: SessionEvent[] = [];
     if (!transient) {
-      if (event.seq <= this.cursor || event.seq >= childSequence) return updates;
-      this.cursor = event.seq;
+      if (event.seq >= childSequence) return updates;
       const id = event.request_id;
       if (id && this.completed.has(id)) return updates;
-      const agent = agentEvent(event);
-      const prompt = agent?.type === "input.accepted" && agent.payload.kind !== "steer";
+      const prompt = isPrompt(event);
       // A cold runner was seen to record the prompt of an unfinished turn twice.
       if (id && prompt && (id === this.active || this.pending.has(id))) return updates;
+      const agent = agentEvent(event);
       const item = itemOf(event, this.steers);
       if (id && prompt && item?.type === "user") {
         this.latest = id;
