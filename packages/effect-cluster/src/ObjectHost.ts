@@ -4,6 +4,7 @@
  *
  * @module
  */
+import { PgClient } from "@effect/sql-pg/PgClient";
 import type { HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import { decodeRpcArgs, encodeRpcArgs } from "alchemy/Rpc";
@@ -48,7 +49,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
-import { SqlClient } from "effect/sql/SqlClient";
+import type { SqlClient } from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { WorkflowEngine } from "effect/workflow";
 import {
@@ -445,7 +446,7 @@ export const layerObjectHost = <PoolReq>(
       // The runner's own client to the cluster's database, once it has
       // joined. Storage commits one statement at a time, so it never holds
       // a connection the cluster's own work waits for.
-      const runnerSql = yield* Deferred.make<Option.Option<SqlClient>>();
+      const runnerSql = yield* Deferred.make<Option.Option<SqlClient & PgClient>>();
       const sql = runnerSql.pipe(
         Deferred.await,
         Effect.flatMap((shared) =>
@@ -862,7 +863,7 @@ export const layerObjectHost = <PoolReq>(
           Effect.gen(function* () {
             const engine = yield* WorkflowEngine.WorkflowEngine;
             const sharding = yield* Sharding.Sharding;
-            const shared = yield* Effect.serviceOption(SqlClient);
+            const shared = yield* Effect.serviceOption(PgClient);
             if (Option.isSome(shared)) yield* migrate(shared.value);
             yield* Deferred.succeed(runnerSql, shared);
             for (const effect of joining) yield* effect;

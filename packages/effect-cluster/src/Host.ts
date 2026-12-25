@@ -5,6 +5,7 @@
  *
  * @module
  */
+import type { PgClient } from "@effect/sql-pg/PgClient";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
@@ -89,7 +90,7 @@ export class InstanceDatabase extends Context.Service<
     }
   | {
       readonly kind: "postgres";
-      readonly sql: SqlClient;
+      readonly sql: SqlClient & PgClient;
       /** The instance's name in the rows it shares the tables with. */
       readonly object: string;
     }
