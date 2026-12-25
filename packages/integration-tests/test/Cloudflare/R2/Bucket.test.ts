@@ -410,6 +410,39 @@ test.provider(
   { tags: ["provider:cloudflare", "provider:cloudflare:r2", "live"], timeout: 180_000 },
 );
 
+test.provider(
+  "replace keeping an explicit name deletes the old bucket first",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      // A generated name keeps concurrent runs collision-free; the replace
+      // below pins it as the explicit name.
+      const initial = yield* stack.deploy(Cloudflare.R2.Bucket("ReplacedBucket", {}));
+      const before = yield* getBucketWhenReady(initial.bucketName, accountId);
+
+      // `locationHint` is fixed at creation, so this is a replace whose
+      // replacement has the same name as the bucket it replaces.
+      const replaced = yield* stack.deploy(
+        Cloudflare.R2.Bucket("ReplacedBucket", {
+          name: initial.bucketName,
+          locationHint: "weur",
+        }),
+      );
+
+      expect(replaced.bucketName).toEqual(initial.bucketName);
+      const after = yield* getBucketWhenReady(replaced.bucketName, accountId);
+      expect(after.creationDate).not.toEqual(before.creationDate);
+
+      yield* stack.destroy();
+
+      yield* waitForBucketToBeDeleted(replaced.bucketName, accountId);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:r2", "live"], timeout: 240_000 },
+);
+
 // The other half of a move: a retained bucket whose REPLACEMENT is ordered
 // (an explicit name change, the only way to "rename" an R2 bucket). The old
 // generation must be left standing, objects and all.
