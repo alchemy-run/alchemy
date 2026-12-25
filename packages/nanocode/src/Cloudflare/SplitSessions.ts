@@ -807,10 +807,54 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               for (const entry of opened.entries) initial.push({ type: "item", ...entry });
               initial.push(log.draft());
 
+              // The feed can miss what a runner published as it or the session object restarted.
+              // Read what the session holds, and go on from there if that is more.
+              const check = Effect.gen(function* () {
+                const from = log.ordinal;
+                const next = yield* snapshotAfter(key, from);
+                const ahead =
+                  next.log.ordinal > from ||
+                  (next.log.ordinal === from && next.log.active !== log.active);
+                const lost = yield* givenUp(key, ahead ? next.log : log);
+                return { from, next, ahead, lost };
+              });
+              const caughtUp = ({ from, next, ahead, lost }: Effect.Success<typeof check>) => {
+                // The feed went on meanwhile, so sending these items would repeat some.
+                // A later check finds what is still missing.
+                if (log.ordinal !== from) return ahead ? [] : lost;
+                const restarted = next.feed.id !== feed.id;
+                if (!ahead) {
+                  if (restarted) feed = { id: next.feed.id, seq: 0 };
+                  return lost;
+                }
+                if (!restarted && next.feed.seq < feed.seq) return [];
+                ({ log, feed } = next);
+                const items = next.entries.map((entry): SessionEvent => ({
+                  type: "item",
+                  ...entry,
+                }));
+                return [...items, log.status(), log.draft(), ...lost];
+              };
               const reopen = yield* Queue.unbounded<void>();
               const live = Stream.concat(Stream.succeed(undefined), Stream.fromQueue(reopen)).pipe(
                 Stream.switchMap(() => follow(key, feed.seq)),
-                Stream.map(({ event, live }) => {
+              );
+              const checks = Stream.fromEffect(Effect.sleep("30 seconds")).pipe(
+                Stream.filter(() => log.state().status === "working"),
+                Stream.mapEffect(() => check),
+                Stream.forever,
+              );
+              // One step takes both in turn, so what a check found is sent before what follows it.
+              const following = Stream.merge(live, checks).pipe(
+                Stream.map((update): SessionEvent[] => {
+                  if ("next" in update) {
+                    const before = feed;
+                    const updates = caughtUp(update);
+                    // The SDK sends nothing more on a stream that fell behind the events it keeps.
+                    if (feed !== before) Queue.offerUnsafe(reopen, undefined);
+                    return updates;
+                  }
+                  const { event, live } = update;
                   if (live) return log.accept(event, true);
                   if (event.seq <= feed.seq) return [];
                   feed = { ...feed, seq: event.seq };
@@ -818,41 +862,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 }),
                 Stream.flatMap(Stream.fromIterable),
               );
-              // The feed can miss what a runner published as it or the session object restarted.
-              // Read what the session holds, and go on from there if that is more.
-              const caughtUp = Effect.fnUntraced(function* (moved: Effect.Effect<unknown>) {
-                const updates: SessionEvent[] = [];
-                const from = log.ordinal;
-                const next = yield* snapshotAfter(key, from);
-                // The feed went on during the read, so sending its items would repeat some.
-                // A later check finds what is still missing.
-                if (log.ordinal !== from) return updates;
-                const restarted = next.feed.id !== feed.id;
-                const ahead =
-                  next.log.ordinal > log.ordinal ||
-                  (next.log.ordinal === log.ordinal && next.log.active !== log.active);
-                if (ahead && (restarted || next.feed.seq >= feed.seq)) {
-                  ({ log, feed } = next);
-                  yield* moved;
-                  for (const entry of next.entries) updates.push({ type: "item", ...entry });
-                  updates.push(log.status(), log.draft());
-                } else if (restarted) feed = { id: next.feed.id, seq: 0 };
-                updates.push(...(yield* givenUp(key, log)));
-                return updates;
-              });
-              const checks = Stream.fromEffect(Effect.sleep("30 seconds")).pipe(
-                Stream.filter(() => log.state().status === "working"),
-                // The SDK sends nothing more on a stream that fell behind the events it keeps.
-                Stream.flatMap(() =>
-                  Stream.fromIterableEffect(caughtUp(Queue.offer(reopen, undefined))),
-                ),
-                Stream.forever,
-              );
               let first = true;
               const updates = Stream.suspend(() => {
-                const following = Stream.merge(live, checks);
                 if (!first)
-                  return caughtUp(Effect.void).pipe(
+                  return check.pipe(
+                    Effect.map(caughtUp),
                     Stream.fromIterableEffect,
                     Stream.concat(following),
                   );

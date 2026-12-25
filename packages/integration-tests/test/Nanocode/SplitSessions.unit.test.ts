@@ -338,6 +338,9 @@ const running = [
 const sse = (body: string) =>
   new Response(body, { headers: { "content-type": "text/event-stream" } });
 
+/** Lets answers arrive that a test clock does not wait for. */
+const wait = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 200)));
+
 describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () => {
   test.effect("queued image prompts show the text without embedded data", () => {
     const input = [
@@ -542,23 +545,29 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         .get("one")
         .events({ after: 1 })
         .pipe(
-          Stream.filter((event) => event.type === "item"),
-          Stream.take(2),
+          Stream.takeUntil((event) => event.type === "status" && event.status === "idle"),
           Stream.runCollect,
           Effect.forkChild,
         );
-      yield* TestClock.adjust("10 seconds");
+      yield* wait;
       log = [...running, logged(180, "assistant.message", { text: "missed" })];
       yield* TestClock.adjust("30 seconds");
-      expect(yield* Fiber.join(read)).toMatchObject([
+      const events = yield* Fiber.join(read);
+      expect(events.filter((event) => event.type === "item")).toMatchObject([
         { seq: 2, item: { text: "missed" } },
         { seq: 3, item: { text: "later" } },
       ]);
+      expect(events.at(-1)).toMatchObject({ status: "idle", stopReason: "end_turn" });
       expect(cursors).toEqual(["0", "0"]);
     }).pipe(
       Effect.provide(
         client(async (request) => {
-          const params = new URL(request.url).searchParams;
+          const { pathname, searchParams: params } = new URL(request.url);
+          // A slow answer leaves time for the feed to overtake what the check found.
+          if (pathname.includes("/turns/")) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            return Response.json({ request_id: "turn/a", status: "running" });
+          }
           if (!params.has("live"))
             return Response.json({
               events: log,
@@ -567,10 +576,14 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
             });
           cursors.push(params.get("after")!);
           // It stays open, as the runner's own streams do. The one that fell behind says no more.
-          const later = logged(200, "assistant.message", { text: "later" });
+          const rest = [
+            logged(200, "assistant.message", { text: "later" }),
+            logged(210, "run.completed"),
+          ];
           const start = (stream: ReadableStreamDefaultController<Uint8Array>) => {
             if (cursors.length > 1)
-              stream.enqueue(new TextEncoder().encode("data: " + JSON.stringify(later) + "\n\n"));
+              for (const event of rest)
+                stream.enqueue(new TextEncoder().encode("data: " + JSON.stringify(event) + "\n\n"));
           };
           return new Response(new ReadableStream({ start }), {
             headers: { "content-type": "text/event-stream" },
@@ -582,7 +595,6 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
   });
   test.effect("a check that overlaps the live feed sends no item twice", () => {
     const encoder = new TextEncoder();
-    const wait = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 100)));
     let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
     let held: Array<object> = [
       logged(1, "input.accepted", { kind: "prompt", input: "test" }),
