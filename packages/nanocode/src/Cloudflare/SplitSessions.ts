@@ -389,15 +389,16 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         ).pipe(Stream.runCollect);
 
       // The runner gives a turn up when its session keeps crashing, and says so in the
-      // turn's report alone. The log then still shows it as running, or as queued.
+      // turn's report alone. The log then still shows it as running, or as queued,
+      // until it is told with `end`.
       const givenUp = (key: string, log: SplitLog) =>
         Effect.gen(function* () {
-          const updates: SessionEvent[] = [];
+          const found: Array<{ id: string; error: unknown }> = [];
           const check = (request_id: string) =>
             remote(Remote.getTurn({ session: nameOf(key), request_id })).pipe(
               Effect.map(({ status, ok, error }) => {
                 const lost = status === "failed" && ok === false;
-                if (lost) updates.push(...log.giveUp(request_id, error));
+                if (lost) found.push({ id: request_id, error });
                 return lost;
               }),
               // Without a report the log is all there is to go by.
@@ -406,8 +407,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           if (log.active) yield* check(log.active);
           // They run in order, so the ones after a message that still waits do too.
           for (const { id } of log.state().queued) if (!(yield* check(id))) break;
-          return updates;
+          return found;
         });
+      const end = (log: SplitLog, lost: Effect.Success<ReturnType<typeof givenUp>>) =>
+        lost.flatMap(({ id, error }) => log.giveUp(id, error));
 
       const unstarted = refused(412, "the session was never started");
 
@@ -762,7 +765,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         }),
         status: Effect.gen(function* () {
           const { log, generation } = yield* snapshot(key);
-          yield* Effect.provideService(givenUp(key, log), Generation, generation);
+          end(log, yield* Effect.provideService(givenUp(key, log), Generation, generation));
           return log.state();
         }),
         state: (declared) => {
@@ -802,7 +805,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               if (opened.absent) return yield* unstarted;
               const { generation } = opened;
               let { log, feed } = opened;
-              yield* Effect.provideService(givenUp(key, log), Generation, generation);
+              end(log, yield* Effect.provideService(givenUp(key, log), Generation, generation));
               const initial: SessionEvent[] = [log.status()];
               for (const entry of opened.entries) initial.push({ type: "item", ...entry });
               initial.push(log.draft());
@@ -821,19 +824,20 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               const caughtUp = ({ from, next, ahead, lost }: Effect.Success<typeof check>) => {
                 // The feed went on meanwhile, so sending these items would repeat some.
                 // A later check finds what is still missing.
-                if (log.ordinal !== from) return ahead ? [] : lost;
+                if (log.ordinal !== from) return ahead ? [] : end(log, lost);
                 const restarted = next.feed.id !== feed.id;
                 if (!ahead) {
                   if (restarted) feed = { id: next.feed.id, seq: 0 };
-                  return lost;
+                  return end(log, lost);
                 }
                 if (!restarted && next.feed.seq < feed.seq) return [];
                 ({ log, feed } = next);
+                const ended = end(log, lost);
                 const items = next.entries.map((entry): SessionEvent => ({
                   type: "item",
                   ...entry,
                 }));
-                return [...items, log.status(), log.draft(), ...lost];
+                return [...items, log.status(), log.draft(), ...ended];
               };
               const reopen = yield* Queue.unbounded<void>();
               const live = Stream.concat(Stream.succeed(undefined), Stream.fromQueue(reopen)).pipe(

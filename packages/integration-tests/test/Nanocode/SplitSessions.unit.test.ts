@@ -593,6 +593,70 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(TestClock.layer()),
     );
   });
+  test.effect(
+    "a message that ends while a check gives up the turn before it leaves no stale status",
+    () => {
+      const next = (seq: number, type: string, payload?: object) => ({
+        ...logged(seq, type, payload),
+        request_id: "turn/b",
+      });
+      const rows = [
+        logged(1, "input.accepted", { kind: "prompt", input: "test" }),
+        logged(2, "run.started"),
+        next(3, "input.accepted", { kind: "prompt", input: "again" }),
+      ];
+      let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
+      let crashed = false;
+      const statuses: unknown[] = [];
+      return Effect.gen(function* () {
+        yield* (yield* Notes)
+          .get("one")
+          .events({ after: 2 })
+          .pipe(
+            Stream.filter((event) => event.type === "status"),
+            Stream.runForEach((event) => Effect.sync(() => statuses.push(event))),
+            Effect.forkChild,
+          );
+        yield* wait;
+        crashed = true;
+        yield* TestClock.adjust("30 seconds");
+        yield* wait;
+        expect(statuses.at(-1)).toMatchObject({
+          status: "idle",
+          stopReason: "end_turn",
+          queued: [],
+        });
+      }).pipe(
+        Effect.provide(
+          client(
+            async (request) => {
+              const { pathname, searchParams } = new URL(request.url);
+              if (searchParams.has("live"))
+                return new Response(
+                  new ReadableStream({ start: (stream) => void (feed = stream) }),
+                  {
+                    headers: { "content-type": "text/event-stream" },
+                  },
+                );
+              if (!pathname.includes("/turns/"))
+                return Response.json({ events: rows, has_more: false, next_cursor: 3 });
+              if (!crashed) return Response.json({ request_id: "turn/a", status: "running" });
+              if (pathname.endsWith("a"))
+                return Response.json({ request_id: "turn/a", status: "failed", ok: false });
+              // The message runs and ends while its report is on the way.
+              for (const event of [next(4, "run.started"), next(5, "run.completed")])
+                feed!.enqueue(new TextEncoder().encode("data: " + JSON.stringify(event) + "\n\n"));
+              await new Promise((resolve) => setTimeout(resolve, 50));
+              return Response.json({ request_id: "turn/b", status: "completed", ok: {} });
+            },
+            undefined,
+            () => ({ position: { id: "one", seq: 3 }, rows }),
+          ),
+        ),
+        Effect.provide(TestClock.layer()),
+      );
+    },
+  );
   test.effect("a check that overlaps the live feed sends no item twice", () => {
     const encoder = new TextEncoder();
     let feed: ReadableStreamDefaultController<Uint8Array> | undefined;
