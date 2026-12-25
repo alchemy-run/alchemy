@@ -424,7 +424,7 @@ export function store(sql: Contracts.SqlHost, entity = "") {
             media.select("data", "id=?", " ORDER BY part", request),
           );
           return parts.length
-            ? JSON.parse(parts.map(([data]) => String(data)).join(""))
+            ? JSON.parse(parts.map(([data]) => data as string).join(""))
             : undefined;
         },
       };
