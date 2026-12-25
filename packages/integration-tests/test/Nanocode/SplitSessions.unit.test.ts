@@ -534,7 +534,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       );
     },
   );
-  test.effect("a follower reads what a custom runner's feed left out", () => {
+  test.effect("a follower reads what a custom runner's feed left out, and what comes after", () => {
     const cursors: string[] = [];
     let log = running;
     return Effect.gen(function* () {
@@ -543,15 +543,18 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         .events({ after: 1 })
         .pipe(
           Stream.filter((event) => event.type === "item"),
-          Stream.take(1),
+          Stream.take(2),
           Stream.runCollect,
           Effect.forkChild,
         );
       yield* TestClock.adjust("10 seconds");
       log = [...running, logged(180, "assistant.message", { text: "missed" })];
       yield* TestClock.adjust("30 seconds");
-      expect(yield* Fiber.join(read)).toMatchObject([{ seq: 2, item: { text: "missed" } }]);
-      expect(cursors).toEqual(["0"]);
+      expect(yield* Fiber.join(read)).toMatchObject([
+        { seq: 2, item: { text: "missed" } },
+        { seq: 3, item: { text: "later" } },
+      ]);
+      expect(cursors).toEqual(["0", "0"]);
     }).pipe(
       Effect.provide(
         client(async (request) => {
@@ -563,8 +566,13 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
               next_cursor: log.at(-1)!.seq,
             });
           cursors.push(params.get("after")!);
-          // It stays open, as the runner's own streams do.
-          return new Response(new ReadableStream(), {
+          // It stays open, as the runner's own streams do. The one that fell behind says no more.
+          const later = logged(200, "assistant.message", { text: "later" });
+          const start = (stream: ReadableStreamDefaultController<Uint8Array>) => {
+            if (cursors.length > 1)
+              stream.enqueue(new TextEncoder().encode("data: " + JSON.stringify(later) + "\n\n"));
+          };
+          return new Response(new ReadableStream({ start }), {
             headers: { "content-type": "text/event-stream" },
           });
         }),
@@ -1044,21 +1052,19 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
-  test.effect("a follower ends when another session takes its key, and reads nothing of it", () => {
+  test.live("a follower ends when another session takes its key, and reads nothing of it", () => {
     let live = "first";
     let refusals = 0;
     return Effect.gen(function* () {
       const seen: string[] = [];
-      const failed = yield* (yield* Notes)
+      const error = yield* (yield* Notes)
         .get("one")
         .events()
         .pipe(
           Stream.runForEach((event) => Effect.sync(() => seen.push(event.type))),
           Effect.flip,
-          Effect.forkChild,
+          Effect.timeout("10 seconds"),
         );
-      yield* TestClock.adjust("1 minute");
-      const error = yield* Fiber.join(failed);
       expect(error.cause).toMatchObject({ _tag: "SessionDeleted" });
       expect(seen).toEqual(["status", "live"]);
       expect(refusals).toBeGreaterThan(0);
@@ -1084,7 +1090,6 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           ["claude-haiku-5-5"],
         ),
       ),
-      Effect.provide(TestClock.layer()),
     );
   });
   test.effect("a request ID the runner would change or not find again is sent nowhere", () => {

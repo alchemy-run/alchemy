@@ -162,7 +162,7 @@ const { runner } = yield* Split("Agent", {
 
 By default both Workers are private. Bind `runner` as a service on another
 Worker, or set a custom `domain` or `workersDev: true` on `Split` to expose
-the runner. Reserve the `SESSIONS` binding for the session namespace.
+the runner. `Split` sets the `SESSIONS` and `SELF` bindings itself.
 
 ## Configure the runner
 
@@ -258,7 +258,8 @@ session key to change it. Use `AgentSessions` below for models with middleware.
 The first history or status read on an agent indexes the native log in its
 session object. Later reads process new events and fetch at most 500 entries
 per page. Pass `page.next` as `after` with the same order to continue. A
-custom Split runner still uses the native event log directly.
+custom Split runner has no index, so each read takes the whole native log and
+asks the session object for the running turn.
 
 Use `session.state(MyState)` to share values with tools. The session object
 compares and swaps each update atomically. The runner reserves
@@ -390,11 +391,10 @@ timeout stops waiting. Retry with the same request ID to retrieve the turn.
 Enable `deleteSessions` on both the adapter and the agent to support deletion.
 
 The process cursor counts transcript items. The native stream cursor counts
-log events. Keep them separate when reconnecting. Status shows only inputs
-already in the native log. The runner has no atomic queue-only cancellation,
-so `withdraw` is unavailable. The adapter checks for missed entries once
-after connecting and replays the log on reconnect. An idle connection does
-not poll the log continuously. The session object keeps native event publication
+log events. Keep them separate when reconnecting. The runner has no atomic
+queue-only cancellation, so `withdraw` is unavailable. The adapter checks for
+missed entries every 30 seconds while the session works, and on reconnect goes
+on from the last item it sent. An idle connection does not poll. The session object keeps native event publication
 enabled across watcher changes so a warm runner can deliver the next turn.
 A denied stream closes with code `1008`. Restore access before reconnecting.
 After authorizing the caller, return `yield* session.serve(request, {
