@@ -1175,6 +1175,47 @@ describe("Domain rewrites, a consumer behind", { tags: ["unit", "local"] }, () =
   );
 });
 
+describe("Domain rewrites, a view added after one", { tags: ["unit", "local"] }, () => {
+  it.live(
+    "a view added after a rewrite removed an instance's last event reads what is left, then goes on live",
+    () =>
+      Effect.gen(function* () {
+        const bank = outliving();
+        yield* bank.deploy(
+          OneView,
+          Effect.gen(function* () {
+            const accounts = yield* Account;
+            yield* accounts.send(new Open({ id: "a-1", customerId: "c-1", owner: "Sam" }));
+            yield* accounts.send(new Deposit({ id: "a-1", amount: 100 }));
+            yield* accounts.send(new Note({ id: "a-1", text: "call Sam back" }));
+            yield* bank.settle;
+            yield* accounts.rewrite("a-1", new ForgetOwnerForGood());
+            // The version stays past the last event it still holds.
+            expect(yield* stored("Account", "a-1")).toEqual([
+              [1, "Opened"],
+              [2, "Deposited"],
+            ]);
+          }),
+        );
+        const read = yield* bank.deploy(
+          TwoViews,
+          Effect.gen(function* () {
+            yield* bank.settle;
+            const before = yield* ledger;
+            yield* (yield* Account).send(new Deposit({ id: "a-1", amount: 1 }));
+            yield* bank.settle;
+            return { before, after: yield* ledger };
+          }),
+        );
+        expect(read).toEqual({
+          before: { total: 100, notes: 0, owners: { "a-1": "" } },
+          after: { total: 101, notes: 0, owners: { "a-1": "" } },
+        });
+      }),
+    { timeout: 20_000 },
+  );
+});
+
 describe("Domain rewrites, a key still reading its history", { tags: ["unit", "local"] }, () => {
   it.live("a rewrite after a compaction reaches the events a key has yet to apply", () =>
     Effect.gen(function* () {
