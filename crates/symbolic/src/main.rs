@@ -9,6 +9,7 @@ mod feedback;
 mod ir;
 #[cfg(feature = "linked")]
 mod linked;
+mod lists;
 mod lower;
 mod model;
 mod native;
