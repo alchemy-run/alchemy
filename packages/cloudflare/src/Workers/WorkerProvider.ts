@@ -4938,7 +4938,15 @@ export const LiveWorkerProvider = () =>
               ),
             );
           }),
-        diff: Effect.fn(function* ({ id, fqn, news: desired, olds, output, newBindings }) {
+        diff: Effect.fn(function* ({
+          id,
+          fqn,
+          news: desired,
+          olds,
+          output,
+          oldBindings,
+          newBindings,
+        }) {
           const { accountId } = yield* yield* CloudflareEnvironment;
           // Effect-valued `env` entries (tagged Worker classes / resource
           // Effects — the circular-bindings pattern) never resolve at plan
@@ -5110,33 +5118,29 @@ export const LiveWorkerProvider = () =>
                   )
                 : undefined;
           const urlStable = newUrl !== undefined && newUrl === output.url;
-          // `durableObjectNamespaces` maps each hosted DO class name to the
-          // namespace id Cloudflare assigned it. Those ids are permanent for
-          // the lifetime of a (worker, class) pair, so the map only changes
-          // when a class is added or removed — never on a plain code/config
-          // update. Carry it forward as a stable whenever the set of local DO
-          // class names is unchanged, for the same reason as `url` above:
-          // downstream resources that bind a DO namespace via
-          // `worker.durableObjectNamespaces[name]` (e.g. a Container attached
-          // to a DO) must resolve it to a concrete value during planning.
-          // Otherwise the binding holds an unresolved Output, which
-          // `diffBindings` treats as "changed", spuriously re-updating the
-          // bound resource on every deploy. Class names are structural (not the
-          // namespace id), so this comparison holds even when `newBindings` is
-          // otherwise unresolved.
-          const newDoClassNames = Array.isArray(newBindings)
-            ? getExpectedDurableObjectClassNames(
-                (newBindings as ResourceBinding<Worker["Binding"]>[]).flatMap(
-                  (b) => b.data.bindings ?? [],
-                ),
+          // Script settings include cross-script ids. Previews only report
+          // hosted classes and versions never host any classes.
+          const namespaces = output.durableObjectNamespaces ?? {};
+          const declared = Array.isArray(newBindings)
+            ? (newBindings as ResourceBinding<Worker["Binding"]>[]).flatMap(
+                (b) => b.data.bindings ?? [],
+              )
+            : undefined;
+          const hosted =
+            newIsPreview || newIsVersion
+              ? getExpectedDurableObjectClassNames(declared, workerName)
+              : undefined;
+          const doNamespacesStable = hosted
+            ? hosted.length === Object.keys(namespaces).length &&
+              hosted.every((name) => Object.hasOwn(namespaces, name))
+            : declared !== undefined &&
+              stableDurableObjectNamespaces(
                 workerName,
-              ).sort()
-            : [];
-          const oldDoClassNames = Object.keys(output.durableObjectNamespaces ?? {}).sort();
-          const doNamespacesStable =
-            oldWorkerName === workerName &&
-            newDoClassNames.length === oldDoClassNames.length &&
-            newDoClassNames.every((name, i) => name === oldDoClassNames[i]);
+                namespaces,
+                oldBindings.flatMap((b) => b.data.bindings ?? []),
+                declared,
+                news.env,
+              );
           // Rows persisted by older releases carried the script *name* in
           // `workerId` (interrupted precreates a provisional ""). Plan one
           // update even when nothing else changed, so reconcile re-records
@@ -7037,6 +7041,53 @@ const withClassDeletions = (
   if (deletes.length === 0) return result;
   return { ...(result?.action === "update" ? result : {}), action: "update", deletes };
 };
+
+// A Container reads one class, but the planner exposes the entire map as
+// stable. Every entry must still identify the same (script, class) pair.
+function stableDurableObjectNamespaces(
+  workerName: string,
+  namespaces: Record<string, string>,
+  oldBindings: readonly WorkerBinding[],
+  newBindings: readonly WorkerBinding[],
+  env: Record<string, { scriptName?: unknown }> | undefined,
+) {
+  const hosts = (bindings: readonly WorkerBinding[], resolvedEnv?: typeof env) => {
+    const result = new Map<string, string>();
+    for (const binding of bindings) {
+      if (binding.type !== "durable_object_namespace") continue;
+      const { className, scriptName, namespaceId, hostNamespace } = binding;
+      // In a cycle the binding can still be an Output even though the
+      // corresponding env entry has already resolved.
+      const host =
+        scriptName === undefined
+          ? workerName
+          : typeof scriptName === "string"
+            ? scriptName
+            : resolvedEnv?.[binding.name]?.scriptName;
+      if (typeof host !== "string" || !host || typeof className !== "string") return;
+      if (!Object.hasOwn(namespaces, className)) return;
+      const id = namespaces[className];
+      if (!id || (namespaceId !== undefined && namespaceId !== id)) return;
+      if (typeof hostNamespace === "string" && hostNamespace !== id) return;
+      const { environment, dispatchNamespace } = binding;
+      if (!isResolved(environment) || !isResolved(dispatchNamespace)) return;
+      const identity = JSON.stringify([host, environment, dispatchNamespace]);
+      // Settings key by class name alone. Two hosts can overwrite one another.
+      if (result.has(className) && result.get(className) !== identity) return;
+      result.set(className, identity);
+    }
+    return result;
+  };
+  const before = hosts(oldBindings);
+  const after = hosts(newBindings, env);
+  return (
+    before !== undefined &&
+    after !== undefined &&
+    before.size === Object.keys(namespaces).length &&
+    after.size === before.size &&
+    [...after].every(([name, host]) => before.get(name) === host)
+  );
+}
 
 function getDurableObjectBindings(bindings: ReadonlyArray<ResourceBinding>, workerName: string) {
   // Resource authors (and the `make`/`yield* Tag`/plan-vs-apply machinery)
