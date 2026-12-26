@@ -37,7 +37,7 @@ class FallibleWorkflow extends Cloudflare.Workflow<FallibleWorkflow>()(
 ) {}
 const fallibleWorkflow = Cloudflare.Workflow(
   "FallibleWorkflowFunction",
-  { workflowName: "fallible-workflow-function" },
+  { workflowName: "fallible-workflow-function", concurrency: { limit: 10 } },
   Effect.succeed(fallibleBody),
 );
 type _WorkflowHandlerRetainsApplicationError = Assert<
@@ -55,6 +55,7 @@ const program = Effect.gen(function* () {
     env: {
       MY_WORKFLOW: Cloudflare.Workflow<{ value: string }>("Greeting", {
         className: "MyWorkflow",
+        concurrency: { limit: 10 },
       }),
       EFFECT_WORKFLOW: Effect.succeed(Cloudflare.Workflow<{ count: number }>("Count")),
       GREETING: "hello",
