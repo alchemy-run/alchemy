@@ -1,12 +1,17 @@
 import { hashDirectory } from "alchemy/Command/Memo";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { collectRedactedSecrets } from "alchemy/Util/Redaction";
+import { Stack } from "alchemy/Stack";
+import { Stage } from "alchemy/Stage";
+import { collectRedactedSecrets, reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import {
   connectCluster,
   deleteObjects,
@@ -18,10 +23,19 @@ import {
 import type { ClusterTransport } from "./ClusterAdapter.ts";
 import { toConnection, type ClusterLike, type Connection } from "./Connection.ts";
 import { hashDriftSelection } from "./internal/declared.ts";
-import { renderHelmChart } from "./internal/helm.ts";
+import { HelmError, renderHelmChart } from "./internal/helm.ts";
+import {
+  deleteAndWait,
+  hooksOf,
+  isDeleteHook,
+  runHooks,
+  type HookPhase,
+} from "./internal/helmHooks.ts";
 import { connectionIdentity, connectionOfOutput, tryConnectionOf } from "./internal/workload.ts";
 import {
   kubernetesObjectKey,
+  sortRefsForDelete,
+  toKubernetesObjectRef,
   type KubernetesObjectDefinition,
   type KubernetesObjectRef,
 } from "./Objects.ts";
@@ -82,6 +96,13 @@ export interface HelmChartProps {
    * @default false
    */
   createNamespace?: boolean;
+  /**
+   * How long to wait for each hook Job or Pod to finish, and for each deleted
+   * object to be gone. Same as `helm install --timeout`: it limits every wait
+   * on its own, not the whole deploy.
+   * @default "5 minutes"
+   */
+  timeout?: Duration.Input;
 }
 
 export interface HelmChart extends Resource<
@@ -98,8 +119,10 @@ export interface HelmChart extends Resource<
     chart: string;
     /** The pinned chart version, when one was declared. */
     version: string | undefined;
-    /** References to the applied Kubernetes objects. */
+    /** References to the applied Kubernetes objects. Hooks aren't included. */
     objects: KubernetesObjectRef[];
+    /** The deployed chart's `pre-delete` and `post-delete` hooks, which destroy runs. */
+    deleteHooks?: Redacted.Redacted<KubernetesObjectDefinition[]>;
     /** Content hash of the chart inputs (and local chart files). */
     code: {
       hash: string;
@@ -129,11 +152,14 @@ export interface HelmChart extends Resource<
  * cluster resource (e.g. `AWS.EKS.Cluster`) or any cluster your kubeconfig
  * can reach.
  *
- * Helm lifecycle hooks (`helm.sh/hook`-annotated objects: install/upgrade/
- * delete hooks, tests) are neither executed nor applied — the chart is
- * rendered with `--no-hooks`, so they never enter the managed-object graph.
- * Charts that depend on hooks for correctness should be installed with Helm
- * directly.
+ * The chart's hooks run as they do under `helm install`, `helm upgrade` and
+ * `helm uninstall`: install or upgrade hooks before and after the objects are
+ * applied, and delete hooks around the destroy. A hook Job that fails fails
+ * the deploy, and the next deploy runs that phase's hooks again. Deploying an
+ * unchanged chart runs no hooks. `helm test` and rollback hooks never run.
+ * Templates always render as an install (`.Release.IsInstall`), so a hook
+ * the chart renders only under `.Release.IsUpgrade` doesn't run.
+ *
  * ### Installing a Chart
  * **Example:** Chart from a repository
  * ```typescript
@@ -166,6 +192,16 @@ export interface HelmChart extends Resource<
  *   cluster,
  *   chart: "./charts/app",
  *   values: { image: { tag: "v1.2.3" } },
+ * });
+ * ```
+ *
+ * ### Running Hooks
+ * **Example:** Wait longer for a migration Job
+ * ```typescript
+ * const app = yield* Kubernetes.HelmChart("App", {
+ *   cluster,
+ *   chart: "./charts/app",
+ *   timeout: "20 minutes",
  * });
  * ```
  *
@@ -209,22 +245,69 @@ const resolveReleaseName = (
     return createPhysicalName({ id, maxLength: 53, lowercase: true });
   });
 
+const defaultTimeout: Duration.Input = "5 minutes";
+
+/** Objects everything else in the chart may need: applied first, deleted last. */
+const isPrerequisite = (object: Pick<KubernetesObjectRef, "kind">) =>
+  object.kind === "Namespace" || object.kind === "CustomResourceDefinition";
+
+/** Whether one of these CRDs serves the object's kind. */
+const isDefinedBy = (
+  crds: ReadonlyArray<KubernetesObjectDefinition>,
+  object: KubernetesObjectDefinition,
+) =>
+  crds.some((crd) => {
+    const spec = crd.spec as
+      | {
+          group?: string;
+          names?: { kind?: string };
+          versions?: { name?: string; served?: boolean }[];
+        }
+      | undefined;
+    return (
+      spec?.names?.kind === object.kind &&
+      spec.versions?.some(
+        (version) => version.served && `${spec.group}/${version.name}` === object.apiVersion,
+      )
+    );
+  });
+
 /**
  * Charts commonly omit `metadata.namespace` and rely on the install
  * namespace. Server-side apply addresses objects by explicit path, so
  * inject the target namespace into namespaced objects that omit it
  * (resolving each kind's scope; cluster-scoped objects pass through).
+ *
+ * The API server takes a moment to serve a CRD the chart just applied, so
+ * this also waits for the kinds `crds` defines.
  */
 const injectNamespace = Effect.fn(function* (
   transport: ClusterTransport,
   objects: ReadonlyArray<KubernetesObjectDefinition>,
   namespace: string,
+  crds: ReadonlyArray<KubernetesObjectDefinition>,
+  timeout: Duration.Input,
 ) {
   return yield* Effect.forEach(objects, (object) =>
     Effect.gen(function* () {
-      if (object.metadata.namespace !== undefined) return object;
-      const spec = yield* resolveKindSpec({ transport, input: object });
-      if (spec.scope === "Cluster") return object;
+      const defined = isDefinedBy(crds, object);
+      if (object.metadata.namespace !== undefined && !defined) return object;
+      const spec = yield* resolveKindSpec({ transport, input: object }).pipe(
+        Effect.retry({
+          while: (error) => defined && error._tag === "KubernetesNotFound",
+          schedule: Schedule.spaced("500 millis"),
+        }),
+        Effect.timeoutOrElse({
+          duration: timeout,
+          orElse: () =>
+            Effect.fail(
+              new HelmError({
+                message: `Timed out waiting for the cluster to serve ${object.apiVersion} ${object.kind}`,
+              }),
+            ),
+        }),
+      );
+      if (spec.scope === "Cluster" || object.metadata.namespace !== undefined) return object;
       return {
         ...object,
         metadata: { ...object.metadata, namespace },
@@ -233,35 +316,11 @@ const injectNamespace = Effect.fn(function* (
   );
 });
 
-const chartObjects = Effect.fn(function* (
-  transport: ClusterTransport,
-  props: HelmChartProps,
-  releaseName: string,
-) {
-  const namespace = props.namespace ?? "default";
-  const redactions = props.values === undefined ? [] : collectRedactedSecrets(props.values);
-  const rendered = yield* renderHelmChart({
-    chart: props.chart,
-    repo: props.repo,
-    version: props.version,
-    releaseName,
-    namespace,
-    values: props.values,
-    includeCrds: props.includeCrds,
-  });
-  const placed = yield* injectNamespace(transport, rendered, namespace);
-  const objects =
-    props.createNamespace && namespace !== "default"
-      ? [
-          {
-            apiVersion: "v1",
-            kind: "Namespace",
-            metadata: { name: namespace },
-          } satisfies KubernetesObjectDefinition,
-          ...placed,
-        ]
-      : placed;
-  return { objects, redactions };
+/** Stamped on hooks, so one chart never deletes another's. */
+const hookOwner = Effect.fn(function* (fqn: string) {
+  const stack = yield* Stack;
+  const stage = yield* Stage;
+  return `${stack.name}/${stage}/${fqn}`;
 });
 
 export const HelmChartProvider = () =>
@@ -295,9 +354,10 @@ export const HelmChartProvider = () =>
             }
           }
         }),
-        reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
+        reconcile: Effect.fn(function* ({ id, fqn, news, olds, output, session }) {
           const releaseName = yield* resolveReleaseName(id, news, output);
           const namespace = news.namespace ?? "default";
+          const timeout = news.timeout ?? defaultTimeout;
           const connection = toConnection(news.cluster);
           const transport = yield* connectCluster(connection);
           const hash = yield* computeChartHash(news, releaseName);
@@ -305,14 +365,26 @@ export const HelmChartProvider = () =>
           yield* session.note(
             `Rendering Helm chart ${news.chart}${news.version ? `@${news.version}` : ""}...`,
           );
-          const { objects: desiredObjects, redactions } = yield* chartObjects(
-            transport,
-            news,
+          // Hooks run when the chart changes, not when a deploy only repairs
+          // drift. The hash can't see inside Redacted values, so compare them.
+          const changed =
+            output === undefined ||
+            hash !== output.code.hash ||
+            (olds !== undefined && !deepEqual(olds.values, news.values));
+          const event = output === undefined ? "install" : "upgrade";
+          const redactions = news.values === undefined ? [] : collectRedactedSecrets(news.values);
+          const rendered = yield* renderHelmChart({
+            chart: news.chart,
+            repo: news.repo,
+            version: news.version,
             releaseName,
-          );
+            namespace,
+            values: news.values,
+            includeCrds: news.includeCrds,
+          });
 
           yield* session.note(
-            `Applying ${String(desiredObjects.length)} objects from ${news.chart}...`,
+            `Applying ${String(rendered.objects.length)} objects from ${news.chart}...`,
           );
           // Turning createNamespace off releases the Namespace. It stays in the cluster.
           const previousObjects = (output?.objects ?? []).filter(
@@ -324,12 +396,62 @@ export const HelmChartProvider = () =>
                 object.name === namespace
               ),
           );
+          // Hooks can need the chart's Namespace and CRDs, so those go first.
+          const prerequisites = rendered.objects.filter(isPrerequisite);
+          if (
+            news.createNamespace &&
+            namespace !== "default" &&
+            !prerequisites.some((o) => o.kind === "Namespace" && o.metadata.name === namespace)
+          ) {
+            prerequisites.unshift({
+              apiVersion: "v1",
+              kind: "Namespace",
+              metadata: { name: namespace },
+            });
+          }
+          const applied = yield* reconcileObjects({
+            transport,
+            previousObjects: [],
+            desiredObjects: prerequisites,
+            redactions,
+          });
+
+          const place = (objects: ReadonlyArray<KubernetesObjectDefinition>) =>
+            injectNamespace(transport, objects, namespace, prerequisites, timeout);
+          const desiredObjects = yield* place(
+            rendered.objects.filter((object) => !isPrerequisite(object)),
+          );
+          const hooks = changed ? yield* place(rendered.hooks) : [];
+          const owner = yield* hookOwner(fqn);
+          const run = (phase: HookPhase) =>
+            runHooks({
+              transport,
+              hooks,
+              phase,
+              owner,
+              managed: previousObjects,
+              timeout,
+              redactions,
+              note: session.note,
+            });
+
+          yield* run(`pre-${event}`);
+
+          // An object that became a hook is no longer the chart's to prune.
+          const settled = new Set(
+            [...applied, ...hooksOf(hooks, `pre-${event}`).map(toKubernetesObjectRef)].map(
+              kubernetesObjectKey,
+            ),
+          );
           const objects = yield* reconcileObjects({
             transport,
-            previousObjects,
+            previousObjects: previousObjects.filter(
+              (object) => !settled.has(kubernetesObjectKey(object)),
+            ),
             desiredObjects,
             redactions,
           });
+          yield* run(`post-${event}`);
 
           return {
             connection,
@@ -337,7 +459,10 @@ export const HelmChartProvider = () =>
             namespace,
             chart: news.chart,
             version: news.version,
-            objects: [...objects],
+            objects: [...applied, ...objects],
+            // Rendering again can roll new random values, so an unchanged
+            // chart keeps the hooks it was deployed with.
+            deleteHooks: changed ? Redacted.make(hooks.filter(isDeleteHook)) : output.deleteHooks,
             code: { hash },
           };
         }),
@@ -376,12 +501,46 @@ export const HelmChartProvider = () =>
             observedHash: yield* sha256Object({ notes: drifted }),
           };
         }),
-        delete: Effect.fn(function* ({ output }) {
+        delete: Effect.fn(function* ({ fqn, olds, output, session }) {
           const connection = connectionOfOutput(output);
           if (!connection) return;
           const transport = yield* ifClusterExists(connectCluster(connection));
           if (!transport) return;
-          yield* deleteObjects({ transport, objects: output.objects });
+
+          const hooks = output.deleteHooks === undefined ? [] : reveal(output.deleteHooks);
+          if (hooks.length === 0) {
+            return yield* deleteObjects({ transport, objects: output.objects });
+          }
+          const timeout = olds?.timeout ?? defaultTimeout;
+          const owner = yield* hookOwner(fqn);
+          const run = (phase: HookPhase) =>
+            runHooks({
+              transport,
+              hooks,
+              phase,
+              owner,
+              managed: output.objects,
+              timeout,
+              redactions: collectRedactedSecrets(olds?.values),
+              note: session.note,
+            });
+
+          const ordinary = output.objects.filter((object) => !isPrerequisite(object));
+          // When a destroy that got past this point is run again, the objects a
+          // pre-delete hook works on are gone and it could never finish.
+          const remaining = yield* Effect.filter(
+            ordinary,
+            (object) =>
+              readObject({ transport, object }).pipe(
+                Effect.as(true),
+                Effect.catchTag("KubernetesNotFound", () => Effect.succeed(false)),
+              ),
+            { concurrency: 8 },
+          );
+          if (remaining.length > 0 || ordinary.length === 0) yield* run("pre-delete");
+          yield* deleteAndWait(transport, sortRefsForDelete(remaining), timeout);
+          yield* run("post-delete");
+          yield* deleteObjects({ transport, objects: output.objects.filter(isPrerequisite) });
         }),
       };
     }),

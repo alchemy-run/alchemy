@@ -4,7 +4,10 @@ import { taggedFunction } from "alchemy/Util/effect";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { SingleShotGen } from "effect/Utils";
+import type { SecretKeyPayload } from "./SecretKey.ts";
 import type { WorkerBinding } from "./WorkerBinding.ts";
+
+type DeclaredBinding = WorkerBinding | ({ type: "secret_key"; name: string } & SecretKeyPayload);
 
 /**
  * A Cloudflare **Worker-only binding** — the plain data value produced by
@@ -36,8 +39,8 @@ export interface Binding<Kind extends string = string, Client = unknown, Service
   /** Attach the binding to the surrounding Worker and resolve to the client. */
   asEffect(): Effect.Effect<Client, never, Service>;
   [Symbol.iterator](): Generator<Effect.Effect<Client, never, Service>, Client>;
-  /** Wire metadata emitted into the Worker script's `metadata.bindings`. */
-  toWorkerBinding(): WorkerBinding;
+  /** Descriptor registered with the engine; resource-derived key material stays deferred. */
+  toWorkerBinding(): DeclaredBinding;
   /**
    * Lift the binding into an Effect ({@link BindingEffect}) so registration
    * aspects can decorate it — most notably `Alchemy.remote()`, which opts
@@ -135,8 +138,8 @@ export const Service = <
    * bindings — `name` is then the first (string) arg, the binding's logical id.
    */
   readonly parse?: (...args: any[]) => { name?: string } & Payload;
-  /** Build the wire binding spec from the resolved binding value. */
-  readonly toWorkerBinding: (binding: { readonly name: string } & Payload) => WorkerBinding;
+  /** Build the descriptor to register on the Worker. */
+  readonly toWorkerBinding: (binding: { readonly name: string } & Payload) => DeclaredBinding;
 }): Self => {
   const tag = CoreBinding.Service<Self & { kind: "Service"; key: string }>(config.id as never);
   const bind = tag as unknown as (binding: unknown) => Effect.Effect<unknown>;
