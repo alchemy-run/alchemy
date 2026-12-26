@@ -142,7 +142,7 @@ export const AlertRuleProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observe(output.alertRuleId);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const name = news.name ?? output?.name ?? (yield* physicalName(id));

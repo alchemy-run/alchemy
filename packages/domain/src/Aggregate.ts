@@ -1147,7 +1147,7 @@ const routeNow = (
   route: Effect.Effect<string>,
   context: Context.Context<never> = Context.empty(),
 ) =>
-  runInstantly(Effect.provideContext(route, context as Context.Context<unknown>)) ??
+  route.pipe(Effect.provideContext(context as Context.Context<unknown>), runInstantly) ??
   Exit.die(new NeverSettles());
 
 /**

@@ -24,13 +24,13 @@ const untilNotInState = <E, R>(
   self: Effect.Effect<emr.GetApplicationResponse, E, R>,
   transitional: readonly string[],
 ): Effect.Effect<emr.Application, E, R> =>
-  Effect.repeat(
-    Effect.map(self, (response) => response.application),
-    {
+  self.pipe(
+    Effect.map((response) => response.application),
+    Effect.repeat({
       schedule: Schedule.spaced("5 seconds"),
       until: (application) => !transitional.includes(application.state),
       times: 24,
-    },
+    }),
   );
 
 /**

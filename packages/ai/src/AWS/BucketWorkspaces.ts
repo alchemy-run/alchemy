@@ -50,11 +50,13 @@ export const BucketWorkspaces = <E, R>(
     readonly prefix?: string;
   } = {},
 ): Layer.Layer<Workspaces, never, R> =>
-  workspacesFromMount(
-    Effect.flatMap(bucket, (target) =>
+  bucket.pipe(
+    Effect.flatMap((target) =>
       S3.MountBucket(target, {
         path: options.path ?? DEFAULT_WORKSPACES_PATH,
         prefix: `${options.prefix ?? "workspaces/"}{runtimeSessionId}/`,
       }),
     ),
-  ).pipe(Layer.provide(S3.MountBucketLive));
+    workspacesFromMount,
+    Layer.provide(S3.MountBucketLive),
+  );
