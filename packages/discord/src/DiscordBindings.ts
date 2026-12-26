@@ -66,12 +66,13 @@ export const BotAccess = Effect.gen(function* () {
  * bound, and the request carries no `Authorization` header.
  */
 export const WebhookAccess = Effect.sync(() => {
-  const withoutAuthorization = Layer.effect(
-    HttpClient.HttpClient,
-    Effect.map(HttpClient.HttpClient, (client) =>
+  const withoutAuthorization = HttpClient.HttpClient.pipe(
+    Effect.map((client) =>
       client.pipe(HttpClient.mapRequest(HttpClientRequest.removeHeader("authorization"))),
     ),
-  ).pipe(Layer.provide(FetchHttpClient.layer));
+    Layer.effect(HttpClient.HttpClient),
+    Layer.provide(FetchHttpClient.layer),
+  );
   const layer = Layer.mergeAll(
     Layer.succeed(
       Credentials,
