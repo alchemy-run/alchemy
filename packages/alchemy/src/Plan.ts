@@ -2262,7 +2262,7 @@ const makePlan = <A>(
     // broke the plan.
     const diffExits = yield* Effect.forEach(
       resources,
-      (resource) => Effect.exit(Effect.tap(diffResource(resource), resourcePlanned)),
+      (resource) => diffResource(resource).pipe(Effect.tap(resourcePlanned), Effect.exit),
       { concurrency: "unbounded" },
     );
     const diffFailures = diffExits.filter(Exit.isFailure);

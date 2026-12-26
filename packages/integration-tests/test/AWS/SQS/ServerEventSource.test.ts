@@ -86,7 +86,9 @@ test.provider.skipIf(!!process.env.FAST)(
         SQS.sendMessage({ QueueUrl: deployed.sourceUrl, MessageBody }),
       );
 
-      // Collect forwarded bodies from the sink until all three arrive.
+      // The handler forwards each body with a prefix from a service provided
+      // around `consumeQueueMessages`, and again when the batch's scope closes.
+      const expected = bodies.flatMap((body) => [`closed:${body}`, `forwarded:${body}`]).sort();
       const received = new Set<string>();
       yield* SQS.receiveMessage({
         QueueUrl: deployed.sinkUrl,
@@ -99,11 +101,11 @@ test.provider.skipIf(!!process.env.FAST)(
           }),
         ),
         Effect.repeat({
-          until: () => bodies.every((body) => received.has(body)),
+          until: () => expected.every((body) => received.has(body)),
           times: 12,
         }),
       );
-      expect([...received].sort()).toEqual(bodies);
+      expect([...received].sort()).toEqual(expected);
 
       const services = yield* ECS.describeServices({
         cluster: deployed.clusterArn,

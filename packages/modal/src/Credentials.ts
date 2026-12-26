@@ -21,18 +21,13 @@ export {
  * provider layers never needs a profile.
  */
 export const fromAuthProvider = () =>
-  withAuthTokens(
-    Layer.effect(
-      Credentials,
-      // `Credentials` has no error channel: a failed resolution dies, and the
-      // engine reports it as `CredentialsRequired`.
-      lazyCredentials<ModalResolvedCredentials>()(MODAL_AUTH_PROVIDER_NAME, (creds) => ({
-        tokenId: creds.tokenId,
-        tokenSecret: creds.tokenSecret,
-        apiBaseUrl: creds.apiBaseUrl,
-      })).pipe(Effect.map(Effect.orDie)),
-    ),
-  );
+  // `Credentials` has no error channel: a failed resolution dies, and the
+  // engine reports it as `CredentialsRequired`.
+  lazyCredentials<ModalResolvedCredentials>()(MODAL_AUTH_PROVIDER_NAME, (creds) => ({
+    tokenId: creds.tokenId,
+    tokenSecret: creds.tokenSecret,
+    apiBaseUrl: creds.apiBaseUrl,
+  })).pipe(Effect.map(Effect.orDie), Layer.effect(Credentials), withAuthTokens);
 
 /**
  * Add Modal's short-lived auth token (the `x-modal-auth-token` JWT its V2
@@ -59,13 +54,8 @@ export const fromToken = (input: {
   tokenSecret: Redacted.Redacted<string>;
   apiBaseUrl?: string;
 }): Layer.Layer<Credentials> =>
-  withAuthTokens(
-    Layer.succeed(
-      Credentials,
-      Effect.succeed({
-        tokenId: input.tokenId,
-        tokenSecret: input.tokenSecret,
-        apiBaseUrl: input.apiBaseUrl ?? DEFAULT_API_BASE_URL,
-      }),
-    ),
-  );
+  Effect.succeed({
+    tokenId: input.tokenId,
+    tokenSecret: input.tokenSecret,
+    apiBaseUrl: input.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+  }).pipe(Layer.succeed(Credentials), withAuthTokens);

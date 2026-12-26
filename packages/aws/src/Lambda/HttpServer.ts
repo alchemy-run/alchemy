@@ -260,7 +260,6 @@ const apiGatewayProxyEventToWebRequest = (event: APIGatewayProxyEvent): Request 
   const protocol = headers.get("x-forwarded-proto") ?? headers.get("X-Forwarded-Proto") ?? "https";
   const host =
     headers.get("host") ?? headers.get("Host") ?? event.requestContext.domainName ?? "lambda";
-  const stage = event.requestContext.stage;
   // API Gateway prefixes paths with the stage when invoked via the default
   // execute-api endpoint; `event.path` already contains that. Use it as-is.
   const path = event.path ?? "/";
@@ -293,7 +292,6 @@ const apiGatewayProxyEventToWebRequest = (event: APIGatewayProxyEvent): Request 
 
   // Reference `stage` so static analysis sees it as used; the variable is
   // useful when constructing fully-qualified URLs in downstream code.
-  void stage;
 
   return new Request(url, {
     method,

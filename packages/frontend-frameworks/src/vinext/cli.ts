@@ -71,7 +71,7 @@ export const runVinextBuild = (options: {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     yield* Effect.sync(() => {
-      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets NODE_ENV for vite/vinext, not config reading
+      // oxlint-disable-next-line node/no-process-env -- sets NODE_ENV for vite/vinext, not config reading
       process.env.NODE_ENV = "production";
     });
     const vite = yield* loadProjectModule<typeof import("vite")>(root, "vite");
@@ -260,9 +260,9 @@ export const runVinextBuild = (options: {
       (previous) =>
         Effect.sync(() => {
           for (const [key, value] of Object.entries(previous)) {
-            // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
+            // oxlint-disable-next-line node/no-process-env -- restores process.env mutated for the build, not config reading
             if (value === undefined) delete process.env[key];
-            // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- restores process.env mutated for the build, not config reading
+            // oxlint-disable-next-line node/no-process-env -- restores process.env mutated for the build, not config reading
             else process.env[key] = value;
           }
         }),

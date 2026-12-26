@@ -463,10 +463,11 @@ const cloudflareHost = (
                 for (const target of targets) {
                   const begun = yield* task(
                     `begin-${target}`,
-                    reachable(
-                      Effect.flatMap(root(target), (stub) =>
+                    root(target).pipe(
+                      Effect.flatMap((stub) =>
                         unwrapDefects<Backfill.Begin>(stub.bfRunBegin(target, plans[target]!)),
                       ),
+                      reachable,
                     ),
                     { retries: REACH_RETRIES },
                   );
