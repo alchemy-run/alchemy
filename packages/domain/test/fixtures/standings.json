@@ -16,22 +16,23 @@
     ]
   },
   "Basket.Baskets": {
-    "Basket.CountIsNotBelowNothing": "proved, given exact-numbers",
+    "Basket.CountIsNotBelowNothing": "proved",
     "Basket.EveryItemIsAbove": "proved",
-    "Basket.CountIsHowMany": "proved, given exact-numbers",
-    "Basket.TotalIsTheSum": "proved, given exact-numbers",
+    "Basket.CountIsHowMany": "proved",
+    "Basket.TotalIsTheSum": "proved",
     "Basket.NoItemIsThree": "broken",
     "Basket.HoldsAtMostOne": "broken",
-    "Basket.TheFirstIsAbove": "checked (not-followed): the proof is not followed through the rule: line 43, a value read by its place, `list[i]` is something only a search runs",
+    "Basket.TheFirstIsAbove": "proved",
+    "models reached": 43,
     "taken for granted": [
-      "the whole numbers Basket holds stay ones JavaScript holds exactly, none past 9007199254740991: Halve is not shown to keep them so"
+      "no instance of Basket records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
   "Board.Board": {
     "Card.ACardKeepsItsAuthor": "broken",
     "Tally.NeverOverThree": "proved",
     "Tally.OnlyGoesUp": "proved",
-    "models reached": 3
+    "models reached": 4
   },
   "Booking.Booking": {
     "OneTicketPerSeat": "broken",
@@ -191,6 +192,15 @@
     "Face.LabelIsShort": "checked (not-followed): the proof is not followed through the rule: line 36, `.length` is something only a search runs",
     "Face.LabelIsOnlyTheWord": "broken"
   },
+  "Fan.Fan": {
+    "RungAtMostOnce": "broken",
+    "NoMoreRingsThanDesks": "broken",
+    "RungIsCounted": "proved",
+    "models reached": 101,
+    "taken for granted": [
+      "no instance of Bell records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Fare.Fares": {
     "DoneMeansATillWasOpened": "proved",
     "DoneWasDrawn": "proved",
@@ -239,8 +249,7 @@
     "AGarageHoldsItsVans": "checked (not-followed): the proof is not followed through ParkVan: line 111, `.some(…)` is something only a search runs",
     "NoGarageIsKeptEmpty": "checked (not-followed): the proof is not followed through ParkVan: line 121, `.every(…)` is something only a search runs",
     "AFullGarageWasNoticed": "checked (not-followed): the proof is not followed through ParkVan: line 123, `.every(…)` is something only a search runs",
-    "NoGarageHoldsTwo": "broken",
-    "models reached": 140
+    "NoGarageHoldsTwo": "broken"
   },
   "Forget.Patrons": {
     "WhoAskedIsForgotten": "checked (not-inductive): AskToForget is not shown to keep it",
@@ -381,7 +390,7 @@
     "Page.NoPlaceIsPastTheEnd": "proved",
     "Page.NoPlaceIsBeforeTheStart": "proved",
     "Page.NoPlaceIsBetweenTwo": "proved",
-    "Page.AChainStopsAtNothing": "checked (not-followed): the proof is not followed through the rule: line 159, a value read by its place, `list[i]` is something only a search runs",
+    "Page.AChainStopsAtNothing": "checked (not-followed): the proof is not followed through the rule: line 159, `.length` is something only a search runs",
     "Page.AConditionalPicksOne": "proved",
     "Page.AnObjectKeepsTheOrderItWasWrittenIn": "checked (not-followed): the proof is not followed through the rule: line 164, a text written with `${…}` is something only a search runs",
     "Page.AnObjectListsItsValuesInOrder": "checked (not-followed): the proof is not followed through the rule: line 165, `Object.values(…)` is something only a search runs",
@@ -405,7 +414,7 @@
     "Page.AnEmptyListHasNoneAndAll": "proved",
     "Page.AListFlattensOneLevel": "proved",
     "Page.AListAddsUp": "proved",
-    "Page.AListOfTextHoldsOne": "checked (not-followed): the proof is not followed through the rule: line 192, `.includes(…)` is something only a search runs",
+    "Page.AListOfTextHoldsOne": "proved",
     "Page.TheMostOfAList": "checked (not-followed): the proof is not followed through the rule: line 193, `Math.max(…)` is something only a search runs",
     "Page.AListTakenApart": "checked (not-followed): the proof is not followed through the rule: line 194, `firstOf(…)` is something only a search runs",
     "Page.AShortListTakenApart": "proved",
@@ -476,6 +485,36 @@
     "models reached": 54,
     "taken for granted": [
       "the whole numbers Lever holds stay ones JavaScript holds exactly, none past 9007199254740991: Raise is not shown to keep them so"
+    ]
+  },
+  "Lists.Lists": {
+    "Cart.EveryLineHasSome": "proved",
+    "Cart.AtMostTenLines": "proved",
+    "Cart.APaidCartIsNotEmpty": "proved",
+    "Cart.NoSkuTwice": "proved",
+    "Cart.ComesToNoLessThanNothing": "proved",
+    "Cart.AtMostOneLine": "broken",
+    "Cart.NoLineIsOfFive": "broken",
+    "Team.TheOwnerIsAMember": "proved",
+    "Team.NobodyWithoutAnOwner": "proved",
+    "Team.AtMostFive": "proved",
+    "Team.NobodyTwice": "proved",
+    "Team.TheOwnerIsAlone": "broken",
+    "Todo.AClosedListIsDone": "proved",
+    "Todo.ADoneListIsClosed": "proved",
+    "Bill.NoKeyTwice": "proved",
+    "Bill.TheTotalIsTheSum": "proved",
+    "Bill.OwesNoLessThanNothing": "proved",
+    "Room.AClosedRoomIsEmpty": "proved",
+    "Room.TakenIsHowManyAre": "proved, given exact-numbers",
+    "Room.NoRowTwice": "proved",
+    "Room.NobodyIsNameless": "proved",
+    "Room.AtMostAllAreTaken": "proved, given exact-numbers",
+    "Room.NobodyHasTwo": "broken",
+    "models reached": 402,
+    "taken for granted": [
+      "no instance of Bill records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "the whole numbers Room holds stay ones JavaScript holds exactly, none past 9007199254740991: TakeSeat is not shown to keep them so"
     ]
   },
   "Loops.Loops": {
@@ -651,6 +690,32 @@
   "Peal.Belfry": {
     "ChimedNoMoreThanRung": "broken",
     "models reached": 1097
+  },
+  "Piles.Piles": {
+    "Pile.IsSumNotNegative": "proved",
+    "Pile.IsAtMostNineEach": "proved",
+    "Pile.IsLoopIsReduce": "proved",
+    "Pile.IsLoopFindsWhatSomeDoes": "proved",
+    "Pile.IsLoopReturns": "proved",
+    "Pile.IsSplitCounts": "proved",
+    "Pile.IsFindIsSome": "proved",
+    "Pile.IsMapKeepsLength": "proved",
+    "Pile.IsLastIsOne": "proved",
+    "Pile.IsPushedAll": "proved",
+    "Pile.IsNotAddedOnce": "broken",
+    "Pile.IsNotSummedOnce": "broken",
+    "Pile.IsNotTheOneFound": "broken",
+    "Pile.IsNotNeverTwo": "broken",
+    "Pile.IsNotNoKeyTwice": "broken",
+    "Pile.IsNotSumBelowTen": "broken",
+    "Pile.IsNotFirstIsFound": "broken",
+    "Pile.IsNotBackFindsTheSame": "broken",
+    "Pile.IsNotRunningTotalReturns": "broken",
+    "Pile.IsNotNestedSums": "broken",
+    "Pile.IsNotToggles": "broken",
+    "Pile.IsNotLastSaid": "broken",
+    "Pile.IsNotFirstIsLast": "broken",
+    "Pile.IsNotOneOfEach": "broken"
   },
   "Recast.Tray": {
     "PouredIsAtLeastOneEach": "broken",

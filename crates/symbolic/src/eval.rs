@@ -1990,6 +1990,7 @@ impl Program {
             "includes" => {
                 let from = self.from(args.first(), items.len(), line)?;
                 for item in items.iter().skip(from) {
+                    crate::scope::compared(item, &function);
                     let found = match (item, &function) {
                         (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
                         (a, b) => match a.same(b) {

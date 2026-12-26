@@ -39,7 +39,7 @@ export class Basket extends Domain.Aggregate("Basket", {
     // Not so: three can be added, and a second thing can.
     NoItemIsThree: (basket) => basket.items.every((item) => item !== 3),
     HoldsAtMostOne: (basket) => basket.items.length <= 1,
-    // So, and nothing a proof follows: the first of a list is read by its place.
+    // So: the first of a list is one of its items.
     TheFirstIsAbove: (basket) => basket.items.length === 0 || (basket.items[0] ?? 1) > 0,
   },
   commands: [Add, Empty, Halve],
