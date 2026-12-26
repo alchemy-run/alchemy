@@ -46,6 +46,8 @@ const commandMetadata = [
   ["profile", "Manage authentication profiles and accounts"],
   ["state", "Inspect and manage deployment state"],
   ["drift", "Detect infrastructure drift"],
+  ["plugin", "Manage plugins in the global install (~/.alchemy/global)"],
+  ["upgrade", "Upgrade the global install and its plugins"],
   ["unsafe", "Unsafe maintenance commands"],
 ] as const;
 
@@ -90,6 +92,10 @@ const loadCommand = async (name: CommandName) => {
     }
     case "drift":
       return (await import("./commands/drift.ts")).driftCommand;
+    case "plugin":
+      return (await import("./commands/coordinator.ts")).pluginCommand;
+    case "upgrade":
+      return (await import("./commands/coordinator.ts")).upgradeCommand;
     case "unsafe":
       return (await import("./commands/nuke.ts")).unsafeCommand;
   }
