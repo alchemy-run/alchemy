@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -171,7 +172,6 @@ const retryRuleInUse = <A, E extends { _tag: string }, R>(
  *
  * @internal
  */
-const normalizeDomain = (domain: string) => domain.toLowerCase().replace(/\.+$/, "");
 
 export const ResolverRuleProvider = () =>
   Provider.effect(
@@ -277,7 +277,7 @@ export const ResolverRuleProvider = () =>
           if ((olds.ruleType ?? "FORWARD") !== (news.ruleType ?? "FORWARD")) {
             return { action: "replace" } as const;
           }
-          if (normalizeDomain(olds.domainName) !== normalizeDomain(news.domainName)) {
+          if (normalizeDnsName(olds.domainName) !== normalizeDnsName(news.domainName)) {
             return { action: "replace" } as const;
           }
         }),

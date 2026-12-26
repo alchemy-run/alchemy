@@ -1,3 +1,4 @@
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -159,8 +160,7 @@ const answersOf = (query: Effect.Effect<ReadonlyArray<string>, DnsQueryFailed>) 
     Effect.orElseSucceed(() => undefined),
   );
 
-const sameName = (a: string, b: string) =>
-  a.replace(/\.$/, "").toLowerCase() === b.replace(/\.$/, "").toLowerCase();
+const sameName = (a: string, b: string) => normalizeDnsName(a) === normalizeDnsName(b);
 
 const combine = (answers: ReadonlyArray<RecordVisibility>): RecordVisibility =>
   answers.every((answer) => answer === "seen")

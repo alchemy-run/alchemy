@@ -2,6 +2,7 @@ import * as dns from "@distilled.cloud/cloudflare/dns";
 import type { DnsRecord, DnsRecordType } from "alchemy/DNS/Adapter";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
@@ -96,20 +97,18 @@ export type RecordList = Resource<
  */
 export const RecordList = Resource<RecordList>("Cloudflare.DNS.RecordList");
 
-const normalizeName = (name: string) => name.replace(/\.$/, "").toLowerCase();
-
 const unquote = (content: string | null | undefined): string =>
   (content ?? "").replace(/^"|"$/g, "");
 
 const normalizeValue = (type: DnsRecordType, value: string | null | undefined) =>
-  type === "TXT" ? unquote(value) : normalizeName(value ?? "");
+  type === "TXT" ? unquote(value) : normalizeDnsName(value ?? "");
 
 const keyOf = (entry: { name: string; type: string; value: string }) =>
   `${entry.name}|${entry.type}|${entry.value}`;
 
 const listAt = (zoneId: string, name: string, type: DnsRecordType) =>
   dns.listRecords.items({ zoneId, name: { exact: name }, type }).pipe(
-    Stream.filter((record) => normalizeName(record.name) === name && record.type === type),
+    Stream.filter((record) => normalizeDnsName(record.name) === name && record.type === type),
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk)),
   );
@@ -230,7 +229,7 @@ export const RecordListProvider = () =>
       // Dedupe by (name, type, value); a CNAME keeps only its last value.
       const desiredByKey = new Map<string, RecordListEntry>();
       for (const record of news.records) {
-        const name = normalizeName(record.name);
+        const name = normalizeDnsName(record.name);
         const entry: RecordListEntry = {
           zoneId: yield* zoneOf(name),
           name,

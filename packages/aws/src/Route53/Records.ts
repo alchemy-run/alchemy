@@ -2,6 +2,7 @@ import * as route53 from "@distilled.cloud/aws/route-53";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -223,10 +224,10 @@ export const RecordsProvider = () =>
         live: route53.ResourceRecordSet,
         desired: route53.ResourceRecordSet,
       ): boolean => {
-        const normalizeDns = (value: string | undefined) => value?.toLowerCase().replace(/\.$/, "");
         if (desired.AliasTarget) {
           return (
-            normalizeDns(live.AliasTarget?.DNSName) === normalizeDns(desired.AliasTarget.DNSName) &&
+            normalizeDnsName(live.AliasTarget?.DNSName ?? "") ===
+              normalizeDnsName(desired.AliasTarget.DNSName) &&
             live.AliasTarget?.HostedZoneId === desired.AliasTarget.HostedZoneId &&
             (live.AliasTarget?.EvaluateTargetHealth ?? false) ===
               (desired.AliasTarget.EvaluateTargetHealth ?? false)

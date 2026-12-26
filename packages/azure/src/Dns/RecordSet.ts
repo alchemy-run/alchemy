@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Effect from "effect/Effect";
 import {
   collectAll,
@@ -486,7 +487,7 @@ const chunkTxt = (value: string) => {
   return chunks.length === 0 ? [""] : chunks;
 };
 
-const host = (name: string | undefined) => (name ?? "").replace(/\.$/, "").toLowerCase();
+const host = (name: string | undefined) => normalizeDnsName(name ?? "");
 
 /** Desired/observed state of a record set in canonical (sorted) form. */
 const canonical = (
