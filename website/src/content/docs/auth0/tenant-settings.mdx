@@ -1,0 +1,87 @@
+---
+title: Tenant settings
+description: Manage an Auth0 tenant's own settings — name, support contacts, session lifetimes, login languages — and how Alchemy records and puts back every setting that always exists.
+---
+
+import Timeline from "../../../components/diagrams/Timeline.astro";
+
+A tenant has settings of its own: the name and logo users see, support contacts, how long a login session lasts, the languages its login pages offer, the default audience and directory, and dozens of feature flags. They always exist, with Auth0's defaults until someone changes them, so a Stack can change them but never create or delete them.
+
+The same holds for every setting that exists once per tenant: [branding and prompts](/auth0/universal-login), [attack protection](/auth0/attack-protection) and [MFA](/auth0/mfa). For each of them, the first deploy records the current value of what your props set, and destroying the Stack writes it back.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "lifetime", label: "sessionLifetime", type: "in the Stack's props" },
+    { id: "name", label: "friendlyName", type: "never set" },
+  ]}
+  bars={[
+    { lane: "lifetime", start: 0, end: 3, label: "720 h", tone: "muted" },
+    { lane: "lifetime", start: 3, end: 7, label: "24 h", tone: "accent" },
+    { lane: "lifetime", start: 7, end: 10, label: "720 h", tone: "muted" },
+    { lane: "name", start: 0, end: 10, label: "Acme", tone: "muted" },
+  ]}
+  marks={[{ at: 3, label: "deploy" }, { at: 7, label: "destroy" }]}
+  caption="The first deploy records the 720 hours the tenant had and sets 24. Destroying the Stack puts 720 back. friendlyName isn't in the props, so the Stack never reads or writes it."
+/>
+
+## Configure the tenant
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.Tenant("Tenant", {
+  friendlyName: "Acme",
+  supportEmail: "support@acme.com",
+  supportUrl: "https://acme.com/support",
+});
+```
+
+The tenant's logo is the same setting as `Auth0.Branding`'s `logoUrl`: set it in one of the two only.
+
+## Sessions
+
+Session lifetimes are in hours:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.Tenant("Tenant", {
+  sessionLifetime: 24,
+  idleSessionLifetime: 8,
+  sessionCookie: { mode: "non-persistent" },
+});
+```
+
+## Login pages
+
+`enabledLocales` lists the languages the login pages offer, the first being the default. `allowedLogoutUrls` lists where Auth0 may send users after logout when an application doesn't list its own:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.Tenant("Tenant", {
+  enabledLocales: ["en", "fr", "de"],
+  allowedLogoutUrls: ["https://acme.com"],
+});
+```
+
+## How settings are put back
+
+Alchemy manages only the settings your props set. On the first deploy it records each one's current value in the Stack's state. A setting you remove from the props is written back on the next deploy, and destroying the Stack writes back all of them. `alchemy nuke` never resets a tenant setting.
+
+Auth0 can't unset some settings, only store an empty value. A name or URL the tenant didn't have before is put back as `""`, and a session lifetime as Auth0's default.
+
+A few things exist at most once per tenant but can be absent: the [email and phone providers](/auth0/universal-login#emails-and-text-messages) and the login page theme. When the tenant has none, the Stack creates one and destroying the Stack deletes it. One that already exists isn't the Stack's: deploying refuses it unless you pass `--adopt`, and an adopted one is put back, never deleted.
+
+| Kind | Example | On destroy |
+| --- | --- | --- |
+| Always exists | `Tenant`, `Prompt`, `BruteForceProtection`, `GuardianPolicy` | recorded values written back |
+| One per key | `EmailTemplate` (per email), `PromptCustomText` (per prompt and language) | written back, or disabled if the Stack created it |
+| At most one | `EmailProvider`, `PhoneProvider`, `BrandingTheme` | deleted if the Stack created it, else written back |
+
+Credentials Auth0 never returns, like a CAPTCHA secret or an email provider's API key, can't be recorded. Destroying the Stack leaves the ones it set.
+
+## One Stack per tenant
+
+Two Stacks managing the same setting would each put back their own record, in whatever order they're destroyed. Manage tenant-wide settings from one Stack and one stage per tenant, and give each environment its own [tenant](/auth0/tenants-and-tokens).
+
+## Keys and domains
+
+`Auth0.DefaultCustomDomain` sets which [custom domain](/auth0/universal-login#serve-the-pages-from-your-own-domain) Auth0 uses in emails and links, and puts the previous one back on destroy. `Auth0.EncryptionKey` brings your own root key for the tenant's encryption (an Enterprise feature); try it on a tenant you can afford to break.
+
+Every prop is in the [API reference](/providers/auth0/reference/tenant-settings#tenant).

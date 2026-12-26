@@ -5,6 +5,7 @@
   "type": "module",
   "devDependencies": {
     "@alchemy.run/archil": "workspace:*",
+    "@alchemy.run/auth0": "workspace:*",
     "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/axiom": "workspace:*",
     "@alchemy.run/azure": "workspace:*",
