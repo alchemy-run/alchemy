@@ -1,5 +1,6 @@
 import type { WebhookEventType } from "@distilled.cloud/polar";
 import type { PolarWebhookEvent } from "@distilled.cloud/polar/Webhooks";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { sanitizeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -34,7 +35,7 @@ export type EventSourceService = <E extends readonly WebhookEventType[], Req = n
   id: string,
   props: ConsumeEventsProps<E>,
   process: (event: SelectedPolarEvent<E>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /** The webhook event source a host provides with `Polar.ConsumeEventsLive`. */
 export class EventSource extends Context.Service<EventSource, EventSourceService>()(
@@ -75,30 +76,30 @@ export class EventSource extends Context.Service<EventSource, EventSourceService
 export function consumeEvents<const E extends readonly WebhookEventType[], Req = never>(
   props: ConsumeEventsProps<E>,
   process: (event: SelectedPolarEvent<E>) => Effect.Effect<void, never, Req | RuntimeContext>,
-): Effect.Effect<void, never, EventSource>;
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
 export function consumeEvents<const E extends readonly WebhookEventType[], Req = never>(
   id: string,
   props: ConsumeEventsProps<E>,
   process: (event: SelectedPolarEvent<E>) => Effect.Effect<void, never, Req | RuntimeContext>,
-): Effect.Effect<void, never, EventSource>;
-export function consumeEvents(
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeEvents<Req = never>(
   idOrProps: string | ConsumeEventsProps,
   propsOrProcess:
     | ConsumeEventsProps
-    | ((event: PolarWebhookEvent) => Effect.Effect<void, never, any>),
-  maybeProcess?: (event: PolarWebhookEvent) => Effect.Effect<void, never, any>,
-): Effect.Effect<void, never, EventSource> {
+    | ((event: PolarWebhookEvent) => Effect.Effect<void, never, Req>),
+  maybeProcess?: (event: PolarWebhookEvent) => Effect.Effect<void, never, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>> {
   const [id, props, process] =
     typeof idOrProps === "string"
       ? [
           idOrProps,
           propsOrProcess as ConsumeEventsProps,
-          maybeProcess as (event: PolarWebhookEvent) => Effect.Effect<void, never, any>,
+          maybeProcess as (event: PolarWebhookEvent) => Effect.Effect<void, never, Req>,
         ]
       : [
           undefined,
           idOrProps,
-          propsOrProcess as (event: PolarWebhookEvent) => Effect.Effect<void, never, any>,
+          propsOrProcess as (event: PolarWebhookEvent) => Effect.Effect<void, never, Req>,
         ];
   return EventSource.use((source) =>
     source(id ?? webhookEndpointLogicalId(props.path), props, process),

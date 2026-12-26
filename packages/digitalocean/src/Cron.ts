@@ -1,19 +1,19 @@
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import type { HostRuntimeContext } from "alchemy/Runtime/Process";
-import { CurrentRuntimeContext, type RuntimeContext } from "alchemy/RuntimeContext";
+import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Scope from "effect/Scope";
 import { isAppHost, JOB_ENV, type AppJob } from "./internal/appJobs.ts";
 
 export type CronService = <Req = never, E = never>(
   expression: string,
   handler: () => Effect.Effect<void, E, Req>,
   options?: { readonly timeZone?: string },
-) => Effect.Effect<void, never, Exclude<Req, RuntimeContext | Scope.Scope>>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 export { JOB_ENV };
 
@@ -59,7 +59,7 @@ export const cron = <Req = never, E = never>(
   expression: string,
   handler: () => Effect.Effect<void, E, Req>,
   options?: { readonly timeZone?: string },
-): Effect.Effect<void, never, Cron | Exclude<Req, RuntimeContext | Scope.Scope>> =>
+): Effect.Effect<void, never, Cron | HandlerRequirements<Req>> =>
   Cron.use((schedule) => schedule(expression, handler, options));
 
 // Job names are unique in the app: a hash of the schedule keeps them stable.
@@ -105,6 +105,8 @@ export const CronLive = Layer.succeed(
     if (runtime === undefined || !("run" in runtime)) return;
     yield* (runtime as HostRuntimeContext).run(
       handler().pipe(
+        // Finalizers run before the exit below.
+        Effect.scoped,
         Effect.tapCause(Effect.logError),
         Effect.exit,
         Effect.flatMap((exit) => Effect.sync(() => process.exit(exit._tag === "Success" ? 0 : 1))),

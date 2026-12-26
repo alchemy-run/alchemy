@@ -1,3 +1,4 @@
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { sanitizeKey } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -52,7 +53,7 @@ export interface SandboxEventsProps {
 export type SandboxEventsService = <Req = never>(
   props: SandboxEventsProps,
   process: (event: SandboxEvent) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Receive E2B sandbox lifecycle events (created, paused, resumed,

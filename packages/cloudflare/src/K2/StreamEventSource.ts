@@ -1,3 +1,4 @@
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -48,11 +49,11 @@ export type ConsumeStreamRecordsHandler<Rec, Req> = (
   records: Stream.Stream<Rec>,
 ) => Effect.Effect<void, unknown, Req>;
 
-export type StreamEventSourceService = (
+export type StreamEventSourceService = <Req = never>(
   stream: K2Stream<any>,
   props: ConsumeStreamRecordsProps,
-  process: ConsumeStreamRecordsHandler<any, any>,
-) => Effect.Effect<void, never, never>;
+  process: ConsumeStreamRecordsHandler<any, Req>,
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting a K2 {@link Stream} to the hosting compute. The
@@ -139,17 +140,17 @@ export class StreamEventSource extends Context.Service<
 export function consumeStreamRecords<A, Req = never>(
   stream: K2Stream<A>,
   process: ConsumeStreamRecordsHandler<StreamConsumedRecord<A>, Req>,
-): Effect.Effect<void, never, StreamEventSource>;
+): Effect.Effect<void, never, StreamEventSource | HandlerRequirements<Req>>;
 export function consumeStreamRecords<A, Req = never>(
   stream: K2Stream<A>,
   props: ConsumeStreamRecordsProps,
   process: ConsumeStreamRecordsHandler<StreamConsumedRecord<A>, Req>,
-): Effect.Effect<void, never, StreamEventSource>;
-export function consumeStreamRecords(
+): Effect.Effect<void, never, StreamEventSource | HandlerRequirements<Req>>;
+export function consumeStreamRecords<Req = never>(
   stream: K2Stream<any>,
-  propsOrProcess: ConsumeStreamRecordsProps | ConsumeStreamRecordsHandler<any, any>,
-  maybeProcess?: ConsumeStreamRecordsHandler<any, any>,
-): Effect.Effect<void, never, StreamEventSource> {
+  propsOrProcess: ConsumeStreamRecordsProps | ConsumeStreamRecordsHandler<any, Req>,
+  maybeProcess?: ConsumeStreamRecordsHandler<any, Req>,
+): Effect.Effect<void, never, StreamEventSource | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as ConsumeStreamRecordsProps, propsOrProcess]

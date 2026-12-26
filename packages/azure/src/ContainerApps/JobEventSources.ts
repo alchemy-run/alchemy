@@ -6,8 +6,20 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { BuiltInRole } from "../Authorization/RoleAssignment.ts";
 import * as AzureBindings from "../AzureBindings.ts";
-import { QueueEventSource as ServiceBusQueueSource } from "../ServiceBus/QueueEventSource.ts";
-import { QueueEventSource as StorageQueueSource } from "../Storage/QueueEventSource.ts";
+import type { Queue as ServiceBusQueue } from "../ServiceBus/Queue.ts";
+import {
+  QueueEventSource as ServiceBusQueueSource,
+  type QueueEventSourceService as ServiceBusQueueEventSourceService,
+  type ServiceBusEventSourceProps,
+  type ServiceBusMessage,
+} from "../ServiceBus/QueueEventSource.ts";
+import type { Queue as StorageQueue } from "../Storage/Queue.ts";
+import {
+  QueueEventSource as StorageQueueSource,
+  type QueueEventSourceProps as StorageQueueEventSourceProps,
+  type QueueEventSourceService as StorageQueueEventSourceService,
+  type QueueMessage,
+} from "../Storage/QueueEventSource.ts";
 import { Job } from "./Job.ts";
 
 /** Azure Service Bus Data Owner: the KEDA scaler reads queue counts through the admin API. */
@@ -62,19 +74,6 @@ const retryLogged = <A, E, R>(label: string, call: Effect.Effect<A, E, R>) =>
   );
 
 /**
- * Register `drain` as a runner of `host`, under the context its init had.
- * Handlers carry erased requirements; the captured context holds every
- * service the program's init was provided, so the cast only drops them.
- */
-const runInInitContext = (
-  host: { readonly run: (effect: Effect.Effect<void>) => Effect.Effect<void> },
-  drain: Effect.Effect<void, never, any>,
-) =>
-  Effect.flatMap(Effect.context<never>(), (context) =>
-    host.run(drain.pipe(Effect.provideContext(context)) as Effect.Effect<void>),
-  );
-
-/**
  * Run `handler` on a cron schedule: the job becomes a `Schedule` job with
  * `cron` (five fields, UTC), and each execution runs `handler` once. A
  * job runs on one trigger, so a job with `schedule` cannot also consume an
@@ -110,7 +109,7 @@ export const schedule = <Req = never>(cron: string, handler: Effect.Effect<void,
     if (!globalThis.__ALCHEMY_RUNTIME__) {
       yield* host.bind`Allow(${host}, Azure.ContainerApps.schedule(${cron}))`({ schedule: cron });
     }
-    yield* runInInitContext(host, handler);
+    yield* host.run(Effect.scoped(handler));
   });
 
 /**
@@ -132,7 +131,13 @@ export const JobStorageQueueEventSource = Layer.effect(
     // Resolve one at a time (see AzureBindings.withCredentials).
     const dequeue = yield* AzureBindings.withCredentials(queues.MessagesDequeue);
     const remove = yield* AzureBindings.withCredentials(queues.DeleteMessageId);
-    return Effect.fn(function* (queue, _props, handler) {
+    // Cast below: the service type leaves out the plan-time services this
+    // resolves.
+    return Effect.fn(function* <Req = never>(
+      queue: StorageQueue,
+      _props: StorageQueueEventSourceProps,
+      handler: (message: QueueMessage) => Effect.Effect<void, never, Req>,
+    ) {
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* host.bind`Allow(${host}, Azure.ContainerApps.JobStorageQueueEventSource(${queue}))`({
           roleAssignments: [
@@ -158,8 +163,7 @@ export const JobStorageQueueEventSource = Layer.effect(
       }
       const url = yield* Output.interpolate`https://${queue.storageAccount}.queue.core.windows.net`;
       const name = yield* queue.queueName;
-      yield* runInInitContext(
-        host,
+      yield* host.run(
         Effect.gen(function* () {
           const target = { url: yield* url, queueName: yield* name };
           const label = `Storage queue ${queue.LogicalId}`;
@@ -180,7 +184,7 @@ export const JobStorageQueueEventSource = Layer.effect(
                 dequeueCount: message.DequeueCount,
                 insertionTime: message.InsertionTime,
                 metadata: { ...message },
-              });
+              }).pipe(Effect.scoped);
               // A message that is not deleted reappears after the visibility timeout.
               yield* retryLogged(
                 `${label} delete of message ${message.MessageId}`,
@@ -204,7 +208,7 @@ export const JobStorageQueueEventSource = Layer.effect(
           ),
         ),
       );
-    });
+    }) as StorageQueueEventSourceService;
   }),
 );
 
@@ -232,7 +236,13 @@ export const JobServiceBusQueueEventSource = Layer.effect(
     // Resolve one at a time (see AzureBindings.withCredentials).
     const receive = yield* AzureBindings.withCredentials(messaging.PeekLockMessage);
     const complete = yield* AzureBindings.withCredentials(messaging.CompleteMessage);
-    return Effect.fn(function* (queue, _props, handler) {
+    // Cast below: the service type leaves out the plan-time services this
+    // resolves.
+    return Effect.fn(function* <Req = never>(
+      queue: ServiceBusQueue,
+      _props: ServiceBusEventSourceProps,
+      handler: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
+    ) {
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* host.bind`Allow(${host}, Azure.ContainerApps.JobServiceBusQueueEventSource(${queue}))`(
           {
@@ -254,8 +264,7 @@ export const JobServiceBusQueueEventSource = Layer.effect(
       }
       const namespace = yield* queue.namespaceName;
       const name = yield* queue.queueName;
-      yield* runInInitContext(
-        host,
+      yield* host.run(
         Effect.gen(function* () {
           const target = { namespaceName: yield* namespace, queueName: yield* name };
           const label = `Service Bus queue ${queue.LogicalId}`;
@@ -278,7 +287,7 @@ export const JobServiceBusQueueEventSource = Layer.effect(
               enqueuedTimeUtc: props.enqueuedTimeUtc,
               applicationProperties,
               metadata: { ...props },
-            });
+            }).pipe(Effect.scoped);
             const messageId = props.messageId ?? String(props.sequenceNumber ?? "");
             // A message that is not completed is redelivered when its lock expires.
             yield* retryLogged(
@@ -298,6 +307,6 @@ export const JobServiceBusQueueEventSource = Layer.effect(
           ),
         ),
       );
-    });
+    }) as ServiceBusQueueEventSourceService;
   }),
 );

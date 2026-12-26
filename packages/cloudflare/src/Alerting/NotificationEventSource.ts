@@ -1,3 +1,4 @@
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { sanitizeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -107,19 +108,19 @@ export interface ConsumeNotificationsProps {
 export function consumeNotifications<Req = never>(
   policy: NotifyingPolicy,
   process: (notification: Notification) => Effect.Effect<void, never, Req | RuntimeContext>,
-): Effect.Effect<void, never, NotificationEventSource>;
+): Effect.Effect<void, never, NotificationEventSource | HandlerRequirements<Req>>;
 export function consumeNotifications<Req = never>(
   policy: NotifyingPolicy,
   props: ConsumeNotificationsProps,
   process: (notification: Notification) => Effect.Effect<void, never, Req | RuntimeContext>,
-): Effect.Effect<void, never, NotificationEventSource>;
-export function consumeNotifications(
+): Effect.Effect<void, never, NotificationEventSource | HandlerRequirements<Req>>;
+export function consumeNotifications<Req = never>(
   policy: NotifyingPolicy,
   propsOrProcess:
     | ConsumeNotificationsProps
-    | ((notification: Notification) => Effect.Effect<void, never, any>),
-  maybeProcess?: (notification: Notification) => Effect.Effect<void, never, any>,
-): Effect.Effect<void, never, NotificationEventSource> {
+    | ((notification: Notification) => Effect.Effect<void, never, Req>),
+  maybeProcess?: (notification: Notification) => Effect.Effect<void, never, Req>,
+): Effect.Effect<void, never, NotificationEventSource | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function" ? [{}, propsOrProcess] : [propsOrProcess, maybeProcess!];
   return NotificationEventSource.use((source) => source(policy, props, process));
@@ -129,7 +130,7 @@ export type NotificationEventSourceService = <Req = never>(
   policy: NotifyingPolicy,
   props: ConsumeNotificationsProps,
   process: (notification: Notification) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 export class NotificationEventSource extends Context.Service<
   NotificationEventSource,

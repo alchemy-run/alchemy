@@ -34,9 +34,9 @@ export const WebhookEventsLive = Layer.effect(
     const makeKey = yield* PublicKey;
     const makeWebhook = yield* EventWebhook;
 
-    return Effect.fn(function* (
+    return Effect.fn(function* <Req>(
       props: WebhookEventsProps,
-      handler: (event: WebhookEvent) => Effect.Effect<void, never, never>,
+      handler: (event: WebhookEvent) => Effect.Effect<void, never, Req>,
     ) {
       const path = webhookEventsPath(props);
       const key = yield* Namespace.push(host.LogicalId, makeKey("DiscordPublicKey", {}));

@@ -1,3 +1,4 @@
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { sanitizeKey, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -64,30 +65,30 @@ export const webhookEndpointLogicalId = (path?: string): string =>
 export function consumeEvents<const E extends readonly StripeEventClass[], Req = never>(
   props: ConsumeEventsProps<E>,
   process: (event: SelectedStripeEvent<E>) => Effect.Effect<void, never, Req | RuntimeContext>,
-): Effect.Effect<void, never, EventSource>;
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
 export function consumeEvents<const E extends readonly StripeEventClass[], Req = never>(
   id: string,
   props: ConsumeEventsProps<E>,
   process: (event: SelectedStripeEvent<E>) => Effect.Effect<void, never, Req | RuntimeContext>,
-): Effect.Effect<void, never, EventSource>;
-export function consumeEvents(
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeEvents<Req = never>(
   idOrProps: string | ConsumeEventsProps,
   propsOrProcess:
     | ConsumeEventsProps
-    | ((event: StripeEventInstance) => Effect.Effect<void, never, any>),
-  maybeProcess?: (event: StripeEventInstance) => Effect.Effect<void, never, any>,
-): Effect.Effect<void, never, EventSource> {
+    | ((event: StripeEventInstance) => Effect.Effect<void, never, Req>),
+  maybeProcess?: (event: StripeEventInstance) => Effect.Effect<void, never, Req>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>> {
   const [id, props, process] =
     typeof idOrProps === "string"
       ? [
           idOrProps,
           propsOrProcess as ConsumeEventsProps,
-          maybeProcess as (event: StripeEventInstance) => Effect.Effect<void, never, any>,
+          maybeProcess as (event: StripeEventInstance) => Effect.Effect<void, never, Req>,
         ]
       : [
           undefined,
           idOrProps as ConsumeEventsProps,
-          propsOrProcess as (event: StripeEventInstance) => Effect.Effect<void, never, any>,
+          propsOrProcess as (event: StripeEventInstance) => Effect.Effect<void, never, Req>,
         ];
   return EventSource.use((source) =>
     source(id ?? webhookEndpointLogicalId(props.path), props, process),
@@ -98,7 +99,7 @@ export type EventSourceService = <E extends readonly StripeEventClass[], Req = n
   id: string,
   props: ConsumeEventsProps<E>,
   process: (event: SelectedStripeEvent<E>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 export class EventSource extends Context.Service<EventSource, EventSourceService>()(
   "Stripe.EventSource",

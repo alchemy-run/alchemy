@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type { ServiceBusEventSourceProps, ServiceBusMessage } from "./QueueEventSource.ts";
 import type { Subscription } from "./Subscription.ts";
@@ -7,7 +8,7 @@ export type SubscriptionEventSourceService = <Req = never>(
   subscription: Subscription,
   props: ServiceBusEventSourceProps,
   handler: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Run a handler for every message an Azure Service Bus topic delivers to a
@@ -100,7 +101,7 @@ export function consumeSubscriptionMessages<
 >(
   subscription: S | Effect.Effect<S, never, SubscriptionReq>,
   handler: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, SubscriptionEventSource | SubscriptionReq>;
+): Effect.Effect<void, never, SubscriptionEventSource | SubscriptionReq | HandlerRequirements<Req>>;
 export function consumeSubscriptionMessages<
   S extends Subscription,
   Req = never,
@@ -109,7 +110,7 @@ export function consumeSubscriptionMessages<
   subscription: S | Effect.Effect<S, never, SubscriptionReq>,
   props: ServiceBusEventSourceProps,
   handler: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, SubscriptionEventSource | SubscriptionReq>;
+): Effect.Effect<void, never, SubscriptionEventSource | SubscriptionReq | HandlerRequirements<Req>>;
 export function consumeSubscriptionMessages<
   S extends Subscription,
   Req = never,
@@ -120,7 +121,11 @@ export function consumeSubscriptionMessages<
     | ServiceBusEventSourceProps
     | ((message: ServiceBusMessage) => Effect.Effect<void, never, Req>),
   maybeHandler?: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, SubscriptionEventSource | SubscriptionReq> {
+): Effect.Effect<
+  void,
+  never,
+  SubscriptionEventSource | SubscriptionReq | HandlerRequirements<Req>
+> {
   const [props, handler] =
     typeof propsOrHandler === "function"
       ? [{} as ServiceBusEventSourceProps, propsOrHandler]

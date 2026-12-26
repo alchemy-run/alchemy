@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import * as Output from "alchemy/Output";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -86,7 +87,7 @@ export const schedule = <Req = never>(
   name: string,
   cron: string,
   handler: (invocation: TimerInvocation) => Effect.Effect<void, never, Req>,
-) =>
+): Effect.Effect<void, never, Function | HandlerRequirements<Req>> =>
   Effect.gen(function* () {
     const host = yield* Function;
     yield* host.trigger(

@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type { Queue } from "./Queue.ts";
 
@@ -32,7 +33,7 @@ export type QueueEventSourceService = <Req = never>(
   queue: Queue,
   props: ServiceBusEventSourceProps,
   handler: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Run a handler for every message sent to an Azure Service Bus
@@ -128,19 +129,19 @@ export const QueueEventSource = Binding.Service<QueueEventSource>(
 export function consumeQueueMessages<Q extends Queue, Req = never, QueueReq = never>(
   queue: Q | Effect.Effect<Q, never, QueueReq>,
   handler: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, QueueEventSource | QueueReq>;
+): Effect.Effect<void, never, QueueEventSource | QueueReq | HandlerRequirements<Req>>;
 export function consumeQueueMessages<Q extends Queue, Req = never, QueueReq = never>(
   queue: Q | Effect.Effect<Q, never, QueueReq>,
   props: ServiceBusEventSourceProps,
   handler: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, QueueEventSource | QueueReq>;
+): Effect.Effect<void, never, QueueEventSource | QueueReq | HandlerRequirements<Req>>;
 export function consumeQueueMessages<Q extends Queue, Req = never, QueueReq = never>(
   queue: Q | Effect.Effect<Q, never, QueueReq>,
   propsOrHandler:
     | ServiceBusEventSourceProps
     | ((message: ServiceBusMessage) => Effect.Effect<void, never, Req>),
   maybeHandler?: (message: ServiceBusMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, QueueEventSource | QueueReq> {
+): Effect.Effect<void, never, QueueEventSource | QueueReq | HandlerRequirements<Req>> {
   const [props, handler] =
     typeof propsOrHandler === "function"
       ? [{} as ServiceBusEventSourceProps, propsOrHandler]
