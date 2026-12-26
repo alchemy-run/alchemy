@@ -37,6 +37,8 @@ import {
   InMemoryService,
   inMemoryState,
   State,
+  type ActionState,
+  type PersistedState,
   type ResourceState,
   type ResourceStatus,
 } from "@/State";
@@ -94,7 +96,7 @@ const resolveStackId = Effect.gen(function* () {
   });
 });
 
-const seed = (resources: Record<string, ResourceState>) =>
+const seed = (resources: Record<string, PersistedState>) =>
   Effect.gen(function* () {
     const { name, stage } = yield* resolveStackId;
     const state = yield* yield* State;
@@ -104,6 +106,19 @@ const seed = (resources: Record<string, ResourceState>) =>
   });
 
 const instanceId = "852f6ec2e19b66589825efe14dca2971";
+
+const actionRow = (fqn: string): ActionState => ({
+  kind: "action",
+  status: "ran",
+  fqn,
+  logicalId: fqn,
+  namespace: undefined,
+  actionType: "Sync",
+  inputHash: "hash",
+  input: {},
+  output: { ok: true },
+  downstream: [],
+});
 
 const makePlan = <A, Err = never, Req = never>(
   effect: Effect.Effect<A, Err, Req>,
@@ -4607,6 +4622,22 @@ describe("type aliases", { tags: ["unit", "local"] }, () => {
   });
 });
 
+test(
+  "a resource declared where an Action's row is plans a create",
+  Effect.gen(function* () {
+    yield* seed({ Sync: actionRow("Sync") });
+
+    const plan = yield* makePlan(Bucket("Sync", { name: "b" }));
+
+    expect(plan.resources.Sync?.action).toEqual("create");
+    expect(plan.resources.Sync?.state).toBeUndefined();
+    expect(Object.keys(plan.deletions)).toHaveLength(0);
+    // The create overwrites the row, so nothing drops it separately.
+    expect(Object.keys(plan.actionDeletions)).toHaveLength(0);
+  }),
+  { tags: ["unit", "local"] },
+);
+
 describe("zombie rows", { tags: ["unit", "local"] }, () => {
   // A state row whose resource type has no registered provider (the type
   // was removed from the program, or renamed without an alias) is FATAL:
@@ -5599,6 +5630,44 @@ describe("renamed resources (renamedFrom)", { tags: ["unit", "local"] }, () => {
           "a state row of a different type ('Test.Queue') already occupies 'NewBucket'",
         );
       }
+    }),
+  );
+
+  test(
+    "an Action's row at the new FQN does not block the migration",
+    Effect.gen(function* () {
+      // An Action has no cloud resource to abandon, unlike a foreign-typed row.
+      yield* seed({ NewBucket: actionRow("NewBucket"), OldBucket: bucketRow("OldBucket") });
+
+      const plan = yield* Effect.gen(function* () {
+        yield* Bucket("NewBucket", { name: "b" }).pipe(renamedFrom("OldBucket"));
+        return {};
+      }).pipe(makePlan);
+
+      const node = plan.resources.NewBucket!;
+      expect(node.action).toEqual("update");
+      expect(node.renamedFrom).toEqual(["OldBucket"]);
+      expect(node.state?.instanceId).toEqual(instanceId);
+      expect(Object.keys(plan.deletions)).toHaveLength(0);
+    }),
+  );
+
+  test(
+    "an Action's row at a former FQN is dropped, not migrated",
+    Effect.gen(function* () {
+      yield* seed({ OldBucket: actionRow("OldBucket") });
+
+      const plan = yield* Effect.gen(function* () {
+        yield* Bucket("NewBucket", { name: "b" }).pipe(renamedFrom("OldBucket"));
+        return {};
+      }).pipe(makePlan);
+
+      const node = plan.resources.NewBucket!;
+      expect(node.action).toEqual("create");
+      expect(node.state).toBeUndefined();
+      expect(node.renamedFrom).toBeUndefined();
+      expect(plan.actionDeletions.OldBucket?.action).toEqual("delete");
+      expect(Object.keys(plan.deletions)).toHaveLength(0);
     }),
   );
 
