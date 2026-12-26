@@ -421,9 +421,9 @@ export const make = <
       build: Effect.Effect<Implementation["handle"], E, R>,
       options: LayerOptions = {},
     ) {
-      return Layer.effect(
-        Tag,
-        Effect.map(build, (handle): Implementation => ({ handle, options })),
+      return build.pipe(
+        Effect.map((handle): Implementation => ({ handle, options })),
+        Layer.effect(Tag),
       );
     }
   } as unknown as QueryClass<
@@ -558,10 +558,13 @@ export const host = (
       Effect.onExit((exit) => {
         const outcome = Exit.isSuccess(exit)
           ? "ok"
-          : Option.match(Cause.findErrorOption(exit.cause), {
-              onNone: () => "defect",
-              onSome: Telemetry.outcomeOf,
-            });
+          : exit.cause.pipe(
+              Cause.findErrorOption,
+              Option.match({
+                onNone: () => "defect",
+                onSome: Telemetry.outcomeOf,
+              }),
+            );
         return Effect.andThen(
           Effect.annotateCurrentSpan("domain.outcome", outcome),
           Telemetry.record(Telemetry.queries, {

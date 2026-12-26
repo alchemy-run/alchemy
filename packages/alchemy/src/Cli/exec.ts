@@ -254,7 +254,7 @@ const runBunDevWatcher = (options: DevOptions) =>
     (tracker) => Effect.promise(() => tracker.close()),
   ).pipe(
     Effect.flatMap((tracker) =>
-      Effect.raceFirst(devKeepAlive(runDev(options)).pipe(Effect.scoped), nextChange(tracker)),
+      runDev(options).pipe(devKeepAlive, Effect.scoped, Effect.raceFirst(nextChange(tracker))),
     ),
     Effect.flatMap((paths) =>
       paths === undefined

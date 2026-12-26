@@ -2,6 +2,7 @@ import type * as Lambda from "@distilled.cloud/aws/lambda";
 import * as Binding from "alchemy/Binding";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Stream as KinesisStream } from "./Stream.ts";
 
 export type KinesisEventRecord = import("aws-lambda").KinesisStreamRecord;
@@ -144,7 +145,7 @@ export type StreamEventSourceService = <E = never, Req = never>(
   stream: KinesisStream,
   props: StreamEventSourceProps,
   process: StreamRecordsHandler<E, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Subscribe a runtime to batches of records from a Kinesis stream.

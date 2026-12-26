@@ -31,6 +31,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
+import { captureServices } from "alchemy/Runtime/CaptureServices";
 import type { ProcessServices } from "alchemy/Runtime/Process";
 import type { ProcessContext } from "alchemy/Runtime/ServerHost";
 import { RuntimeContext, packEnvValueKeepRedacted, readEnvValue } from "alchemy/RuntimeContext";
@@ -868,8 +869,13 @@ export const Compute: Platform<
     const env: Record<string, unknown> = {};
     let runtimeContext: ComputeRuntimeContext;
     const run: ProcessContext["run"] = (effect) =>
-      Effect.sync(() => {
-        runners.push(effect.pipe(Effect.provideService(RuntimeContext, runtimeContext)));
+      Effect.map(captureServices(), (services) => {
+        runners.push(
+          effect.pipe(
+            Effect.provideService(RuntimeContext, runtimeContext),
+            Effect.provide(services),
+          ),
+        );
       });
 
     const serve = <Req = never>(handler: HttpEffect<Req>) =>

@@ -21,7 +21,8 @@ export class AuthProviders extends Context.Service<
  * does), otherwise a fresh one for this build. `Stack.build` provides it,
  * so callers never supply an empty registry.
  */
-export const AuthProvidersLive = Layer.effect(
-  AuthProviders,
-  Effect.serviceOption(AuthProviders).pipe(Effect.map(Option.getOrElse(() => ({})))),
+export const AuthProvidersLive = AuthProviders.pipe(
+  Effect.serviceOption,
+  Effect.map(Option.getOrElse(() => ({}))),
+  Layer.effect(AuthProviders),
 );

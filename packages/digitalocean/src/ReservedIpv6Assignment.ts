@@ -85,7 +85,10 @@ export const ReservedIpv6AssignmentProvider = () =>
     read: Effect.fn(function* ({ olds, output }) {
       const ip = output?.ip ?? olds.ip;
       const dropletId = yield* assignedDropletId(ip);
-      return Option.getOrUndefined(Option.map(dropletId, (id) => ({ ip, dropletId: id })));
+      return dropletId.pipe(
+        Option.map((id) => ({ ip, dropletId: id })),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!("ip" in news) || !isResolved(news.ip) || news.ip !== olds.ip) {
