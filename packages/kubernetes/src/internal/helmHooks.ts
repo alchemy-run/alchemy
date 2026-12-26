@@ -1,329 +1,301 @@
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
-import * as Data from "effect/Data";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import * as Schema from "effect/Schema";
-import {
-  createNamedObject,
-  decodeNamedObject,
-  deleteObservedObject,
-  isKubernetesConflict,
-  KubernetesHookCreateUncertain,
-  observeDeletion,
-  observeNamedObject,
-} from "../Client.ts";
+import { applyObject, deleteObject, readObject } from "../Client.ts";
 import type { ClusterTransport } from "../ClusterAdapter.ts";
 import {
-  isCustomResourceDefinition,
   kubernetesObjectKey,
-  kubernetesPhysicalObjectKey,
   toKubernetesObjectRef,
   type KubernetesObjectDefinition,
   type KubernetesObjectRef,
 } from "../Objects.ts";
-import { appliedObjectsMatch } from "./declared.ts";
-import { HelmError, hookDeletionPolicies, type HelmHookSettings, type HookPhase } from "./helm.ts";
+import { HelmError } from "./helm.ts";
 
-const hookStamp = {
-  owner: "alchemy.run/helm-hook-owner",
-  run: "alchemy.run/helm-hook-run",
-} as const;
+/** The events a deploy or destroy runs. `test` and rollback hooks never run. */
+export type HookPhase =
+  | "pre-install"
+  | "post-install"
+  | "pre-upgrade"
+  | "post-upgrade"
+  | "pre-delete"
+  | "post-delete";
+
+type HookDeletePolicy = "before-hook-creation" | "hook-succeeded" | "hook-failed";
+
+const helmEvents = new Set([
+  "pre-install",
+  "post-install",
+  "pre-upgrade",
+  "post-upgrade",
+  "pre-delete",
+  "post-delete",
+  "pre-rollback",
+  "post-rollback",
+  "test",
+  "test-success",
+]);
+
+const annotationOf = (object: KubernetesObjectDefinition, name: string) => {
+  const value: unknown = object.metadata?.annotations?.[name];
+  return typeof value === "string" ? value : undefined;
+};
+
+const commaList = (value: string | undefined) =>
+  value === undefined ? [] : value.split(",").map((item) => item.trim().toLowerCase());
+
+/** Whether an object is a Helm hook, of any event. */
+export const isHelmHook = (object: KubernetesObjectDefinition) =>
+  annotationOf(object, "helm.sh/hook") !== undefined;
+
+/** The events a hook runs on. Like Helm, a hook naming an unknown event never runs. */
+const hookEvents = (hook: KubernetesObjectDefinition) => {
+  const events = commaList(annotationOf(hook, "helm.sh/hook"));
+  return events.every((event) => helmEvents.has(event)) ? events : [];
+};
+
+/** Whether a deploy or destroy ever runs the hook. */
+export const isLifecycleHook = (hook: KubernetesObjectDefinition) =>
+  hookEvents(hook).some((event) => !event.startsWith("test") && !event.endsWith("-rollback"));
+
+/** Whether a destroy runs the hook. */
+export const isDeleteHook = (hook: KubernetesObjectDefinition) =>
+  hookEvents(hook).some((event) => event.endsWith("-delete"));
+
+/** Helm reads anything that isn't an integer as 0. */
+const hookWeight = (hook: KubernetesObjectDefinition) => {
+  const weight = annotationOf(hook, "helm.sh/hook-weight") ?? "";
+  return /^[+-]?\d+$/.test(weight) ? Number(weight) : 0;
+};
+
+const hasDeletePolicy = (hook: KubernetesObjectDefinition, policy: HookDeletePolicy) => {
+  const policies = commaList(annotationOf(hook, "helm.sh/hook-delete-policy"));
+  return policies.length === 0 ? policy === "before-hook-creation" : policies.includes(policy);
+};
+
+/**
+ * The hooks of one phase in the order Helm runs them: by weight, then name.
+ * The sort is stable, so ties keep the kind order `helm template` rendered.
+ */
+export const hooksOf = (hooks: ReadonlyArray<KubernetesObjectDefinition>, phase: HookPhase) =>
+  Arr.sortBy(
+    Order.mapInput(Order.Number, hookWeight),
+    Order.mapInput(Order.String, (hook: KubernetesObjectDefinition) => hook.metadata.name),
+  )(hooks.filter((hook) => hookEvents(hook).includes(phase)));
+
+const ownerAnnotation = "alchemy.run/helm-hook-owner";
+
+/**
+ * A Job is only readable until its TTL removes it, and one with a TTL of a
+ * few seconds can be gone before its result is read.
+ */
+const minimumJobTtlSeconds = 60;
+
 const pollInterval = Schedule.spaced("500 millis");
-const timeout = "5 minutes";
 
-export const prepareHook = (
-  declaration: KubernetesObjectDefinition,
-  settings: HelmHookSettings,
-) => {
-  const ref = toKubernetesObjectRef(declaration);
-  return {
-    declaration,
-    ref,
-    identity: kubernetesPhysicalObjectKey(ref),
-    ...settings,
-    // Go compares strings in byte order. Most Kubernetes names are ASCII, but
-    // some kinds use the more permissive URL path-segment name rules.
-    nameBytes: Buffer.from(ref.name),
-    execution:
-      ref.apiVersion === "batch/v1" && ref.kind === "Job"
-        ? "job"
-        : ref.apiVersion === "v1" && ref.kind === "Pod"
-          ? "pod"
-          : "accepted",
-  } as const;
-};
-
-export type PreparedHook = ReturnType<typeof prepareHook>;
-
-/** Helm's kind order is already present in the render and is stable on ties. */
-export const orderHooks = Arr.sortBy(
-  Order.mapInput(Order.BigInt, (hook: PreparedHook) => hook.weight),
-  Order.mapInput(
-    Order.make<Uint8Array>((a, b) => Buffer.compare(a, b)),
-    (hook: PreparedHook) => hook.nameBytes,
-  ),
-);
-
-const PodPhase = Schema.Literals(["Pending", "Running", "Succeeded", "Failed", "Unknown"]);
-const decodePod = Schema.decodeUnknownResult(
-  Schema.Struct({
-    status: Schema.optionalKey(Schema.Struct({ phase: Schema.optionalKey(PodPhase) })),
-  }),
-);
-const decodeJob = Schema.decodeUnknownResult(
-  Schema.Struct({
-    status: Schema.optionalKey(
-      Schema.Struct({
-        conditions: Schema.Array(
-          Schema.Struct({
-            type: Schema.String,
-            status: Schema.Literals(["True", "False", "Unknown"]),
-          }),
-        ).pipe(Schema.optionalKey),
-      }),
-    ),
-  }),
-);
-
-const failure = (ref: KubernetesObjectRef, message: string) =>
-  new HelmError({ message: `Helm hook ${kubernetesObjectKey(ref)}: ${message}` });
-
-class HelmHookTerminalFailure extends Data.TaggedError("HelmHookTerminalFailure")<{
-  readonly message: string;
-}> {}
-
-const hookStatus = (hook: PreparedHook, raw: unknown) => {
-  if (hook.execution === "job") {
-    const job = decodeJob(raw);
-    if (Result.isFailure(job)) return "Invalid";
-    const conditions = job.success.status?.conditions;
-    const observed = (type: string) =>
-      conditions?.some((c) => c.type === type && c.status === "True");
-    return observed("Failed") ? "Failed" : observed("Complete") ? "Succeeded" : "Pending";
-  }
-  const pod = decodePod(raw);
-  if (Result.isFailure(pod)) return "Invalid";
-  const phase = pod.success.status?.phase;
-  return phase === "Failed" || phase === "Succeeded" ? phase : "Pending";
-};
-
-/** Wait on the named workload's concrete execution, not just object readiness. */
-export const awaitHookCompletion = Effect.fn(function* <E, R>(
-  hook: PreparedHook,
-  uid: string,
-  observe: Effect.Effect<Effect.Success<ReturnType<typeof observeNamedObject>>, E, R>,
-) {
-  if (hook.execution === "accepted") return "Succeeded" as const;
-  return yield* Effect.gen(function* () {
-    const live = yield* observe;
-    if (Option.isNone(live) || live.value.metadata.uid !== uid)
-      return yield* failure(hook.ref, "disappeared or was replaced before completion");
-    const status = hookStatus(hook, live.value.raw);
-    if (status === "Invalid")
-      return yield* failure(hook.ref, "API returned invalid workload status");
-    return status;
-  }).pipe(
-    Effect.repeat({ while: (status) => status === "Pending", schedule: pollInterval }),
-    Effect.timeoutOrElse({
-      duration: timeout,
-      orElse: () => Effect.fail(failure(hook.ref, "timed out waiting for Kubernetes")),
-    }),
-  );
-});
-
-const remove = Effect.fn(function* (transport: ClusterTransport, hook: PreparedHook, uid: string) {
-  // Deleting a CRD would cascade unrelated custom resources.
-  if (isCustomResourceDefinition(hook.ref)) return "Retained" as const;
-  return yield* Effect.gen(function* () {
-    const outcome = yield* deleteObservedObject(transport, { ...hook.ref, uid }, "Foreground");
-    if (outcome !== "Deleted") return outcome;
-    const current = yield* observeDeletion(transport, { ...hook.ref, uid });
-    return Option.isSome(current) ? ("Replaced" as const) : ("Absent" as const);
-  }).pipe(
-    Effect.timeoutOrElse({
-      duration: timeout,
-      orElse: () => Effect.fail(failure(hook.ref, "timed out deleting the previous object")),
-    }),
-  );
-});
-
-type Receipt = Result.Result.Success<ReturnType<typeof decodeNamedObject>>;
-const matchesRun = (
-  receipt: Receipt,
-  annotated: KubernetesObjectDefinition,
-  owner: string,
-  run: string,
-) =>
-  !receipt.metadata.deletionTimestamp &&
-  receipt.metadata.annotations?.[hookStamp.owner] === owner &&
-  receipt.metadata.annotations[hookStamp.run] === run &&
-  appliedObjectsMatch(receipt.raw, annotated, annotated);
-
-const ensureHook = Effect.fn(function* (
-  transport: ClusterTransport,
-  hook: PreparedHook,
-  owner: string,
-  run: string,
-) {
-  const annotated = {
-    ...hook.declaration,
-    metadata: {
-      ...hook.declaration.metadata,
-      annotations: {
-        ...hook.declaration.metadata.annotations,
-        [hookStamp.owner]: owner,
-        [hookStamp.run]: run,
-      },
-    },
+interface LiveObject {
+  metadata?: { uid?: string; annotations?: Record<string, string> };
+  status?: {
+    phase?: string;
+    conditions?: { type?: string; status?: string; message?: string }[];
   };
-  const initial = yield* observeNamedObject(transport, hook.ref);
-  if (Option.isSome(initial)) {
-    const receipt = initial.value;
-    const { annotations, uid } = receipt.metadata;
-    if (annotations?.[hookStamp.owner] !== owner) {
-      return yield* failure(
-        hook.ref,
-        "name already belongs to an object outside this chart instance",
-      );
-    }
-    if (annotations[hookStamp.run] === run) {
-      if (!matchesRun(receipt, annotated, owner, run)) {
-        return yield* failure(
-          hook.ref,
-          "retained hook does not match the rendered declaration or is being deleted; inspect it before retrying",
+}
+
+const isJob = (ref: KubernetesObjectRef) => ref.kind === "Job" && ref.apiVersion === "batch/v1";
+const isCrd = (object: KubernetesObjectDefinition) => object.kind === "CustomResourceDefinition";
+const isPod = (ref: KubernetesObjectRef) => ref.kind === "Pod" && ref.apiVersion === "v1";
+
+const describe = (ref: KubernetesObjectRef) =>
+  `${ref.kind} ${ref.namespace === undefined ? "" : `${ref.namespace}/`}${ref.name}`;
+
+/** Read an object, or `undefined` when it doesn't exist. */
+const observe = (transport: ClusterTransport, object: KubernetesObjectRef) =>
+  readObject({ transport, object }).pipe(
+    // A wait can outlast an API server restart. The caller's timeout bounds it.
+    Effect.retry({
+      while: (error) =>
+        error._tag === "KubernetesApiError" &&
+        "statusCode" in error &&
+        Number(error.statusCode) >= 500,
+      schedule: Schedule.max([Schedule.spaced("2 seconds"), Schedule.recurs(30)]),
+    }),
+    Effect.map((live) => live as LiveObject | undefined),
+    Effect.catchTag("KubernetesNotFound", () => Effect.undefined),
+  );
+
+/** Delete objects and wait until every one of them is gone from the API server. */
+export const deleteAndWait = Effect.fn(function* (
+  transport: ClusterTransport,
+  objects: ReadonlyArray<KubernetesObjectRef>,
+  timeout: Duration.Input,
+) {
+  const deleted: { object: KubernetesObjectRef; uid: string | undefined }[] = [];
+  for (const object of objects) {
+    const live = yield* observe(transport, object);
+    if (live === undefined) continue;
+    yield* deleteObject({ transport, object });
+    deleted.push({ object, uid: live.metadata?.uid });
+  }
+  yield* Effect.forEach(
+    deleted,
+    ({ object, uid }) =>
+      observe(transport, object).pipe(
+        Effect.repeat({
+          // An object recreated under the same name has another UID.
+          while: (live) => live !== undefined && live.metadata?.uid === uid,
+          schedule: pollInterval,
+        }),
+        Effect.timeoutOrElse({
+          duration: timeout,
+          orElse: () =>
+            Effect.fail(
+              new HelmError({ message: `Timed out waiting for ${describe(object)} to be deleted` }),
+            ),
+        }),
+      ),
+    { concurrency: 8, discard: true },
+  );
+});
+
+/** Wait for a Job to complete or a Pod to succeed. Helm waits on no other kind. */
+const awaitHook = (transport: ClusterTransport, ref: KubernetesObjectRef, name: string) =>
+  observe(transport, ref).pipe(
+    Effect.flatMap((live) => {
+      if (live === undefined) {
+        return Effect.fail(new HelmError({ message: `${name} was deleted before it finished` }));
+      }
+      const condition = (type: string) =>
+        live.status?.conditions?.find((c) => c.type === type && c.status === "True");
+      const failed = isJob(ref) ? condition("Failed") : undefined;
+      if (failed || (isPod(ref) && live.status?.phase === "Failed")) {
+        return Effect.fail(
+          new HelmError({
+            message: `${name} failed${failed?.message ? `: ${failed.message}` : ""}`,
+          }),
         );
       }
-      return uid;
-    }
-    if (
-      !hook.policies.has(hookDeletionPolicies.beforeCreation) ||
-      isCustomResourceDefinition(hook.ref)
-    ) {
-      return yield* failure(
-        hook.ref,
-        "a previous hook still exists and cannot be replaced under its deletion policy",
+      return Effect.succeed(
+        isJob(ref) ? condition("Complete") !== undefined : live.status?.phase === "Succeeded",
       );
-    }
-    const outcome = yield* remove(transport, hook, uid);
-    if (outcome === "Replaced") {
-      return yield* failure(
-        hook.ref,
-        "the previous hook was replaced while being deleted; refusing to create",
-      );
-    }
-  }
+    }),
+    Effect.repeat({ until: (finished) => finished, schedule: pollInterval }),
+  );
 
-  return yield* createNamedObject(transport, annotated).pipe(
-    Effect.flatMap((raw) =>
-      Effect.gen(function* () {
-        const receipt = decodeNamedObject(raw, hook.ref);
-        if (Result.isFailure(receipt)) {
-          if (receipt.failure.reason === "Malformed")
-            return yield* new KubernetesHookCreateUncertain({
-              message: `Helm hook ${kubernetesObjectKey(hook.ref)}: API returned no usable creation receipt`,
-            });
-          return yield* receipt.failure;
-        }
-        // A 201 can describe a mutating admission result. Server-added fields
-        // may differ, but do not claim a modified declaration as our witness.
-        if (!matchesRun(receipt.success, annotated, owner, run)) {
-          return yield* failure(
-            hook.ref,
-            "created object does not match the rendered hook declaration or ownership stamp",
-          );
-        }
-        return receipt.success.metadata.uid;
-      }),
-    ),
-    Effect.catchIf(
-      (error) => error instanceof KubernetesHookCreateUncertain || isKubernetesConflict(error),
-      (original) =>
-        Effect.gen(function* () {
-          const observed = yield* Effect.exit(observeNamedObject(transport, hook.ref));
-          if (Exit.isFailure(observed))
-            return yield* Cause.fail(original).pipe(
-              Cause.combine(observed.cause),
-              Effect.failCause,
-            );
-          if (
-            Option.isSome(observed.value) &&
-            matchesRun(observed.value.value, annotated, owner, run)
-          )
-            return observed.value.value.metadata.uid;
-          return yield* original;
-        }),
+/** Mark the hook as this chart's, and keep a finished Job long enough to read it. */
+const stampHook = (hook: KubernetesObjectDefinition, owner: string) => {
+  const stamped = {
+    ...hook,
+    metadata: {
+      ...hook.metadata,
+      annotations: { ...hook.metadata.annotations, [ownerAnnotation]: owner },
+    },
+  };
+  const spec = hook.spec as { ttlSecondsAfterFinished?: unknown } | undefined;
+  const ttl = spec?.ttlSecondsAfterFinished;
+  return isJob(toKubernetesObjectRef(hook)) && typeof ttl === "number" && ttl < minimumJobTtlSeconds
+    ? { ...stamped, spec: { ...spec, ttlSecondsAfterFinished: minimumJobTtlSeconds } }
+    : stamped;
+};
+
+/**
+ * Run every hook of one phase the way Helm does: one at a time, each created
+ * afresh and waited on before the next. Hooks are deleted by their
+ * `helm.sh/hook-delete-policy` when the phase ends.
+ *
+ * Helm deletes whatever has the hook's name before creating it. This refuses
+ * to touch an object that isn't stamped with `owner` or listed in `managed`,
+ * the chart's ordinary objects.
+ */
+export const runHooks = Effect.fn(function* <E, R>({
+  transport,
+  hooks,
+  phase,
+  owner,
+  managed,
+  timeout,
+  redactions,
+  note,
+}: {
+  transport: ClusterTransport;
+  hooks: ReadonlyArray<KubernetesObjectDefinition>;
+  phase: HookPhase;
+  owner: string;
+  managed: ReadonlyArray<KubernetesObjectRef>;
+  timeout: Duration.Input;
+  redactions: ReadonlyArray<string>;
+  note: (message: string) => Effect.Effect<void, E, R>;
+}) {
+  const succeeded: KubernetesObjectDefinition[] = [];
+  const managedKeys = new Set(managed.map(kubernetesObjectKey));
+
+  // Helm never deletes a CRD: that would delete every object of its kind.
+  const remove = (hook: KubernetesObjectDefinition) =>
+    isCrd(hook) ? Effect.void : deleteAndWait(transport, [toKubernetesObjectRef(hook)], timeout);
+  const removeSucceeded = Effect.suspend(() =>
+    Effect.forEach(
+      succeeded.filter((hook) => hasDeletePolicy(hook, "hook-succeeded")).reverse(),
+      remove,
+      { discard: true },
     ),
   );
-});
 
-type Cleanup = { hook: PreparedHook; uid: string };
+  for (const hook of hooksOf(hooks, phase)) {
+    const ref = toKubernetesObjectRef(hook);
+    const name = `Helm ${phase} hook ${describe(ref)}`;
+    yield* note(`Running ${phase} hook ${describe(ref)}...`);
 
-const cleanupHooks = Effect.fn(function* (transport: ClusterTransport, cleanup: Cleanup[]) {
-  // Each observed UID is independently safe to remove. Don't lose errors or
-  // skip the remaining deletions if one of them fails.
-  const exits = yield* Effect.forEach(cleanup, ({ hook, uid }) =>
-    Effect.exit(remove(transport, hook, uid)),
-  );
-  const failures = exits.filter(Exit.isFailure);
-  if (failures.length) {
-    return yield* Effect.failCause(
-      Cause.fromReasons(failures.flatMap((exit) => exit.cause.reasons)),
+    const live = yield* observe(transport, ref);
+    if (live !== undefined && !isCrd(hook)) {
+      if (
+        live.metadata?.annotations?.[ownerAnnotation] !== owner &&
+        !managedKeys.has(kubernetesObjectKey(ref))
+      ) {
+        return yield* new HelmError({
+          message: `${name} would replace an object this chart didn't create. Delete that object, or rename one of them, and deploy again.`,
+        });
+      }
+      if (hasDeletePolicy(hook, "before-hook-creation")) yield* remove(hook);
+    }
+
+    const applied = yield* applyObject({
+      transport,
+      object: stampHook(hook, owner),
+      redactions,
+    }).pipe(
+      Effect.as(true),
+      // A destroy that is run again can find the hook's namespace or kind
+      // already gone, and with it whatever the hook would have cleaned up.
+      Effect.catchIf(
+        (error) => error._tag === "KubernetesNotFound" && phase.endsWith("-delete"),
+        () => Effect.succeed(false),
+      ),
     );
-  }
-});
+    if (!applied) continue;
 
-export const runHookPhase = Effect.fn(function* <E, R>(
-  transport: ClusterTransport,
-  hooks: readonly PreparedHook[],
-  phase: HookPhase,
-  owner: string,
-  revision: string,
-  guard: (ref: KubernetesObjectRef) => Effect.Effect<boolean, E, R> = () => Effect.succeed(true),
-) {
-  const cleanup: Cleanup[] = [];
-  const run = revision + ":" + phase;
-  yield* Effect.forEach(
-    hooks,
-    (hook) =>
-      Effect.gen(function* () {
-        if (!(yield* guard(hook.ref))) return;
-        const uid = yield* ensureHook(transport, hook, owner, run);
-        const status = yield* awaitHookCompletion(
-          hook,
-          uid,
-          observeNamedObject(transport, hook.ref),
-        );
-        if (status === "Failed") {
-          if (hook.policies.has(hookDeletionPolicies.failed)) cleanup.push({ hook, uid });
-          return yield* new HelmHookTerminalFailure({
-            message: `Helm hook ${kubernetesObjectKey(hook.ref)}: Kubernetes reported a terminal failure`,
-          });
-        }
-        if (hook.policies.has(hookDeletionPolicies.succeeded)) cleanup.push({ hook, uid });
-      }),
-    { discard: true },
-  ).pipe(
-    // A timeout, uncertain outcome or interruption may leave an active workload.
-    // Keep it *and* its dependencies so the same generation can be resumed.
-    Effect.onExitIf(
-      (exit) => {
-        if (Exit.isSuccess(exit)) return true;
-        const cause = exit.cause;
-        return (
-          !Cause.hasInterrupts(cause) &&
-          !Cause.hasDies(cause) &&
-          cause.reasons.some(
-            (reason) =>
-              Cause.isFailReason(reason) && reason.error instanceof HelmHookTerminalFailure,
-          )
-        );
-      },
-      () => Effect.interruptible(cleanupHooks(transport, cleanup.toReversed())),
-    ),
-  );
+    if (isJob(ref) || isPod(ref)) {
+      yield* awaitHook(transport, ref, name).pipe(
+        Effect.timeoutOrElse({
+          duration: timeout,
+          orElse: () =>
+            Effect.fail(
+              new HelmError({
+                message: `${name} didn't finish in time. Set \`timeout\` on the HelmChart to wait longer.`,
+              }),
+            ),
+        }),
+        // The hook's own failure is the one to report, so a failed cleanup
+        // doesn't replace it.
+        Effect.tapError(() =>
+          (hasDeletePolicy(hook, "hook-failed") ? remove(hook) : Effect.void).pipe(
+            Effect.andThen(removeSucceeded),
+            Effect.ignore,
+          ),
+        ),
+      );
+    }
+    succeeded.push(hook);
+  }
+
+  yield* removeSucceeded;
 });

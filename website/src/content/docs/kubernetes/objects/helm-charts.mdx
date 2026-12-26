@@ -103,72 +103,69 @@ then CRDs, then everything else, so a chart's own custom resources
 find their definitions. Set `includeCrds: false` when the CRDs are
 managed elsewhere.
 
-## Lifecycle hooks
+## Hooks
 
-Hooks are skipped by default. For a chart that generates certificates or
-runs migrations in a hook, set `hooks: true` on `Kubernetes.HelmChart`.
-Alchemy creates the managed Namespace first, then runs `pre-install`
-before applying ordinary objects and `post-install` afterwards. Updates
-use `pre-upgrade` and `post-upgrade`; an unchanged deploy or drift repair
-doesn't run them again. On destroy, `pre-delete` runs before ordinary
-objects are removed and `post-delete` after they disappear but before
-the managed Namespace is deleted. Only Namespaces are bootstrapped for
-pre-install hooks. If a pre-install hook uses a custom kind, install its
-CRD beforehand.
+Some charts do part of their work in hooks: Jobs that migrate a
+database, or create the certificate a webhook needs. Alchemy runs them
+at the points Helm does:
 
-Within each phase, hooks run serially by numeric weight, then name, keeping
-Helm's rendered kind order for ties. A Job must complete and a Pod must
-succeed within five minutes; for other hooks, API acceptance is enough.
-Post-install and post-upgrade do not wait for every ordinary Deployment to
-roll out. Test and rollback hooks are ignored. Supported hooks need a
-concrete `metadata.name` so a retry can find the same object.
+| When | Hooks |
+| --- | --- |
+| First deploy | `pre-install`, apply the objects, `post-install` |
+| The chart, its version, or its values change | `pre-upgrade`, apply the objects, `post-upgrade` |
+| Destroy | `pre-delete`, delete the objects, `post-delete` |
 
-Alchemy honors `hook-succeeded`, `hook-failed`, and `before-hook-creation`.
-The last is the default only if no deletion policy is set. Retained hook
-objects are not ordinary managed objects and aren't automatically pruned;
-deletion policies never remove hook CRDs. If a Job or Pod is still running,
-or Alchemy cannot determine its result, Alchemy leaves it and its hook
-dependencies in place for a retry. A conflicting object owned by
-another chart or created by hand isn't adopted or deleted.
+Hooks run one at a time, ordered by `helm.sh/hook-weight` and then by
+name. Alchemy waits for a hook Job or Pod to finish before it goes on.
+A deploy that changes nothing in the chart runs no hooks. The chart's
+Namespace and CRDs are applied before the `pre-install` hooks and
+deleted after the `post-delete` ones.
 
-**Design hooks with idempotent side effects.** A retry can reuse a surviving
-hook of the same generation if its declared fields still match. If a TTL
-or deletion policy already removed it, a retry can run it again. A failed
-first install has no completed inventory to roll back: retry it or inspect
-and clean up the partial install. Delete hooks use their installed manifests,
-not a fresh render; these manifests can contain secrets, so configure state
-encryption accordingly.
+A slow migration can need more than the default 5 minutes. `timeout`
+limits each wait, like `helm install --timeout`:
 
-With hooks enabled, Alchemy records each ordinary object's Kubernetes UID.
-Later applies and deletes use that UID rather than take over a replacement
-with the same name. A repair of a missing, previously tracked object uses a
-named create, which cannot overwrite an object that reclaims the name while
-the repair is running. If that create's response is lost and ownership
-cannot be proven, inspect the live object before continuing.
+```typescript
+const app = yield* Kubernetes.HelmChart("App", {
+  cluster,
+  chart: "./charts/app",
+  timeout: "20 minutes",
+});
+```
 
-If a tracked child was replaced, Alchemy leaves its managed Namespace intact
-when it observes that replacement, to avoid deleting the child indirectly.
-A live object in historical state without a recorded UID blocks guarded
-deletion. Verify the live object's ownership and reconcile the chart to
-record its UID before trying again. A matching manifest alone isn't proof
-that the live object is the original.
+### When a Hook Fails
 
-Alchemy also checks the managed Namespace UID before running delete hooks.
-Kubernetes does not offer an atomic Namespace UID precondition on creating
-a namespaced object. Don't recreate a managed Namespace during deploy or
-destroy. Removing a managed Namespace normally removes its contents.
+A failed hook fails the deploy, and nothing after it is applied. Fix
+the cause and deploy again: Alchemy replaces the failed Job and runs
+all of that event's hooks again, including the ones that succeeded. So
+hooks must be safe to run twice, as they must be under Helm.
 
+### What's Left in the Cluster
+
+`helm.sh/hook-delete-policy` decides when a hook's object is deleted.
+Without one, a finished hook stays until its next run replaces it, and
+a destroy leaves it behind. That is Helm's behavior too.
+
+### Differences from Helm
+
+- A hook never replaces an object the chart didn't create. The deploy
+  fails and names the object, where Helm would delete it. Hooks left
+  over from a `helm install` count, so delete those first.
+- Templates always render as an install. A hook the chart renders only
+  under `.Release.IsUpgrade` doesn't run.
+- A hook Job with a `ttlSecondsAfterFinished` under 60 is kept for 60
+  seconds, so its result can be read.
+- `helm test` and rollback hooks don't run.
 
 ## No Helm release
 
 Alchemy doesn't create a Helm release. `helm list` won't show the
 chart, and `helm upgrade` or `helm rollback` don't apply. Alchemy
-records the ordinary objects it applied and, on each update:
+records every object it applied, apart from hooks, and, on each update:
 
 - applies the new render,
 - deletes objects that were in the previous render but not in the
   new one,
-- on destroy, deletes the ordinary objects it manages.
+- on destroy, deletes every object it applied.
 
 To move a chart that's currently installed with `helm install` under
 Alchemy, run `helm uninstall` first, then deploy the `HelmChart`.
@@ -179,7 +176,8 @@ Alchemy, run `helm uninstall` first, then deploy the `HelmChart`.
 - `namespace` is the namespace the chart rendered into.
 - `chart` is the chart reference.
 - `version` is the pinned version, if any.
-- `objects` holds references to ordinary managed objects, excluding hooks.
+- `objects` holds references to every applied object, without hooks.
+- `deleteHooks` holds the hooks that destroy runs.
 - `connection` is the cluster connection.
 
 ## Where next

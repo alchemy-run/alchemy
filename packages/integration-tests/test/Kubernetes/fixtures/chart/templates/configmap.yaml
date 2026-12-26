@@ -1,5 +1,5 @@
 {{- if .Values.fail }}
-{{- fail (.Values.message | upper) }}
+{{- fail .Values.message }}
 {{- end }}
 apiVersion: v1
 kind: ConfigMap
