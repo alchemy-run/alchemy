@@ -29,7 +29,12 @@ import {
   type WorkerBuild,
   type WorkerRuntimeContextLike,
 } from "../Worker.ts";
-import { dispatchRpcMethod, processEvent } from "../WorkerBridge.ts";
+import {
+  type BridgeObserver,
+  dispatchRpcMethod,
+  observeEvent,
+  processEvent,
+} from "../WorkerBridge.ts";
 import { makeRequestEffect } from "./HttpServer.ts";
 import workerdModule from "./Module.ts";
 import { fromInboundSocket, type InboundSocket } from "./Socket.ts";
@@ -72,6 +77,8 @@ export interface WorkerdWorkerBridgeOptions<Runtime extends WorkerRuntimeContext
    * the first event (see {@link prewarmExport}).
    */
   readonly prewarm?: boolean | undefined;
+  /** Optional synchronous phase diagnostics for handlers and RPC calls. */
+  readonly observe?: BridgeObserver | undefined;
   /** The workerd handler methods the bridge installs (`fetch`, `queue`, …). */
   readonly handlers: readonly string[];
   /** Per-event services built from workerd's execution context and env. */
@@ -113,6 +120,7 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
             target.event(
               (built) => [dispatchRpcMethod(built.shape(), prop, args), Context.empty()] as const,
               handleRpcExit,
+              prop,
             );
         },
       });
@@ -126,8 +134,10 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
         exit: Parameters<typeof handleRpcExit>[0],
         lifetime: Parameters<typeof handleRpcExit>[1] & {},
       ) => Promise<T>,
+      method = "event",
     ): Promise<T> {
       return processEvent(build, {
+        observe: options.observe && observeEvent(options.observe, "default", method),
         makeEffect,
         services: (built) => options.services(this.ctx, this.env, built),
         waitUntil: (promise) => this.ctx.waitUntil(promise),
@@ -145,6 +155,7 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
         return this.event(
           (built) => built.export[method](input, this.env, this.ctx),
           settleHandlerExit,
+          method,
         );
       },
       writable: true,
@@ -206,6 +217,7 @@ export const makeEntrypointBridge =
                     built.export.services,
                   ] as const,
                 handleRpcExit,
+                prop,
               );
           },
         });
@@ -219,8 +231,10 @@ export const makeEntrypointBridge =
           exit: Parameters<typeof handleRpcExit>[0],
           lifetime: Parameters<typeof handleRpcExit>[1] & {},
         ) => Promise<T>,
+        method = "event",
       ): Promise<T> {
         return processEvent(build, {
+          observe: options.observe && observeEvent(options.observe, exportName, method),
           makeEffect,
           services: (built) => options.services(this.ctx, this.env, built),
           waitUntil: (promise) => this.ctx.waitUntil(promise),
@@ -238,21 +252,26 @@ export const makeEntrypointBridge =
               built.export.services,
             ] as const,
           settleHandlerExit,
+          "fetch",
         );
       }
 
       connect(socket: cf.Socket) {
-        return this.event((built) => {
-          const connect = built.export.shape.connect;
-          return [
-            typeof connect === "function"
-              ? (connect as (socket: InboundSocket) => Effect.Effect<void>)(
-                  fromInboundSocket(socket),
-                )
-              : missingHandler(exportName, "connect"),
-            built.export.services,
-          ] as const;
-        }, settleHandlerExit);
+        return this.event(
+          (built) => {
+            const connect = built.export.shape.connect;
+            return [
+              typeof connect === "function"
+                ? (connect as (socket: InboundSocket) => Effect.Effect<void>)(
+                    fromInboundSocket(socket),
+                  )
+                : missingHandler(exportName, "connect"),
+              built.export.services,
+            ] as const;
+          },
+          settleHandlerExit,
+          "connect",
+        );
       }
     }
     return EntrypointBridge;

@@ -5,6 +5,7 @@ import {
   type SharedBuildOptions,
   type WorkerBuild as SharedWorkerBuild,
 } from "alchemy/Workers/Worker";
+import type { BridgeObserver } from "alchemy/Workers/WorkerBridge";
 import {
   makeEntrypointBridge as makeWorkerdEntrypointBridge,
   makeWorkerBridge as makeWorkerdWorkerBridge,
@@ -22,6 +23,7 @@ import {
 import type { WorkerRuntimeContext } from "./WorkerRuntimeContext.ts";
 
 export { handleRpcExit } from "alchemy/Workers/Worker";
+export type { BridgeObserver, BridgePhase } from "alchemy/Workers/WorkerBridge";
 
 /**
  * The isolate-lifetime artifacts produced by a single layer build: the built
@@ -45,6 +47,8 @@ const buildOptions: SharedBuildOptions = {
 
 /**
  * Makes the WorkerEntrypoint class and bridges to Effect fetch and RPC calls.
+ * Pass `observe` from a hand-written entry (`isExternal: true`) to trace build
+ * and cleanup phases. The generated entry leaves observation off.
  */
 export const makeWorkerBridge = (
   Base: typeof WorkerEntrypoint | typeof DurableObject,
@@ -52,16 +56,20 @@ export const makeWorkerBridge = (
     stack,
     entrypoint,
     prewarm,
+    observe,
   }: {
     stack: { name: string; stage: string };
     entrypoint: any;
     prewarm?: boolean;
+    /** Observe build pins and cleanup synchronously, even after the response. */
+    observe?: BridgeObserver;
   },
 ) =>
   makeWorkerdWorkerBridge<WorkerRuntimeContext>(Base, {
     entrypoint,
     stack,
     prewarm,
+    observe,
     buildOptions,
     handlers: ExportedHandlerMethods,
     services: (ctx, env, built) =>
@@ -77,14 +85,25 @@ export const makeWorkerBridge = (
  * is the class the generated entry exports as `Gateway`. Each call runs
  * through the same per-event pipeline as the default export (a request
  * scope, telemetry, `WorkerExecutionContext` with this call's `ctx.props`).
+ * A hand-written entry (`isExternal: true`) can pass `observe` here to trace
+ * calls to its named entrypoints. The generated entry leaves observation off.
  */
 export const makeEntrypointBridge = (
   Base: typeof WorkerEntrypoint,
-  { stack, entrypoint }: { stack: { name: string; stage: string }; entrypoint: any },
+  {
+    stack,
+    entrypoint,
+    observe,
+  }: {
+    stack: { name: string; stage: string };
+    entrypoint: any;
+    observe?: BridgeObserver;
+  },
 ) =>
   makeWorkerdEntrypointBridge<WorkerRuntimeContext>(Base, {
     entrypoint,
     stack,
+    observe,
     buildOptions,
     services: (ctx, env, built) =>
       Layer.mergeAll(
