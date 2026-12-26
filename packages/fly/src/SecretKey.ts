@@ -246,13 +246,28 @@ const toAttrs = (
   updatedAt: key.updated_at,
 });
 
-const getByName = (appName: string, secretName: string) =>
+const writtenVersion = (response: { version?: number; Version?: number }) =>
+  response.version ?? response.Version;
+
+const getByName = (appName: string, secretName: string, minVersion?: number) =>
   machines
     .getSecretKey({
       app_name: appName,
       secret_name: secretName,
+      ...(minVersion !== undefined ? { min_version: String(minVersion) } : {}),
     })
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+
+const waitUntilGone = (appName: string, secretName: string, minVersion?: number) =>
+  getByName(appName, secretName, minVersion).pipe(
+    Effect.map((key) => key === undefined),
+    Effect.repeat({
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
+      until: (gone) => gone,
+      times: 10,
+    }),
+    Effect.asVoid,
+  );
 
 const listKeys = (appName: string) =>
   machines.listSecretKeys({ app_name: appName }).pipe(
@@ -290,6 +305,28 @@ const putKey = (input: {
     secret_name: input.secretName,
     type: input.type,
   });
+};
+
+// Hydrates directly from write responses when Fly returns all metadata fields
+// (asymmetric keys); symmetric keys omit `public_key` and fall back to `getByName`.
+const fromWriteResponse = (
+  response: machines.SetSecretkeyResponse,
+  fallbackType: string | undefined,
+): FlySecretKey | undefined => {
+  if (
+    response.created_at === undefined ||
+    response.updated_at === undefined ||
+    response.public_key === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    name: response.name,
+    type: response.type ?? fallbackType,
+    public_key: response.public_key,
+    created_at: response.created_at,
+    updated_at: response.updated_at,
+  };
 };
 
 const valuesEqual = (
@@ -425,10 +462,13 @@ export const SecretKeyProvider = () =>
               message: `Fly secret key '${name}' on app '${appName}' already exists. Re-run with --adopt to take it over.`,
             });
           }
+          current = yield* getByName(appName, name);
         } else {
           createdThisRun = true;
+          current =
+            fromWriteResponse(created.success, props.type) ??
+            (yield* getByName(appName, name, writtenVersion(created.success)));
         }
-        current = yield* getByName(appName, name);
       }
 
       if (current === undefined) {
@@ -443,13 +483,13 @@ export const SecretKeyProvider = () =>
         const previousValue = unwrapBytes(olds?.value);
         const shouldSet = previousValue === undefined || !valuesEqual(previousValue, desiredValue);
         if (shouldSet) {
-          yield* putKey({
+          const updated = yield* putKey({
             appName,
             secretName: name,
             type: props.type ?? current.type,
             value: props.value,
           });
-          current = (yield* getByName(appName, name)) ?? current;
+          current = (yield* getByName(appName, name, writtenVersion(updated))) ?? current;
         }
       }
 
@@ -458,19 +498,13 @@ export const SecretKeyProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       if (output.appName.length === 0 || output.name.length === 0) return;
-      yield* machines
+      const deleted = yield* machines
         .deleteSecretKey({
           app_name: output.appName,
           secret_name: output.name,
         })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
-      yield* getByName(output.appName, output.name).pipe(
-        Effect.map((key) => key === undefined),
-        Effect.repeat({
-          schedule: Schedule.spaced("1 second"),
-          until: (gone) => gone,
-          times: 8,
-        }),
-      );
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+      if (deleted === undefined) return;
+      yield* waitUntilGone(output.appName, output.name, writtenVersion(deleted));
     }),
   });
