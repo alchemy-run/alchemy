@@ -83,6 +83,8 @@ export interface SvelteKitTargetConfig {
    * @default false
    */
   readonly sourcemap?: FrameworkCore.ServerSourcemap | undefined;
+  /** Minify the server bundle ({@link SvelteKitOptions.minify}). @default false */
+  readonly minify?: boolean | undefined;
 }
 
 /** Inputs the framework passes when asking the target for a kit `Adapter`. */
@@ -231,6 +233,11 @@ export interface SvelteKitOptions {
    * @default false
    */
   readonly sourcemap?: FrameworkCore.ServerSourcemap | undefined;
+  /**
+   * Minify the deployed server bundle.
+   * @default false (applied by the Cloudflare target)
+   */
+  readonly minify?: boolean | undefined;
   readonly dev?:
     | {
         /** Default dev-server port (overridden by `FrameworkDevOptions.port`). */
@@ -391,6 +398,7 @@ export const make: (
       adapter: options?.adapter,
       kit: options?.kit,
       sourcemap: options?.sourcemap,
+      minify: options?.minify,
     };
 
     const resolveTarget = (root: string) =>

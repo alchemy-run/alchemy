@@ -133,6 +133,8 @@ export const makeCloudflareTarget = (config: SvelteKitTargetConfig = {}): Svelte
                 entryFileNames: "index.js",
                 chunkFileNames: "chunks/[name].js",
                 sourcemap: sourcemaps.sourcemap,
+                minify: config.minify || "dce-only",
+                keepNames: config.minify,
               });
               const directories = new Set<string>();
               for (const chunk of chunks) {
