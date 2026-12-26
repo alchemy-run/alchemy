@@ -292,6 +292,21 @@ export interface RulesetLookup {
  * })
  * ```
  *
+ * **Example:** Allow Deploy Keys to Bypass
+ * ```typescript
+ * yield* GitHub.Ruleset("deploy-key-bypass", {
+ *   owner: "my-org",
+ *   repository: "my-repo",
+ *   name: "deploy key bypass",
+ *   target: "branch",
+ *   conditions: {
+ *     include: ["refs/heads/main"],
+ *   },
+ *   bypassActors: [{ actorType: "DeployKey" }],
+ *   update: true,
+ * })
+ * ```
+ *
  * ### Adopting an Existing Ruleset
  * Ruleset names are unique per repository. A ruleset that already exists
  * with the same name is foreign until you opt in with `adopt(true)` or
