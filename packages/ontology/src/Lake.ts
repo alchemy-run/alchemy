@@ -853,8 +853,8 @@ export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompila
         ),
         options,
       );
-      const setup = yield* Effect.cached(
-        Effect.flatMap(setupFor(dialect, executorOf(sql, dialect).run), (written) =>
+      const setup = yield* setupFor(dialect, executorOf(sql, dialect).run).pipe(
+        Effect.flatMap((written) =>
           Effect.forEach(
             createTable,
             (statement) => sql.unsafe(render(written(statement), dialect)),
@@ -862,7 +862,9 @@ export const SqlWriter = (options: Options = {}): Layer.Layer<Writer, NotCompila
               discard: true,
             },
           ),
-        ).pipe(Effect.mapError(refused)),
+        ),
+        Effect.mapError(refused),
+        Effect.cached,
       );
       return {
         write: Effect.fn(function* (rows: ReadonlyArray<Row>) {

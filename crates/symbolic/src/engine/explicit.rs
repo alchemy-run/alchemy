@@ -2166,9 +2166,14 @@ pub(super) struct Search<'m> {
 impl<'m> Search<'m> {
     /// What is searched: the commands callers can send, who they can be, and the rules.
     pub(super) fn new(model: &'m Model) -> Self {
+        let mut commands = commands(model);
+        if let Some(sent) = &model.sent {
+            // Who sent it is said after it.
+            commands.retain(|(.., label)| sent.iter().any(|one| one.starts_with(&**label)));
+        }
         Search {
             model,
-            commands: commands(model),
+            commands,
             callers: callers(model),
             rules: model
                 .rules
@@ -2193,6 +2198,66 @@ impl<'m> Search<'m> {
                         .map(|one| (&one.name, &one.holds, Rule::Relation(&one.over))),
                 )
                 .collect(),
+        }
+    }
+
+    /// The same search with only some of what callers send: some of the commands, and of each
+    /// field one or two of its values. `pick` gives a number below the one it is given.
+    ///
+    /// Everything at once is so much that a sequence of any length is hardly ever the one
+    /// that breaks a rule. A few commands with a few values come to it soon, where they are
+    /// the right ones, and so many different few are tried.
+    pub(super) fn some(&self, mut pick: impl FnMut(usize) -> usize) -> Search<'m> {
+        let mut kinds: Vec<(Sym, bool)> = Vec::new();
+        // Each value seen of each field, by the field's name, whichever command has it: a
+        // command that opens an instance and one that draws on it are to name the same one.
+        let mut values: Vec<(Sym, Vec<Value>)> = Vec::new();
+        for (_, command, _) in &self.commands {
+            let Value::Obj(command) = command else { continue };
+            let Some(class) = command.class else { continue };
+            if !kinds.iter().any(|(known, _)| *known == class) {
+                // Three of four are kept.
+                kinds.push((class, pick(4) > 0));
+            }
+            for (field, value) in &command.fields {
+                match values.iter_mut().find(|(known, _)| known == field) {
+                    Some((_, known)) if known.contains(value) => {}
+                    Some((_, known)) => known.push(value.clone()),
+                    None => values.push((*field, vec![value.clone()])),
+                }
+            }
+        }
+        let tag = self.model.program.tag;
+        for (field, values) in &mut values {
+            if *field == tag {
+                continue;
+            }
+            let keep = 1 + pick(2);
+            while values.len() > keep {
+                values.swap_remove(pick(values.len()));
+            }
+        }
+        let commands = self
+            .commands
+            .iter()
+            .filter(|(_, command, _)| {
+                let Value::Obj(command) = command else { return true };
+                command
+                    .class
+                    .is_none_or(|class| kinds.iter().any(|(known, kept)| *known == class && *kept))
+                    && command.fields.iter().all(|(field, value)| {
+                        values
+                            .iter()
+                            .any(|(known, kept)| known == field && kept.contains(value))
+                    })
+            })
+            .cloned()
+            .collect();
+        Search {
+            model: self.model,
+            commands,
+            callers: self.callers.clone(),
+            rules: self.rules.clone(),
         }
     }
 

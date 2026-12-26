@@ -184,9 +184,9 @@ export const make = <const Name extends string, A extends Aggregate.Any>(
       return given();
     }
     static toLayer<E, R>(build: Effect.Effect<Handler<A>, E, R>, options: Options = {}) {
-      return Layer.effect(
-        Tag,
-        Effect.map(build, (handle): Implementation<A> => ({ handle, options })),
+      return build.pipe(
+        Effect.map((handle): Implementation<A> => ({ handle, options })),
+        Layer.effect(Tag),
       );
     }
   } as unknown as CompactionClass<Name, A>;

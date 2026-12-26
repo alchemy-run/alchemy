@@ -70,14 +70,14 @@ const buildServices = Effect.fn("Alchemist.buildServices")(function* (options: B
   yield* emit({ type: "plan.phase", phase: "resolving-services" });
   return yield* Layer.build(
     Layer.mergeAll(
-      Layer.effect(
-        AlchemyContext,
-        Effect.map(AlchemyContext, (context) => ({
+      AlchemyContext.pipe(
+        Effect.map((context) => ({
           ...context,
           dev: options.dev ?? context.dev,
           adopt: options.adopt ?? false,
           updateStateStore: options.updateStateStore ?? false,
         })),
+        Layer.effect(AlchemyContext),
       ),
       Layer.succeedContext(
         Context.make(AdoptPolicy, options.adopt ?? false).pipe(
@@ -119,7 +119,7 @@ export const buildStack = Effect.fn("Alchemist.build")(function* <Output, Req>(
   return {
     stack: compiled,
     /** The stack's own providers and state store over the build's services. */
-    context: withoutFiberLogging(Context.merge(baseContext, compiled.services)),
+    context: baseContext.pipe(Context.merge(compiled.services), withoutFiberLogging),
   };
 });
 
@@ -146,7 +146,7 @@ export const buildWithoutProgram = Effect.fn("Alchemist.buildWithoutProgram")(fu
   );
   return {
     stack: { ...Context.get(stackServices, Stack.Stack), output: undefined },
-    context: withoutFiberLogging(Context.merge(baseContext, stackServices)),
+    context: baseContext.pipe(Context.merge(stackServices), withoutFiberLogging),
   };
 });
 

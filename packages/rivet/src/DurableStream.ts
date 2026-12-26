@@ -305,8 +305,8 @@ const makeClient = <A>(
 
   /** One live connection's events, from `offset`. */
   const connect = (key: string, offset: string) =>
-    Stream.unwrap(
-      Effect.map(request(key, { method: "GET", query: { offset, live: "sse" } }), (response) => {
+    request(key, { method: "GET", query: { offset, live: "sse" } }).pipe(
+      Effect.map((response) => {
         const base64 = response.headers.get("stream-sse-data-encoding") === "base64";
         return bodyOf(response).pipe(
           Stream.decodeText,
@@ -321,6 +321,7 @@ const makeClient = <A>(
           Stream.map((event) => ({ event: event.event, data: event.data, base64 })),
         );
       }),
+      Stream.unwrap,
     );
 
   const tail = (key: string, options?: { readonly from?: Offset }) => {

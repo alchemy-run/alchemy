@@ -89,7 +89,7 @@ export const McpServerProvider = () =>
     read: Effect.fn(function* ({ id, olds, output }) {
       const serverRef = output?.serverRef ?? olds.serverRef ?? (yield* physicalName(id));
       const observed = yield* observe(serverRef);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;
