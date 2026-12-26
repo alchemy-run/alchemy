@@ -1,6 +1,6 @@
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import { Railway, type Project as RailwayProject } from "@distilled.cloud/railway";
-import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -8,10 +8,15 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { RailwayEnvironment } from "./Environment.ts";
-import { waitUntilDeleted } from "./GraphQL.ts";
+import { recoverDeletedProject, waitUntilDeleted, workspaceProjectStatuses } from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName, sanitizeRailwayName } from "./Metadata.ts";
 import type { Providers } from "./Providers.ts";
-import { waitOutCreateRateLimit } from "./transient.ts";
+import {
+  deleteWithGatewayRetry,
+  resolveAmbientWorkspaceId,
+  retryShortRateLimit,
+  waitOutCreateRateLimit,
+} from "./transient.ts";
 
 const projectFields = <E>(project: Query<RailwayProject, E>) => ({
   id: project.id,
@@ -240,10 +245,13 @@ const isGone = (project: CloudProject | undefined) =>
 
 const readProject = Query.fn((id: string) => projectFields(Railway.project({ id })));
 
-const getById = (projectId: string) =>
+const getById = (projectId: string, workspaceId?: string) =>
   readProject(projectId).pipe(
     Effect.map((project) => (isGone(project) ? undefined : project)),
-    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
+    Effect.catchTags({
+      RailwayNotFound: () => Effect.undefined,
+      RailwayForbidden: (error) => recoverDeletedProject(projectId, error, undefined, workspaceId),
+    }),
   );
 
 const currentWorkspaceId = Effect.fn(function* () {
@@ -275,13 +283,15 @@ export const createProject = (input: {
         ? { defaultEnvironmentName: input.defaultEnvironmentName }
         : {}),
     }),
+    "project",
+    input.workspaceId,
   );
 
 const projectUpdate = Query.fn((id: string, input: { name?: string; description?: string }) =>
   projectFields(Railway.projectUpdate({ id, input })),
 );
 
-const projectDelete = Query.fn((id: string) => Railway.projectDelete({ id }));
+const projectDelete = retryShortRateLimit(Query.fn((id: string) => Railway.projectDelete({ id })));
 
 const workspaceProjects = (workspaceId: string) =>
   Query.items(
@@ -316,7 +326,11 @@ export const listOwnedProjects = ownedProjects;
  * Live environment ids under a project, including the stamped primary.
  * `list()` walks these so partition environments are not invisible.
  */
-export const projectEnvironmentIds = (project: { projectId: string; environmentId: string }) =>
+export const projectEnvironmentIds = (project: {
+  projectId: string;
+  environmentId: string;
+  workspaceId?: string;
+}) =>
   liveEnvironments(project.projectId, 50).pipe(
     Stream.filter((env) => env.deletedAt == null),
     Stream.map((env) => env.id),
@@ -328,15 +342,15 @@ export const projectEnvironmentIds = (project: { projectId: string; environmentI
       }
       return Array.from(set);
     }),
-    Effect.catchTag("RailwayNotFound", () =>
-      Effect.succeed(project.environmentId.length > 0 ? [project.environmentId] : []),
-    ),
+    Effect.catchTags({
+      RailwayNotFound: () =>
+        Effect.succeed(project.environmentId.length > 0 ? [project.environmentId] : []),
+      RailwayForbidden: (error) =>
+        recoverDeletedProject(project.projectId, error, [] as Array<string>, project.workspaceId),
+    }),
   );
 
-/**
- * Observe a Project from its last known attributes or its props. `lookup`
- * passes the ids it was given as a partial `output`, as a refresh would.
- */
+/** Observe a Project from its last known attributes or its props. */
 const readProjectAttributes = Effect.fn(function* ({
   id,
   olds,
@@ -349,7 +363,7 @@ const readProjectAttributes = Effect.fn(function* ({
   const name = yield* resolveName(id, olds?.name, output?.name);
   const workspaceId = output?.workspaceId ?? olds?.workspaceId ?? (yield* currentWorkspaceId());
   const found =
-    (output?.projectId !== undefined ? yield* getById(output.projectId) : undefined) ??
+    (output?.projectId !== undefined ? yield* getById(output.projectId, workspaceId) : undefined) ??
     (yield* findByName(workspaceId, name));
   if (found === undefined) return undefined;
   const attrs = yield* fillEnvironmentId(
@@ -375,12 +389,10 @@ export const ProjectProvider = () =>
     }),
 
     lookup: ({ projectId }) =>
-      // The ids find it; an empty name only stops `read` deriving a physical
-      // name, which needs a deploy's resource context. Railway answers an id
-      // it doesn't know with Not Authorized, so that is a miss too.
-      readProjectAttributes({ id: projectId, output: { projectId, name: "" } }).pipe(
-        Effect.map((attrs) => (attrs === undefined ? undefined : stripUnowned(attrs))),
-        Effect.catchTag("RailwayForbidden", () => Effect.undefined),
+      getById(projectId).pipe(
+        Effect.flatMap((found) =>
+          found === undefined ? Effect.undefined : fillEnvironmentId(toAttrs(found)),
+        ),
       ),
 
     read: readProjectAttributes,
@@ -393,7 +405,7 @@ export const ProjectProvider = () =>
       const workspaceId = props.workspaceId ?? output?.workspaceId ?? (yield* currentWorkspaceId());
 
       let current: CloudProject | undefined =
-        output?.projectId !== undefined ? yield* getById(output.projectId) : undefined;
+        output?.projectId !== undefined ? yield* getById(output.projectId, workspaceId) : undefined;
       if (current === undefined) {
         current = yield* findByName(workspaceId, name);
       }
@@ -433,11 +445,27 @@ export const ProjectProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       const projectId = output.projectId;
       if (projectId.length === 0) return;
-      yield* projectDelete(projectId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
-      yield* waitUntilDeleted(
-        "Project",
-        projectId,
-        getById(projectId).pipe(Effect.map((project) => project === undefined)),
+      const resolvedWorkspaceId = yield* resolveAmbientWorkspaceId(output.workspaceId);
+      const gone = Effect.gen(function* () {
+        if (resolvedWorkspaceId !== undefined) {
+          const projects = yield* workspaceProjectStatuses(resolvedWorkspaceId);
+          return !projects.some((project) => project.id === projectId && project.deletedAt == null);
+        }
+        return (yield* getById(projectId, output.workspaceId)) === undefined;
+      });
+      const deleteResult = yield* deleteWithGatewayRetry(
+        projectDelete(projectId).pipe(
+          Effect.as("pending" as const),
+          Effect.catchTags({
+            RailwayNotFound: () => Effect.succeed("gone" as const),
+            RailwayForbidden: (error) =>
+              recoverDeletedProject(projectId, error, "gone" as const, resolvedWorkspaceId),
+          }),
+        ),
+        gone,
       );
+      if (deleteResult === "pending") {
+        yield* waitUntilDeleted("Project", projectId, gone);
+      }
     }),
   });
