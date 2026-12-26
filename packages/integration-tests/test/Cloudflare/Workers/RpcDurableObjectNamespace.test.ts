@@ -162,6 +162,35 @@ test(
 );
 
 test(
+  "RpcDurableObject: jurisdiction(…) preserves typed RpcClient and isolates namespace",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const id = k("jurisdiction");
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+
+    yield* resetCounter(url, id);
+    yield* client.post(`${url}/jurisdiction/eu/counter/${id}/reset`).pipe(retryHttp);
+    yield* client.post(`${url}/jurisdiction/eu/counter/${id}/increment`).pipe(retryHttp);
+
+    const restricted = (yield* (yield* client
+      .get(`${url}/jurisdiction/eu/counter/${id}`)
+      .pipe(retryHttp)).json) as {
+      count: number;
+    };
+    const unrestricted = (yield* (yield* client.get(`${url}/counter/${id}`).pipe(retryHttp))
+      .json) as {
+      count: number;
+    };
+    expect(restricted.count).toBe(1);
+    expect(unrestricted.count).toBe(0);
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 60_000,
+  },
+);
+
+test(
   "RpcDurableObject: streaming RPC via getByName(id).CountUpTo",
   Effect.gen(function* () {
     const { url } = yield* stack;
