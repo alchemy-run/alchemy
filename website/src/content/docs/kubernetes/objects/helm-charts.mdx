@@ -103,19 +103,64 @@ then CRDs, then everything else, so a chart's own custom resources
 find their definitions. Set `includeCrds: false` when the CRDs are
 managed elsewhere.
 
-## Hooks aren't run
+## Hooks
 
-The chart is rendered with `--no-hooks`. Objects annotated with
-`helm.sh/hook` are neither applied nor run. These include install
-and upgrade Jobs and test pods. Some charts depend on hooks to work
-correctly, for example to run database migrations or generate
-certificates. Install those charts with Helm itself.
+Some charts do part of their work in hooks: Jobs that migrate a
+database, or create the certificate a webhook needs. Alchemy runs them
+at the points Helm does:
+
+| When | Hooks |
+| --- | --- |
+| First deploy | `pre-install`, apply the objects, `post-install` |
+| The chart, its version, or its values change | `pre-upgrade`, apply the objects, `post-upgrade` |
+| Destroy | `pre-delete`, delete the objects, `post-delete` |
+
+Hooks run one at a time, ordered by `helm.sh/hook-weight` and then by
+name. Alchemy waits for a hook Job or Pod to finish before it goes on.
+A deploy that changes nothing in the chart runs no hooks. The chart's
+Namespace and CRDs are applied before the `pre-install` hooks and
+deleted after the `post-delete` ones.
+
+A slow migration can need more than the default 5 minutes. `timeout`
+limits each wait, like `helm install --timeout`:
+
+```typescript
+const app = yield* Kubernetes.HelmChart("App", {
+  cluster,
+  chart: "./charts/app",
+  timeout: "20 minutes",
+});
+```
+
+### When a Hook Fails
+
+A failed hook fails the deploy, and nothing after it is applied. Fix
+the cause and deploy again: Alchemy replaces the failed Job and runs
+all of that event's hooks again, including the ones that succeeded. So
+hooks must be safe to run twice, as they must be under Helm.
+
+### What's Left in the Cluster
+
+`helm.sh/hook-delete-policy` decides when a hook's object is deleted.
+Without one, a finished hook stays until its next run replaces it, and
+a destroy leaves it behind. That is Helm's behavior too.
+
+### Differences from Helm
+
+- A hook never replaces an object the chart didn't create. The deploy
+  fails and names the object, where Helm would delete it. Hooks left
+  over from a `helm install` count, so delete those first.
+- Templates always render as an install. A hook the chart renders only
+  under `.Release.IsUpgrade` doesn't run.
+- A hook Job with a `ttlSecondsAfterFinished` under 60 is kept for 60
+  seconds, so its result can be read.
+- `helm test` and rollback hooks don't run.
 
 ## No Helm release
 
 Alchemy doesn't create a Helm release. `helm list` won't show the
 chart, and `helm upgrade` or `helm rollback` don't apply. Alchemy
-records every object it applied and, on each update:
+records every object it applied, apart from hooks, and, on each update:
 
 - applies the new render,
 - deletes objects that were in the previous render but not in the
@@ -131,7 +176,8 @@ Alchemy, run `helm uninstall` first, then deploy the `HelmChart`.
 - `namespace` is the namespace the chart rendered into.
 - `chart` is the chart reference.
 - `version` is the pinned version, if any.
-- `objects` holds references to every applied object.
+- `objects` holds references to every applied object, without hooks.
+- `deleteHooks` holds the hooks that destroy runs.
 - `connection` is the cluster connection.
 
 ## Where next

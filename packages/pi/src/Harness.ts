@@ -808,8 +808,15 @@ export const Harness = <
                   : {}),
                 ...(toolHooks.onYield
                   ? {
-                      onYield: (answer, api) =>
-                        runHook(toolHooks.onYield!(answer), api.conversationId),
+                      onYield: async (answer, api) => {
+                        const decision = await runHook(
+                          toolHooks.onYield!(answer),
+                          api.conversationId,
+                        );
+                        return decision === undefined
+                          ? undefined
+                          : { kind: "continue", continue: decision.continue };
+                      },
                     }
                   : {}),
               }),
