@@ -39,6 +39,9 @@
       "path": "./submodules/distilled/packages/boat-dev/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/braintrust/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/rivet/tsconfig.json"
     },
     {
@@ -164,6 +167,9 @@
     },
     {
       "path": "./packages/boat/tsconfig.json"
+    },
+    {
+      "path": "./packages/braintrust/tsconfig.json"
     },
     {
       "path": "./packages/ai/tsconfig.json"
@@ -297,6 +303,9 @@
     },
     {
       "path": "./examples/cloudflare-federated-api/tsconfig.json"
+    },
+    {
+      "path": "./examples/braintrust-worker/tsconfig.json"
     },
     {
       "path": "./examples/gcp-cloud-function/tsconfig.json"

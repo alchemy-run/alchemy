@@ -1,0 +1,107 @@
+---
+title: "Part 2: Run a function from a Worker"
+description: Declare a Braintrust function that picks a queue, and call it from a Cloudflare Worker.
+sidebar:
+  order: 2
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+The project is empty. Add the function that picks a queue, and a Worker that calls it.
+
+## Declare the function
+
+```diff lang="typescript"
++export const Classify = Effect.gen(function* () {
++  const project = yield* Support;
++  return yield* Braintrust.Function("Classify", {
++    projectId: project.projectId,
++    functionType: "task",
++    functionData: {
++      type: "code",
++      data: {
++        type: "inline",
++        runtime_context: { runtime: "node", version: "20" },
++        code: "function handler(input) { return /invoice|refund|charge/i.test(input) ? 'billing' : 'general'; }",
++      },
++    },
++  });
++});
+```
+
+`Classify` runs in Braintrust, not in the Worker. A real app would call a model here; a regex keeps the tutorial free to run.
+
+## Write the Worker
+
+```typescript title="src/Api.ts"
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Classify } from "./resources.ts";
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const classify = yield* Braintrust.InvokeFunction(Classify);
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        if (request.method !== "POST" || new URL(request.url, "http://w").pathname !== "/tickets") {
+          return HttpServerResponse.text('POST /tickets with {"question": "..."}');
+        }
+        const body = (yield* request.json) as { question?: unknown };
+        if (typeof body?.question !== "string" || body.question === "") {
+          return yield* HttpServerResponse.json({ error: "question is required" }, { status: 400 });
+        }
+        const question = body.question;
+
+        const queue = yield* classify({ input: question });
+
+        return yield* HttpServerResponse.json({ queue });
+      }).pipe(
+        Effect.catchTag("HttpServerError", () =>
+          HttpServerResponse.json({ error: "body must be JSON" }, { status: 400 }),
+        ),
+        Effect.catch((error) =>
+          HttpServerResponse.json({ error: String(error._tag ?? error) }, { status: 502 }),
+        ),
+      ),
+    };
+  }).pipe(Effect.provide(Braintrust.InvokeFunctionHttp)),
+) {}
+```
+
+`Braintrust.InvokeFunction(Classify)` returns a client that runs that one function. Braintrust signs no workload identity, so at deploy the binding creates a service account and token for this Worker, grants the account `read` on `Classify` alone, and binds the token in as a secret.
+
+## Add the Worker to the Stack
+
+```diff lang="typescript"
++import Api from "./src/Api.ts";
+
+Effect.gen(function* () {
+  const project = yield* Support;
+  const tickets = yield* Tickets;
++  const api = yield* Api;
+-  return { projectId: project.projectId, datasetId: tickets.datasetId };
++  return {
++    url: api.url.as<string>(),
++    projectId: project.projectId,
++    datasetId: tickets.datasetId,
++  };
+}),
+```
+
+The function deploys with the Worker that binds it, so the Stack doesn't list it.
+
+## Deploy and triage a question
+
+<PackageManagers script={`{run} alchemy deploy
+curl -X POST "$URL/tickets" -d '{"question":"I was charged twice"}'`} />
+
+The Worker answers `{"queue":"billing"}`. A Braintrust error answers 502 with its tag.
+
+**Next:** [Part 3: Log every call](/braintrust/tutorial/part-3).
