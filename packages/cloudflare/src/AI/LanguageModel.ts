@@ -9,6 +9,7 @@ import {
   Response,
   Tool,
 } from "effect/ai";
+import { toCodecOpenAI } from "effect/ai/OpenAiStructuredOutput";
 import * as Effect from "effect/Effect";
 import { Base64 } from "effect/encoding";
 import * as Sse from "effect/encoding/Sse";
@@ -105,9 +106,17 @@ export const makeLanguageModel = ({
       });
 
     return yield* AiLanguageModel.make({
+      // `generateObject` decodes with the codec matching the schema we send,
+      // e.g. an optional field the model answers with `null`.
+      codecTransformer: toCodecOpenAI,
       generateText: (options) =>
         Effect.gen(function* () {
-          const body = toRequestBody({ options, parameters, stream: false });
+          const body = yield* toRequestBody({
+            options,
+            parameters,
+            stream: false,
+            method: "generateText",
+          });
           const resp = yield* callRaw(body, "generateText");
           const json = yield* Effect.tryPromise({
             try: () => resp.json() as Promise<Record<string, unknown>>,
@@ -119,7 +128,12 @@ export const makeLanguageModel = ({
         Stream.unwrap(
           Effect.gen(function* () {
             const idGen = yield* IdGenerator.IdGenerator;
-            const body = toRequestBody({ options, parameters, stream: true });
+            const body = yield* toRequestBody({
+              options,
+              parameters,
+              stream: true,
+              method: "streamText",
+            });
             const resp = yield* callRaw(body, "streamText");
             const hasTools = options.tools.length > 0 && options.toolChoice !== "none";
             return parseStreamText(resp, idGen, hasTools, startsInThink);
@@ -166,10 +180,16 @@ type WorkersAiToolChoice =
   | "none"
   | { readonly type: "function"; readonly function: { readonly name: string } };
 
+interface WorkersAiResponseFormat {
+  readonly type: "json_schema";
+  readonly json_schema: { readonly name: string; readonly schema: unknown };
+}
+
 interface WorkersAiInputs {
   readonly messages: ReadonlyArray<WorkersAiMessage>;
   readonly tools?: ReadonlyArray<WorkersAiToolDef>;
   readonly tool_choice?: WorkersAiToolChoice;
+  readonly response_format?: WorkersAiResponseFormat;
   readonly stream?: boolean;
   readonly stream_options?: { readonly include_usage: boolean };
   readonly max_tokens?: number;
@@ -337,39 +357,75 @@ const prepareTools = (
 // Request body
 // ---------------------------------------------------------------------------
 
+/**
+ * Workers AI's `response_format`. Every `@cf/` model takes OpenAI's
+ * `{ name, schema }` wrapper, without the OpenAI-only `strict` flag, as
+ * Cloudflare's Agents SDK sends it through the same `env.AI.run` call.
+ */
+const toResponseFormat = (
+  responseFormat: AiLanguageModel.ProviderOptions["responseFormat"],
+  method: "generateText" | "streamText",
+): Effect.Effect<WorkersAiResponseFormat | undefined, AiError.AiError> => {
+  if (responseFormat.type !== "json") return Effect.succeed(undefined);
+  return Effect.try({
+    try: () => toCodecOpenAI(responseFormat.schema).jsonSchema,
+    catch: (cause) =>
+      AiError.AiError.make({
+        module: "Cloudflare.AI.LanguageModel",
+        method,
+        reason: AiError.UnsupportedSchemaError.make({
+          description:
+            cause instanceof Error
+              ? cause.message
+              : "Schema is not supported by Workers AI structured output",
+        }),
+      }),
+  }).pipe(
+    Effect.map((schema) => ({
+      type: "json_schema" as const,
+      json_schema: { name: responseFormat.objectName, schema },
+    })),
+  );
+};
+
 const toRequestBody = ({
   options,
   parameters,
   stream,
+  method,
 }: {
   readonly options: AiLanguageModel.ProviderOptions;
   readonly parameters: LanguageModelOptions["parameters"];
   readonly stream: boolean;
-}): WorkersAiInputs => {
-  const messages = convertPromptToMessages(options.prompt);
-  const { tools, tool_choice } = prepareTools(options.tools, options.toolChoice);
-  return {
-    messages,
-    ...(tools !== undefined ? { tools } : {}),
-    ...(tool_choice !== undefined ? { tool_choice } : {}),
-    // `stream_options.include_usage` is the OpenAI-compatible opt-in for
-    // usage tokens to appear in the final streamed chunk. Without it most
-    // Workers AI models omit `usage` from the stream entirely, leaving the
-    // `finish` part with zeroed counts.
-    ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
-    ...(parameters?.maxTokens !== undefined ? { max_tokens: parameters.maxTokens } : {}),
-    ...(parameters?.temperature !== undefined ? { temperature: parameters.temperature } : {}),
-    ...(parameters?.topP !== undefined ? { top_p: parameters.topP } : {}),
-    ...(parameters?.topK !== undefined ? { top_k: parameters.topK } : {}),
-    ...(parameters?.seed !== undefined ? { random_seed: parameters.seed } : {}),
-    ...(parameters?.frequencyPenalty !== undefined
-      ? { frequency_penalty: parameters.frequencyPenalty }
-      : {}),
-    ...(parameters?.presencePenalty !== undefined
-      ? { presence_penalty: parameters.presencePenalty }
-      : {}),
-  };
-};
+  readonly method: "generateText" | "streamText";
+}): Effect.Effect<WorkersAiInputs, AiError.AiError> =>
+  Effect.gen(function* () {
+    const response_format = yield* toResponseFormat(options.responseFormat, method);
+    const messages = convertPromptToMessages(options.prompt);
+    const { tools, tool_choice } = prepareTools(options.tools, options.toolChoice);
+    return {
+      messages,
+      ...(tools !== undefined ? { tools } : {}),
+      ...(tool_choice !== undefined ? { tool_choice } : {}),
+      ...(response_format !== undefined ? { response_format } : {}),
+      // `stream_options.include_usage` is the OpenAI-compatible opt-in for
+      // usage tokens to appear in the final streamed chunk. Without it most
+      // Workers AI models omit `usage` from the stream entirely, leaving the
+      // `finish` part with zeroed counts.
+      ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
+      ...(parameters?.maxTokens !== undefined ? { max_tokens: parameters.maxTokens } : {}),
+      ...(parameters?.temperature !== undefined ? { temperature: parameters.temperature } : {}),
+      ...(parameters?.topP !== undefined ? { top_p: parameters.topP } : {}),
+      ...(parameters?.topK !== undefined ? { top_k: parameters.topK } : {}),
+      ...(parameters?.seed !== undefined ? { random_seed: parameters.seed } : {}),
+      ...(parameters?.frequencyPenalty !== undefined
+        ? { frequency_penalty: parameters.frequencyPenalty }
+        : {}),
+      ...(parameters?.presencePenalty !== undefined
+        ? { presence_penalty: parameters.presencePenalty }
+        : {}),
+    };
+  });
 
 // ---------------------------------------------------------------------------
 // Finish reason / usage mapping
