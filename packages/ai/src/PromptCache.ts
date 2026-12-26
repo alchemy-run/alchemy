@@ -55,38 +55,38 @@ export const governCache = <E, R>(
   model: Layer.Layer<LanguageModel.LanguageModel, E, R>,
   control: CacheControl | null,
 ): Layer.Layer<LanguageModel.LanguageModel, E, R> => {
+  /** A message or a part, which are plain objects, with its options governed. */
+  const withOptions = <Each extends { readonly options: Prompt.ProviderOptions }>(
+    each: Each,
+  ): Each => Object.assign({}, each, { options: governed(each.options, control) });
   const promptOf = (input: Prompt.RawInput): Prompt.Prompt =>
     Prompt.fromMessages(
-      Prompt.make(input).content.map((message) => {
-        const options = governed(message.options, control);
-        return typeof message.content === "string"
-          ? { ...message, options }
-          : {
-              ...message,
-              options,
-              content: message.content.map((part) => ({
-                ...part,
-                options: governed(part.options, control),
-              })),
-            };
-      }) as ReadonlyArray<Prompt.Message>,
+      Prompt.make(input).content.map((message) =>
+        typeof message.content === "string"
+          ? withOptions(message)
+          : Object.assign(withOptions(message), {
+              content: message.content.map((part) => withOptions(part)),
+            }),
+      ) as ReadonlyArray<Prompt.Message>,
     );
   return Layer.effect(
     LanguageModel.LanguageModel,
-    Effect.map(LanguageModel.LanguageModel, (service) => {
-      // Each method keeps its own overloads: only the prompt it is given changes.
-      const governing = <Method>(method: Method): Method =>
-        ((options: { readonly prompt: Prompt.RawInput }) =>
-          (method as (options: object) => unknown)({
-            ...options,
-            prompt: promptOf(options.prompt),
-          })) as Method;
-      return {
-        ...service,
-        generateText: governing(service.generateText),
-        generateObject: governing(service.generateObject),
-        streamText: governing(service.streamText),
-      };
-    }),
+    LanguageModel.LanguageModel.pipe(
+      Effect.map((service) => {
+        // Each method keeps its own overloads: only the prompt it is given changes.
+        const governing = <Method>(method: Method): Method =>
+          ((options: { readonly prompt: Prompt.RawInput }) =>
+            (method as (options: object) => unknown)({
+              ...options,
+              prompt: promptOf(options.prompt),
+            })) as Method;
+        return {
+          ...service,
+          generateText: governing(service.generateText),
+          generateObject: governing(service.generateObject),
+          streamText: governing(service.streamText),
+        };
+      }),
+    ),
   ).pipe(Layer.provide(model));
 };
