@@ -90,8 +90,10 @@ const makeHandlers = Effect.fn(function* <I>(
         const transport = yield* RpcWebSocket.make(state).pipe(
           Effect.provide(RpcSerialization.layerJson),
         );
-        yield* Layer.buildWithMemoMap(
-          RpcServer.layer(schema.middleware(RpcRequestLifetime)).pipe(
+        yield* schema
+          .middleware(RpcRequestLifetime)
+          .pipe(
+            RpcServer.layer,
             Layer.provide(
               Layer.mergeAll(
                 services,
@@ -99,10 +101,8 @@ const makeHandlers = Effect.fn(function* <I>(
                 Layer.succeed(RpcServer.Protocol, transport.protocol),
               ),
             ),
-          ),
-          memoMap,
-          instanceScope,
-        );
+            Layer.buildWithMemoMap(memoMap, instanceScope),
+          );
         return {
           webSocketMessage: transport.webSocketMessage,
           webSocketClose: transport.webSocketClose,

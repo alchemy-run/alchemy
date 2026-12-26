@@ -2,6 +2,7 @@ import * as Binding from "alchemy/Binding";
 import type * as lambda from "aws-lambda";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Queue } from "./Queue.ts";
 
 export type SQSRecord = lambda.SQSRecord;
@@ -98,17 +99,17 @@ export type QueueMessagesHandler<E = never, Req = never> = (
 export function consumeQueueMessages<Q extends Queue, E = never, Req = never, ResourceReq = never>(
   queue: Q | Effect.Effect<Q, never, ResourceReq>,
   process: QueueMessagesHandler<E, Req>,
-): Effect.Effect<void, never, QueueEventSource | ResourceReq>;
+): Effect.Effect<void, never, QueueEventSource | ResourceReq | HandlerRequirements<Req>>;
 export function consumeQueueMessages<Q extends Queue, E = never, Req = never, ResourceReq = never>(
   queue: Q | Effect.Effect<Q, never, ResourceReq>,
   props: MessagesProps,
   process: QueueMessagesHandler<E, Req>,
-): Effect.Effect<void, never, QueueEventSource | ResourceReq>;
+): Effect.Effect<void, never, QueueEventSource | ResourceReq | HandlerRequirements<Req>>;
 export function consumeQueueMessages<Q extends Queue, E = never, Req = never, ResourceReq = never>(
   queue: Q | Effect.Effect<Q, never, ResourceReq>,
   propsOrProcess: MessagesProps | QueueMessagesHandler<E, Req>,
   maybeProcess?: QueueMessagesHandler<E, Req>,
-): Effect.Effect<void, never, QueueEventSource | ResourceReq> {
+): Effect.Effect<void, never, QueueEventSource | ResourceReq | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as MessagesProps, propsOrProcess]
@@ -211,4 +212,4 @@ export type QueueEventSourceService = <E = never, Req = never>(
   queue: Queue,
   props: MessagesProps,
   process: QueueMessagesHandler<E, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;

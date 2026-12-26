@@ -134,7 +134,10 @@ export const AlertPolicyProvider = () =>
     nuke: { skip: true },
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
-      return Option.getOrUndefined(Option.map(yield* observe(output.alertPolicyId), toAttrs));
+      return (yield* observe(output.alertPolicyId)).pipe(
+        Option.map(toAttrs),
+        Option.getOrUndefined,
+      );
     }),
     reconcile: Effect.fn(function* ({ news, output }) {
       const desired = desiredOf(news);
