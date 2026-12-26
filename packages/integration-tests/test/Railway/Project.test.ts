@@ -28,10 +28,13 @@ const readProjectDeletedAt = Query.fn((id: string) => ({
   deletedAt: RailwaySdk.project({ id }).deletedAt,
 }));
 
+const deleteProject = Query.fn((id: string) => RailwaySdk.projectDelete({ id }));
+
 const waitUntilGone = (projectId: string) =>
   readProjectDeletedAt(projectId).pipe(
     Effect.map((project) => (project.deletedAt != null ? ("gone" as const) : ("found" as const))),
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed("gone" as const)),
+    // Railway answers a deleted project's id with Not Authorized.
+    Effect.catchTag(["RailwayNotFound", "RailwayForbidden"], () => Effect.succeed("gone" as const)),
     Effect.repeat({
       schedule: Schedule.spaced("1 second"),
       until: (status) => status === "gone",
@@ -101,6 +104,17 @@ test.provider(
 
       const gone = yield* waitUntilGone(created.projectId);
       expect(gone).toEqual("gone");
+
+      // A project deleted outside the stack is created again by the next
+      // deploy, and destroying a stack whose project is gone succeeds.
+      const site = Railway.Project("Site", { description: "v3" });
+      const first = yield* stack.deploy(site);
+      yield* deleteProject(first.projectId);
+      const second = yield* stack.deploy(Railway.Project("Site", { description: "v4" }));
+      expect(second.projectId).not.toEqual(first.projectId);
+      yield* deleteProject(second.projectId);
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(second.projectId)).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:railway", "provider:railway:project", "live"], timeout: 120_000 },
 );

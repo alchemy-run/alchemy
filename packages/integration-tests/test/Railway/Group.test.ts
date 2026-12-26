@@ -125,25 +125,10 @@ test.provider(
         created.backend.projectId,
       );
       const listed = yield* readProjectGroups(created.project.projectId);
-      const fromConfig = config[created.backend.groupId];
-      const fromProject = listed.find(
-        (group) =>
-          group.id === created.backend.groupId ||
-          group.groupId === created.backend.groupId ||
-          group.name === created.backend.name,
-      );
-      const apiLive = yield* readService(created.api.serviceId);
-      const persisted =
-        fromConfig !== undefined ||
-        fromProject !== undefined ||
-        apiLive?.groupId === created.backend.groupId;
-      expect(persisted || created.backend.serviceIds.length === 1).toBe(true);
-      if (fromConfig !== undefined) {
-        expect(fromConfig.name).toEqual(created.backend.name);
-      }
-      if (fromProject !== undefined) {
-        expect(fromProject.name).toEqual(created.backend.name);
-      }
+      const row = listed.find((group) => group.id === created.backend.groupId);
+      expect(row?.name).toEqual(created.backend.name);
+      expect(config[created.backend.groupId]?.name).toEqual(created.backend.name);
+      expect((yield* readService(created.api.serviceId))?.groupId).toEqual(created.backend.groupId);
 
       const provider = yield* Provider.findProvider(Railway.Group);
       const listedByProvider = yield* provider.list();
@@ -152,10 +137,7 @@ test.provider(
           group.groupId === created.backend.groupId &&
           group.environmentId === created.backend.environmentId,
       );
-      if (fromConfig !== undefined || fromProject !== undefined) {
-        expect(found).toBeDefined();
-        expect(found?.name).toEqual(created.backend.name);
-      }
+      expect(found?.name).toEqual(created.backend.name);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
