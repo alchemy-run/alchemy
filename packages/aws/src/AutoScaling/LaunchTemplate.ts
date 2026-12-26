@@ -24,9 +24,8 @@ import {
   type InstanceMetadataOptions,
 } from "../EC2/hosted.ts";
 import type { SecurityGroupId } from "../EC2/SecurityGroup.ts";
-import type { AccountID } from "../Environment.ts";
+import { AWSEnvironment, type AccountID } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
-import { AWSEnvironment } from "../index.ts";
 import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
