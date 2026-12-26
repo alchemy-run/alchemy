@@ -7,16 +7,13 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as Path from "effect/Path";
-import * as ChildProcess from "effect/process/ChildProcess";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import * as Stream from "effect/Stream";
+import { pushHistory } from "./fixtures/git.ts";
 import Stack from "./fixtures/stack.ts";
 
 /**
@@ -160,50 +157,6 @@ const preClean = (base: string, repo: string) =>
     }
   });
 
-class GitFailed extends Data.TaggedError("GitFailed")<{
-  command: string;
-  stderr: string;
-}> {
-  override get message() {
-    return `git ${this.command} failed: ${this.stderr}`;
-  }
-}
-
-/**
- * Run `git` in `cwd`. The auth header travels through `GIT_CONFIG_*` env vars
- * rather than argv, so a failure message never carries the token.
- */
-const git = (cwd: string, args: string[], token?: Redacted.Redacted<string>) =>
-  Effect.gen(function* () {
-    const proc = yield* ChildProcess.make("git", args, {
-      cwd,
-      stdout: "pipe",
-      stderr: "pipe",
-      extendEnv: true,
-      env: {
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_AUTHOR_NAME: "Alchemy Test",
-        GIT_AUTHOR_EMAIL: "test@alchemy.run",
-        GIT_COMMITTER_NAME: "Alchemy Test",
-        GIT_COMMITTER_EMAIL: "test@alchemy.run",
-        ...(token
-          ? {
-              GIT_CONFIG_COUNT: "1",
-              GIT_CONFIG_KEY_0: "http.extraHeader",
-              GIT_CONFIG_VALUE_0: Redacted.make(`Authorization: Bearer ${Redacted.value(token)}`),
-            }
-          : {}),
-      },
-    });
-    const [stderr, code] = yield* Effect.all(
-      [proc.stderr.pipe(Stream.decodeText(), Stream.mkString), proc.exitCode],
-      { concurrency: "unbounded" },
-    );
-    if (code !== 0) {
-      return yield* new GitFailed({ command: args[0]!, stderr });
-    }
-  }).pipe(Effect.scoped);
-
 // `beforeAll` has no `.skipIf`, so the deploy is gated inside the effect: when
 // the Artifacts beta flag is unset, skip the (entitlement-blocked) deploy and
 // return empty URLs. The tests below are `skipIf`-gated on the same flag, so
@@ -312,8 +265,6 @@ test.skipIf(!ARTIFACTS_ENABLED)(
   "read binding: walks commits, trees and blobs pushed over git",
   Effect.gen(function* () {
     const out = yield* stack;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const repo = "pushed-repo";
     yield* preClean(out.effectWorkerUrl, repo);
     yield* createRepo(out.effectWorkerUrl, repo);
@@ -324,16 +275,7 @@ test.skipIf(!ARTIFACTS_ENABLED)(
       { name: repo, scope: "write" },
     );
 
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-artifacts-" });
-    const dataPath = path.join(dir, "data.json");
-    yield* git(dir, ["init", "-b", "main"]);
-    yield* fs.writeFileString(path.join(dir, "README.md"), "# pushed\n");
-    yield* fs.writeFileString(dataPath, `{"v":1}`);
-    yield* git(dir, ["add", "-A"]);
-    yield* git(dir, ["commit", "-m", "first"]);
-    yield* fs.writeFileString(dataPath, `{"v":2}`);
-    yield* git(dir, ["commit", "-am", "second"]);
-    yield* git(dir, ["push", token.remote, "HEAD:main"], Redacted.make(token.plaintext));
+    yield* pushHistory(token.remote, Redacted.make(token.plaintext));
 
     const commits = yield* read<CommitMetadata[]>(out.readWorkerUrl, "/log", {
       name: repo,

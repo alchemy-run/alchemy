@@ -28,11 +28,19 @@ miniflare's `DEFAULT_COMPAT_DATE` does. Raise them together.
 of their own before 2026-11-17. From that date workerd turns it on by default
 and warns about the flag, as it does for any flag that is already a default.
 
+**Local Artifacts** ports the [Git backend and namespace Worker](https://github.com/cloudflare/workers-sdk/tree/61eacca214a9533f41fac98d732f1cfdd905ddf6/packages/miniflare/src/plugins/artifacts)
+and the [Git relay](https://github.com/cloudflare/workers-sdk/pull/17182).
+The first local binding starts a namespace host with its own loopback Git
+listener. Workers in the same runtime layer share that host across reloads.
+Only one layer can own a namespace in a storage directory at a time.
+Run `pnpm test:core test/bindings/Artifacts.test.ts` here with Git 2.32 or
+newer and `git http-backend` available. Workflow events are not simulated.
+
 **Upstream changes left out on purpose:**
 
 | Upstream change | Why it isn't ported |
 | --- | --- |
-| The local Artifacts simulator, and starting local Workflows from Artifacts events (`triggers.events`) | Alchemy's Artifacts binding always uses the deployed service; there is no local simulator for the events to come from. |
+| Starting local Workflows from Artifacts events (`triggers.events`) | The local Artifacts plugin runs without event subscriptions. |
 | Rotating the container session when a Worker's container configuration changes | Containers are adopted by name, as before this sync. Rotating sessions would mean reworking `Docker.ts` for a case that isn't a regression. |
 | Removing containers left by a process that was killed (`SIGKILL`, out of memory) | Upstream's exit-hook cleanup can't run then either. Graceful exits are covered by the scope finalizer. Leftovers carry the `alchemy.runtime` label, so `docker ps -aq --filter label=alchemy.runtime` finds them. |
 | Strict `.assetsignore` decoding when deploying | That change is in Wrangler's deploy path. Alchemy's local asset handling decodes strictly; deploying lives in `packages/cloudflare`. |
