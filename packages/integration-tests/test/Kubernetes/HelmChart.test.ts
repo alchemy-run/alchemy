@@ -5,16 +5,22 @@ import {
   parseRenderedManifests,
   renderHelmChart,
 } from "@alchemy.run/kubernetes/internal/helm";
+import { hooksOf, type HookPhase } from "@alchemy.run/kubernetes/internal/helmHooks";
 import { describe as suite, expect, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
+import * as Cause from "effect/Cause";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import {
@@ -31,6 +37,7 @@ const { test, beforeAll, afterAll } = Test.make(testOptions);
 // Rendering shells out to the local helm CLI (like Docker for image
 // builds) — `helm` must be installed on the machine running this suite.
 const chartDir = `${import.meta.dirname}/fixtures/chart`;
+const hookChartDir = `${import.meta.dirname}/fixtures/hook-chart`;
 
 const describe = layer(NodeServices.layer);
 
@@ -55,7 +62,7 @@ describe("renderHelmChart (local fixture)", (it) => {
     "renders values, release name, and namespace",
     () =>
       Effect.gen(function* () {
-        const objects = yield* renderHelmChart({
+        const { objects } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
@@ -81,7 +88,7 @@ describe("renderHelmChart (local fixture)", (it) => {
     () =>
       Effect.gen(function* () {
         const secret = "helm-values-sentinel";
-        const objects = yield* renderHelmChart({
+        const { objects } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
@@ -99,14 +106,14 @@ describe("renderHelmChart (local fixture)", (it) => {
     "values toggle conditional templates on and off",
     () =>
       Effect.gen(function* () {
-        const withoutSecond = yield* renderHelmChart({
+        const { objects: withoutSecond } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
         });
         expect(withoutSecond).toHaveLength(1);
 
-        const withSecond = yield* renderHelmChart({
+        const { objects: withSecond } = yield* renderHelmChart({
           chart: chartDir,
           releaseName: "probe",
           namespace: "demo",
@@ -121,21 +128,33 @@ describe("renderHelmChart (local fixture)", (it) => {
     { tags: ["provider:kubernetes", "provider:kubernetes:helmchart", "local"] },
   );
 
-  // Regression for #1312: the fixture chart ships a `helm.sh/hook: pre-delete`
-  // Job. HelmChart has no Helm release and no hook lifecycle, so the hook
-  // must never enter the managed-object graph (where it would be created and
-  // reconciled like an ordinary workload on every deploy).
+  // Regression for #1312: a hook must never enter the managed-object graph,
+  // where it would be created and reconciled on every deploy.
   it.effect(
-    "excludes Helm lifecycle hooks from the render",
+    "returns hooks apart from the chart's objects",
     () =>
       Effect.gen(function* () {
-        const objects = yield* renderHelmChart({
-          chart: chartDir,
+        const { objects, hooks } = yield* renderHelmChart({
+          chart: hookChartDir,
           releaseName: "probe",
           namespace: "demo",
+          values: { image: "unused" },
         });
-        expect(objects.map((object) => object.kind)).not.toContain("Job");
-        expect(objects.map((object) => object.metadata.name)).toEqual(["probe-config"]);
+        expect(objects.map((object) => object.metadata.name)).toEqual([
+          "widgets.hooks.alchemy.test",
+          "app",
+        ]);
+        // The test Pod has no name, and no deploy runs it.
+        expect(hooks.map((hook) => hook.metadata.name).sort()).toEqual([
+          "a-verify",
+          "after-apply",
+          "after-delete",
+          "before-delete",
+          "migrate",
+          "settings",
+          "short-lived",
+          "z-prepare",
+        ]);
       }),
     { tags: ["provider:kubernetes", "provider:kubernetes:helmchart", "local"] },
   );
@@ -189,7 +208,7 @@ describe("parseRenderedManifests", (it) => {
     "ignores Helm OCI pull metadata",
     () =>
       Effect.gen(function* () {
-        const objects = yield* parseRenderedManifests(
+        const { objects } = yield* parseRenderedManifests(
           "oci://registry.example.test/charts/example",
           `Pulled: registry.example.test/charts/example:1.2.3
 Digest: sha256:0123456789abcdef
@@ -209,33 +228,38 @@ metadata:
   );
 
   it.effect(
-    "excludes helm.sh/hook-annotated objects (#1312)",
+    "orders a phase's hooks by weight, then name, and ignores unknown events",
     () =>
       Effect.gen(function* () {
-        const objects = yield* parseRenderedManifests(
-          "example",
-          `apiVersion: v1
+        const hook = (name: string, event: string, weight?: string) => `apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: ordinary
----
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: uninstall-hook
+  name: ${name}
   annotations:
-    helm.sh/hook: pre-delete
----
-apiVersion: v1
-kind: Pod
-metadata:
-  name: smoke-test
-  annotations:
-    "helm.sh/hook": test
-`,
+    helm.sh/hook: ${event}
+${weight === undefined ? "" : `    helm.sh/hook-weight: "${weight}"`}
+`;
+        const { objects, hooks } = yield* parseRenderedManifests(
+          "example",
+          [
+            hook("b", "pre-install"),
+            hook("a", "PRE-INSTALL, post-delete"),
+            hook("not-a-number", "pre-install", "1.5"),
+            hook("ten", "pre-install", "10"),
+            hook("nine", "pre-install", "+9"),
+            hook("negative", "pre-install", "-10"),
+            hook("upgrade", "pre-upgrade"),
+            hook("unknown", "pre-install,no-such-event"),
+            hook("rollback", "pre-rollback"),
+            hook("test", "test"),
+          ].join("---\n"),
         );
-
-        expect(objects.map((object) => object.metadata.name)).toEqual(["ordinary"]);
+        const names = (phase: HookPhase) => hooksOf(hooks, phase).map((h) => h.metadata.name);
+        expect(objects).toEqual([]);
+        expect(names("pre-install")).toEqual(["negative", "a", "b", "not-a-number", "nine", "ten"]);
+        expect(names("pre-upgrade")).toEqual(["upgrade"]);
+        expect(names("post-delete")).toEqual(["a"]);
+        expect(names("post-install")).toEqual([]);
       }),
     { tags: ["unit", "provider:kubernetes", "provider:kubernetes:helmchart", "local"] },
   );
@@ -318,7 +342,7 @@ Digest: sha256:0123456789abcdef
     () =>
       Effect.gen(function* () {
         const secret = "helm-kept-secret";
-        const objects = yield* parseRenderedManifests(
+        const { objects } = yield* parseRenderedManifests(
           "example",
           `apiVersion: v1
 kind: ConfigMap
@@ -596,6 +620,318 @@ suite(
           yield* kubectl(cluster, ["delete", "namespace", namespace, "--wait=false"]);
         }),
       { timeout: 180_000 },
+    );
+
+    // kube-proxy's image is already on the node: --version succeeds and an
+    // unknown flag fails, so the hooks pull nothing.
+    const hookImage = () =>
+      kubectl(cluster, [
+        "get",
+        "daemonset",
+        "kube-proxy",
+        "--namespace",
+        "kube-system",
+        "--output",
+        "jsonpath={.spec.template.spec.containers[0].image}",
+      ]);
+
+    interface HookValues {
+      image: string;
+      payload?: string | Redacted.Redacted<string>;
+      migrate?: "succeed" | "fail" | "hang";
+      widgets?: boolean;
+    }
+    const hookChart = (namespace: string, values: HookValues, timeout?: Duration.Input) =>
+      Kubernetes.HelmChart("Hooked", {
+        cluster: cluster.connection,
+        chart: hookChartDir,
+        releaseName: "hooked",
+        namespace,
+        values: { ...values },
+        timeout,
+      });
+
+    /** Run `use` in a fresh namespace the chart doesn't manage. */
+    const withNamespace = <A, E, R>(name: string, use: Effect.Effect<A, E, R>) => {
+      const remove = kubectl(cluster, ["delete", "namespace", name, "--ignore-not-found"]);
+      return remove.pipe(
+        Effect.andThen(kubectl(cluster, ["create", "namespace", name])),
+        Effect.andThen(use),
+        Effect.ensuring(Effect.ignore(remove)),
+      );
+    };
+
+    const uidOf = (kind: string, name: string, namespace: string) =>
+      kubectlGet(cluster, [kind, name, "--namespace", namespace]).pipe(
+        Effect.map((object) => object?.metadata.uid as string | undefined),
+      );
+
+    const failureOf = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.exit(effect).pipe(
+        Effect.map((exit) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "succeeded")),
+      );
+
+    test.provider(
+      "leaves the same objects as the helm CLI after install, upgrade and uninstall",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const image = yield* hookImage();
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const objectsIn = (namespace: string) =>
+            Effect.forEach(
+              // A Job's own Pods have generated names, so leave them out.
+              [["configmap,job"], ["pod", "--selector", "!batch.kubernetes.io/job-name"]],
+              (query) =>
+                kubectl(cluster, [
+                  "get",
+                  ...query,
+                  "--namespace",
+                  namespace,
+                  "--output",
+                  'jsonpath={range .items[*]}{.kind}/{.metadata.name}={.data.payload}{"\\n"}{end}',
+                ]),
+            ).pipe(Effect.map((out) => out.join("").trim().split("\n").sort()));
+          const crd = kubectlGet(cluster, ["crd", "widgets.hooks.alchemy.test"]);
+
+          const alchemy = yield* withNamespace(
+            "alchemy-hooks",
+            Effect.gen(function* () {
+              const namespace = "alchemy-hooks";
+              // The pre-install Widget needs the CRD from the chart's crds/.
+              expect(yield* crd).toBe(undefined);
+              yield* stack.deploy(hookChart(namespace, { image, payload: "one", widgets: true }));
+              const installed = yield* objectsIn(namespace);
+              for (const widget of ["from-hook", "ordinary"]) {
+                expect(yield* uidOf("widget", widget, namespace)).toBeDefined();
+              }
+
+              // z-prepare, migrate, a-verify: by weight, one at a time.
+              const jobs = yield* Effect.forEach(["z-prepare", "migrate", "a-verify"], (name) =>
+                kubectlGet(cluster, ["job", name, "--namespace", namespace]),
+              );
+              expect(jobs.map((job) => job.status.succeeded)).toEqual([1, 1, 1]);
+              for (const [index, job] of jobs.slice(1).entries()) {
+                expect(
+                  Date.parse(job.metadata.creationTimestamp) >=
+                    Date.parse(jobs[index].status.completionTime),
+                ).toBe(true);
+              }
+
+              yield* stack.deploy(hookChart(namespace, { image, payload: "two", widgets: true }));
+              const upgraded = yield* objectsIn(namespace);
+              yield* stack.destroy();
+              const uninstalled = yield* objectsIn(namespace);
+              expect(yield* crd).toBe(undefined);
+
+              // Helm leaves finished hooks behind, and so does a destroy. The
+              // next install replaces them.
+              yield* stack.deploy(hookChart(namespace, { image, payload: "one" }));
+              yield* stack.destroy();
+              return { installed, upgraded, uninstalled };
+            }),
+          );
+
+          const helm = yield* withNamespace(
+            "helm-hooks",
+            Effect.gen(function* () {
+              const namespace = "helm-hooks";
+              const run = (args: string[]) =>
+                spawner
+                  .string(
+                    ChildProcess.make(
+                      "helm",
+                      [
+                        ...args,
+                        "--namespace",
+                        namespace,
+                        "--kube-context",
+                        cluster.context,
+                        ...(cluster.kubeconfig ? ["--kubeconfig", cluster.kubeconfig] : []),
+                      ],
+                      { extendEnv: true },
+                    ),
+                  )
+                  .pipe(Effect.andThen(objectsIn(namespace)));
+              const values = ["--set", `image=${image}`, "--set", "widgets=true"];
+              const installed = yield* run([
+                "install",
+                "hooked",
+                hookChartDir,
+                ...values,
+                "--set",
+                "payload=one",
+              ]);
+              const upgraded = yield* run([
+                "upgrade",
+                "hooked",
+                hookChartDir,
+                ...values,
+                "--set",
+                "payload=two",
+              ]);
+              const uninstalled = yield* run(["uninstall", "hooked"]);
+              return { installed, upgraded, uninstalled };
+            }),
+          ).pipe(
+            Effect.ensuring(
+              Effect.ignore(
+                kubectl(cluster, [
+                  "delete",
+                  "crd",
+                  "widgets.hooks.alchemy.test",
+                  "--ignore-not-found",
+                ]),
+              ),
+            ),
+          );
+
+          expect(alchemy).toEqual(helm);
+          expect(alchemy.installed).toContain("Job/migrate=");
+          expect(alchemy.installed).toContain("ConfigMap/app=one");
+          expect(alchemy.upgraded).toContain("ConfigMap/app=two");
+          expect(alchemy.uninstalled).toContain("ConfigMap/after-delete=two");
+        }),
+      { timeout: 300_000 },
+    );
+
+    test.provider(
+      "a failed hook fails the deploy, and the next deploy runs the hooks again",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const image = yield* hookImage();
+          const namespace = "hook-failure";
+          yield* withNamespace(
+            namespace,
+            Effect.gen(function* () {
+              const deploy = (payload: string, migrate: HookValues["migrate"]) =>
+                stack.deploy(hookChart(namespace, { image, payload, migrate }));
+
+              expect(yield* failureOf(deploy("one", "fail"))).toContain(
+                `Helm pre-install hook Job ${namespace}/migrate failed: `,
+              );
+              // Nothing after the failed hook ran, and hook-succeeded still applies.
+              expect(yield* uidOf("configmap", "app", namespace)).toBe(undefined);
+              expect(yield* uidOf("job", "a-verify", namespace)).toBe(undefined);
+              expect(yield* uidOf("configmap", "settings", namespace)).toBe(undefined);
+              const prepared = yield* uidOf("job", "z-prepare", namespace);
+              const failed = yield* uidOf("job", "migrate", namespace);
+              expect(prepared).toBeDefined();
+              expect(failed).toBeDefined();
+
+              // The same inputs again: a new attempt, not the old result.
+              expect(yield* failureOf(deploy("one", "fail"))).toContain("migrate failed");
+              expect(yield* uidOf("job", "z-prepare", namespace)).not.toBe(prepared);
+              expect(yield* uidOf("job", "migrate", namespace)).not.toBe(failed);
+
+              yield* deploy("one", "succeed");
+              expect((yield* readConfigMap("app", namespace)).data.payload).toBe("one");
+
+              expect(yield* failureOf(deploy("two", "fail"))).toContain(
+                `Helm pre-upgrade hook Job ${namespace}/migrate failed: `,
+              );
+              expect((yield* readConfigMap("app", namespace)).data.payload).toBe("one");
+              yield* deploy("two", "succeed");
+              expect((yield* readConfigMap("app", namespace)).data.payload).toBe("two");
+              yield* stack.destroy();
+            }),
+          );
+        }),
+      { timeout: 300_000 },
+    );
+
+    test.provider(
+      "a hook that outlasts `timeout` fails the deploy, and one never replaces a foreign object",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const image = yield* hookImage();
+          const namespace = "hook-refusals";
+          yield* withNamespace(
+            namespace,
+            Effect.gen(function* () {
+              expect(
+                yield* failureOf(
+                  stack.deploy(hookChart(namespace, { image, migrate: "hang" }, "10 seconds")),
+                ),
+              ).toContain(`Helm pre-install hook Job ${namespace}/migrate didn't finish in time`);
+
+              yield* kubectl(cluster, ["delete", "job", "migrate", "--namespace", namespace]);
+              yield* kubectl(cluster, [
+                "create",
+                "job",
+                "migrate",
+                "--namespace",
+                namespace,
+                "--image",
+                image,
+                "--",
+                "/usr/local/bin/kube-proxy",
+                "--version",
+              ]);
+              const foreign = yield* uidOf("job", "migrate", namespace);
+              expect(yield* failureOf(stack.deploy(hookChart(namespace, { image })))).toContain(
+                `Job ${namespace}/migrate would replace an object this chart didn't create`,
+              );
+              expect(yield* uidOf("job", "migrate", namespace)).toBe(foreign);
+              yield* stack.destroy();
+            }),
+          );
+        }),
+      { timeout: 180_000 },
+    );
+
+    test.provider(
+      "hooks run only when the chart changes, and a destroy finishes without its namespace",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const image = yield* hookImage();
+          const namespace = "hook-changes";
+          const migrated = uidOf("job", "migrate", namespace);
+          const chart = (payload: string, timeout?: Duration.Input) =>
+            Kubernetes.HelmChart("Hooked", {
+              cluster: cluster.connection,
+              chart: hookChartDir,
+              releaseName: "hooked",
+              namespace,
+              createNamespace: true,
+              values: { image, payload: Redacted.make(payload) },
+              timeout,
+            });
+
+          const installed = yield* stack.deploy(chart("one"));
+          expect(Redacted.isRedacted(installed.deleteHooks)).toBe(true);
+          expect(installed.objects.map((object) => object.name).sort()).toEqual([
+            "app",
+            "hook-changes",
+            "widgets.hooks.alchemy.test",
+          ]);
+          const first = yield* migrated;
+          expect(first).toBeDefined();
+
+          // Neither a new timeout nor a drift repair changes the chart.
+          yield* stack.deploy(chart("one", "3 minutes"));
+          yield* kubectl(cluster, ["delete", "configmap", "app", "--namespace", namespace]);
+          yield* Drift.repair({ name: stack.name, stage: stack.stage });
+          expect((yield* readConfigMap("app", namespace)).data.payload).toBe("one");
+          expect(yield* migrated).toBe(first);
+
+          // The hash can't see a Redacted value, but a new one is a change. An
+          // object recreated by hand is still the chart's to update.
+          yield* kubectl(cluster, ["delete", "configmap", "app", "--namespace", namespace]);
+          yield* kubectl(cluster, ["create", "configmap", "app", "--namespace", namespace]);
+          yield* stack.deploy(chart("two"));
+          expect((yield* readConfigMap("app", namespace)).data.payload).toBe("two");
+          expect(yield* migrated).not.toBe(first);
+
+          yield* kubectl(cluster, ["delete", "namespace", namespace]);
+          yield* stack.destroy();
+          expect(yield* kubectlGet(cluster, ["namespace", namespace])).toBe(undefined);
+          expect(yield* kubectlGet(cluster, ["crd", "widgets.hooks.alchemy.test"])).toBe(undefined);
+        }),
+      { timeout: 240_000 },
     );
   },
 );
