@@ -43,8 +43,8 @@ export const sqlLiteral = (value: unknown, dialect?: MigrationDialect): string =
   }
   if (typeof value === "boolean") return value ? "1" : "0";
   const text = value instanceof Date ? value.toISOString() : scalarText(value);
-  // GoogleSQL escapes with backslashes; `''` is two adjacent literals.
-  return dialect === "googlesql"
+  // GoogleSQL and SurrealQL escape with backslashes; `''` is not an escape there.
+  return dialect === "googlesql" || dialect === "surrealql"
     ? `'${text.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`
     : dialect === "tsql"
       ? `N'${text.replaceAll("'", "''")}'`
@@ -68,6 +68,7 @@ export const inlineSqlParams = (
       return index >= 0 && index < params.length ? sqlLiteral(params[index]) : match;
     });
   }
+  const literalDialect = dialect === "surrealql" ? dialect : undefined;
   let out = "";
   let paramIndex = 0;
   let quote: string | undefined;
@@ -84,7 +85,7 @@ export const inlineSqlParams = (
       continue;
     }
     if (ch === "?" && paramIndex < params.length) {
-      out += sqlLiteral(params[paramIndex++]);
+      out += sqlLiteral(params[paramIndex++], literalDialect);
       continue;
     }
     out += ch;
@@ -98,7 +99,7 @@ export const quoteIdentifier = (identifier: string, dialect: MigrationDialect): 
     ? `\`${identifier.replaceAll("`", "``")}\``
     : dialect === "tsql"
       ? `[${identifier.replaceAll("]", "]]")}]`
-      : dialect === "googlesql"
+      : dialect === "googlesql" || dialect === "surrealql"
         ? `\`${identifier.replaceAll("\\", "\\\\").replaceAll("`", "\\`")}\``
         : `"${identifier.replaceAll('"', '""')}"`;
 

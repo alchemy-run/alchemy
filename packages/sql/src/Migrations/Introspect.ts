@@ -86,6 +86,28 @@ export const tableColumns = (
             })),
           ),
         );
+    case "surrealql": {
+      // A schemaless table defines no fields but does exist, and every record
+      // has an `id`, so it reads as a table of unknown shape, not as absent.
+      const name = sqlLiteral(table, "surrealql");
+      return executor
+        .query(
+          `RETURN IF ${name} IN object::keys((INFO FOR DB).tables) {
+  [{ name: 'id', type: 'record' }].concat(
+    object::entries((INFO FOR TABLE ${quoteIdentifier(table, "surrealql")}).fields)
+      .map(|$field| { name: $field[0], type: $field[1] })
+  )
+} ELSE { [] };`,
+        )
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              name: scalarText(row.name),
+              type: scalarText(row.type ?? "").toUpperCase(),
+            })),
+          ),
+        );
+    }
     case "googlesql":
       // The default schema is the empty string; named schemas qualify tables.
       return executor
