@@ -306,11 +306,9 @@ const moduleForFile = async (absolute: string, relative: string): Promise<Module
 const buildDefaultContext = (
   scope: Scope.Scope,
 ): Promise<Context.Context<RuntimeServices.RuntimeServices>> =>
-  Layer.unwrap(
-    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
-      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
-    ),
-  ).pipe(
+  optionalEnv("CLOUDFLARE_ACCOUNT_ID").pipe(
+    Effect.map((accountId) => RuntimeServices.layerRuntime({ api: { accountId: accountId! } })),
+    Layer.unwrap,
     Layer.provideMerge(PlatformServices),
     Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
     Layer.buildWithScope(scope),

@@ -2737,8 +2737,9 @@ const observeServiceConvergence = (input: {
               service: input.serviceName,
               status: ["SUCCESSFUL"],
               createdAt: {
-                after: DateTime.toDateUtc(
-                  DateTime.subtract(DateTime.makeUnsafe(primary.createdAt ?? 0), { minutes: 5 }),
+                after: DateTime.makeUnsafe(primary.createdAt ?? 0).pipe(
+                  DateTime.subtract({ minutes: 5 }),
+                  DateTime.toDateUtc,
                 ),
               },
             })

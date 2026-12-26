@@ -11,6 +11,7 @@ export type WorkerEnv = Cloudflare.InferEnv<typeof Website>;
 
 const Website = Cloudflare.Website.StaticSite(
   "Website",
+  // oxlint-disable-next-line effecttsgo/missing-effect-error -- a missing PR config fails the deploy, as intended
   Effect.gen(function* () {
     const stack = yield* Alchemy.Stack;
     const previewParent = stack.stage.startsWith("pr-")

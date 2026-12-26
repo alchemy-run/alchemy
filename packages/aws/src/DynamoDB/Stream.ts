@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import type * as lambda from "aws-lambda";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Table, TableEvent, TableRecord } from "./Table.ts";
 
 export type StreamRecord<Data> = TableRecord<Data>;
@@ -54,7 +55,7 @@ export type TableEventSourceService = <E = never, Req = never>(
   table: Table,
   props: StreamsProps,
   process: TableChangesHandler<E, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 export interface TableEventSourceProps {
   /**

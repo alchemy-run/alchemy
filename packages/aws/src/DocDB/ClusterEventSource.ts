@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { DBCluster } from "./DBCluster.ts";
 
 /**
@@ -122,7 +123,7 @@ export function consumeClusterChanges<TDoc = unknown, Req = never>(
   cluster: DBCluster,
   props: ClusterEventSourceProps,
   process: ChangesHandler<TDoc, Req>,
-): Effect.Effect<void, never, ClusterEventSource> {
+): Effect.Effect<void, never, ClusterEventSource | HandlerRequirements<Req>> {
   return ClusterEventSource.use((source) => source(cluster, props, process));
 }
 
@@ -135,4 +136,4 @@ export type ClusterEventSourceService = <TDoc = unknown, Req = never>(
   cluster: DBCluster,
   props: ClusterEventSourceProps,
   process: (stream: Stream.Stream<DocumentDBRecord<TDoc>>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;

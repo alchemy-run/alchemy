@@ -166,7 +166,7 @@ export const makeInputGate: Effect.Effect<InputGateShape> = Effect.sync(() => {
     storage: (effect) =>
       Effect.flatMap(currentCall, (call) =>
         Effect.flatMap(acquire(call), () =>
-          Effect.ensuring(Effect.provideService(effect, CurrentCall, call), done),
+          effect.pipe(Effect.provideService(CurrentCall, call), Effect.ensuring(done)),
         ),
       ),
     exclusive: (effect) =>
@@ -174,11 +174,13 @@ export const makeInputGate: Effect.Effect<InputGateShape> = Effect.sync(() => {
         Effect.flatMap(acquire(call), () =>
           Effect.suspend(() => {
             exclusive++;
-            return Effect.ensuring(
-              Effect.provideService(effect, CurrentCall, call),
-              Effect.sync(() => {
-                exclusive--;
-              }).pipe(Effect.andThen(done)),
+            return effect.pipe(
+              Effect.provideService(CurrentCall, call),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  exclusive--;
+                }).pipe(Effect.andThen(done)),
+              ),
             );
           }),
         ),
@@ -232,18 +234,21 @@ export const InputGate: Layer.Layer<never> = Layer.effectDiscard(
 
 /** Run one call through the instance's gate, when it has one. */
 export const gateCall = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Effect.flatMap(Effect.serviceOption(InstanceInputGate), (gate) =>
-    Option.isSome(gate) ? gate.value.call(effect) : effect,
+  InstanceInputGate.pipe(
+    Effect.serviceOption,
+    Effect.flatMap((gate) => (Option.isSome(gate) ? gate.value.call(effect) : effect)),
   );
 
 /** Run one storage operation through the instance's gate, when it has one. */
 export const gateStorage = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Effect.flatMap(Effect.serviceOption(InstanceInputGate), (gate) =>
-    Option.isSome(gate) ? gate.value.storage(effect) : effect,
+  InstanceInputGate.pipe(
+    Effect.serviceOption,
+    Effect.flatMap((gate) => (Option.isSome(gate) ? gate.value.storage(effect) : effect)),
   );
 
 /** Hold the instance's gate for the whole of `effect`, when it has one. */
 export const gateExclusive = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Effect.flatMap(Effect.serviceOption(InstanceInputGate), (gate) =>
-    Option.isSome(gate) ? gate.value.exclusive(effect) : effect,
+  InstanceInputGate.pipe(
+    Effect.serviceOption,
+    Effect.flatMap((gate) => (Option.isSome(gate) ? gate.value.exclusive(effect) : effect)),
   );

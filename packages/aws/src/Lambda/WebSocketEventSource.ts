@@ -87,10 +87,12 @@ export const WebSocketEventSource = Layer.effect(
               // WebSocket AWS_PROXY integrations require the full Lambda
               // invocation URI. Region is derived from the function ARN
               // so the binding needs no ambient environment.
-              integrationUri: Output.map(
-                Lambda.qualifiedArnOf(host),
-                (arn: string) =>
-                  `arn:${arn.split(":")[1]}:apigateway:${arn.split(":")[3]}:lambda:path/2015-03-31/functions/${arn}/invocations`,
+              integrationUri: host.pipe(
+                Lambda.qualifiedArnOf,
+                Output.map(
+                  (arn: string) =>
+                    `arn:${arn.split(":")[1]}:apigateway:${arn.split(":")[3]}:lambda:path/2015-03-31/functions/${arn}/invocations`,
+                ),
               ),
               integrationMethod: "POST",
             });

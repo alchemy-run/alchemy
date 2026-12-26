@@ -20,7 +20,9 @@ const ExitJson = Schema.toCodecJson(Schema.Exit(Schema.Unknown, Schema.Unknown, 
  * void value is stored as null, since undefined isn't JSON.
  */
 export const encodeExit = (exit: Exit.Exit<unknown, unknown>) =>
-  Schema.encodeEffect(ExitJson)(Exit.map(exit, (value) => value ?? null)).pipe(
+  exit.pipe(
+    Exit.map((value) => value ?? null),
+    Schema.encodeEffect(ExitJson),
     Effect.map(JSON.stringify),
     Effect.orDie,
   );
