@@ -63,6 +63,21 @@ const r2Credentials = Effect.gen(function* () {
   };
 });
 
+// Physical names are account-wide. Include the file-scoped scratch stack
+// identity so different tests sharing one stage never claim each other's
+// streams, sinks or pipelines.
+const namedTestResource = (prefix: string, stack: Test.ScratchStack) =>
+  Effect.sync(
+    () =>
+      `${prefix}_${crypto
+        .createHash("sha256")
+        .update(stack.name)
+        .update("\0")
+        .update(stack.stage)
+        .digest("hex")
+        .slice(0, 16)}`,
+  );
+
 const getStream = (accountId: string, streamId: string) =>
   pipelines.getStream({ accountId, streamId }).pipe(Effect.retry(forbiddenBlips));
 
@@ -148,18 +163,17 @@ test.provider(
       expect(liveUpdated.http.cors?.origins).toEqual(["https://example.com"]);
 
       // The schema is immutable — declaring one triggers a replacement.
-      const replaced = yield* retryAuthBlip(
-        stack.deploy(
-          Cloudflare.Pipelines.Stream("Stream", {
-            schema: {
-              fields: [
-                { type: "string", name: "url", required: true },
-                { type: "timestamp", name: "ts", unit: "millisecond" },
-              ],
-            },
-          }),
-        ),
-      );
+      const nextStream = Cloudflare.Pipelines.Stream("Stream", {
+        schema: {
+          fields: [
+            { type: "string", name: "url", required: true },
+            { type: "timestamp", name: "ts", unit: "millisecond" },
+          ],
+        },
+      });
+      const planned = yield* retryAuthBlip(stack.plan(nextStream));
+      expect(planned.resources.Stream).toMatchObject({ action: "replace", deleteFirst: false });
+      const replaced = yield* retryAuthBlip(stack.deploy(nextStream));
 
       expect(replaced.streamId).not.toEqual(initial.streamId);
       yield* expectStreamGone(accountId, initial.streamId);
@@ -176,9 +190,140 @@ test.provider(
   },
 );
 
+test.provider(
+  "stream: replacing a schema keeps an explicitly named stream alive",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const name = yield* namedTestResource("named_stream", stack);
+
+      yield* stack.destroy();
+
+      const initial = yield* retryAuthBlip(
+        stack.deploy(
+          Cloudflare.Pipelines.Stream("NamedStream", {
+            name,
+            schema: { fields: [{ type: "string", name: "url", required: true }] },
+          }),
+        ),
+      );
+
+      const changed = Cloudflare.Pipelines.Stream("NamedStream", {
+        name,
+        schema: {
+          fields: [
+            { type: "string", name: "url", required: true },
+            { type: "string", name: "path" },
+          ],
+        },
+      });
+      const planned = yield* retryAuthBlip(stack.plan(changed));
+      expect(planned.resources.NamedStream).toMatchObject({
+        action: "replace",
+        deleteFirst: true,
+      });
+      const replaced = yield* retryAuthBlip(stack.deploy(changed));
+
+      expect(replaced.name).toEqual(name);
+      expect(replaced.streamId).not.toEqual(initial.streamId);
+      const live = yield* getStream(accountId, replaced.streamId);
+      expect(live.name).toEqual(name);
+      expect(live.schema?.fields?.some((field) => field.name === "path")).toBe(true);
+      yield* expectStreamGone(accountId, initial.streamId);
+
+      const noop = yield* retryAuthBlip(stack.deploy(changed));
+      expect(noop.streamId).toEqual(replaced.streamId);
+
+      yield* stack.destroy();
+      yield* expectStreamGone(accountId, replaced.streamId);
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:pipelines", "live"],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "sink: a rolling policy change updates in place; a path change keeps a named R2 sink alive",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const creds = yield* r2Credentials;
+      const name = yield* namedTestResource("named_sink", stack);
+
+      const desired = (
+        rollingPolicy: Cloudflare.Pipelines.SinkRollingPolicy,
+        path = "named-sink",
+      ) =>
+        Effect.gen(function* () {
+          const bucket = yield* Cloudflare.R2.Bucket("NamedSinkBucket", {
+            forceDestroy: true,
+          });
+          return yield* Cloudflare.Pipelines.Sink("NamedSink", {
+            name,
+            type: "r2",
+            config: {
+              bucket,
+              credentials: creds,
+              path,
+              rollingPolicy,
+            },
+          });
+        });
+
+      yield* stack.destroy();
+
+      const initial = yield* retryAuthBlip(
+        stack.deploy(desired({ intervalSeconds: 10, inactivitySeconds: 15 })),
+      );
+
+      // Dropping `inactivitySeconds` clears it, rather than leaving the old value.
+      const rolled = desired({ intervalSeconds: 20 });
+      const rolledPlan = yield* retryAuthBlip(stack.plan(rolled));
+      expect(rolledPlan.resources.NamedSink!.action).toEqual("update");
+      const updated = yield* retryAuthBlip(stack.deploy(rolled));
+      expect(updated.sinkId).toEqual(initial.sinkId);
+      const liveUpdated = yield* getSink(accountId, initial.sinkId);
+      expect(liveUpdated.config?.rollingPolicy?.intervalSeconds).toEqual(20);
+      expect(liveUpdated.config?.rollingPolicy?.inactivitySeconds ?? undefined).toBeUndefined();
+
+      const moved = desired({ intervalSeconds: 20 }, "moved");
+      const planned = yield* retryAuthBlip(stack.plan(moved));
+      expect(planned.resources.NamedSink).toMatchObject({
+        action: "replace",
+        deleteFirst: true,
+      });
+      const replaced = yield* retryAuthBlip(stack.deploy(moved));
+
+      expect(replaced.name).toEqual(name);
+      expect(replaced.sinkId).not.toEqual(initial.sinkId);
+      const live = yield* getSink(accountId, replaced.sinkId);
+      expect(live.name).toEqual(name);
+      expect(replaced.path).toEqual("moved");
+      yield* expectSinkGone(accountId, initial.sinkId);
+
+      const noop = yield* retryAuthBlip(stack.deploy(moved));
+      expect(noop.sinkId).toEqual(replaced.sinkId);
+
+      yield* stack.destroy();
+      yield* expectSinkGone(accountId, replaced.sinkId);
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:pipelines",
+      "provider:cloudflare:r2",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
 interface EtlOpts {
   path?: string;
   where?: string;
+  pipelineName?: string;
+  intervalSeconds?: number;
 }
 
 // One program deploying the whole Pipelines topology: an R2 destination
@@ -204,14 +349,98 @@ const etl = (
         bucket: bucket.bucketName,
         credentials: creds,
         path: opts.path,
-        rollingPolicy: { intervalSeconds: 10 },
+        rollingPolicy: { intervalSeconds: opts.intervalSeconds ?? 10 },
       },
     });
     const pipeline = yield* Cloudflare.Pipelines.Pipeline("Etl", {
+      name: opts.pipelineName,
       sql: Output.interpolate`INSERT INTO ${sink.name} SELECT * FROM ${stream.name}${opts.where ? ` WHERE ${opts.where}` : ""}`,
     });
     return { bucket, stream, sink, pipeline };
   });
+
+test.provider(
+  "pipeline: changing SQL preserves an explicitly named replacement",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const creds = yield* r2Credentials;
+      const name = yield* namedTestResource("named_pipeline", stack);
+
+      yield* stack.destroy();
+
+      const initial = yield* retryAuthBlip(stack.deploy(etl(creds, { pipelineName: name })));
+      const planned = yield* retryAuthBlip(
+        stack.plan(etl(creds, { pipelineName: name, where: "1 = 1" })),
+      );
+      expect(planned.resources.Etl).toMatchObject({ action: "replace", deleteFirst: true });
+      const replaced = yield* retryAuthBlip(
+        stack.deploy(etl(creds, { pipelineName: name, where: "1 = 1" })),
+      );
+
+      expect(replaced.pipeline.name).toEqual(name);
+      expect(replaced.pipeline.pipelineId).not.toEqual(initial.pipeline.pipelineId);
+      const live = yield* getPipeline(accountId, replaced.pipeline.pipelineId);
+      expect(live.name).toEqual(name);
+      expect(live.sql).toContain("WHERE 1 = 1");
+      yield* expectPipelineGone(accountId, initial.pipeline.pipelineId);
+
+      const noop = yield* retryAuthBlip(
+        stack.deploy(etl(creds, { pipelineName: name, where: "1 = 1" })),
+      );
+      expect(noop.pipeline.pipelineId).toEqual(replaced.pipeline.pipelineId);
+
+      yield* stack.destroy();
+      yield* expectPipelineGone(accountId, replaced.pipeline.pipelineId);
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:pipelines",
+      "provider:cloudflare:r2",
+      "live",
+    ],
+    timeout: 600_000,
+  },
+);
+
+test.provider(
+  "a sink is updated in place beneath a running pipeline",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const creds = yield* r2Credentials;
+
+      yield* stack.destroy();
+
+      const initial = yield* retryAuthBlip(stack.deploy(etl(creds, { intervalSeconds: 10 })));
+      const updated = yield* retryAuthBlip(stack.deploy(etl(creds, { intervalSeconds: 20 })));
+      expect(updated.sink.sinkId).toEqual(initial.sink.sinkId);
+      expect(updated.pipeline.pipelineId).toEqual(initial.pipeline.pipelineId);
+
+      const sink = yield* getSink(accountId, initial.sink.sinkId);
+      expect(sink.config?.rollingPolicy?.intervalSeconds).toEqual(20);
+      expect(sink.version).toBeGreaterThan(1);
+
+      // The pipeline runs the new version instead of the one it started with.
+      const live = yield* getPipeline(accountId, initial.pipeline.pipelineId);
+      expect(live.outdated).toBe(false);
+      expect(live.tables.find((table) => table.id === sink.id)?.version).toEqual(sink.version);
+
+      yield* stack.destroy();
+      yield* expectPipelineGone(accountId, initial.pipeline.pipelineId);
+      yield* expectSinkGone(accountId, initial.sink.sinkId);
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:pipelines",
+      "provider:cloudflare:r2",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
 
 test.provider(
   "end-to-end: stream → sql pipeline → r2 sink, replacement on sink change",
@@ -247,7 +476,7 @@ test.provider(
       expect(noop.pipeline.pipelineId).toEqual(initial.pipeline.pipelineId);
       expect(noop.stream.streamId).toEqual(initial.stream.streamId);
 
-      // Sinks have no update API — changing the path replaces the sink,
+      // A sink's path can't be updated — changing it replaces the sink,
       // and the pipeline's SQL change replaces the pipeline with it. The
       // stream is untouched.
       const replaced = yield* retryAuthBlip(
