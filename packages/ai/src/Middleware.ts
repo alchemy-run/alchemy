@@ -86,6 +86,15 @@ export const needsAs = (middleware: List | undefined, context: Context.Context<n
   (middleware ?? []).some((service) => context.pipe(Context.getOption(service), Option.isNone));
 
 /**
+ * Whether a stored identity names someone, and has every key in `keys`. A
+ * session can be older than what its process or its tools need now.
+ *
+ * @internal
+ */
+export const identified = (as: Stored | undefined, keys: ReadonlyArray<string> = []): boolean =>
+  as !== undefined && Object.keys(as).length > 0 && keys.every((key) => Object.hasOwn(as, key));
+
+/**
  * Run `effect` with the request context a session was started with, decoded
  * from how it was stored, in its fiber: what a middleware with no Layer here
  * would have provided.
@@ -133,7 +142,16 @@ export const around =
       payload: call.payload,
       headers: Headers.empty,
     };
-    const answered = asSession(call.as);
+    // A session from before the middleware was added has nothing to answer it with.
+    const answered: <B, E2, R2>(call: Effect.Effect<B, E2, R2>) => Effect.Effect<B, unknown, R2> =
+      !identified(call.as)
+        ? () =>
+            Effect.fail(
+              new HarnessError({
+                message: `${call.name} needs a session that acts as someone, and this one was started without \`as\`.`,
+              }),
+            )
+        : asSession(call.as);
     // The last entry wraps first, so the first entry runs outermost.
     let handler: Effect.Effect<unknown, unknown, R> = effect;
     for (const service of [...list].reverse()) {

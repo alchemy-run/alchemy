@@ -23,7 +23,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { SqlClient } from "effect/sql/SqlClient";
 import { rows, UPGRADED, upgraded } from "./fixtures/upgrade.ts";
 
 const testOptions = { providers: Docker.providers() };
@@ -40,7 +39,7 @@ const Database = Effect.suspend(() =>
 );
 
 /** Run `effect` on the database the suite deployed. */
-const onDatabase = <A, E>(effect: Effect.Effect<A, E, SqlClient>) =>
+const onDatabase = <A, E>(effect: Effect.Effect<A, E, PgClient.PgClient>) =>
   Effect.flatMap(Database, (database) => Effect.provide(effect, database));
 
 const fresh = (name: string) => `Pi/${name}-${crypto.randomUUID().slice(0, 8)}`;
@@ -48,14 +47,14 @@ const fresh = (name: string) => `Pi/${name}-${crypto.randomUUID().slice(0, 8)}`;
 /** One entity id's storage, as the cluster's object host gives it to an instance. */
 const storageOf = (object: string) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient;
+    const sql = yield* PgClient.PgClient;
     return objectStorage(sql, object, yield* makeInputGate);
   });
 
 /** What `PiCluster.EntityStorage` gives a harness yielded in the entity `object`, as the host runs it. */
 const instanceIn = (object: string) =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient;
+    const sql = yield* PgClient.PgClient;
     const storage = yield* storageOf(object);
     return yield* Effect.gen(function* () {
       return yield* (yield* Pi.Storage).instance;
@@ -86,12 +85,12 @@ const open = (object: string) =>
 
 /** Pi's cases are Promises: each gets a database connection for as long as it runs. */
 const withDatabase = <A>(
-  use: (run: <B>(effect: Effect.Effect<B, unknown, SqlClient>) => Promise<B>) => Promise<A>,
+  use: (run: <B>(effect: Effect.Effect<B, unknown, PgClient.PgClient>) => Promise<B>) => Promise<A>,
 ) =>
   Effect.runPromise(
     onDatabase(
       Effect.gen(function* () {
-        const context = yield* Effect.context<SqlClient>();
+        const context = yield* Effect.context<PgClient.PgClient>();
         return yield* Effect.promise(() =>
           use((effect) => Effect.runPromise(Effect.provideContext(effect, context))),
         );
@@ -112,10 +111,10 @@ beforeAll(
     );
     url = `postgres://postgres:${PASSWORD}@127.0.0.1:${database.ports["5432/tcp"]}/postgres`;
     // The image restarts the server once while it initializes the database.
-    yield* onDatabase(Effect.flatMap(SqlClient, (sql) => sql`SELECT 1`)).pipe(
+    yield* onDatabase(Effect.flatMap(PgClient.PgClient, (sql) => sql`SELECT 1`)).pipe(
       Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
     );
-    yield* onDatabase(Effect.flatMap(SqlClient, (sql) => migrate(sql)));
+    yield* onDatabase(Effect.flatMap(PgClient.PgClient, (sql) => migrate(sql)));
   }),
   { timeout: 180_000 },
 );
@@ -229,7 +228,7 @@ describe("PiCluster.EntityStorage", { tags }, () => {
         for (let phase = 0; phase < 20; phase++) {
           yield* commit([{ type: "task", value: task(phase) as never }]);
         }
-        const sql = yield* SqlClient;
+        const sql = yield* PgClient.PgClient;
         const rows = yield* sql<{
           count: string;
         }>`SELECT count(*) AS count FROM pi_tasks WHERE object = ${object}`;
@@ -249,7 +248,7 @@ describe("PiCluster.EntityStorage", { tags }, () => {
         const object = fresh("upgrade");
         const instance = yield* instanceIn(object);
         yield* instance.open("pi_");
-        const sql = yield* SqlClient;
+        const sql = yield* PgClient.PgClient;
         // The same rows as in SQLite, less its schema version: Postgres keeps none.
         for (const { table, columns, values } of rows) {
           if (table === "pi_durable_schema") continue;
@@ -267,7 +266,7 @@ describe("PiCluster.EntityStorage", { tags }, () => {
         }
         const report = yield* upgraded(
           Layer.succeed(Pi.Storage, {
-            instance: instanceIn(object).pipe(Effect.provideService(SqlClient, sql)),
+            instance: instanceIn(object).pipe(Effect.provideService(PgClient.PgClient, sql)),
           }),
         );
         expect(report).toMatchObject(UPGRADED);
@@ -295,7 +294,7 @@ describe("PiCluster.EntityStorage", { tags }, () => {
           { type: "entry", value: { id: entry, conversationId: other, kind: "message" } as never },
         ]);
         yield* instance.remove(other);
-        const sql = yield* SqlClient;
+        const sql = yield* PgClient.PgClient;
         const left = yield* sql<{ conversations: string; entries: string }>`SELECT
           (SELECT count(*) FROM pi_conversations WHERE object = ${object}) AS conversations,
           (SELECT count(*) FROM pi_entries WHERE object = ${object}) AS entries`;

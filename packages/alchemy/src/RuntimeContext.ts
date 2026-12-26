@@ -130,6 +130,14 @@ export const capturedEnvKeys = (resource: unknown): string[] => {
  */
 export const sanitizeKey = (key: string): string => key.replaceAll(/[^a-zA-Z0-9]/g, "_");
 
+/**
+ * {@link sanitizeKey} for a name that must stay apart from every other one:
+ * `sanitizeKey` gives `team-a` and `team_a` the same key, this never does. For
+ * a binding named after what a user named, with a prefix of its own.
+ */
+export const escapeKey = (key: string): string =>
+  key.replaceAll(/[^a-zA-Z0-9]/gu, (char) => `_${char.codePointAt(0)!.toString(16)}_`);
+
 export { isRedactedMarker, type RedactedMarker } from "./Util/EnvValue.ts";
 
 /**

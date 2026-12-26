@@ -43,7 +43,8 @@ export const AdderLive = Adder.toLayer({
 /** Takes a while, so a reader can find it running, and a caller can stop it. */
 export class Pause extends AI.Tool<Pause>()("pause", {
   description: "Pause for a number of seconds. Only this tool can pause.",
-  parameters: Schema.Struct({ seconds: Schema.Number }),
+  // A small model can write the number as text, which not every harness converts.
+  parameters: Schema.Struct({ seconds: Schema.Union([Schema.Number, Schema.NumberFromString]) }),
   success: Schema.Struct({ paused: Schema.Number }),
 }) {}
 

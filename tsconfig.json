@@ -172,6 +172,9 @@
       "path": "./packages/pi/tsconfig.json"
     },
     {
+      "path": "./packages/nanocode/tsconfig.json"
+    },
+    {
       "path": "./packages/opencode/tsconfig.json"
     },
     {
@@ -452,6 +455,12 @@
       "path": "./examples/cloudflare-neon-prisma-psl/tsconfig.json"
     },
     {
+      "path": "./examples/cloudflare-nanocode/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-nanocode-github/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-pi/tsconfig.json"
     },
     {
@@ -504,6 +513,9 @@
     },
     {
       "path": "./examples/daytona-sandboxes/tsconfig.json"
+    },
+    {
+      "path": "./examples/daytona-program/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-modal-sandbox/tsconfig.json"
@@ -874,6 +886,7 @@
     {
       "path": "./examples/monorepo-multi-stack/tsconfig.json"
     },
+    { "path": "./examples/nanocode/tsconfig.json" },
     { "path": "./examples/neon/tsconfig.json" },
     { "path": "./examples/neon-website-astro/tsconfig.json" },
     { "path": "./examples/neon-website-foldkit/tsconfig.json" },

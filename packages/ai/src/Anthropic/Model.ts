@@ -58,6 +58,7 @@ export interface ModelOptions extends HarnessOptions {
  *   model: "claude-opus-5-5",
  *   contextWindow: 200_000,
  *   images: true,
+ *   pdfs: true,
  * });
  * ```
  *

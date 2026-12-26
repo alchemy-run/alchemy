@@ -112,6 +112,7 @@ build:*
 !packages/archil/src/globals.d.ts
 !packages/boat/src/globals.d.ts
 !packages/neon/src/globals.d.ts
+!packages/nanocode/src/globals.d.ts
 !packages/railway/src/globals.d.ts
 !packages/azure/src/globals.d.ts
 !packages/daytona/src/globals.d.ts

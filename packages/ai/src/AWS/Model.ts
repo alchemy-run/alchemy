@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
 /** Which of Bedrock's models answers, and with what parameters. */
-export interface ModelOptions extends HarnessOptions {
+export interface ModelOptions extends Omit<HarnessOptions, "pdfs"> {
   /**
    * The model's id on Bedrock: a foundation-model id, a cross-region
    * inference profile id such as `"us.anthropic.claude-sonnet-5-5"`, or a

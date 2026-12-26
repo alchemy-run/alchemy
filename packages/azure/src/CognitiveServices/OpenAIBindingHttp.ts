@@ -1,5 +1,6 @@
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import { RoleDefinition } from "../Authorization/RoleDefinition.ts";
 import * as AzureBindings from "../AzureBindings.ts";
@@ -36,6 +37,7 @@ export const OpenAIDataAction = {
   readFineTunes: `${OPENAI}/fine-tunes/read`,
   writeFineTunes: `${OPENAI}/fine-tunes/write`,
   deleteFineTunes: `${OPENAI}/fine-tunes/delete`,
+  writeResponses: `${OPENAI}/responses/write`,
 } as const;
 
 /**
@@ -71,14 +73,46 @@ export const OpenAIRole = {
   FineTuningRead: { role: "FineTuningRead", dataActions: [A.readFineTunes] },
   FineTuningWrite: { role: "FineTuningWrite", dataActions: [A.writeFineTunes] },
   FineTuningDelete: { role: "FineTuningDelete", dataActions: [A.deleteFineTunes] },
+  Response: { role: "Response", dataActions: [A.writeResponses] },
 } as const satisfies Record<string, OpenAIGrant>;
 
+/**
+ * What a grant needs of an account: an `Azure.CognitiveServices.Account`, or
+ * the ARM ID of one this stack does not manage.
+ */
+export interface OpenAIGrantTarget {
+  readonly accountId: string | Output.Output<string>;
+}
+
+/**
+ * What names the account in a binding's label: a declared one names itself,
+ * and one this stack does not manage is told from others by its ARM ID.
+ */
+const labelOf = Effect.fnUntraced(function* (account: OpenAIGrantTarget) {
+  if ("LogicalId" in account && typeof account.LogicalId === "string") return account;
+  const id = Output.asOutput(account.accountId);
+  if (Output.isAnonymous(id))
+    return yield* Effect.die(
+      new Error(
+        "Azure OpenAI: name a computed account ID with Output.named, so its role can be told from others",
+      ),
+    );
+  // ARM IDs ignore case. One that is not known yet is named by its expression, which doesn't.
+  const owner = Output.ownerOf(id);
+  const hash = yield* sha256(Output.isLiteralExpr(id) ? owner.toLowerCase() : owner);
+  return `Account${hash.slice(0, 16)}`;
+});
+
 /** Assign `grants` on the account to the host, creating the custom roles they name. */
-const GrantOpenAIRoles = Effect.gen(function* () {
+export const GrantOpenAIRoles = Effect.gen(function* () {
   const bind = yield* AzureBindings.Bind;
   // Roles are deploy-time resources: a host bundle never declares them.
   const AzureRoleDefinition = globalThis.__ALCHEMY_RUNTIME__ ? undefined : yield* RoleDefinition;
-  return Effect.fn(function* (tag: string, account: Account, grants: readonly OpenAIGrant[]) {
+  return Effect.fn(function* (
+    tag: string,
+    account: OpenAIGrantTarget,
+    grants: readonly OpenAIGrant[],
+  ) {
     if (!globalThis.__ALCHEMY_RUNTIME__ && AzureRoleDefinition !== undefined) {
       const roleAssignments: Input<AzureBindings.HostRoleAssignment>[] = [];
       for (const grant of grants) {
@@ -88,7 +122,7 @@ const GrantOpenAIRoles = Effect.gen(function* () {
         });
         roleAssignments.push({ roleDefinitionId: role.roleDefinitionId, scope: account.accountId });
       }
-      yield* bind`${tag}(${account})`({ roleAssignments });
+      yield* bind`${tag}(${yield* labelOf(account)})`({ roleAssignments });
     }
   });
 });

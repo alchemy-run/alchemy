@@ -1,0 +1,25 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": ["src/**/*.ts"],
+  "compilerOptions": {
+    "composite": true,
+    "types": ["bun", "@cloudflare/workers-types"],
+    "noEmit": false,
+    "outDir": "./lib",
+    "rootDir": "./src",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "target": "ESNext",
+    "lib": ["DOM", "DOM.Iterable", "ES2023"]
+  },
+  "references": [
+    { "path": "../../submodules/distilled/packages/nanocode/tsconfig.json" },
+    { "path": "../../submodules/distilled/packages/s3/tsconfig.json" },
+    { "path": "../alchemy/tsconfig.json" },
+    { "path": "../ai/tsconfig.json" },
+    { "path": "../aws/tsconfig.json" },
+    { "path": "../azure/tsconfig.json" },
+    { "path": "../cloudflare/tsconfig.json" },
+    { "path": "../effect-cluster/tsconfig.json" }
+  ]
+}

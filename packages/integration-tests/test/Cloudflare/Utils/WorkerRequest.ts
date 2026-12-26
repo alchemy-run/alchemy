@@ -19,6 +19,8 @@ const isWorkerPlaceholder = (status: number, body: string) =>
   (status === 404 &&
     body.includes("<title>Page not found</title>") &&
     body.includes("There is nothing here yet")) ||
+  // The same page for a client that accepts JSON.
+  (status === 404 && body.includes('"error_name":"workers_dev_script_not_found"')) ||
   (status === 500 &&
     body.includes("<title>Script not found |") &&
     body.includes(" | Cloudflare</title>") &&
@@ -27,7 +29,7 @@ const isWorkerPlaceholder = (status: number, body: string) =>
 /** Retry only Cloudflare's pre-invocation placeholder, never application errors. */
 export const requestWorker = (
   request: HttpClientRequest.HttpClientRequest,
-  options: { retryDelay?: Duration.Input } = {},
+  options: { retryDelay?: Duration.Input; times?: number } = {},
 ) =>
   HttpClient.execute(request).pipe(
     Effect.flatMap((response) =>
@@ -44,7 +46,7 @@ export const requestWorker = (
     Effect.retry({
       while: (error) => error._tag === "WorkerNotPropagated",
       schedule: Schedule.spaced(options.retryDelay ?? "1 second"),
-      times: 8,
+      times: options.times ?? 8,
     }),
   );
 

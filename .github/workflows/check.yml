@@ -86,6 +86,10 @@ jobs:
       - name: Check package exports
         run: pnpm exports:check
 
+      # Fails when the files it bundles from the pinned SDK miss one the package imports.
+      - name: Pack the Nanocode provider
+        run: pnpm -C packages/nanocode prepack
+
       # An internal PR carrying `deploy-website` gets a full Astro build in
       # website.yml via StaticSite. That build runs the same output validators,
       # so avoid building the site a second time here. Forks still run this

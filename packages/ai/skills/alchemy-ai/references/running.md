@@ -16,7 +16,16 @@ const HarnessLive = Layer.mergeAll(OpenCode.HarnessLive, OpenCode.CodingTools).p
 );
 ```
 
-More: [Run processes on Pi](https://alchemy.run/ai/harnesses#run-processes-on-pi), [Run them on OpenCode instead](https://alchemy.run/ai/harnesses#run-them-on-opencode-instead).
+```typescript
+import * as Nanocode from "@alchemy.run/nanocode";
+import { DurableObjectStorage } from "@alchemy.run/nanocode/Cloudflare";
+
+const HarnessLive = Layer.mergeAll(Nanocode.HarnessLive, Nanocode.CodingTools).pipe(
+  Layer.provide(DurableObjectStorage()),
+);
+```
+
+More: [Run processes on Pi](https://alchemy.run/ai/harnesses#run-processes-on-pi), [Run them on OpenCode instead](https://alchemy.run/ai/harnesses#run-them-on-opencode-instead), [Nanocode](https://alchemy.run/ai/nanocode).
 
 ## Run on Claude Managed Agents (AWS)
 
@@ -123,7 +132,7 @@ export default BoardLive.pipe(
 );
 ```
 
-Pi and OpenCode have no storage Layer for a Rivet actor: provide a harness of your own.
+Pi, OpenCode and Nanocode have no storage Layer for a Rivet actor: provide a harness of your own.
 
 More: [Rivet](https://alchemy.run/ai/rivet).
 
@@ -140,7 +149,7 @@ export default AICluster.EntitySessions(
 );
 ```
 
-Each session is an entity id on whichever runner holds its shard. On Pi, provide `PiCluster.EntityStorage` (`@alchemy.run/pi/EffectCluster`) to the harness: conversations live in Pi's tables in the cluster's Postgres (the Durable Object's SQLite on a `DurableObjectPool`) and follow its shard. OpenCode has no storage Layer for an entity: provide a harness of your own.
+Each session is an entity id on whichever runner holds its shard. On Pi, provide `PiCluster.EntityStorage` (`@alchemy.run/pi/EffectCluster`) to the harness: conversations live in Pi's tables in the cluster's Postgres (the Durable Object's SQLite on a `DurableObjectPool`) and follow its shard. On Nanocode, provide `EntityStorage` (`@alchemy.run/nanocode/EffectCluster`), which keeps them in the same places. OpenCode has no storage Layer for an entity: provide a harness of your own.
 
 More: [Effect Cluster](https://alchemy.run/ai/effect-cluster).
 

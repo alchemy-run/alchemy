@@ -1,4 +1,6 @@
 import * as AI from "@alchemy.run/ai";
+import { around } from "@alchemy.run/ai/Middleware";
+import { MentionTypeId, type Mentionable } from "@alchemy.run/ai/Process";
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import * as Pi from "@alchemy.run/pi";
@@ -17,10 +19,12 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import { AiError, LanguageModel, Response } from "effect/ai";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -103,6 +107,140 @@ const run = <A, E>(
   });
 
 describe("AI.Process", { tags: ["unit"] }, () => {
+  it.effect("refuses processes whose session names would overlap", () => {
+    class Desk extends (AI.Process<Desk>()("Desk", { description: "Greet." })`Greet.`) {}
+    class Night extends (AI.Process<Night>()("Desk/Night", { description: "Greet." })`Greet.`) {}
+    class Desks extends (AI.Process<Desks>()("Desks", { description: "Greet." })`Greet.`) {}
+    const added = <E, R>(both: Effect.Effect<unknown, E, R>) =>
+      Effect.suspend(() =>
+        both.pipe(
+          Effect.catchDefect((defect) => Effect.succeed(String(defect))),
+          Effect.provide(
+            Layer.mergeAll(recording().layer, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(ModelsLive),
+            ),
+          ),
+        ),
+      );
+    return Effect.gen(function* () {
+      expect(yield* added(Effect.andThen(Desk, Night))).toContain("would overlap");
+      expect(yield* added(Effect.andThen(Night, Desk))).toContain("would overlap");
+      expect(yield* added(Effect.as(Effect.andThen(Desk, Desks), "apart"))).toBe("apart");
+    });
+  });
+
+  it.live("processes built at the same time share one inline child", () => {
+    let built = 0;
+    const tools = Effect.sync(() => {
+      built++;
+      return [];
+    }).pipe(Effect.delay("20 millis"));
+    const slow: Mentionable = { [MentionTypeId]: { name: "slow", tools } };
+    class Checklist extends (AI.Process<Checklist>()("Checklist", {
+      description: "What to check",
+    })`Check with ${slow}.`) {}
+    class Reader extends AI.Process<Reader>()("Reader", {}) {}
+    class Writer extends AI.Process<Writer>()("Writer", {}) {}
+    return Effect.gen(function* () {
+      yield* Reader;
+      yield* Writer;
+      // Each parent reads the checklist's mentions for itself, and it is compiled once.
+      expect(built).toBe(3);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Reader.toLayer({ description: "Read." })`Follow ${Checklist}.`,
+          Writer.toLayer({ description: "Write." })`Follow ${Checklist}.`,
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(recording().layer, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(ModelsLive),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.live("refuses inline processes that lead back to themselves, or share a name", () => {
+    type Inline = AI.InlineProcess<string, never>;
+    class Ping extends (AI.Process<Ping>()("Ping", {
+      description: "Ping",
+    })`Follow ${(): Inline => Pong as never}.`) {}
+    class Pong extends (AI.Process<Pong>()("Pong", {
+      description: "Pong",
+    })`Follow ${(): Inline => Ping as never}.`) {}
+    class Again extends (AI.Process<Again>()("Again", {
+      description: "Again",
+    })`Follow ${(): Inline => Again as never}.`) {}
+    const guide = (prose: string) => {
+      class Guide extends (AI.Process<Guide>()("Guide", { description: "Guide" })`${prose}`) {}
+      return Guide;
+    };
+    const First = guide("One way.");
+    const Second = guide("Another way.");
+    class Reader extends AI.Process<Reader>()("Reader", {}) {}
+    const reader = Reader.toLayer({ description: "Read." });
+    const built = (layer: Layer.Layer<Reader, never, any>) =>
+      Effect.as(Reader, "built").pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                recording().layer,
+                AI.DefaultModel(Smart),
+                RuntimeContext.phantom,
+              ).pipe(Layer.provideMerge(ModelsLive)),
+            ),
+          ),
+        ),
+        Effect.catchDefect((defect) => Effect.succeed(String(defect))),
+        Effect.timeoutOrElse({
+          duration: "2 seconds",
+          orElse: () => Effect.succeed("never finished"),
+        }),
+      );
+    return Effect.gen(function* () {
+      expect(yield* built(reader`Follow ${Ping}.`)).toContain("Ping mentions Pong mentions Ping");
+      expect(yield* built(reader`Follow ${Again}.`)).toContain("Again mentions Again");
+      expect(yield* built(reader`Follow ${First} or ${Second}.`)).toContain(
+        'Two processes named "Guide"',
+      );
+      expect(yield* built(reader`Follow ${First}, then ${First} again.`)).toBe("built");
+    });
+  });
+
+  it.effect("refuses two models with one name on one harness, and shares one declaration", () => {
+    class Reader extends (AI.Process<Reader>()("Reader", {
+      description: "Read.",
+    })`Start a ${AI.Self} on ${Fast}.`) {}
+    class Writer extends (AI.Process<Writer>()("Writer", {
+      description: "Write.",
+    })`Start a ${AI.Self} on ${Fast}.`) {}
+    const OtherFast = (() => {
+      class Fast extends AI.Model<Fast>()("fast") {}
+      return Fast;
+    })();
+    class Other extends (AI.Process<Other>()("Other", {
+      description: "Write on another provider.",
+    })`Start a ${AI.Self} on ${OtherFast}.`) {}
+    const added = <E, R>(both: Effect.Effect<unknown, E, R>) =>
+      Effect.suspend(() =>
+        Effect.as(both, "shared").pipe(
+          Effect.catchDefect((defect) => Effect.succeed(String(defect))),
+          Effect.provide(
+            Layer.mergeAll(recording().layer, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(Layer.merge(ModelsLive, OtherFast.layer(never))),
+            ),
+          ),
+        ),
+      );
+    return Effect.gen(function* () {
+      expect(yield* added(Effect.andThen(Reader, Other))).toContain('Two models named "fast"');
+      expect(yield* added(Effect.andThen(Reader, Writer))).toBe("shared");
+    });
+  });
+
   it.effect("steers and interrupts the session it names", () =>
     run((harness) =>
       Effect.gen(function* () {
@@ -397,6 +535,41 @@ describe("AI.Process", { tags: ["unit"] }, () => {
     ),
   );
 
+  it.effect("takes only the models its own prose or a process that starts it mentions", () => {
+    class Slow extends AI.Model<Slow>()("slow") {}
+    class Writer extends (AI.Process<Writer>()("Writer", {
+      description: "Write it up.",
+    })`Write on ${Slow}.`) {}
+    class Editor extends (AI.Process<Editor>()("Editor", {
+      description: "Edit it.",
+    })`Start a ${Writer} on ${Fast} for each page.`) {}
+    return run((harness) =>
+      Effect.gen(function* () {
+        const editor = yield* Editor;
+        const writer = yield* Writer;
+        const research = yield* Research;
+        const refused = [
+          research.start("q1", { model: Slow }),
+          research.get("q1").send("x", { model: Slow }),
+          research.get("q1").prompt("x", { model: Slow }),
+        ];
+        for (const each of refused) {
+          expect((yield* Effect.flip(each)).message).toBe(
+            "Research does not mention the model slow.",
+          );
+        }
+        expect(harness.sessions.has("Research/q1")).toBe(false);
+
+        yield* writer.start("w1", { model: Slow });
+        expect(harness.sessions.get("Writer/w1")!.model).toBe("slow");
+        // Writer's prose does not mention it: Editor's grants it.
+        yield* editor.get("e1").send("x");
+        yield* harness.call("start_writer", { text: "Page 1.", session: "w2", model: "fast" });
+        expect(harness.sessions.get("Writer/w2")!.model).toBe("fast");
+      }).pipe(Effect.provide(Slow.layer(never))),
+    );
+  });
+
   it.effect("sends a message to a session it started", () =>
     run((harness) =>
       Effect.gen(function* () {
@@ -436,13 +609,15 @@ describe("AI.Process", { tags: ["unit"] }, () => {
       }) {}
       class Pads extends Domain.Model("Pads", { aggregates: [Pad] }) {}
       class Scribe extends (AI.Process<Scribe>()("Scribe", { description: "Take notes." })`
-        Write each thing you are told with ${Pads.Note}.
+        Write each thing you are told with ${() => Pads.Note}.
+        Use ${() => Pads.Note} again for the next note.
       `) {}
       const harness = recording();
       return Effect.gen(function* () {
         const scribe = yield* Scribe;
         // Nothing it mentions asks who is calling, so it acts as nobody.
         yield* scribe.get("a").send("Remember the milk.");
+        expect(harness.opened[0]!.tools).toEqual(["Pads_Note_send"]);
         expect(harness.sessions.get("Scribe/a")!.messages).toEqual([
           { text: "Remember the milk.", model: "smart" },
         ]);
@@ -727,6 +902,8 @@ describe("AI.Process", { tags: ["unit"] }, () => {
 
 /** Who a session works for: the user's own request context. */
 class Customer extends Alchemy.RequestContext<Customer>()("Test/Customer", Schema.String) {}
+/** What the caller's own request provides, which no session is given. */
+class Trace extends Alchemy.RequestContext<Trace>()("Test/Trace", Schema.String) {}
 class Unauthenticated extends Schema.TaggedError<Unauthenticated>()("Unauthenticated", {}) {}
 /** Says who is calling. With no Layer where the process runs, the session's `as` answers it. */
 class Session extends RpcMiddleware.Service<Session, { provides: Customer }>()("Test/Session", {
@@ -758,11 +935,29 @@ const WhoAmILive = WhoAmI.make(
 
 class Concierge extends (AI.Process<Concierge>()("Concierge", {
   description: "Help one customer.",
+  as: [Customer],
 })`
   Find out who you work for with ${WhoAmI}.
 `) {}
 
 describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"] }, () => {
+  it.effect("refuses a call when the session was started without the identity it needs", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const call = (as: Record<string, string> | undefined) =>
+        around([Session], Context.empty(), { name: "guarded", as })(
+          Effect.sync(() => {
+            calls++;
+          }),
+        );
+      expect(yield* Effect.flip(call(undefined))).toMatchObject({ _tag: "HarnessError" });
+      // What a restored session with no stored identity is given.
+      expect(yield* Effect.flip(call({}))).toMatchObject({ _tag: "HarnessError" });
+      expect(calls).toBe(0);
+      yield* call({ "Test/Customer": "ada" });
+      expect(calls).toBe(1);
+    }),
+  );
   const run = <A, E>(effect: (harness: ReturnType<typeof recording>) => Effect.Effect<A, E, any>) =>
     Effect.suspend(() => {
       const harness = recording();
@@ -783,7 +978,9 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
     run((harness) =>
       Effect.gen(function* () {
         const concierge = yield* Concierge;
-        yield* concierge.start("ada", { as: Customer.context("ada") });
+        yield* concierge
+          .start("ada", { as: Customer.context("ada") })
+          .pipe(Effect.provide(Trace.context("request-1")));
 
         const answer = yield* harness.call("who_am_i", {}, "call-1", "Concierge/ada");
         expect(answer).toMatchObject({ isError: false, structured: { customer: "ada" } });
@@ -824,7 +1021,10 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
 
   it.effect("runs the middleware of a tool a program calls, in code mode", () =>
     Effect.suspend(() => {
-      class Scripter extends (AI.Process<Scripter>()("Scripter", { description: "Script." })`
+      class Scripter extends (AI.Process<Scripter>()("Scripter", {
+        description: "Script.",
+        as: [Customer],
+      })`
         Find out who you work for from a program, with ${AI.CodeMode(WhoAmI)}.
       `) {}
       const harness = recording();
@@ -853,7 +1053,7 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
 
   it.effect("starts a process it mentions as whoever it acts as", () =>
     Effect.suspend(() => {
-      class Front extends (AI.Process<Front>()("Front", { description: "Greet." })`
+      class Front extends (AI.Process<Front>()("Front", { description: "Greet.", as: [Customer] })`
         Hand every customer to a ${Concierge}.
       `) {}
       const harness = recording();
@@ -888,7 +1088,7 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
   it.effect("starts a process hosted in an instance of its own as whoever it acts as", () =>
     Effect.suspend(() => {
       class Clerk extends AI.Process<Clerk>()("Clerk", { as: [Customer] }) {}
-      class Lobby extends (AI.Process<Lobby>()("Lobby", { description: "Greet." })`
+      class Lobby extends (AI.Process<Lobby>()("Lobby", { description: "Greet.", as: [Customer] })`
         Hand every customer to a ${Clerk}.
       `) {}
       const front = recording();
@@ -944,7 +1144,9 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
         return { customer: yield* Customer };
       }),
     );
-    // A process declared by name says what it acts as, and its prose may mention no more.
+    // A process says what it acts as, and its prose may mention no more.
+    // @ts-expect-error `WhoAmI` is behind `Session`, so `Guide` must declare `as: [Customer]`
+    AI.Process<object>()("Guide", { description: "Help." })`Find out who you work for: ${WhoAmI}.`;
     class Desk extends AI.Process<Desk>()("Desk", {}) {}
     // @ts-expect-error `WhoAmI` is behind `Session`, so `Desk` must declare `as: [Customer]`
     Desk.toLayer({ description: "Help." })`Find out who you work for with ${WhoAmI}.`;
@@ -960,7 +1162,10 @@ class Meter extends RpcMiddleware.Service<Meter, { requires: Customer }>()("Test
 /** A model every round on which is counted against the customer. */
 class Metered extends AI.Model<Metered>()("metered", { middleware: [Session, Meter] }) {}
 
-class Teller extends (AI.Process<Teller>()("Teller", { description: "Talk to a customer." })`
+class Teller extends (AI.Process<Teller>()("Teller", {
+  description: "Talk to a customer.",
+  as: [Customer],
+})`
   Answer the customer on ${Metered}.
 `) {}
 
@@ -979,6 +1184,28 @@ const Replies = Layer.effect(
     streamText: () => Stream.fromIterable(ok),
   }),
 );
+
+/** One Pi storage and one store of values, kept across instances. */
+const keptPi = Effect.gen(function* () {
+  const kept = yield* Effect.flatMap(
+    Effect.service(Pi.Storage),
+    (storage) => storage.instance,
+  ).pipe(Effect.provide(Pi.MemoryStorage));
+  const memory = yield* kept.open("pi_");
+  const values = new Map<string, string>();
+  const Kept = Layer.succeed(Pi.Storage, {
+    instance: Effect.succeed({
+      ...kept,
+      open: () => Effect.succeed(memory),
+      values: {
+        get: (key: string) => Effect.sync(() => values.get(key)),
+        put: (key: string, value: string) => Effect.sync(() => void values.set(key, value)),
+        delete: (key: string) => Effect.sync(() => void values.delete(key)),
+      },
+    }),
+  });
+  return { Kept, values };
+});
 
 describe("AI.Process on Pi: a model that fails", { tags: ["unit", "provider:pi"] }, () => {
   class Helper extends (AI.Process<Helper>()("Helper", { description: "Help." })`Help.`) {}
@@ -1043,24 +1270,7 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
           ),
         ),
       );
-      // One Pi storage and one store of values, kept across two instances.
-      const kept = yield* Effect.flatMap(
-        Effect.service(Pi.Storage),
-        (storage) => storage.instance,
-      ).pipe(Effect.provide(Pi.MemoryStorage));
-      const memory = yield* kept.open("pi_");
-      const values = new Map<string, string>();
-      const Kept = Layer.succeed(Pi.Storage, {
-        instance: Effect.succeed({
-          ...kept,
-          open: () => Effect.succeed(memory),
-          values: {
-            get: (key: string) => Effect.sync(() => values.get(key)),
-            put: (key: string, value: string) => Effect.sync(() => void values.set(key, value)),
-            delete: (key: string) => Effect.sync(() => void values.delete(key)),
-          },
-        }),
-      });
+      const { Kept } = yield* keptPi;
       /** A fresh instance: nothing in memory but the storage. */
       const instance = () =>
         Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Metered), RuntimeContext.phantom).pipe(
@@ -1081,6 +1291,319 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
         expect((yield* teller.get("ada").prompt("Again")).text).toBe("ok");
       }).pipe(Effect.provide(instance()));
       expect(rounds).toEqual(["ada", "ada"]);
+    }),
+  );
+
+  it.effect("a process started on a model it was granted acts as whoever started it", () =>
+    Effect.gen(function* () {
+      const rounds: Array<string> = [];
+      const MeterLive = Layer.succeed(Meter, (effect) =>
+        Effect.flatMap(Effect.service(Customer), (customer) =>
+          Effect.andThen(
+            Effect.sync(() => void rounds.push(customer)),
+            effect,
+          ),
+        ),
+      );
+      class Page extends (AI.Process<Page>()("Page", { description: "Write a page." })`
+        Write one page.
+      `) {}
+      class Book extends (AI.Process<Book>()("Book", {
+        description: "Edit a book.",
+        as: [Customer],
+      })`
+        Start a ${Page} on ${Metered} for each page.
+      `) {}
+      /** Starts one metered page, then answers. Without tools, it only answers. */
+      const Delegates = Smart.layer(
+        Layer.effect(
+          LanguageModel.LanguageModel,
+          LanguageModel.make({
+            generateText: () => Effect.succeed([]),
+            streamText: ({ prompt, tools }) =>
+              (tools.some((tool) => tool.name === "start_page") &&
+              !prompt.content.some((message) => message.role === "tool")
+                ? Stream.make(
+                    {
+                      type: "tool-call",
+                      id: "call-1",
+                      name: "start_page",
+                      params: { text: "Page 1.", session: "one", model: "metered" },
+                    },
+                    finish("tool-calls"),
+                  )
+                : Stream.fromIterable(ok)) as never,
+          }),
+        ),
+      );
+      const { Kept, values } = yield* keptPi;
+      const instance = () =>
+        Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
+          Layer.provideMerge(
+            Layer.merge(Delegates, Metered.layer(Replies).pipe(Layer.provide(MeterLive))),
+          ),
+          Layer.provide(Kept),
+        );
+      yield* Effect.gen(function* () {
+        const book = yield* Book;
+        const page = yield* Page;
+        yield* book.start("ada", { as: Customer.context("ada") });
+        yield* book.get("ada").prompt("Begin.");
+        expect((yield* page.get("one").prompt("More.")).text).toBe("ok");
+        expect(rounds).toEqual(["ada", "ada"]);
+
+        // Nobody to meter: refused before anything reaches the model.
+        const metered = { model: Metered };
+        expect((yield* Effect.flip(page.start("two", metered))).message).toContain("acts as");
+        expect(yield* Effect.flip(page.get("two").prompt("x", metered))).toMatchObject({
+          _tag: "NotStarted",
+        });
+        expect((yield* page.get("two").prompt("On my own model.")).text).toBe("ok");
+        expect(yield* Effect.flip(page.get("two").send("x", metered))).toMatchObject({
+          _tag: "HarnessError",
+        });
+        expect(rounds).toHaveLength(2);
+      }).pipe(Effect.provide(instance()));
+      yield* Effect.gen(function* () {
+        yield* Book;
+        const page = yield* Page;
+        expect((yield* page.get("one").prompt("Again.")).text).toBe("ok");
+        expect(rounds).toEqual(["ada", "ada", "ada"]);
+        const identities = () => [...values.keys()].filter((key) => key.startsWith("as:")).length;
+        expect(identities()).toBe(2);
+        yield* page.delete("one");
+        expect(identities()).toBe(1);
+      }).pipe(Effect.provide(instance()));
+    }),
+  );
+});
+
+describe("AI.MemorySessions: a model granted to a hosted process", { tags: ["unit"] }, () => {
+  it.effect("acts as whoever started it, now and on a later message", () =>
+    Effect.gen(function* () {
+      const rounds: Array<string> = [];
+      const MeterLive = Layer.succeed(Meter, (effect) =>
+        Effect.flatMap(Effect.service(Customer), (customer) =>
+          Effect.andThen(
+            Effect.sync(() => void rounds.push(customer)),
+            effect,
+          ),
+        ),
+      );
+      // Its own prose reads nobody's identity: only the model it is granted does.
+      class Leaf extends AI.Process<Leaf>()("Leaf", { as: [Customer] }) {}
+      class Binder extends AI.Process<Binder>()("Binder", { as: [Customer] }) {}
+      const models = Layer.merge(
+        Smart.layer(Replies),
+        Metered.layer(Replies).pipe(Layer.provide(MeterLive)),
+      );
+      const Hosted = AI.MemorySessions(
+        Layer.merge(
+          Leaf.toLayer({ description: "Write a page." })`Write one page.`,
+          Binder.toLayer({ description: "Bind a book." })`
+            Start a ${Leaf} on ${Metered} for each page.
+          `,
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart)).pipe(
+              Layer.provideMerge(models),
+              Layer.provide(Pi.MemoryStorage),
+            ),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const leaf = yield* Leaf;
+        const ada = { as: Customer.context("ada") };
+        yield* leaf.start("one", { ...ada, model: Metered });
+        expect((yield* leaf.get("one").prompt("Write.")).text).toBe("ok");
+        expect(rounds).toEqual(["ada"]);
+
+        yield* leaf.start("two", ada);
+        expect((yield* leaf.get("two").prompt("Write.")).text).toBe("ok");
+        expect(rounds).toEqual(["ada"]);
+        expect((yield* leaf.get("two").prompt("More.", { model: Metered })).text).toBe("ok");
+        expect(rounds).toEqual(["ada", "ada"]);
+      }).pipe(Effect.provide([Hosted, RuntimeContext.phantom]));
+    }),
+  );
+  it.effect("is refused to a session that acts as less than what grants it", () =>
+    Effect.gen(function* () {
+      let rounds = 0;
+      class Tenant extends Alchemy.RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
+      class Leaf extends AI.Process<Leaf>()("Leaf", { as: [Trace] }) {}
+      class Page extends AI.Process<Page>()("Page", { as: [Customer] }) {}
+      class Binder extends AI.Process<Binder>()("Binder", { as: [Customer, Tenant, Trace] }) {}
+      const counted = Layer.effect(
+        LanguageModel.LanguageModel,
+        LanguageModel.make({
+          generateText: () => Effect.die("not used"),
+          streamText: () => {
+            rounds++;
+            return Stream.empty;
+          },
+        }),
+      );
+      const Hosted = AI.MemorySessions(
+        Layer.mergeAll(
+          Leaf.toLayer({ description: "Write a page." })`Write one page.`,
+          Page.toLayer({ description: "Write a page." })`Write one page.`,
+          Binder.toLayer({ description: "Bind a book." })`
+            Start a ${Leaf} or a ${Page} on ${Metered} for each page.
+          `,
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart)).pipe(
+              Layer.provideMerge(
+                Layer.merge(
+                  Smart.layer(counted),
+                  Metered.layer(counted).pipe(
+                    Layer.provide(Layer.succeed(Meter, (effect) => effect)),
+                  ),
+                ),
+              ),
+              Layer.provide(Pi.MemoryStorage),
+            ),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const leaf = yield* Leaf;
+        yield* leaf.start("one", { as: Trace.context("t-1") });
+        const page = yield* Page;
+        yield* page.start("one", { as: Customer.context("ada") });
+        for (const session of [leaf.get("one"), page.get("one")])
+          expect(yield* Effect.flip(session.prompt("Write.", { model: Metered }))).toMatchObject({
+            _tag: "HarnessError",
+          });
+        expect(rounds).toBe(0);
+      }).pipe(Effect.provide([Hosted, RuntimeContext.phantom]));
+    }),
+  );
+});
+
+describe("AI.Process: what a process declares its sessions act as", { tags: ["unit"] }, () => {
+  it.effect("needs a start, even when nothing it mentions needs it", () =>
+    Effect.gen(function* () {
+      class Desk extends AI.Process<Desk>()("Desk", { as: [Customer] }) {}
+      const { Kept, values } = yield* keptPi;
+      yield* Effect.gen(function* () {
+        const desk = yield* Desk;
+        const ada = desk.get("ada");
+        // Following it first doesn't make a session that acts as nobody.
+        expect(Option.getOrThrow(yield* Stream.runHead(ada.events()))).toMatchObject({
+          type: "status",
+          status: "idle",
+        });
+        expect(yield* Effect.flip(ada.prompt("Hello"))).toMatchObject({ _tag: "NotStarted" });
+        yield* desk.start("ada", { as: Customer.context("ada") });
+        expect((yield* ada.prompt("Hello")).text).toBe("ok");
+        expect([...values.values()]).toEqual([JSON.stringify({ "Test/Customer": "ada" })]);
+      }).pipe(
+        Effect.provide(
+          Desk.toLayer({ description: "Greet." })`Greet.`.pipe(
+            Layer.provide(Layer.merge(Pi.HarnessLive, AI.DefaultModel(Smart))),
+            Layer.provide(Layer.merge(Smart.layer(Replies), Kept)),
+            Layer.merge(RuntimeContext.phantom),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect("is checked again on the model a session was left on", () =>
+    Effect.gen(function* () {
+      let rounds = 0;
+      class Tenant extends Alchemy.RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
+      class Leaf extends AI.Process<Leaf>()("Leaf", { as: [Customer] }) {}
+      class Binder extends AI.Process<Binder>()("Binder", { as: [Customer] }) {}
+      class Stricter extends AI.Process<Stricter>()("Binder", { as: [Customer, Tenant] }) {}
+      const { Kept } = yield* keptPi;
+      const Counted = Layer.succeed(Meter, (effect) =>
+        Effect.andThen(
+          Effect.sync(() => rounds++),
+          effect,
+        ),
+      );
+      const instance = <S>(binder: Layer.Layer<S, never, AI.Harness | AI.DefaultModel | Leaf>) =>
+        binder.pipe(
+          Layer.provideMerge(Leaf.toLayer({ description: "Write a page." })`Write one page.`),
+          Layer.provide(Layer.merge(Pi.HarnessLive, AI.DefaultModel(Smart))),
+          Layer.provide(
+            Layer.mergeAll(
+              Smart.layer(Replies),
+              Metered.layer(Replies).pipe(Layer.provide(Counted)),
+              Kept,
+            ),
+          ),
+          Layer.merge(RuntimeContext.phantom),
+        );
+      yield* Effect.gen(function* () {
+        const leaf = yield* Leaf;
+        yield* leaf.start("one", { as: Customer.context("ada"), model: Metered });
+        yield* leaf.get("one").prompt("Write.");
+        expect(rounds).toBe(1);
+      }).pipe(
+        Effect.provide(
+          instance(
+            Binder.toLayer({ description: "Bind a book." })`
+              Start a ${Leaf} on ${Metered} for each page.
+            ` as never,
+          ),
+        ),
+      );
+      // What grants the model acts as more after a deploy. This message names no model.
+      yield* Effect.gen(function* () {
+        const one = (yield* Leaf).get("one");
+        yield* one.prompt("More.");
+        expect(Option.getOrThrow(yield* Stream.runHead(one.events()))).toMatchObject({
+          stopReason: "error",
+          error: expect.stringContaining("started without all"),
+        });
+        expect(rounds).toBe(1);
+      }).pipe(
+        Effect.provide(
+          instance(
+            Stricter.toLayer({ description: "Bind a book." })`
+              Start a ${Leaf} on ${Metered} for each page.
+            ` as never,
+          ),
+        ),
+      );
+      // Nothing grants the session its model any more, though the harness still has it.
+      yield* Effect.gen(function* () {
+        const one = (yield* Leaf).get("one");
+        yield* one.prompt("Again.");
+        expect(Option.getOrThrow(yield* Stream.runHead(one.events()))).toMatchObject({
+          stopReason: "error",
+        });
+        expect(rounds).toBe(1);
+      }).pipe(
+        Effect.provide(
+          instance(Binder.toLayer({ description: "Bind a book." })`Bind on ${Metered}.` as never),
+        ),
+      );
+    }),
+  );
+
+  it.effect("is checked against a guarded default model, which it has to mention", () =>
+    Effect.gen(function* () {
+      class Desk extends AI.Process<Desk>()("Desk", { as: [Trace] }) {}
+      const built = yield* Layer.build(
+        Desk.toLayer({ description: "Greet." })`Greet.`.pipe(
+          Layer.provide(Layer.merge(Pi.HarnessLive, AI.DefaultModel(Metered))),
+          Layer.provide(
+            Layer.merge(
+              Metered.layer(Replies).pipe(Layer.provide(Layer.succeed(Meter, (effect) => effect))),
+              Pi.MemoryStorage,
+            ),
+          ),
+        ),
+      ).pipe(Effect.scoped, Effect.exit);
+      expect(String(built)).toContain("Mention it in the prose of Desk");
+      // Mentioned, the model is checked against `as`.
+      // @ts-expect-error `Metered` needs a `Customer`, so `Desk` must declare `as: [Customer]`
+      Desk.toLayer({ description: "Greet." })`Greet on ${Metered}.`;
     }),
   );
 });

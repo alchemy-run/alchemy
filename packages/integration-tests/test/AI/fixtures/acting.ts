@@ -85,7 +85,7 @@ export const TellerLive = Teller.toLayer({
   description: "Say who a session works for.",
 })`
   When asked who the customer is, call ${WhoAmI} exactly once and reply with
-  exactly the customer it returned, and nothing else.
+  exactly the customer it returned, and nothing else. You run on ${Metered}.
 `.pipe(
   // Every session of the Teller runs on the metered model.
   Layer.provide(AI.DefaultModel(Metered)),

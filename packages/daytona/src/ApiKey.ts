@@ -1,221 +1,425 @@
-import * as apiKeys from "@distilled.cloud/daytona/api_keys";
-import { Credentials } from "@distilled.cloud/daytona/Credentials";
-import { Unowned } from "alchemy/AdoptPolicy";
+import * as apiKeys from "@distilled.cloud/daytona/v2/api_keys";
+import { Credentials } from "@distilled.cloud/daytona/v2/Credentials";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+import {
+  currentApiKeyContext,
+  movesProject,
+  organizationOfProject,
+  projectIdFor,
+  withControlPlaneAuth,
+  type ProjectRef,
+} from "./internal/Context.ts";
+import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
-import { currentOrganizationId } from "./internal/Organization.ts";
+import { parentPending } from "./internal/Pending.ts";
+import { resolved, type Ref } from "./internal/Ref.ts";
 import type { Providers } from "./Providers.ts";
 
-/**
- * A permission an API key or organization role grants. Daytona checks
- * them per kind of object: `write:sandboxes` allows creating any sandbox in
- * the organization, not one in particular.
- */
-export type Permission = apiKeys.CreateApiKeyRequestPermissionsItem;
+/** A service account, by id. Accepts a `Daytona.ServiceAccount` or `{ serviceAccountId }`. */
+export type ApiKeyServiceAccountRef = { readonly serviceAccountId: string } | string;
 
 export interface ApiKeyProps {
+  /** Project the API key belongs to. Defaults to the credentials' project. Changing replaces. */
+  project?: Ref<ProjectRef>;
   /**
-   * Key name, unique in the organization. If omitted, a unique name is
-   * generated from the stack, stage and logical ID. Changing it replaces
-   * the key.
+   * Key display name. If omitted, a unique name is generated from the stack,
+   * stage, and logical ID. Changing replaces the key.
    */
   name?: string;
   /**
-   * What the key may do. Changing them replaces the key, since Daytona
-   * keys can't be edited.
-   */
-  permissions: Permission[];
-  /**
-   * When the key stops working, as an ISO 8601 timestamp. Changing it
+   * Project permissions granted to the key (at least one required). Changing
    * replaces the key.
    */
+  permissions: string[];
+  /** Optional ISO 8601 expiry timestamp. Changing replaces the key. */
   expiresAt?: string;
+  /** Service account that owns this key, or omit for the caller. Changing replaces. */
+  serviceAccount?: Ref<ApiKeyServiceAccountRef>;
+  /**
+   * Whether the v0 <-> v2 key sync copies this key to Daytona v0. Updated in
+   * place via `PATCH /projects/{project_id}/api-keys/{key_id}`. Off unless set:
+   * Daytona's own default syncs eligible keys, and the v0 copy can read every
+   * sandbox, snapshot, and registry in the organization.
+   * @default false
+   */
+  syncToV0?: boolean;
 }
 
 export interface ApiKeyAttributes {
-  /** Key name. */
+  /** API key ID. */
+  keyId: string;
+  /** Project ID. */
+  projectId: string;
+  /** Organization ID (when known from caller context). */
+  orgId: string | undefined;
+  /** Key display name. */
   name: string;
-  /** Permissions the key grants. */
-  permissions: Permission[];
-  /** When the key expires, if it does. */
+  /** Granted project permissions. */
+  permissions: string[];
+  /** Expiry timestamp, if any. */
   expiresAt: string | undefined;
+  /** Owning service account ID, if any. */
+  serviceAccountId: string | undefined;
+  /** Whether the key syncs to Daytona v0. */
+  syncToV0: boolean;
   /** When the key was created. */
   createdAt: string;
   /** The Daytona API root the key belongs to. */
   apiBaseUrl: string;
-  /** The organization the key acts on. */
-  organizationId: string;
+  /** The Daytona toolbox root. */
+  toolboxBaseUrl: string;
+  /** Default region, if configured on the credentials. */
+  region: string | undefined;
   /**
-   * The key itself, sent as `Authorization: Bearer <value>`. Daytona shows
-   * it only when the key is created, so alchemy keeps it in state.
+   * Secret bearer token (`Authorization: Bearer <token>`). Returned once on
+   * creation and kept redacted in state.
    */
-  value: Redacted.Redacted<string>;
+  token: Redacted.Redacted<string>;
 }
 
-export type ApiKey = Resource<"Daytona.ApiKey", ApiKeyProps, ApiKeyAttributes, never, Providers>;
+export type ApiKey = Resource<
+  "Daytona.ApiKeys.ApiKey",
+  ApiKeyProps,
+  ApiKeyAttributes,
+  never,
+  Providers
+>;
 
 /**
- * A Daytona API key with a fixed set of permissions. Give each app the
- * narrowest key it needs; Daytona checks every request against it.
+ * A least-privilege Daytona project API key. Runtime bindings
+ * (`Daytona.CreateSandbox`, `Daytona.ConnectSandbox`, …) mint one per
+ * host automatically with only the permissions they need.
  *
- * The runtime bindings (`Daytona.CreateSandbox`, `Daytona.CreateVolume`, …)
- * mint one of these per host for you, with only the permissions the
- * binding needs. Declare one yourself for CI or for a program outside
- * alchemy.
+ * The token is returned only when created and stored as `Redacted` in state.
+ * Destroying the resource revokes the key.
  *
- * Daytona shows a key's value only once, so alchemy stores it in state as
- * a `Redacted` value. Keys can't be edited: changing any prop mints a new
- * key and deletes the old one.
+ * :::caution
+ * Minting a key needs a signed-in Daytona session at deploy; with an API
+ * key the deploy fails with `UserSessionRequired`. Changing `project`,
+ * `name`, `permissions`, `expiresAt`, or `serviceAccount` mints a new key and
+ * revokes the old one, so every consumer of `token` must be redeployed with
+ * it; `syncToV0` updates in place.
+ * :::
  *
- * Creating keys needs a signed-in profile, or an API key with
- * `manage:api_keys` (Daytona's managed API keys, enabled on request);
- * otherwise Daytona refuses with `ManagedApiKeysNotEnabled`.
- * @see https://www.daytona.io/docs/en/api-keys/
+ * ### Minting a Scoped Project Key
+ * Permissions are `<action>:<object>` strings such as `read:sandboxes`,
+ * `write:images` or `delete:volumes`; `Daytona.ReadOrganization`'s
+ * `listPermissions` returns the full catalog.
  *
- * ### Creating a Key
- * **Example:** A key that can only create and delete sandboxes
+ * **Example:** A key limited to sandbox management
  * ```typescript
- * const key = yield* Daytona.ApiKey("Ci", {
- *   permissions: ["write:sandboxes", "delete:sandboxes"],
+ * const key = yield* Daytona.ApiKey("SandboxWorker", {
+ *   permissions: ["read:sandboxes", "write:sandboxes", "delete:sandboxes"],
  * });
  * ```
  *
- * **Example:** A key that expires
+ * **Example:** A read-only key in another project
  * ```typescript
- * const key = yield* Daytona.ApiKey("Preview", {
- *   permissions: ["write:sandboxes"],
- *   expiresAt: "2027-01-01T00:00:00Z",
+ * export const Staging = Daytona.Project("Staging", { name: "staging" });
+ * export const Reader = Daytona.ApiKey("Reader", {
+ *   project: Staging,
+ *   permissions: ["read:sandboxes", "read:images"],
+ * });
+ * ```
+ *
+ * ### Handing the Token to a Host
+ * Runtime bindings mint their own keys; mint one yourself for code that
+ * calls Daytona without them, such as an async Worker using Daytona's SDK.
+ *
+ * **Example:** Bind the token to a Worker as a secret
+ * ```typescript
+ * const key = yield* Daytona.ApiKey("ApiKey", {
+ *   permissions: ["read:sandboxes", "write:sandboxes"],
+ * });
+ * const api = yield* Cloudflare.Worker("Api", {
+ *   main: "./src/api.ts",
+ *   env: { DAYTONA_API_KEY: key.token },
+ * });
+ * ```
+ *
+ * ### Service Account Keys
+ * **Example:** A key owned by a CI service account instead of the deployer
+ * ```typescript
+ * export const CiBot = Daytona.ServiceAccount("CiBot", { roles: ["developer"] });
+ * export const CiKey = Daytona.ApiKey("CiKey", {
+ *   serviceAccount: CiBot,
+ *   permissions: ["read:sandboxes", "write:sandboxes", "delete:sandboxes"],
+ * });
+ * ```
+ *
+ * ### Expiry and Rotation
+ * **Example:** Rotate by moving the expiry forward
+ * ```typescript
+ * // Changing `expiresAt` mints a new key and revokes the old one.
+ * export const CiKey = Daytona.ApiKey("CiKey", {
+ *   permissions: ["read:sandboxes", "write:sandboxes"],
+ *   expiresAt: "2027-03-01T00:00:00Z",
+ * });
+ * ```
+ *
+ * ### Daytona v0 Key Sync
+ * Daytona copies eligible v2 keys to v0 by default, and the v0 copy can read
+ * every sandbox, snapshot and registry in the organization. Alchemy keys
+ * stay v2-only unless you set `syncToV0`.
+ *
+ * **Example:** Let a key also work against the v0 API during a migration
+ * ```typescript
+ * export const Bridge = Daytona.ApiKey("Bridge", {
+ *   permissions: ["read:sandboxes"],
+ *   syncToV0: true,
  * });
  * ```
  *
  * @resource
  * @product API Key
  */
-export const ApiKey = Resource<ApiKey>("Daytona.ApiKey");
+export const ApiKey = declarable<ApiKey>()(Resource<ApiKey>("Daytona.ApiKeys.ApiKey"));
 
-/** Daytona created a key but returned no value for it. */
-export class ApiKeyValueMissing extends Data.TaggedError("Daytona.ApiKeyValueMissing")<{
+/** Daytona created a project API key but returned an empty token. */
+export class ApiKeyTokenMissing extends Data.TaggedError("Daytona.ApiKeyTokenMissing")<{
   readonly keyName: string;
 }> {
   override get message() {
-    return `Daytona returned no value for the new API key ${this.keyName}`;
+    return `Daytona returned no token for new project API key ${this.keyName}`;
   }
 }
 
-const sorted = (permissions: readonly string[]) => [...permissions].sort();
+const sorted = (items: ReadonlyArray<string>) => [...new Set(items)].sort();
 
-const apiRoot = Effect.gen(function* () {
-  const credentials = yield* Credentials;
-  return (yield* credentials).apiBaseUrl;
-});
+const resolveServiceAccountId = (
+  ref: Ref<ApiKeyServiceAccountRef> | undefined,
+): string | undefined => {
+  if (ref === undefined) return undefined;
+  const val = resolved(ref);
+  return typeof val === "string" ? val : val.serviceAccountId;
+};
+
+const cpAuth = withControlPlaneAuth("Daytona.ApiKeys.ApiKey");
+
+const currentEndpoints = cpAuth(
+  Effect.gen(function* () {
+    const credentials = yield* Credentials;
+    const config = yield* credentials;
+    return {
+      apiBaseUrl: config.apiBaseUrl,
+      toolboxBaseUrl: config.toolboxBaseUrl,
+      region: config.region,
+    };
+  }),
+);
+
+const getKeyById = (projectId: string, keyId: string) =>
+  cpAuth(
+    apiKeys.getProjectApiKey({ project_id: projectId, key_id: keyId }).pipe(
+      Effect.map((k) => (k.revoked_at ? undefined : k)),
+      Effect.catchTag("NotFound", () => Effect.undefined),
+    ),
+  );
+
+const findKeyByName = (projectId: string, name: string) =>
+  cpAuth(
+    apiKeys.listProjectApiKeys.items({ project_id: projectId }).pipe(
+      Stream.filter((k) => !k.revoked_at && k.name === name),
+      Stream.runHead,
+      Effect.map((opt) => (opt._tag === "Some" ? opt.value : undefined)),
+    ),
+  );
 
 export const ApiKeyProvider = () =>
   Provider.effect(
     ApiKey,
-    Effect.gen(function* () {
-      const getKey = (name: string) =>
-        apiKeys.getApiKey({ name }).pipe(Effect.catchTag("ApiKeyNotFound", () => Effect.undefined));
-      const deleteKey = (name: string) =>
-        apiKeys.deleteApiKey({ name }).pipe(Effect.catchTag("ApiKeyNotFound", () => Effect.void));
-
-      return {
-        stables: ["name", "createdAt", "value"],
-        list: Effect.fn(function* () {
-          const keys = yield* apiKeys.listApiKeys({});
-          const apiBaseUrl = yield* apiRoot;
-          return keys.map((key) => ({
-            name: key.name,
-            permissions: key.permissions,
-            expiresAt: key.expiresAt ?? undefined,
-            createdAt: key.createdAt,
-            apiBaseUrl,
-            organizationId: key.organizationId ?? "",
-            value: Redacted.make(""),
-          }));
-        }),
-        diff: Effect.fn(function* ({ id, olds, news, output }) {
-          if (!isResolved(news) || output === undefined) return undefined;
-          const name = yield* resolveName(
-            id,
-            news.name,
-            olds?.name === news.name ? output.name : undefined,
-          );
-          if (
-            name !== output.name ||
-            !deepEqual(sorted(news.permissions), sorted(output.permissions)) ||
-            (news.expiresAt ?? undefined) !== (olds?.expiresAt ?? undefined)
-          ) {
-            // A pinned name can't be held by two keys at once.
-            return { action: "replace", deleteFirst: name === output.name } as const;
-          }
-        }),
-        read: Effect.fn(function* ({ id, olds, output }) {
-          const name = yield* resolveName(id, olds?.name, output?.name);
-          const observed = yield* getKey(name);
-          if (observed === undefined) return undefined;
-          const attrs = {
-            name: observed.name,
-            permissions: observed.permissions,
-            expiresAt: observed.expiresAt ?? undefined,
-            createdAt: observed.createdAt,
-            apiBaseUrl: output?.apiBaseUrl ?? (yield* apiRoot),
-            organizationId: output?.organizationId ?? (yield* currentOrganizationId),
-            value: output?.value ?? Redacted.make(""),
-          };
-          // The value is only shown at creation, so a key with no state
-          // can't be adopted with it; reconcile re-mints it.
-          return (yield* isOwnedName(id, name, output !== undefined)) ? attrs : Unowned(attrs);
-        }),
-        reconcile: Effect.fn(function* ({ id, news, output, session }) {
-          const name = yield* resolveName(id, news.name, output?.name);
-
-          // Observe
-          const observed = yield* getKey(name);
-          if (
-            observed !== undefined &&
-            output !== undefined &&
-            Redacted.value(output.value) !== ""
-          ) {
-            return {
-              ...output,
-              permissions: observed.permissions,
-              expiresAt: observed.expiresAt ?? undefined,
-            };
-          }
-
-          // Ensure: a key whose value we don't hold (lost create, adoption)
-          // is deleted and minted again.
-          if (observed !== undefined) {
-            yield* session.note(`Re-minting Daytona API key ${name}...`);
-            yield* deleteKey(name);
-          }
-          const created = yield* apiKeys.createApiKey({
-            name,
-            permissions: news.permissions,
-            expiresAt: news.expiresAt,
-          });
-          const value = Redacted.isRedacted(created.value)
-            ? created.value
-            : Redacted.make(created.value);
-          if (Redacted.value(value) === "") return yield* new ApiKeyValueMissing({ keyName: name });
+    Effect.succeed({
+      stables: ["keyId", "projectId", "name", "createdAt", "token"],
+      nuke: { skip: true },
+      list: Effect.fn(function* () {
+        const ctx = yield* currentApiKeyContext.pipe(
+          Effect.catchTag("NotFound", () => Effect.undefined),
+        );
+        if (ctx === undefined || ctx.projectId === undefined) return [];
+        const keys = yield* cpAuth(
+          apiKeys.listProjectApiKeys.items({ project_id: ctx.projectId }).pipe(Stream.runCollect),
+        );
+        const active = Array.from(keys).filter((k) => !k.revoked_at && k.id !== ctx.keyId);
+        if (active.length === 0) return [];
+        const endpoints = yield* currentEndpoints;
+        return active.map((k) => ({
+          keyId: k.id,
+          projectId: k.project_id,
+          orgId: ctx.orgId,
+          name: k.name,
+          permissions: k.project_permissions,
+          expiresAt: k.expires_at ?? undefined,
+          serviceAccountId: k.service_account_id ?? undefined,
+          syncToV0: k.sync_to_v0,
+          createdAt: k.created_at,
+          ...endpoints,
+          token: Redacted.make(""),
+        }));
+      }),
+      diff: Effect.fn(function* ({ id, olds, news, output }) {
+        if (output === undefined) return undefined;
+        // Project and service account IDs are stable, so a pending one means it
+        // is being created or replaced: mint the key again there.
+        const props = news as ApiKeyProps;
+        if (parentPending(props.project) || parentPending(props.serviceAccount)) {
           return {
-            name: created.name,
-            permissions: created.permissions,
-            expiresAt: created.expiresAt ?? undefined,
-            createdAt: created.createdAt,
-            apiBaseUrl: yield* apiRoot,
-            organizationId: yield* currentOrganizationId,
-            value,
+            action: "replace",
+            deleteFirst:
+              props.name !== undefined && (!isResolved(props.name) || props.name === output.name),
+          } as const;
+        }
+        if (!isResolved(news)) return undefined;
+        const name = yield* resolveName(
+          id,
+          news.name,
+          olds?.name === news.name ? output.name : undefined,
+        );
+        const saId = resolveServiceAccountId(news.serviceAccount);
+        if (
+          (yield* movesProject(news.project, output)) ||
+          name !== output.name ||
+          !deepEqual(sorted(news.permissions), sorted(output.permissions)) ||
+          (news.expiresAt ?? undefined) !== (olds?.expiresAt ?? undefined) ||
+          saId !== output.serviceAccountId
+        ) {
+          return {
+            action: "replace",
+            deleteFirst: news.name !== undefined && name === output.name,
+          } as const;
+        }
+      }),
+      read: Effect.fn(function* ({ id, olds, output, previous }) {
+        const projectId = output?.projectId ?? (yield* projectIdFor(olds?.project));
+        const name = yield* resolveName(id, olds?.name, output?.name);
+        const byId = output ? yield* getKeyById(projectId, output.keyId) : undefined;
+        const observed = byId ?? (yield* findKeyByName(projectId, name));
+        if (observed === undefined) return undefined;
+        const isSameId = output !== undefined && observed.id === output.keyId;
+        const endpoints = yield* currentEndpoints;
+        const attrs: ApiKeyAttributes = {
+          keyId: observed.id,
+          projectId: observed.project_id,
+          orgId: isSameId ? output.orgId : undefined,
+          name: observed.name,
+          permissions: observed.project_permissions,
+          expiresAt: observed.expires_at ?? undefined,
+          serviceAccountId: observed.service_account_id ?? undefined,
+          syncToV0: observed.sync_to_v0,
+          createdAt: observed.created_at,
+          apiBaseUrl: (isSameId ? output.apiBaseUrl : undefined) ?? endpoints.apiBaseUrl,
+          toolboxBaseUrl:
+            (isSameId ? output.toolboxBaseUrl : undefined) ?? endpoints.toolboxBaseUrl,
+          region: (isSameId ? output.region : undefined) ?? endpoints.region,
+          token: isSameId ? output.token : Redacted.make(""),
+        };
+        return (yield* isOwnedName(id, observed.name, isSameId))
+          ? attrs
+          : unownedUnlessPrevious(attrs, previous, "keyId");
+      }),
+      reconcile: Effect.fn(function* ({ id, news, output, session }) {
+        const projectId = yield* projectIdFor(news.project);
+        const name = yield* resolveName(id, news.name, output?.name);
+        const endpoints = yield* currentEndpoints;
+        // The calling key, so reconcile never revokes the credential it runs with.
+        const ctx = yield* currentApiKeyContext.pipe(
+          Effect.catchTag("NotFound", () => Effect.undefined),
+        );
+
+        // A key lives in its project's organization. Reuse a known org only when
+        // it belongs to this project; otherwise ask the project.
+        const orgId =
+          (ctx?.projectId === projectId ? ctx.orgId : undefined) ??
+          (output?.projectId === projectId ? output.orgId : undefined) ??
+          (yield* organizationOfProject(projectId));
+
+        // Observe
+        const byId = output ? yield* getKeyById(projectId, output.keyId) : undefined;
+        const observed = byId ?? (yield* findKeyByName(projectId, name));
+
+        if (
+          observed !== undefined &&
+          output !== undefined &&
+          observed.id === output.keyId &&
+          Redacted.value(output.token) !== ""
+        ) {
+          // Sync — `syncToV0` is mutable in place.
+          let current = observed;
+          const syncToV0 = news.syncToV0 ?? false;
+          if (syncToV0 !== current.sync_to_v0) {
+            current = yield* cpAuth(
+              apiKeys.updateProjectApiKey({
+                project_id: projectId,
+                key_id: current.id,
+                sync_to_v0: syncToV0,
+              }),
+            );
+          }
+          return {
+            ...output,
+            orgId,
+            permissions: current.project_permissions,
+            expiresAt: current.expires_at ?? undefined,
+            syncToV0: current.sync_to_v0,
           };
-        }),
-        delete: Effect.fn(function* ({ output }) {
-          yield* deleteKey(output.name);
-        }),
-      };
+        }
+
+        // Ensure — re-mint only if the observed key is ours (same saved/adopted ID
+        // or generated physical name), and never revoke the caller's own active API key.
+        const canRevokeObserved =
+          observed !== undefined &&
+          observed.id !== ctx?.keyId &&
+          ((output !== undefined && observed.id === output.keyId) ||
+            (yield* isOwnedName(id, observed.name, false)));
+        if (canRevokeObserved) {
+          yield* session.note(`Re-minting Daytona project API key ${name}...`);
+          yield* cpAuth(
+            apiKeys
+              .revokeProjectApiKey({ project_id: projectId, key_id: observed.id })
+              .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+          );
+        }
+
+        const created = yield* cpAuth(
+          apiKeys.createProjectApiKey({
+            project_id: projectId,
+            name,
+            project_permissions: news.permissions,
+            expires_at: news.expiresAt,
+            service_account_id: resolveServiceAccountId(news.serviceAccount),
+            sync_to_v0: news.syncToV0 ?? false,
+          }),
+        );
+        const token = created.token;
+        if (Redacted.value(token) === "") {
+          return yield* new ApiKeyTokenMissing({ keyName: name });
+        }
+        return {
+          keyId: created.id,
+          projectId: created.project_id,
+          orgId,
+          name: created.name,
+          permissions: created.project_permissions,
+          expiresAt: created.expires_at ?? undefined,
+          serviceAccountId: created.service_account_id ?? undefined,
+          syncToV0: created.sync_to_v0,
+          createdAt: created.created_at,
+          ...endpoints,
+          token,
+        };
+      }),
+      delete: Effect.fn(function* ({ output }) {
+        yield* cpAuth(
+          apiKeys
+            .revokeProjectApiKey({ project_id: output.projectId, key_id: output.keyId })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+        );
+      }),
     }),
   );

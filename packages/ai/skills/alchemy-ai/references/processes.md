@@ -117,6 +117,6 @@ export const TriageLive = Triage.toLayer({
 `;
 ```
 
-A tagged process whose prose mentions a tool, command or model behind middleware that provides a request context lists what its sessions act as: `{ as: [CurrentActor] }`. `toLayer` rejects prose that needs more.
+A process whose prose mentions a tool, command or model behind middleware that provides a request context lists what its sessions act as: `{ as: [CurrentActor] }`. Prose that needs more is a type error, on the class and in `toLayer`.
 
 More: [Separate the name from the prose](https://alchemy.run/ai/processes#separate-the-name-from-the-prose).

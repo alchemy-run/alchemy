@@ -1,3 +1,4 @@
+import type * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import * as Context from "effect/Context";
@@ -61,6 +62,12 @@ export interface EngineSessionOptions {
   readonly tools: ReadonlyArray<unknown>;
   /** The model a new session starts on. */
   readonly model: AnyModel;
+  /**
+   * The model of this name when the session may still use it. A stored session
+   * can name a model its process no longer mentions. Left out, any model the
+   * harness has is allowed.
+   */
+  readonly findModel?: (name: string) => AnyModel | undefined;
 }
 
 /** One session, as a harness runs it. */
@@ -74,6 +81,8 @@ export interface EngineSession {
    */
   readonly open: (options?: {
     readonly model?: AnyModel;
+    /** Who a new session acts as, for a harness that `keepsValues`. */
+    readonly as?: string;
   }) => Effect.Effect<string, HarnessError, RuntimeContext>;
   /** Store a message and return without waiting for the answer. It runs after what is running. */
   readonly send: (
@@ -116,6 +125,13 @@ export interface EngineSession {
     options?: HistoryOptions,
   ) => Effect.Effect<SessionPage, HarnessError, RuntimeContext>;
   /**
+   * Make the session as `open` does, and give where it keeps its
+   * `AI.ThreadState`. The store stays with this session: one that takes the
+   * name after it is deleted is never reached through it. Without it, the
+   * engine's `state` is used.
+   */
+  readonly threadState?: Effect.Effect<ThreadStateStore["Service"], HarnessError, RuntimeContext>;
+  /**
    * Stop the session, then remove everything the harness stored for it: its
    * transcript, what is queued, and its sandbox. The harness no longer has
    * the session afterwards, so its name can be opened again, empty. Does
@@ -138,18 +154,44 @@ export interface Engine {
   /** Where a session's own values are kept: who it acts as. The model never reads them. */
   readonly values: EngineValues;
   /**
+   * The harness stores a new session and who it acts as in one write, and
+   * removes both, with the session's state, in one write. Without it, the
+   * process writes and removes them beside the session.
+   */
+  readonly keepsValues?: true;
+  /**
    * Where the session with this id keeps its `AI.ThreadState`, when the
    * harness has a place of its own for it: one that is stored with the
    * transcript and copied when the session is forked. Without it, state is
    * kept in `values`.
    */
   readonly state?: (sessionId: string) => ThreadStateStore["Service"];
-  /** What the model calls a tool on this harness. */
-  readonly toolName: (tool: unknown) => string;
+  /**
+   * What the model calls a tool on this harness. `offer` is what the process
+   * naming it gives its sessions, for a harness that names a tool by the
+   * others it is offered with or by the model.
+   */
+  readonly toolName: (
+    tool: unknown,
+    offer?: { readonly tools: ReadonlyArray<unknown>; readonly model: AnyModel },
+  ) => string;
 }
 
 /** What one process needs its harness to know: its models and tools, and the services behind them. */
 export interface Registration {
+  /** Rebuild a session with its process's instructions, tools and model after eviction. */
+  readonly sessions?: {
+    readonly prefix: string;
+    /** Gives nothing for a session that was deleted, and never makes one. */
+    readonly get: (
+      key: string,
+    ) => Effect.Effect<EngineSession | undefined, HarnessError, RuntimeContext>;
+    /**
+     * Whether a session stored with the identity `as` has all of what its tools
+     * and the model of this name need now. It can be older than either.
+     */
+    readonly identified?: (as: RequestContext.Json | undefined, model: string) => boolean;
+  };
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
   readonly context: Context.Context<never>;
@@ -214,6 +256,20 @@ export interface EngineOptions {
   readonly grants: ReadonlyArray<SessionGrants>;
 }
 
+/** What `makeHarness` opens an engine with. @internal */
+export interface ResumableEngineOptions extends EngineOptions {
+  /** Whether the session of this name, stored with the identity `as`, may run on a model now. */
+  readonly identified: (
+    session: string,
+    as: RequestContext.Json | undefined,
+    model: string,
+  ) => boolean;
+  /** Resolve a stored session name against the processes registered on this instance. */
+  readonly resume: (
+    name: string,
+  ) => Effect.Effect<EngineSession | undefined, HarnessError, RuntimeContext>;
+}
+
 const unique = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(items)];
 
 /**
@@ -226,7 +282,7 @@ const unique = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(ite
  */
 export const makeHarness = <R>(
   engine: string,
-  make: (options: EngineOptions) => Effect.Effect<Engine, never, unknown>,
+  make: (options: ResumableEngineOptions) => Effect.Effect<Engine, never, unknown>,
 ): Layer.Layer<Harness, never, R> =>
   Layer.effect(
     Harness,
@@ -242,8 +298,17 @@ export const makeHarness = <R>(
         const context = registrations
           .reduce<Context.Context<never>>((all, each) => Context.merge(all, each.context), own)
           .pipe(Context.omit(Scope.Scope));
+        const ownerOf = (name: string) =>
+          registrations.find((r) => r.sessions && name.startsWith(r.sessions.prefix))?.sessions;
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the processes' contexts hold what their models and tools need
         const built = yield* make({
+          identified: (name, as, model) => ownerOf(name)?.identified?.(as, model) ?? true,
+          resume: (name) => {
+            const owner = ownerOf(name);
+            return owner
+              ? owner.get(name.slice(owner.prefix.length))
+              : Effect.fail(new HarnessError({ message: "No registered process owns " + name }));
+          },
           models: unique(registrations.flatMap((each) => each.models)),
           tools: unique(registrations.flatMap((each) => each.tools)),
           grants: registrations.flatMap((each) =>
@@ -288,6 +353,34 @@ export const makeHarness = <R>(
                     "A process was added after its harness opened. Yield every process where the runtime's dependencies are resolved (a Durable Object's outer Effect).",
                 }),
               );
+            }
+            // A session's name must lead back to the one registration that owns it.
+            const prefix = registration.sessions?.prefix;
+            const other = registrations.find(
+              ({ sessions }) =>
+                prefix !== undefined &&
+                sessions !== undefined &&
+                (prefix.startsWith(sessions.prefix) || sessions.prefix.startsWith(prefix)),
+            );
+            if (other !== undefined) {
+              return Effect.die(
+                new HarnessError({
+                  message: `Sessions named "${prefix}…" and "${other.sessions!.prefix}…" would overlap on one harness. Give each process a name that is not the start of another's.`,
+                }),
+              );
+            }
+            // A harness finds a model by its name, for a stored session and for the service behind it.
+            const models = unique([...registrations, registration].flatMap((each) => each.models));
+            const names = new Set<string>();
+            for (const { modelName } of models) {
+              if (names.has(modelName)) {
+                return Effect.die(
+                  new HarnessError({
+                    message: `Two models named "${modelName}" would run on one harness. Give each its own name, or share one declaration.`,
+                  }),
+                );
+              }
+              names.add(modelName);
             }
             registrations.push(registration);
             return Effect.void;

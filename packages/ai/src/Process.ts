@@ -6,6 +6,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrant, type SandboxGrantable } from "alchemy/Sandbox";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
   HttpServerRequest as HttpServerRequestTag,
@@ -24,6 +25,8 @@ import {
   Harness,
   HarnessError,
   type Engine,
+  type EngineSession,
+  type ResumableEngineOptions,
   type EngineValues,
   type HistoryOptions,
   type Reply,
@@ -37,12 +40,13 @@ import {
   asSession,
   type Checks,
   failureWith,
+  identified,
   needsAs,
   type Provides,
 } from "./Middleware.ts";
 import { isModel, type AnyModel, type ModelClass, type ModelService } from "./Model.ts";
 import type { SandboxGrantEnv, Sandboxes } from "./Sandbox.ts";
-import type { SessionAction, SessionSocket, SessionState } from "./Session.ts";
+import type { SessionAction, SessionRequest, SessionSocket, SessionState } from "./Session.ts";
 import {
   threadStateKey,
   threadStateOf,
@@ -56,9 +60,7 @@ import {
   isToolGroup,
   ownTool,
   ToolCall,
-  toolKind,
   type AnyTool,
-  type AnyToolClass,
   type ToolHandler,
   type ToolSpec,
   type InlineTool,
@@ -117,7 +119,14 @@ export interface Mentionable<R = never, As = never> {
 /** What a session acts as, as it is stored. */
 export type Stored = Readonly<Record<string, unknown>>;
 
-const isMentionable = (u: unknown): u is Mentionable<unknown> =>
+const DelegationTypeId = "~alchemy/AI/Delegation" as const;
+
+/** Whether a process was given this tool to follow or start others, and no prose lists it. @internal */
+export const isDelegation = (u: unknown): boolean =>
+  typeof u === "object" && u !== null && DelegationTypeId in u;
+
+/** @internal */
+export const isMentionable = (u: unknown): u is Mentionable<unknown> =>
   (typeof u === "object" || typeof u === "function") && u !== null && MentionTypeId in u;
 
 /**
@@ -143,11 +152,13 @@ const define = (
   description: string,
   strings: ReadonlyArray<string>,
   refs: ReadonlyArray<unknown>,
+  actorKeys: ReadonlyArray<string>,
 ): Definition => {
   let read: ReadonlyArray<unknown> | undefined;
   return {
     name,
     description,
+    actorKeys,
     strings: [...strings],
     get refs() {
       return (read ??= refs.map((ref) => (isThunk(ref) ? ref() : ref)));
@@ -329,6 +340,8 @@ export interface ProcessClient<As = never> {
 interface Definition {
   readonly name: string;
   readonly description: string;
+  /** The keys of the request context its sessions act as. */
+  readonly actorKeys: ReadonlyArray<string>;
   readonly strings: ReadonlyArray<string>;
   readonly refs: ReadonlyArray<unknown>;
 }
@@ -341,8 +354,6 @@ export type ProcessService<As = never> = ProcessClient<As> & {
   readonly "~exists"?: (key: string) => Effect.Effect<boolean, HarnessError, RuntimeContext>;
   /** @internal A model the process may run on, by name. */
   readonly "~model"?: (name: string) => AnyModel | undefined;
-  /** @internal What a session started with `as` acts as, in the form that is stored. */
-  readonly "~stored"?: (as: Context.Context<never>) => Effect.Effect<Stored | undefined>;
   /** @internal Where the session with this key keeps its state. */
   readonly "~state"?: (
     key: string,
@@ -400,7 +411,7 @@ export interface Hosted {
   >;
   /** One session inside its instance, as itself: what its socket follows and acts on. */
   readonly session: (service: unknown, key: string) => Session;
-  readonly client: (remote: Remote, local: () => unknown) => unknown;
+  readonly client: (remote: Remote) => unknown;
 }
 
 // A group's members may be Domain mentions, so each is asked as prose would ask it.
@@ -490,11 +501,12 @@ export const DefaultModel: Context.Service<DefaultModel, { readonly model: AnyMo
 }, DefaultModelKey);
 
 /** A process whose prose is on its class. Yielding it requires what the prose mentions. */
-export interface InlineProcess<Name extends string, R, As = never> extends Effect.Effect<
-  ProcessClient<As>,
-  never,
-  R
-> {
+export interface InlineProcess<
+  Name extends string,
+  R,
+  As = never,
+  Refs extends ReadonlyArray<unknown> = ReadonlyArray<unknown>,
+> extends Effect.Effect<ProcessClient<As>, never, R> {
   readonly [ProcessTypeId]: "inline";
   readonly processName: Name;
   /** @internal */
@@ -503,6 +515,8 @@ export interface InlineProcess<Name extends string, R, As = never> extends Effec
   readonly "~requires": R;
   /** Phantom: what a session of the process must be started as. */
   readonly "~acts": As;
+  /** Phantom: what the prose mentions, for a host that provides some of it another way. */
+  readonly "~refs"?: Refs;
 }
 
 /** A process declared by name. A Layer gives it its prose. */
@@ -541,12 +555,32 @@ export interface ProcessTag<Service, Name extends string, As = never> extends Co
       ? TemplateStringsArray
       : NotDeclaredAs<Exclude<Acts<Refs[number]>, As>>,
     ...refs: Refs
-  ) => Layer.Layer<Service, never, Requires<Refs[number]> | Harness | DefaultModel>;
+  ) => ProcessLayer<Service, Name, As, Refs>;
+}
+
+/** A process layer a remote host can inspect without opening a local harness. */
+export interface ProcessLayer<
+  Service,
+  Name extends string,
+  As,
+  Refs extends readonly unknown[],
+> extends Layer.Layer<Service, never, Requires<Refs[number]> | Harness | DefaultModel> {
+  readonly process: ProcessTag<Service, Name, As>;
+  readonly "~refs"?: Refs;
+  /** @internal */
+  readonly definition: Definition;
+  readonly actorKeys: readonly string[];
+}
+
+function renderProcess(prose: Definition, mention: (ref: unknown) => string) {
+  return dedent(prose.strings)
+    .map((text, index) => (index < prose.refs.length ? text + mention(prose.refs[index]) : text))
+    .join("");
 }
 
 /**
- * The prose of a process declared by name mentions something its sessions
- * would have to be started as, which the declaration's `as` leaves out.
+ * A process's prose mentions something its sessions would have to be started
+ * as, which the declaration's `as` leaves out.
  */
 export interface NotDeclaredAs<Missing> {
   readonly "~error": "The prose mentions something behind middleware that provides a request context this process does not declare in `as`";
@@ -566,12 +600,21 @@ export type AnyProcess =
 export const isProcess = (u: unknown): u is AnyProcess =>
   (typeof u === "object" || typeof u === "function") && u !== null && ProcessTypeId in u;
 
-/** The prose of a process, written on its class. */
-export type Prose<Name extends string> = <const Refs extends ReadonlyArray<unknown>>(
-  strings: TemplateStringsArray,
+/** The prose of a process, written on its class. It may need no more than `as` declares. */
+export type Prose<Name extends string, As = never> = <const Refs extends ReadonlyArray<unknown>>(
+  strings: [Exclude<Acts<Refs[number]>, As>] extends [never]
+    ? TemplateStringsArray
+    : NotDeclaredAs<Exclude<Acts<Refs[number]>, As>>,
   ...refs: Refs
-) => InlineProcess<Name, Requires<Refs[number]> | Harness | DefaultModel, Acts<Refs[number]>> &
+) => InlineProcess<Name, Requires<Refs[number]> | Harness | DefaultModel, As, Refs> &
   (new () => object);
+
+/** The request context the tags in `as` stand for. */
+type Declares<As> = [As] extends [never]
+  ? never
+  : As extends Context.Key<infer Id, any>
+    ? Id
+    : never;
 
 /**
  * The declaration forms of a process. Extended as it is, the declaration
@@ -594,18 +637,15 @@ export interface ProcessConstructor {
       readonly description?: Description;
       /**
        * What a session must be started as: the request context that the
-       * middleware of what its prose mentions provides. `toLayer` takes no
-       * prose that needs more. Prose on the class works this out from what
-       * it mentions.
+       * middleware of what its prose mentions provides. Prose that needs
+       * more is a type error. A middleware's types don't exist when the
+       * process runs, so this list is also what a stored session is checked
+       * against.
        */
       readonly as?: ReadonlyArray<As>;
     },
-  ) => ProcessTag<
-    Service,
-    Name,
-    [As] extends [never] ? never : As extends Context.Key<infer Id, any> ? Id : never
-  > &
-    ([Description] extends [string] ? Prose<Name> : unknown);
+  ) => ProcessTag<Service, Name, Declares<As>> &
+    ([Description] extends [string] ? Prose<Name, Declares<As>> : unknown);
 }
 
 /** A template's text with its shared indentation and outer blank lines removed. */
@@ -638,6 +678,55 @@ const snake = (name: string): string =>
 const definitionOf = (process: AnyProcess): Definition | undefined =>
   process[ProcessTypeId] === "inline" ? process.definition : undefined;
 
+/** Static references needed before a remote host can provision its runtime layers. @internal */
+export function* processReferences(
+  prose: Definition,
+  seen = new Set<Definition>(),
+): Generator<{ prose: Definition; ref: unknown }> {
+  if (seen.has(prose)) return;
+  seen.add(prose);
+  for (const ref of prose.refs) {
+    yield { prose, ref };
+    const child = isProcess(ref) && definitionOf(ref);
+    if (child) yield* processReferences(child, seen);
+  }
+}
+
+/**
+ * What keeps the processes a prose reaches from being built: one that leads back
+ * to itself through inline mentions, or two that share a name. @internal
+ */
+export const unbuildable = (root: Definition): string | undefined => {
+  const done = new Set<Definition>();
+  const cycle = (prose: Definition, path: ReadonlyArray<Definition>): string | undefined => {
+    if (path.includes(prose)) {
+      const names = [...path.slice(path.indexOf(prose)), prose].map(({ name }) => name);
+      return `${names.join(" mentions ")}: an inline process can't lead back to itself. Mention AI.Self for a process's own sessions, or declare one of them with a Layer.`;
+    }
+    if (done.has(prose)) return undefined;
+    done.add(prose);
+    for (const ref of prose.refs) {
+      const child = isProcess(ref) && definitionOf(ref);
+      const found = child ? cycle(child, [...path, prose]) : undefined;
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  const found = cycle(root, []);
+  if (found !== undefined) return found;
+  /** Whose name it is: a declared process is found by its name alone. */
+  const named = new Map<string, Definition | "declared">([[root.name, root]]);
+  for (const { ref } of processReferences(root)) {
+    if (!isProcess(ref)) continue;
+    const owner = definitionOf(ref) ?? "declared";
+    const known = named.get(ref.processName);
+    if (known === undefined) named.set(ref.processName, owner);
+    else if (known !== owner && !(known === root && owner === "declared"))
+      return `Two processes named "${ref.processName}" are mentioned under ${root.name}. Give each its own name, or share one declaration.`;
+  }
+  return undefined;
+};
+
 /** Under which a session started by another session is handed what that one acts as. */
 const STORED = "~as" as const;
 
@@ -647,6 +736,13 @@ type StartWith = {
   readonly as?: Context.Context<never>;
   readonly [STORED]?: Stored;
 };
+
+/**
+ * What another session's tool sends with: also what that one acts as. A harness
+ * that runs elsewhere fails with `NotStarted` unless the session acts as the same,
+ * and delivers the message to no other.
+ */
+type SendWith = SendOptions & { readonly [STORED]?: Stored };
 
 /**
  * What the session with this id (`AI.ToolCall`'s `conversationId`) was
@@ -663,19 +759,119 @@ export const storedAs = (
     stored === undefined ? undefined : (JSON.parse(stored) as Stored),
   );
 
+/**
+ * What a session acts as for one round on `model`. Refuses a session that was
+ * started without all of what its tools and that model need now: a deploy may
+ * have asked for more since, also while its turn was running.
+ *
+ * @internal
+ */
+export const actingOn = (
+  values: EngineValues,
+  options: Pick<ResumableEngineOptions, "identified">,
+  session: { readonly id: string; readonly name: string },
+  model: string,
+): Effect.Effect<Stored | undefined, HarnessError, RuntimeContext> =>
+  Effect.flatMap(storedAs(values, session.id), (as) =>
+    options.identified(session.name, as, model)
+      ? Effect.succeed(as)
+      : Effect.fail(
+          new HarnessError({
+            message: `The session ${session.name} was started without all it acts as now. Delete it and start it with \`as\`.`,
+          }),
+        ),
+  );
+
+/**
+ * How a session's `as` is stored for middleware of the tools and models it
+ * uses: only what `as` holds, not what the caller's own request provides.
+ *
+ * @internal
+ */
+export const captureAs = (as: Context.Context<never>) =>
+  Effect.setContext(RequestContext.capture, as);
+
 /** What the session of the tool call being answered acts as. */
-const actingIn = (harness: Harness["Service"]) =>
+export const actingIn = (harness: Harness["Service"]) =>
   Effect.gen(function* () {
     const call = yield* ToolCall;
     const engine = yield* harness.open;
     return (yield* storedAs(engine.values, call.conversationId)) ?? {};
   }).pipe(Effect.orDie);
 
+/** Read a tool whose middleware has already been applied by the process. @internal */
+export const toolHandler = (
+  tool: AnyTool,
+  context: Context.Context<never>,
+): Effect.Effect<ToolHandler<ToolSpec>> => {
+  if ("handler" in tool) return Effect.succeed(tool.handler);
+  if (tool.impl !== undefined)
+    return Effect.provideContext(tool.impl, context as Context.Context<unknown>);
+  return Effect.succeed(Context.getUnsafe(context, tool as never) as ToolHandler<ToolSpec>);
+};
+
+/** Resolve an AI.Tool and apply its middleware to decoded arguments. @internal */
+export const resolveTool = (
+  tool: AnyTool,
+  context: Context.Context<never>,
+  identity: Effect.Effect<Stored | undefined, never, ToolCall | RuntimeContext>,
+) =>
+  Effect.gen(function* () {
+    const spec: ToolSpec = tool.spec;
+    const handler = yield* toolHandler(tool, context);
+    const middleware = spec.middleware;
+    if (!middleware?.length) return { spec, handler };
+    const guarded: ToolHandler<ToolSpec> = (parameters: unknown) =>
+      Effect.flatMap(
+        identity,
+        (as) =>
+          // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a middleware's failures are part of the guarded tool's `failure` schema
+          around(middleware, context, { name: tool.toolName, payload: parameters, as })(
+            handler(parameters),
+          ) as ReturnType<ToolHandler<ToolSpec>>,
+      );
+    return { spec: { ...spec, failure: failureWith(spec.failure, middleware) }, handler: guarded };
+  });
+
+/** Wrap tools and nested groups with their session middleware. @internal */
+export const guardTools = (
+  identity: ReturnType<typeof actingIn>,
+  context: Context.Context<never>,
+  cache: WeakMap<object, unknown>,
+  onIdentity: () => void,
+) => {
+  const guarded = (tool: unknown): Effect.Effect<unknown> =>
+    Effect.gen(function* () {
+      // A group's tools are guarded where they are listed: a program calls them too.
+      if (isCodeMode(tool) || isToolGroup(tool)) {
+        const listed = tool.tools as ReadonlyArray<unknown>;
+        const inner = yield* Effect.forEach(listed, guarded);
+        if (inner.every((each, index) => each === listed[index])) return tool;
+        const cached = cache.get(tool);
+        if (cached !== undefined) return cached;
+        const group = isCodeMode(tool) ? CodeMode(...inner) : ToolGroup(...inner);
+        cache.set(tool, group);
+        return group;
+      }
+      if (!isTool(tool)) return tool;
+      const spec: ToolSpec = tool.spec;
+      if (spec.middleware === undefined || spec.middleware.length === 0) return tool;
+      if (needsAs(spec.middleware, context)) onIdentity();
+      const cached = cache.get(tool);
+      if (cached !== undefined) return cached;
+      const resolved = yield* resolveTool(tool, context, identity);
+      const wrapped = ownTool(tool.toolName, resolved.spec, resolved.handler) as AnyTool;
+      cache.set(tool, wrapped);
+      return wrapped;
+    });
+  return guarded;
+};
+
 /** Another process a session may follow or start. */
 interface Child {
   readonly name: string;
   readonly description: string;
-  readonly client: () => ProcessService<any>;
+  readonly client: (() => ProcessService<any>) | undefined;
   /** The prose, where it can be followed here. */
   readonly definition: Definition | undefined;
 }
@@ -683,7 +879,16 @@ interface Child {
 /** What is known of one harness's processes: compiled once each, and every model by name. */
 interface Known {
   readonly services: Map<Definition, ProcessService<any>>;
+  /** The ones that are being compiled. */
+  readonly compiling: Map<Definition, Deferred.Deferred<ProcessService<any>>>;
   readonly models: Map<string, AnyModel>;
+  /**
+   * The models each process may be started on by the processes that mention it,
+   * by its name, each with what every process that grants it acts as.
+   */
+  readonly granted: Map<string, Map<AnyModel, ReadonlyArray<ReadonlyArray<string>>>>;
+  /** The models whose rounds need to know who the session acts as. */
+  readonly acting: Set<AnyModel>;
   readonly tools: Map<string, ReadonlyArray<AnyTool>>;
   /** Each tool that lists middleware, as the tool that runs it. */
   readonly guarded: WeakMap<object, unknown>;
@@ -695,8 +900,10 @@ const knownBy = new WeakMap<object, Known>();
 const childTools = (
   child: Child,
   known: Known,
-  harness: Harness["Service"],
+  identity: ReturnType<typeof actingIn>,
 ): ReadonlyArray<AnyTool> => {
+  const getClient = child.client;
+  if (!getClient) return [];
   const cached = known.tools.get(child.name);
   if (cached !== undefined) return cached;
   const id = snake(child.name);
@@ -731,18 +938,17 @@ const childTools = (
         );
       }
       // A session started by another acts as whoever that one does.
-      const client = child.client();
+      const client = getClient();
       const start = client.start as (
         key: string,
         options: StartWith,
       ) => Effect.Effect<void, HarnessError, RuntimeContext>;
       const on = model === undefined ? {} : { model };
-      yield* start(session, { ...on, [STORED]: yield* actingIn(harness) }).pipe(Effect.orDie);
+      const as = yield* identity;
+      yield* start(session, { ...on, [STORED]: as }).pipe(Effect.orDie);
       // The same id on every replay, so a session is given its first message once.
-      yield* client
-        .get(session)
-        .send(parameters.text, { requestId: "start", ...on })
-        .pipe(Effect.orDie);
+      const first: SendWith = { requestId: "start", ...on, [STORED]: as };
+      yield* client.get(session).send(parameters.text, first).pipe(Effect.orDie);
       return { session };
     }),
   );
@@ -755,13 +961,14 @@ const childTools = (
     },
     Effect.fn(function* ({ session, text }: { readonly session: string; readonly text: string }) {
       const call = yield* ToolCall;
-      const client = child.client();
+      const client = getClient();
       // A name nobody started is a mistake, not a new session.
       const exists = client["~exists"];
       if (exists !== undefined && !(yield* Effect.orDie(exists(session)))) return { sent: false };
+      const options: SendWith = { requestId: call.callId, [STORED]: yield* identity };
       return yield* client
         .get(session)
-        .send(text, { requestId: call.callId })
+        .send(text, options)
         .pipe(
           Effect.as({ sent: true }),
           Effect.catchTag("NotStarted", () => Effect.succeed({ sent: false })),
@@ -774,32 +981,18 @@ const childTools = (
   return tools;
 };
 
-/**
- * Turn a process's prose into something a harness runs: gather what it
- * mentions, tell the harness, and return its client. Runs where the
- * process's Layer is built, so every mention's service is at hand.
- */
-/**
- * A process is built under its own frame (alchemy's CapabilityGraph), so the
- * graph records it with the tools it mentions and the bindings each reaches.
- * A process it follows or starts is built inside it.
- */
-const compile = (definition: Definition): Effect.Effect<ProcessService<any>, never, any> =>
-  framed("Process", definition.name)(compileUnframed(definition));
-
-const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<any>, never, any> =>
+const prepare = (
+  definition: Definition,
+  defaultModel: AnyModel,
+  state: Known,
+  identity: ReturnType<typeof actingIn>,
+  namingEngine: Effect.Effect<Pick<Engine, "toolName">, never, RuntimeContext>,
+  self: Child["client"],
+  local?: Harness["Service"],
+) =>
   Effect.gen(function* () {
-    const harness = yield* Harness;
-    let known = knownBy.get(harness);
-    if (known === undefined) {
-      known = { services: new Map(), models: new Map(), tools: new Map(), guarded: new WeakMap() };
-      knownBy.set(harness, known);
-    }
-    const state = known;
-    const existing = state.services.get(definition);
-    if (existing !== undefined) return existing;
-
-    const { model: defaultModel } = yield* DefaultModel;
+    const problem = unbuildable(definition);
+    if (problem !== undefined) return yield* Effect.die(new HarnessError({ message: problem }));
     const context = yield* Effect.context<never>();
 
     const tools: Array<unknown> = [];
@@ -808,59 +1001,16 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     /** What a mention of another package's term is called, by the term. */
     const names = new Map<unknown, string>();
     const seen = new Set<Definition>();
-    let service: ProcessService<any> | undefined;
-    /** How each term that acts as someone stores who that is. */
-    const encoders: Array<(context: Context.Context<never>) => Effect.Effect<Stored>> = [];
-    /** How a session's `as` is stored for middleware of tools and models this process lists. */
-    const captureAs = (as: Context.Context<never>) =>
-      RequestContext.capture.pipe(Effect.provideContext(as));
+
+    /** Whether a session has to be started as someone: the process says so, or something it mentions does. */
+    let needsIdentity = definition.actorKeys.length > 0;
     /**
      * A tool that lists middleware, as one whose every call runs through it
      * as the call's session acts.
      */
-    const guarded = (tool: unknown): Effect.Effect<unknown, never, any> =>
-      Effect.gen(function* () {
-        // A group's tools are guarded where they are listed: a program calls them too.
-        if (isCodeMode(tool) || isToolGroup(tool)) {
-          const listed = tool.tools as ReadonlyArray<unknown>;
-          const inner = yield* Effect.forEach(listed, guarded);
-          if (inner.every((each, index) => each === listed[index])) return tool;
-          const cached = state.guarded.get(tool);
-          if (cached !== undefined) return cached;
-          const group = isCodeMode(tool) ? CodeMode(...inner) : ToolGroup(...inner);
-          state.guarded.set(tool, group);
-          return group;
-        }
-        if (!isTool(tool)) return tool;
-        const spec: ToolSpec = tool.spec;
-        if (spec.middleware === undefined || spec.middleware.length === 0) return tool;
-        if (needsAs(spec.middleware, context)) encoders.push(captureAs);
-        const cached = state.guarded.get(tool);
-        if (cached !== undefined) return cached;
-        const impl = toolKind(tool) === "class" ? (tool as AnyToolClass).impl : undefined;
-        const handler: ToolHandler<ToolSpec> =
-          toolKind(tool) === "inline"
-            ? (tool as InlineTool<string, ToolSpec>).handler
-            : impl !== undefined
-              ? ((yield* impl) as ToolHandler<ToolSpec>)
-              : (Context.getUnsafe(context, tool as never) as ToolHandler<ToolSpec>);
-        const middleware = spec.middleware;
-        const wrapped = ownTool(
-          tool.toolName,
-          { ...spec, failure: failureWith(spec.failure, middleware) },
-          (parameters: unknown) =>
-            Effect.flatMap(
-              actingIn(harness),
-              (as) =>
-                // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a middleware's failures are part of the guarded tool's `failure` schema
-                around(middleware, context, { name: tool.toolName, payload: parameters, as })(
-                  handler(parameters),
-                ) as ReturnType<ToolHandler<ToolSpec>>,
-            ),
-        ) as AnyTool;
-        state.guarded.set(tool, wrapped);
-        return wrapped;
-      });
+    const guarded = guardTools(identity, context, state.guarded, () => {
+      needsIdentity = true;
+    });
     /** What each mentioned binding gives the sandbox of this process's sessions. */
     const grants: Array<SandboxGrantEnv> = [];
     /** What the model reads for each, once it has been read. */
@@ -873,20 +1023,25 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       return {
         ...inline,
         handler: (parameters: never) =>
-          Effect.flatMap(actingIn(harness), (as) => asSession(as)(inline.handler(parameters))),
+          Effect.flatMap(identity, (as) => asSession(as)(inline.handler(parameters))),
       } as AnyTool;
     };
+    const mentions = new Map<Mentionable<unknown>, ReadonlyArray<AnyTool>>();
     const mentioned = (
       ref: Mentionable<unknown>,
     ): Effect.Effect<ReadonlyArray<AnyTool>, never, any> =>
       Effect.gen(function* () {
+        const known = mentions.get(ref);
+        if (known) return known;
         const mention = ref[MentionTypeId];
         names.set(ref, mention.name);
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- what the mention requires is a requirement of the process
         const granted = yield* mention.tools as Effect.Effect<ReadonlyArray<AnyTool>>;
-        if (mention.acts !== true) return granted;
-        encoders.push(captureAs);
-        return granted.map(acting);
+        const acts = mention.acts === true;
+        const resolved = acts ? granted.map(acting) : granted;
+        if (acts) needsIdentity = true;
+        mentions.set(ref, resolved);
+        return resolved;
       });
     const expanded = new Map<unknown, unknown>();
     const expandGroup = (tool: unknown): Effect.Effect<unknown, never, any> =>
@@ -912,30 +1067,29 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       });
 
     /** Gather one piece of prose: this process's, and that of every process it may follow. */
-    const gather = (prose: Definition): Effect.Effect<void, never, any> =>
+    const gather = (root: Definition): Effect.Effect<void, never, any> =>
       Effect.gen(function* () {
-        if (seen.has(prose)) return;
-        seen.add(prose);
-        for (const ref of prose.refs) {
+        for (const { prose, ref } of processReferences(root, seen)) {
           if (typeof ref === "string" || typeof ref === "number") continue;
           if (ref === Self) {
+            if (children.has(prose.name)) continue;
             children.set(prose.name, {
               name: prose.name,
               description: prose.description,
-              client: () => (prose === definition ? service! : state.services.get(prose)!),
+              client:
+                prose === definition ? self : local ? () => state.services.get(prose)! : undefined,
               definition: undefined,
             });
           } else if (isProcess(ref)) {
             const inline = definitionOf(ref);
             if (inline !== undefined) {
-              const client = yield* compile(inline);
+              const client = local ? yield* compile(inline) : undefined;
               children.set(inline.name, {
                 name: inline.name,
                 description: inline.description,
-                client: () => client,
+                client: client && (() => client),
                 definition: inline,
               });
-              yield* gather(inline);
             } else if (ref[ProcessTypeId] === "tag") {
               const client = yield* Effect.service(
                 ref as unknown as Context.Key<unknown, ProcessService<any>>,
@@ -943,7 +1097,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
               const local = client["~definition"];
               // Its sessions act as someone: one this process starts acts as whoever it does.
               if ((ref as { readonly "~actsAs"?: boolean })["~actsAs"] === true) {
-                encoders.push(captureAs);
+                needsIdentity = true;
               }
               children.set(ref.processName, {
                 name: ref.processName,
@@ -985,7 +1139,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           } else if (isModel(ref)) {
             models.push(ref);
           } else if (isMentionable(ref)) {
-            tools.push(...(yield* mentioned(ref)));
+            tools.push(...(yield* Effect.forEach(yield* mentioned(ref), guarded)));
           } else {
             const group = yield* expandGroup(ref);
             // A group stands for its tools: a harness is given each one.
@@ -1001,19 +1155,31 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       const service = yield* Effect.serviceOption(
         model as unknown as Context.Key<unknown, ModelService>,
       );
-      if (Option.isSome(service) && service.value.needsAs) {
-        encoders.push(captureAs);
-        break;
-      }
+      if (Option.isSome(service) && service.value.needsAs) state.acting.add(model);
     }
+    // Only a mention checks what a model's middleware provides against `as`. A
+    // remote host's own types check the model it is given.
+    if (local && state.acting.has(defaultModel) && !models.slice(1).includes(defaultModel))
+      return yield* Effect.die(
+        new HarnessError({
+          message: `The default model ${defaultModel.modelName} is answered by what a session acts as. Mention it in the prose of ${definition.name}, so that its \`as\` is checked against the model.`,
+        }),
+      );
+    if (models.some((model) => state.acting.has(model))) needsIdentity = true;
 
     for (const model of models) state.models.set(model.modelName, model);
+    // A process this one starts may run on any model this one mentions.
+    for (const name of children.keys()) {
+      const granted = state.granted.get(name) ?? new Map();
+      for (const model of models)
+        granted.set(model, [...(granted.get(model) ?? []), definition.actorKeys]);
+      state.granted.set(name, granted);
+    }
     const followable = [...children.values()].filter((child) => child.definition !== undefined);
 
     /** What the model reads for a mention. */
-    const mentionOf = (engine: Engine, ref: unknown): string => {
+    const mentionOf = (engine: Pick<Engine, "toolName">, ref: unknown): string => {
       if (typeof ref === "string" || typeof ref === "number") return String(ref);
-      if (ref === Self) return definition.name;
       if (isProcess(ref)) return ref.processName;
       if (isModel(ref)) return `\`${ref.modelName}\``;
       if (isBound(ref)) return names.get(ref) ?? "";
@@ -1021,17 +1187,13 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       const each = (tool: unknown): ReadonlyArray<string> =>
         isCodeMode(tool) || isToolGroup(tool)
           ? (tool.tools as ReadonlyArray<unknown>).flatMap(each)
-          : [`\`${isMcpServer(tool) ? tool.serverName : engine.toolName(tool)}\``];
-      return each(expanded.get(ref) ?? ref).join(", ");
+          : [
+              `\`${isMcpServer(tool) ? tool.serverName : engine.toolName(tool, { tools: every, model: defaultModel })}\``,
+            ];
+      return [...new Set(each(expanded.get(ref) ?? ref))].join(", ");
     };
-    const render = (engine: Engine, prose: Definition): string => {
-      const strings = dedent(prose.strings);
-      return strings
-        .map((text, index) =>
-          index < prose.refs.length ? text + mentionOf(engine, prose.refs[index]) : text,
-        )
-        .join("");
-    };
+    const render = (engine: Pick<Engine, "toolName">, prose: Definition) =>
+      renderProcess(prose, (ref) => (ref === Self ? prose.name : mentionOf(engine, ref)));
 
     const follow =
       followable.length === 0
@@ -1047,7 +1209,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
               success: Schema.Struct({ instructions: Schema.String }),
             },
             Effect.fn(function* ({ process }: { readonly process: string }) {
-              const engine = yield* harness.open.pipe(Effect.orDie);
+              const engine = yield* namingEngine;
               yield* naming;
               const child = followable.find((each) => each.name === process)!;
               return { instructions: render(engine, child.definition!) };
@@ -1055,8 +1217,8 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           );
     const generated: ReadonlyArray<AnyTool> = [
       ...(follow === undefined ? [] : [follow]),
-      ...[...children.values()].flatMap((child) => childTools(child, state, harness)),
-    ];
+      ...[...children.values()].flatMap((child) => childTools(child, state, identity)),
+    ].map((tool) => Object.assign(tool, { [DelegationTypeId]: true }));
     const every = [...new Set([...tools, ...generated])];
     // What this process uses, for a plan: each tool it mentions, each piece
     // of a Domain model, and each process it may follow or start.
@@ -1084,13 +1246,6 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       (name) => refer("uses", "Process", name),
       { discard: true },
     );
-    yield* harness.add({
-      models,
-      tools: every,
-      context,
-      ...(grants.length === 0 ? {} : { sandbox: { sessions: `${definition.name}/`, grants } }),
-    });
-
     /** What the model reads for each mentioned binding, read once, before any prose is rendered. */
     let named = granted.size === 0;
     const naming: Effect.Effect<void, never, RuntimeContext> = Effect.suspend(() =>
@@ -1104,7 +1259,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     );
 
     let instructions: string | undefined;
-    const instructionsOn = (engine: Engine): string => {
+    const instructionsOn = (engine: Pick<Engine, "toolName">): string => {
       if (instructions === undefined) {
         const sections = [render(engine, definition)];
         if (children.size > 0) {
@@ -1114,7 +1269,11 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
               : [
                   `To follow a process, call \`${engine.toolName(follow)}\` with its name: its instructions are added to this conversation and you carry them out.`,
                 ]),
-            "To start a process, call its `start_` tool with what it is to do: it runs as a session of its own, apart from this conversation.",
+            ...([...children.values()].some((child) => child.client)
+              ? [
+                  "To start a process, call its `start_` tool with what it is to do: it runs as a session of its own, apart from this conversation.",
+                ]
+              : []),
           ];
           sections.push(
             [
@@ -1129,6 +1288,128 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       return instructions;
     };
 
+    return { every, models, grants, context, naming, instructionsOn, needsIdentity };
+  });
+
+/** Compile a remote host's process with the same mentions and grants as a local harness.
+ * Inline children can be followed. A separately hosted process supplies its own client.
+ * @internal
+ */
+export const prepareRemote = <S, Name extends string, As, Refs extends readonly unknown[]>(
+  layer: ProcessLayer<S, Name, As, Refs>,
+  model: AnyModel,
+  identity: Effect.Effect<Stored, never, RuntimeContext | ToolCall>,
+  engine: Pick<Engine, "toolName">,
+  self?: ProcessService<As>,
+): Effect.Effect<
+  {
+    tools: readonly unknown[];
+    grants: readonly SandboxGrantEnv[];
+    instructions: Effect.Effect<string, never, RuntimeContext>;
+  },
+  never,
+  Requires<Refs[number]>
+> =>
+  framed(
+    "Process",
+    layer.definition.name,
+  )(
+    Effect.gen(function* () {
+      const state: Known = {
+        services: new Map(),
+        compiling: new Map(),
+        models: new Map(),
+        granted: new Map(),
+        acting: new Set(),
+        tools: new Map(),
+        guarded: new WeakMap(),
+      };
+      const prepared = yield* prepare(
+        layer.definition,
+        model,
+        state,
+        identity,
+        Effect.succeed(engine),
+        self && (() => self),
+      );
+      return {
+        tools: prepared.every,
+        grants: prepared.grants,
+        instructions: Effect.map(prepared.naming, () => prepared.instructionsOn(engine)),
+      };
+    }),
+  );
+
+/**
+ * Turn a process's prose into something a harness runs: gather what it
+ * mentions, tell the harness, and return its client. Runs where the
+ * process's Layer is built, so every mention's service is at hand.
+ */
+/**
+ * A process is built under its own frame (alchemy's CapabilityGraph), so the
+ * graph records it with the tools it mentions and the bindings each reaches.
+ * A process it follows or starts is built inside it.
+ */
+const compile = (definition: Definition): Effect.Effect<ProcessService<any>, never, any> =>
+  framed("Process", definition.name)(compileOnce(definition));
+
+/** Layers build at the same time, so two processes that share a child can both ask for it. */
+const compileOnce = (definition: Definition): Effect.Effect<ProcessService<any>, never, any> =>
+  Effect.gen(function* () {
+    const harness = yield* Harness;
+    let known = knownBy.get(harness);
+    if (known === undefined) {
+      known = {
+        services: new Map(),
+        compiling: new Map(),
+        models: new Map(),
+        granted: new Map(),
+        acting: new Set(),
+        tools: new Map(),
+        guarded: new WeakMap(),
+      };
+      knownBy.set(harness, known);
+    }
+    const state = known;
+    const existing = state.services.get(definition);
+    if (existing !== undefined) return existing;
+    const compiling = state.compiling.get(definition);
+    if (compiling !== undefined) return yield* Deferred.await(compiling);
+    const deferred = Deferred.makeUnsafe<ProcessService<any>>();
+    state.compiling.set(definition, deferred);
+    return yield* compileIn(definition, harness, state).pipe(
+      Effect.onExit((exit) =>
+        Effect.suspend(() => {
+          state.compiling.delete(definition);
+          return Deferred.done(deferred, exit);
+        }),
+      ),
+    );
+  });
+
+const compileIn = (
+  definition: Definition,
+  harness: Harness["Service"],
+  state: Known,
+): Effect.Effect<ProcessService<any>, never, any> =>
+  Effect.gen(function* () {
+    const { model: defaultModel } = yield* DefaultModel;
+    let service: ProcessService<any>;
+    const { every, models, grants, context, naming, instructionsOn, needsIdentity } =
+      yield* prepare(
+        definition,
+        defaultModel,
+        state,
+        actingIn(harness),
+        harness.open.pipe(Effect.orDie),
+        () => service,
+        harness,
+      );
+
+    /** The models a session may be given: other processes of the harness may use more. */
+    const allowed = () => [...models, ...(state.granted.get(definition.name)?.keys() ?? [])];
+    const findModel = (name: string) => allowed().find((model) => model.modelName === name);
+
     const sessionOf = (key: string) =>
       harness.open.pipe(
         Effect.tap(naming),
@@ -1137,14 +1418,35 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             instructions: instructionsOn(engine),
             tools: every,
             model: defaultModel,
+            findModel,
           }),
         ),
       );
-    /** Whether a session has to be started before it is sent anything: it acts as someone. */
-    const needsStart = () => encoders.length > 0;
+    yield* harness.add({
+      sessions: {
+        prefix: definition.name + "/",
+        get: sessionOf,
+        // A stored session may be on a model nothing grants it any more.
+        identified: (as, model) => !unidentified(findModel(model) ?? state.models.get(model), as),
+      },
+      models,
+      tools: every,
+      context,
+      ...(grants.length === 0 ? {} : { sandbox: { sessions: `${definition.name}/`, grants } }),
+    });
+
+    const checkModel = (model: AnyModel | undefined) =>
+      model === undefined || allowed().includes(model)
+        ? Effect.void
+        : Effect.fail(
+            new HarnessError({
+              message: `${definition.name} does not mention the model ${model.modelName}.`,
+            }),
+          );
+
     const started = (key: string) =>
       Effect.flatMap(sessionOf(key), (session) =>
-        !needsStart()
+        !needsIdentity
           ? Effect.succeed(session)
           : Effect.flatMap(session.exists, (exists) =>
               exists
@@ -1153,73 +1455,86 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             ),
       );
 
+    /**
+     * A model another process grants can need an identity that this process does
+     * not: a session on it acts as everything one of those processes does.
+     */
+    const unidentified = (model: AnyModel | undefined, as: Stored | undefined) => {
+      if (needsIdentity && !identified(as, definition.actorKeys)) return true;
+      if (model === undefined || models.includes(model) || !state.acting.has(model)) return false;
+      const grants = state.granted.get(definition.name)?.get(model) ?? [];
+      return !grants.some((keys) => identified(as, keys));
+    };
+    const startedOn = (key: string, options: SendOptions | undefined) =>
+      Effect.gen(function* () {
+        yield* checkModel(options?.model);
+        const session = yield* started(key);
+        if (!unidentified(options?.model, undefined)) return session;
+        if (!(yield* session.exists))
+          return yield* new NotStarted({ process: definition.name, key });
+        const { values } = yield* harness.open;
+        // Starting a session that exists changes nothing, so one without its identity is started anew.
+        if (unidentified(options?.model, yield* storedAs(values, yield* session.open())))
+          return yield* new HarnessError({
+            message: `A session of ${definition.name} acts as someone, and ${key} was started without all of it. Delete it and start it with \`as\`.`,
+          });
+        return session;
+      });
+
     /** Where the session `key` keeps its state: the store its tool calls are given. */
     const storeOf = (key: string) =>
       Effect.gen(function* () {
-        const engine = yield* harness.open;
-        // A tool call carries the session's id, so its state is kept under it.
-        const id = yield* (yield* started(key)).open();
-        return engine.state?.(id) ?? threadStateStoreOf(engine.values, id);
+        return yield* threadStateStoreIn(yield* harness.open, yield* started(key));
       });
 
     service = {
       "~definition": definition,
       "~state": storeOf,
       "~exists": (key: string) => Effect.flatMap(sessionOf(key), (session) => session.exists),
-      "~model": (name: string) => state.models.get(name),
-      "~stored": (as: Context.Context<never>) =>
-        encoders.length === 0
-          ? Effect.succeed(undefined)
-          : Effect.map(
-              Effect.forEach(encoders, (encode) => encode(as)),
-              (stored): Stored => Object.assign({}, ...stored),
-            ),
+      "~model": findModel,
       start: (key: string, options?: StartWith) =>
         Effect.gen(function* () {
+          yield* checkModel(options?.model);
           const engine = yield* harness.open;
           const session = yield* sessionOf(key);
           if (yield* session.exists) return;
+          // Kept even when nothing here needs it yet: a granted model may, on a later message.
           const as =
-            encoders.length === 0
-              ? undefined
-              : (options?.[STORED] ??
-                (options?.as === undefined
-                  ? undefined
-                  : Object.assign(
-                      {},
-                      ...(yield* Effect.forEach(encoders, (encode) => encode(options.as!))),
-                    )));
-          if (encoders.length > 0 && as === undefined) {
+            options?.[STORED] ??
+            (options?.as === undefined ? undefined : yield* captureAs(options.as));
+          if (unidentified(options?.model, as)) {
             return yield* new HarnessError({
               message: `A session of ${definition.name} acts as someone: start it with \`as\`.`,
             });
           }
-          const id = yield* session.open(
-            options?.model === undefined ? {} : { model: options.model },
-          );
+          const stored = as === undefined ? undefined : JSON.stringify(as);
+          const id = yield* session.open({
+            ...(options?.model === undefined ? {} : { model: options.model }),
+            ...(stored === undefined || !engine.keepsValues ? {} : { as: stored }),
+          });
           // Stored before the session is given anything, so its first tool call finds it.
-          if (as !== undefined) yield* engine.values.put(`as:${id}`, JSON.stringify(as));
+          if (stored !== undefined && !engine.keepsValues)
+            yield* engine.values.put(`as:${id}`, stored);
         }),
       delete: (key: string) =>
         Effect.gen(function* () {
           const engine = yield* harness.open;
           const session = yield* sessionOf(key);
           if (!(yield* session.exists)) return;
+          if (engine.keepsValues) return yield* session.delete;
           // What is kept beside the session goes first: a delete that fails
           // halfway is run again, and finds the session to learn the id from.
           // State the harness keeps itself goes with the session.
-          if (needsStart() || engine.state === undefined) {
-            const id = yield* session.open();
-            if (needsStart()) yield* engine.values.delete(`as:${id}`);
-            if (engine.state === undefined) yield* engine.values.delete(threadStateKey(id));
-          }
+          const id = yield* session.open();
+          yield* engine.values.delete(`as:${id}`);
+          if (engine.state === undefined) yield* engine.values.delete(threadStateKey(id));
           yield* session.delete;
         }),
       get: (key: string): Session => ({
         send: (text, options) =>
-          Effect.flatMap(started(key), (session) => session.send(text, options)),
+          Effect.flatMap(startedOn(key, options), (session) => session.send(text, options)),
         steer: (text, options) =>
-          Effect.flatMap(started(key), (session) => session.steer(text, options)),
+          Effect.flatMap(startedOn(key, options), (session) => session.steer(text, options)),
         withdraw: (id) => Effect.flatMap(sessionOf(key), (session) => session.withdraw(id)),
         interrupt: Effect.flatMap(sessionOf(key), (session) => session.interrupt),
         events: (options) =>
@@ -1227,7 +1542,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             Effect.gen(function* () {
               const session = yield* sessionOf(key);
               // Open it, so a reader who arrives before the first message sees that message.
-              if (!needsStart()) yield* session.open();
+              if (!needsIdentity) yield* session.open();
               return session.events(options);
             }),
           ),
@@ -1243,7 +1558,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
         }),
         history: (options) => Effect.flatMap(sessionOf(key), (session) => session.history(options)),
         prompt: (text, options) =>
-          Effect.flatMap(started(key), (session) => session.prompt(text, options)),
+          Effect.flatMap(startedOn(key, options), (session) => session.prompt(text, options)),
         state: (declared) => stateIn(declared, storeOf(key)),
         serve: notServed,
       }),
@@ -1252,8 +1567,14 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
     return service;
   });
 
+/** Where `session` keeps its state. Makes the session if there is none. @internal */
+export const threadStateStoreIn = (engine: Engine, session: EngineSession) =>
+  session.threadState ??
+  // A tool call carries the session's id, so its state is kept under it.
+  Effect.map(session.open(), (id) => engine.state?.(id) ?? threadStateStoreOf(engine.values, id));
+
 /** A declared state over a store that is found on each use, and may not be. */
-const stateIn = <S extends AnyThreadState, E>(
+export const stateIn = <S extends AnyThreadState, E>(
   declared: S,
   store: Effect.Effect<ThreadStateStore["Service"], E, RuntimeContext>,
 ): ThreadStateOf<S["spec"]["initial"], E> =>
@@ -1395,7 +1716,7 @@ const hostedAs = (name: string): Hosted => {
         delete: () => answer(service.delete(key)),
       };
     },
-    client: (remote, local): ProcessService<any> => {
+    client: (remote): ProcessService<any> => {
       const call = <A>(
         key: string,
         method: string,
@@ -1423,13 +1744,7 @@ const hostedAs = (name: string): Hosted => {
           Effect.gen(function* () {
             const as =
               options?.[STORED] ??
-              (options?.as === undefined
-                ? undefined
-                : yield* (
-                    // A caller of sessions that run elsewhere has no Layer to store with.
-                    (local() as ProcessService<any> | undefined)?.["~stored"]?.(options.as) ??
-                    Effect.succeed(undefined)
-                  ));
+              (options?.as === undefined ? undefined : yield* captureAs(options.as));
             yield* sure(
               call<void>(key, "start", {
                 ...(options?.model === undefined ? {} : { model: options.model.modelName }),
@@ -1515,41 +1830,15 @@ const hostedAs = (name: string): Hosted => {
           serve: (request, options) => {
             const connect = remote.connect;
             if (connect === undefined) return notServed(request, options);
-            if (request.headers.upgrade?.toLowerCase() !== "websocket") {
-              return Effect.succeed(
-                HttpServerResponse.empty({ status: 426, headers: { Upgrade: "websocket" } }),
-              );
-            }
-            const origin = request.headers.origin;
-            if (
-              options?.origins !== undefined &&
-              origin !== undefined &&
-              !options.origins.includes(origin)
-            ) {
-              return Effect.succeed(
-                HttpServerResponse.text("This origin may not follow the session.", { status: 403 }),
-              );
-            }
-            const query = new URL(request.url, "http://session").searchParams;
-            const asked = (name: string) => {
-              const value = Number(query.get(name));
-              return Number.isFinite(value) && value > 0 ? value : undefined;
-            };
-            const tail = options?.tail ?? asked("tail");
-            const given = options?.after ?? asked("after");
-            /** The item before the last `tail`: 0 when the session has no more than that. */
-            const after: Effect.Effect<number, NotStarted | HarnessError, RuntimeContext> =
-              given !== undefined || tail === undefined
-                ? Effect.succeed(given ?? 0)
-                : Effect.map(
-                    call<SessionPage>(key, "history", { order: "desc", take: tail }),
-                    (page) => (page.next === undefined ? 0 : (page.items.at(-1)?.seq ?? 1) - 1),
-                  );
             return Effect.gen(function* () {
+              const after = yield* sessionUpgrade(request, options, (history) =>
+                sure(call<SessionPage>(key, "history", history)),
+              );
+              if (typeof after !== "number") return after;
               const attachment: SessionSocket = {
                 id: `${yield* Random.nextInt}.${yield* Random.nextInt}`,
                 key,
-                after: yield* sure(after),
+                after,
                 allow: [...(options?.allow ?? [])],
               };
               return yield* connect(key, JSON.stringify(attachment)).pipe(
@@ -1636,14 +1925,15 @@ export const Process = (() =>
     name: string,
     options: {
       readonly description?: string;
-      readonly as?: ReadonlyArray<unknown>;
+      readonly as?: ReadonlyArray<Context.Key<any, any>>;
     },
   ) => {
     // oxlint-disable-next-line effecttsgo/service-not-as-class -- one tag per declared process, extended by the user's class
     const key = Context.Service<unknown, ProcessService<any>>(`AI.Process/${name}`);
+    const actorKeys = (options.as ?? []).map((tag) => tag.key);
     /** Called as a template tag, it is the inline form; extended, it is the tag. */
     function Declared(strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) {
-      const definition = define(name, options.description ?? name, strings, refs);
+      const definition = define(name, options.description ?? name, strings, refs, actorKeys);
       function Inline() {}
       Object.assign(Inline, { [ProcessTypeId]: "inline", processName: name, definition });
       // Yielding the class compiles its prose where it is yielded.
@@ -1657,14 +1947,80 @@ export const Process = (() =>
       [HostedTypeId]: hostedAs(name),
       processName: name,
       description: options.description,
-      "~actsAs": (options.as ?? []).length > 0,
-      toLayer:
-        (layer: { readonly description: string }) =>
-        (strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) => {
-          const definition = define(name, layer.description, strings, refs);
-          return Layer.effect(key, compile(definition));
-        },
+      "~actsAs": actorKeys.length > 0,
+      toLayer(layer: { readonly description: string }) {
+        return (strings: TemplateStringsArray, ...refs: ReadonlyArray<unknown>) => {
+          const definition = define(name, layer.description, strings, refs, actorKeys);
+          return Object.assign(Layer.effect(key, compile(definition)), {
+            process: this,
+            definition,
+            actorKeys,
+          });
+        };
+      },
     });
     declared.set(key.key, Declared as unknown as DeclaredProcess);
     return Object.setPrototypeOf(Declared, key);
   }) as unknown as ProcessConstructor;
+
+/** Validate an upgrade before reading the session and resolve its replay cursor. @internal */
+export const sessionUpgrade = Effect.fn(function* (
+  request: HttpServerRequest,
+  options: ServeOptions | undefined,
+  history: Session["history"],
+) {
+  if (request.headers.upgrade?.toLowerCase() !== "websocket")
+    return HttpServerResponse.empty({ status: 426, headers: { Upgrade: "websocket" } });
+  const origin = request.headers.origin;
+  if (options?.origins && origin !== undefined && !options.origins.includes(origin))
+    return HttpServerResponse.text("This origin may not follow the session.", { status: 403 });
+  const query = new URL(request.url, "http://session").searchParams;
+  const asked = (name: string) => {
+    const n = Number(query.get(name));
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  };
+  const after = options?.after ?? asked("after");
+  const tail = options?.tail ?? asked("tail");
+  if (after !== undefined || !tail) return after ?? 0;
+  // A harness may serve fewer items than asked, so read back until there are enough.
+  let left = tail;
+  let before: number | undefined;
+  while (true) {
+    const page = yield* history({ order: "desc", take: left, after: before });
+    const oldest = page.items.at(-1)?.seq;
+    if (page.next === undefined || oldest === undefined) return 0;
+    left -= page.items.length;
+    if (left <= 0) return oldest - 1;
+    before = page.next;
+  }
+});
+
+/** Apply a session socket’s command permissions before dispatch. @internal */
+export const performSessionRequest = (
+  session: Session,
+  allow: readonly SessionAction[],
+  request: SessionRequest,
+) =>
+  Effect.gen(function* () {
+    if (!allow.includes(request.type)) {
+      return `This socket may not ${request.type}.`;
+    }
+    const options =
+      "requestId" in request && request.requestId !== undefined
+        ? { requestId: request.requestId }
+        : undefined;
+    const done =
+      request.type === "send"
+        ? session.send(request.text, options)
+        : request.type === "steer"
+          ? session.steer(request.text, options)
+          : request.type === "withdraw"
+            ? session.withdraw(request.queued)
+            : session.interrupt;
+    return yield* done.pipe(
+      Effect.as(undefined),
+      Effect.catch((error) =>
+        Effect.succeed(error._tag === "NotStarted" ? "Not started" : error.message),
+      ),
+    );
+  });

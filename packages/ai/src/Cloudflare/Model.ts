@@ -19,7 +19,7 @@ export type ModelOptions<E = never, R = never> = Parameters<
    * the Worker's AI binding.
    */
   gateway?: Effect.Effect<Cloudflare.AI.Gateway, E, R>;
-} & HarnessOptions;
+} & Omit<HarnessOptions, "pdfs">;
 
 /**
  * Back a model with one of the models Cloudflare hosts (the `@cf/...` ids).

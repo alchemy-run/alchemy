@@ -131,6 +131,7 @@
     { "path": "../daytona/tsconfig.json" },
     { "path": "../archil/tsconfig.json" },
     { "path": "../boat/tsconfig.json" },
+    { "path": "../nanocode/tsconfig.json" },
     { "path": "../pi/tsconfig.json" },
     { "path": "../modal/tsconfig.json" },
     { "path": "../planetscale/tsconfig.json" },

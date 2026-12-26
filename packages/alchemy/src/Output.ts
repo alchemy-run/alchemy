@@ -121,6 +121,51 @@ export type Expr<A = any, Req = any> =
   | RefExpr<A>
   | StackRefExpr<A>;
 
+/** What each host's keys were bound for. */
+const claimedKeys = new WeakMap<object, Map<string, string>>();
+
+/**
+ * Two Outputs can have one key (`team-a.url` and `team_a.url`, or those of two
+ * resources with one logical ID in two namespaces). The second would replace the
+ * first's value, and both would read it, so refuse at deploy.
+ */
+export const claimKey = (
+  host: object,
+  key: string,
+  owner: string,
+  remedy = "Give one of them another name with Output.named.",
+): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    if (globalThis.__ALCHEMY_RUNTIME__) return Effect.void;
+    let claimed = claimedKeys.get(host);
+    if (claimed === undefined) claimedKeys.set(host, (claimed = new Map()));
+    const holder = claimed.get(key);
+    claimed.set(key, holder ?? owner);
+    return holder === undefined || holder === owner
+      ? Effect.void
+      : Effect.die(new Error(`Two different Outputs are bound to this host as ${key}. ${remedy}`));
+  });
+
+/**
+ * {@link claimKey} for what `target` resolves to, such as the Worker a service
+ * binding reaches. One that can't be told from others needs a name first.
+ */
+export const claimTarget = <T>(
+  host: object,
+  key: string,
+  target: T | Output<T, any>,
+  remedy?: string,
+): Effect.Effect<void> =>
+  Effect.suspend(() =>
+    !globalThis.__ALCHEMY_RUNTIME__ && isAnonymous(target)
+      ? Effect.die(
+          new Error(
+            `Name the computed Output that ${key} is bound to with Output.named, so the host can tell it from others.`,
+          ),
+        )
+      : claimKey(host, key, ownerOf(asOutput(target) as Output), remedy),
+  );
+
 export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
   declare readonly kind: any;
   declare readonly A: A;
@@ -145,6 +190,10 @@ export abstract class BaseExpr<A = any, Req = any> implements Output<A, Req> {
     // `set`/`get` store keys verbatim, so canonicalize here (the caller's job).
     const key = sanitizeKey(id);
     return RuntimeContext.pipe(
+      Effect.tap((ctx) =>
+        // Only the id its caller chose tells an anonymous Output from others.
+        claimKey(ctx, key, isAnonymous(this) ? `${id}: ${ownerOf(this)}` : ownerOf(this)),
+      ),
       Effect.flatMap((ctx) => Effect.map(ctx.set(key, this), (k) => ctx.get<A>(k))),
     );
   }
@@ -224,7 +273,12 @@ export class LiteralExpr<A> extends BaseExpr<A, never> {
     return proxy(this);
   }
   [inspect](): string {
-    return String(this.value);
+    try {
+      return String(this.value);
+    } catch {
+      // Data can have no text: `Object.create(null)`, or `{ toString: "a field" }`.
+      return Object.prototype.toString.call(this.value);
+    }
   }
 }
 
@@ -434,10 +488,16 @@ export class NamedExpr<A, Req = never> extends BaseExpr<A, Req> {
   readonly kind = "NamedExpr";
   readonly expr: Expr<A, Req>;
   readonly bindingName: string;
-  constructor(expr: Expr<A, Req>, bindingName: string) {
+  /**
+   * Set when {@link interpolate} made the name from the text of what it names:
+   * tells it from another with that text, see `identityOf`.
+   */
+  readonly derived: unknown;
+  constructor(expr: Expr<A, Req>, bindingName: string, derived?: unknown) {
     super();
     this.expr = expr;
     this.bindingName = bindingName;
+    this.derived = derived;
     return proxy(this);
   }
   [inspect](): string {
@@ -447,6 +507,101 @@ export class NamedExpr<A, Req = never> extends BaseExpr<A, Req> {
 
 export const named = <A, Req>(expr: Output<A, Req>, name: string): Output<A, Req> =>
   new NamedExpr(expr as Expr<A, Req>, name) as any;
+
+/**
+ * Whether an Output's text can't tell it from others. The text of a mapped
+ * Output has its function's source but not what the function captured, that of a
+ * {@link fromEffect} is the same for every effect, a `Redacted` or an object
+ * hides its value, and an array's text can be another's. A looked-up resource is
+ * told by what it is looked up with. A binding that names
+ * itself after such an Output would overwrite another's grant, so it asks for a
+ * {@link named} one instead.
+ */
+export const isAnonymous = (output: unknown): boolean =>
+  isExpr(output) &&
+  (/\.(?:map|mapEffect|flatMap)\(|<redacted|\[object /.test(output[inspect]()) ||
+    ofComposite(output));
+
+/**
+ * Whether an Output's text has a literal's that isn't a primitive, such as
+ * `["a,b"]`, or it reads a resource that is looked up with an anonymous value.
+ */
+const ofComposite = (output: unknown): boolean => {
+  const expr = isExpr(output) ? ((output as any)[ExprSymbol] ?? output) : undefined;
+  if (isLiteralExpr(expr)) return !isPrimitive(expr.value);
+  if (isPropExpr(expr) || isApplyExpr(expr)) return ofComposite(expr.expr);
+  if (isNamedExpr(expr)) return expr.derived !== undefined && ofComposite(expr.expr);
+  if (isAllExpr(expr)) return expr.outs.some(ofComposite);
+  if (isLookupExpr(expr)) return anonymousInput((expr as LookupExpr<unknown>).expr);
+  return false;
+};
+
+/** Like {@link evaluate}, this reads an object inside itself as `undefined`. */
+const anonymousInput = (value: unknown, ancestors: ReadonlySet<object> = new Set()): boolean => {
+  if (isExpr(value)) return isAnonymous(value);
+  if (isPlainData(value)) {
+    if (ancestors.has(value)) return false;
+    const nested = new Set(ancestors).add(value);
+    return Object.values(value).some((child) => anonymousInput(child, nested));
+  }
+  return !isPrimitive(value);
+};
+
+/**
+ * What tells an Output that isn't {@link isAnonymous} from another with the
+ * same text. A literal can have the text of another Output: `true` that of
+ * "true", and "Db.url" that of a resource's output. Resources in two namespaces
+ * can have one logical ID. An environment variable is claimed for it, and a
+ * binding that names itself after an Output uses it.
+ */
+export const ownerOf = (output: Output | Expr): string => JSON.stringify(identityOf(output));
+
+const identityOf = (output: Output | Expr): unknown => {
+  const expr = (output as any)[ExprSymbol] ?? output;
+  const text: string = expr[inspect]();
+  if (isLiteralExpr(expr)) return { [typeof expr.value]: text };
+  if (isResourceExpr(expr)) return { resource: expr.src.FQN };
+  // The FQN of a resource. Without a stack and a stage, it is one of this stack.
+  if (isRefExpr(expr)) return { resource: expr.resourceId, stack: expr.stack, stage: expr.stage };
+  if (isStackRefExpr(expr)) return { stackRef: expr.stack, stage: expr.stage };
+  if (isNamedExpr(expr)) return expr.derived ?? text;
+  if (isAllExpr(expr)) return expr.outs.map(identityOf);
+  if (isPropExpr(expr)) return { of: identityOf(expr.expr), attr: expr.identifier };
+  if (isApplyExpr(expr)) return { of: identityOf(expr.expr), text };
+  if (isLookupExpr(expr)) {
+    const { lookupType, expr: props } = expr as LookupExpr<unknown>;
+    return { lookup: lookupType, props: identityOfInput(props) };
+  }
+  return text;
+};
+
+/** Like {@link evaluate}, this reads an object inside itself as `undefined`. */
+const identityOfInput = (value: unknown, ancestors: ReadonlySet<object> = new Set()): unknown => {
+  if (isExpr(value)) return identityOf(value);
+  if (isPlainData(value)) {
+    if (ancestors.has(value)) return identityOfInput(undefined);
+    const nested = new Set(ancestors).add(value);
+    if (Array.isArray(value)) return value.map((child) => identityOfInput(child, nested));
+    return {
+      fields: Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, child]) => [key, identityOfInput(child, nested)]),
+    };
+  }
+  return { [typeof value]: String(value) };
+};
+
+/**
+ * Whether two different Outputs like this one could share an environment
+ * variable when a host binds them (`yield* output`). Unlike {@link isAnonymous},
+ * a {@link map} is fine: the host binds what it maps, and maps it when it is read.
+ */
+export const isAnonymousBinding = (output: unknown): boolean => {
+  const expr = isExpr(output) ? ((output as any)[ExprSymbol] ?? output) : undefined;
+  if (isApplyExpr(expr)) return isAnonymousBinding(expr.expr);
+  if (isAllExpr(expr)) return expr.outs.some(isAnonymousBinding);
+  return isAnonymous(output);
+};
 
 export const all = <Outs extends (Output | Expr)[]>(...outs: Outs) =>
   new AllExpr(outs as any) as unknown as All<Outs>;
@@ -671,10 +826,19 @@ export const interpolate = <Args extends any[]>(
   // runtime bundler reprints differently from the deploying process, so the
   // two sides would derive different keys. Name it from the template and its
   // arguments instead, which are identical on both sides.
+  const textOf = (out: any): string => {
+    const literal = out[ExprSymbol] ?? out;
+    // Reads as "", unlike the text "undefined".
+    return isLiteralExpr(literal) && literal.value == null ? "" : out[inspect]();
+  };
   const name = template
-    .map((str, i) => (i < outs.length ? `${str}\${${(outs[i] as any)[inspect]()}}` : str))
+    .map((str, i) => (i < outs.length ? `${str}\${${textOf(outs[i])}}` : str))
     .join("");
-  return named(expr as Output<string, any>, `interpolate(${name})`) as any;
+  // Here `1` and "1" are the same: both are read as text.
+  const values = outs.map((out) =>
+    isLiteralExpr(out) ? { text: textOf(out) } : identityOf(out as unknown as Expr),
+  );
+  return new NamedExpr(expr as Expr<string>, `interpolate(${name})`, { template, values }) as any;
 };
 
 function proxy(self: any): any {

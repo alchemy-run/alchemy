@@ -1,5 +1,7 @@
 import type * as AI from "@alchemy.run/ai";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Nanocode from "@alchemy.run/nanocode";
+import * as NanocodeCloudflare from "@alchemy.run/nanocode/Cloudflare";
 import * as OpenCode from "@alchemy.run/opencode";
 import * as OpenCodeCloudflare from "@alchemy.run/opencode/Cloudflare";
 import * as Pi from "@alchemy.run/pi";
@@ -185,6 +187,31 @@ export class OpenCodeSessions extends Cloudflare.RpcDurableObject<OpenCodeSessio
       ProcessesLive.pipe(
         Layer.provide(OpenCode.HarnessLive),
         Layer.provide(OpenCodeCloudflare.DurableObjectStorage),
+      ),
+    ),
+  ),
+) {}
+
+export class NanocodeAgents extends Cloudflare.DurableObject<NanocodeAgents>()(
+  "NanocodeAgents",
+  sessions.pipe(
+    Effect.provide(
+      ProcessesLive.pipe(
+        Layer.provide(Nanocode.HarnessLive),
+        Layer.provide(NanocodeCloudflare.DurableObjectStorage()),
+      ),
+    ),
+  ),
+) {}
+
+export class NanocodeSessions extends Cloudflare.RpcDurableObject<NanocodeSessions>()(
+  "NanocodeSessions",
+  { schema: ChatRpcs },
+  served.pipe(
+    Effect.provide(
+      ProcessesLive.pipe(
+        Layer.provide(Nanocode.HarnessLive),
+        Layer.provide(NanocodeCloudflare.DurableObjectStorage()),
       ),
     ),
   ),

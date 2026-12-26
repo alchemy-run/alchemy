@@ -175,6 +175,8 @@ export const ModelsLive = AI.DefaultModel(Smart).pipe(
 );
 ```
 
+A default model whose [middleware](#run-every-round-through-middleware) reads who the session acts as has to be mentioned by each process that runs on it. The mention is what checks the model against the process's `as`; without one, the deploy fails.
+
 ## Mention a model in a process
 
 A process that mentions a model may be run on it, and may start other sessions on it:

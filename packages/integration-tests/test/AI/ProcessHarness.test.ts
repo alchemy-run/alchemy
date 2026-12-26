@@ -54,7 +54,7 @@ const call = Effect.fn(function* (
 });
 
 /** The same processes, on each harness: nothing but the host's Layers differs. */
-for (const harness of ["pi", "opencode"] as const) {
+for (const harness of ["pi", "opencode", "nanocode"] as const) {
   describe(
     `processes on ${harness}`,
     { tags: ["provider:cloudflare", `provider:${harness}`, "live"] },
@@ -88,6 +88,27 @@ for (const harness of ["pi", "opencode"] as const) {
           expect(new Set(rounds)).toEqual(new Set(["ada"]));
         }),
         { timeout: 180_000 },
+      );
+
+      test(
+        "sessions whose keys differ only in a trailing space each act as their own customer",
+        Effect.gen(function* () {
+          const start = JSON.parse(
+            (yield* call(`${harness}/Teller/ada/rounds`)).messages ?? "[]",
+          ).length;
+          for (const [key, customer] of [
+            ["東京", "grace"],
+            ["東京 ", "eve"],
+          ] as const) {
+            const session = `${harness}/Teller/${encodeURIComponent(key)}`;
+            yield* call(`${session}/start`, { text: customer });
+            yield* call(`${session}/prompt`, { text: "Hello.", requestId: "first" });
+            const { messages } = yield* call(`${session}/rounds`);
+            const rounds = JSON.parse(messages ?? "[]") as ReadonlyArray<string>;
+            expect(rounds.slice(start)).toContain(customer);
+          }
+        }),
+        { timeout: 120_000 },
       );
 
       test(

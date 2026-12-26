@@ -10,6 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Output from "@/Output";
 import { ref as makeRef } from "@/Ref";
 import type { ResourceLike } from "@/Resource";
+import { RuntimeContext } from "@/RuntimeContext";
 import { Stack } from "@/Stack";
 import { Stage } from "@/Stage";
 import { inMemoryState } from "@/State/InMemoryState";
@@ -962,6 +963,25 @@ describe(
       expect(Object.keys(result)).toEqual(["DI-A"]);
     });
 
+    it("a lookup given a cyclic input has an identity, and shared children count each time", () => {
+      const input = (name: unknown) => {
+        const shared = { name };
+        const cyclic: any = { left: shared, right: shared, list: [] };
+        cyclic.self = cyclic;
+        cyclic.list.push(cyclic.list);
+        return LookupTarget.lookup(cyclic).value;
+      };
+      expect(Output.isAnonymous(input("a"))).toBe(false);
+      expect(Output.isAnonymous(input(Output.fromEffect(Effect.succeed("a"))))).toBe(true);
+      expect(Output.ownerOf(input("a"))).toBe(Output.ownerOf(input("a")));
+      expect(Output.ownerOf(input("a"))).not.toBe(Output.ownerOf(input("b")));
+      const target = (right?: object) => {
+        const left = { name: "a" };
+        return Output.ownerOf(LookupTarget.lookup({ left, right: right ?? left } as any).value);
+      };
+      expect(target()).toBe(target({ name: "a" }));
+    });
+
     it("treats Effect, Layer, and Context values as leaves", () => {
       const effect = Effect.succeed(1);
       const layer = Layer.succeed(Stage, "test");
@@ -1284,6 +1304,168 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       expect(of(found)).toEqual([computed("Vpc", "tags", "name")]);
       expect(of(found.value)).toEqual([computed("Vpc", "tags", "name")]);
     });
+  });
+
+  it("tells an Output whose text names nothing from one with an identity", () => {
+    const effect = Output.fromEffect(Effect.succeed({ arn: "a" }));
+    const nested: any = Output.literal([["east,west"]]);
+    for (const anonymous of [
+      effect,
+      effect.arn,
+      effect.arn.pipe(Output.map((arn) => arn + "/x")),
+      Output.interpolate`${vpcOut.vpcId}/${effect.arn}`,
+      vpcOut.vpcId.pipe(Output.mapEffect((id) => Effect.succeed(id))),
+      Output.literal(Redacted.make("secret")),
+      Output.literal(Redacted.make("secret", { label: "key" })),
+      Output.literal(["east,west"]),
+      nested[0],
+      Output.all(Output.literal(["east,west"])),
+      Output.interpolate`${nested[0]}/a`,
+      LookupTarget.lookup({ name: effect.arn }).value,
+      LookupTarget.lookup({ name: vpcOut.vpcId.pipe(Output.map((id) => id + "a")) }).value,
+    ]) {
+      expect(Output.isAnonymous(anonymous)).toBe(true);
+      expect(Output.isAnonymousBinding(anonymous)).toBe(true);
+    }
+    // Two arrays can have one text.
+    const joined = Output.literal(["east,west"]);
+    expect(joined.toString()).toBe(Output.literal(["east", "west"]).toString());
+    // Nothing and its name are different values.
+    const team = (suffix: string | undefined) => Output.interpolate`team${suffix}`;
+    expect(team(undefined).toString()).toBe("interpolate(team${})");
+    expect(team("undefined").toString()).toBe("interpolate(team${undefined})");
+    // The text has the function's source, not `name`. A host binds the ID itself.
+    const under = (name: string) => vpcOut.vpcId.pipe(Output.map((id) => id + name));
+    expect(under("a").toString()).toBe(under("b").toString());
+    expect(Output.isAnonymous(under("a"))).toBe(true);
+    expect(Output.isAnonymousBinding(under("a"))).toBe(false);
+    expect(Output.isAnonymousBinding(Output.all(vpcOut.vpcId, under("a")))).toBe(false);
+    for (const named of [
+      "a",
+      Output.literal("a"),
+      Output.named(effect.arn, "Arn"),
+      Output.named(joined, "Regions"),
+      Output.named(Output.interpolate`${joined}/a`, "Region"),
+      vpcOut.vpcId,
+      Output.interpolate`${vpcOut.vpcId}/a`,
+      LookupTarget.lookup({ name: "a" }).value,
+      LookupTarget.lookup({ name: vpcOut.vpcId }).value,
+    ]) {
+      expect(Output.isAnonymous(named)).toBe(false);
+      expect(Output.isAnonymousBinding(named)).toBe(false);
+    }
+  });
+
+  it.effect("refuses to bind two names as one environment variable", () => {
+    const env: Record<string, unknown> = {};
+    const bind = (name: string, value: string) =>
+      Output.named(Output.literal(value), name).asEffect();
+    return Effect.gen(function* () {
+      yield* bind("Token-a", "a");
+      yield* bind("Token-a", "a");
+      const clash = yield* Effect.flip(Effect.sandbox(bind("Token_a", "b")));
+      expect(String(clash)).toContain("bound to this host as Token_a");
+      expect(
+        yield* provideState(Output.evaluate(env.Token_a as Output.Output<string, never>, {})),
+      ).toBe("a");
+      // An Output of literals alone needs nothing, which its type can't say.
+      const plain = (text: Output.Output<string, any>) =>
+        (text as Output.Output<string, never>).asEffect();
+      // What is bound for a mapped Output is what it maps, and these have one text.
+      const kind = (value: unknown) =>
+        plain(Output.asOutput(Output.map(Output.literal(value), (v) => typeof v)));
+      yield* kind(true);
+      yield* kind(true);
+      const alike = yield* Effect.flip(Effect.sandbox(kind("true")));
+      expect(String(alike)).toContain("bound to this host as true");
+      expect(
+        yield* provideState(Output.evaluate(env.true as Output.Output<boolean, never>, {})),
+      ).toBe(true);
+      const prod = Output.named(Output.literal("blue"), "prod");
+      yield* Output.interpolate`chat-${prod}`.asEffect();
+      yield* Output.interpolate`chat-${prod}`.asEffect();
+      const other = plain(Output.interpolate`chat-${"prod"}`);
+      expect(String(yield* Effect.flip(Effect.sandbox(other)))).toContain("Output.named");
+      // Nested, the difference is still there. A number and its text are one string.
+      yield* Output.interpolate`${Output.interpolate`v-${prod}`}`.asEffect();
+      const nested = Output.interpolate`${Output.interpolate`v-${"prod"}`}`;
+      expect(String(yield* Effect.flip(Effect.sandbox(plain(nested))))).toContain("Output.named");
+      // The text of an effect isn't its own, so the id it is bound with tells it apart.
+      const computed = (id: string, value: string): Effect.Effect<unknown> =>
+        (Output.fromEffect(Effect.succeed(value)) as any).bind(id);
+      yield* computed("Secret-a", "a");
+      yield* computed("Secret-a", "a");
+      expect(String(yield* Effect.flip(Effect.sandbox(computed("Secret_a", "b"))))).toContain(
+        "bound to this host as Secret_a",
+      );
+      // Data without a text of its own binds under a name like any other.
+      const fields = { toString: "field" };
+      const configs = { A: fields, B: Object.assign(Object.create(null), fields), C: [fields] };
+      for (const [name, data] of Object.entries(configs)) {
+        const bound = Output.literal(data);
+        expect(Output.isAnonymous(bound)).toBe(true);
+        yield* (bound as any).bind(name) as Effect.Effect<unknown>;
+        expect(yield* provideState(Output.evaluate(env[name] as Output.Output, {}))).toEqual(data);
+      }
+      // Resources in two namespaces can have one logical ID.
+      const chat = (region: string) =>
+        Output.of(fakeResource("Test.Deployment", `${region}/Chat`, "Chat")) as unknown as {
+          deploymentName: Output.Output<string, never>;
+        };
+      yield* chat("East").deploymentName.asEffect();
+      yield* chat("East").deploymentName.asEffect();
+      yield* Output.named(chat("West").deploymentName, "West").asEffect();
+      expect(env).toHaveProperty("Chat_deploymentName");
+      for (const west of [
+        chat("West").deploymentName.asEffect(),
+        chat("West").deploymentName.bind("Chat.deploymentName"),
+        Output.named(Output.literal("mini"), "Chat.deploymentName").asEffect(),
+      ])
+        expect(String(yield* Effect.flip(Effect.sandbox(west)))).toContain(
+          "bound to this host as Chat_deploymentName",
+        );
+      // So can a name have the text of another stack's output.
+      const backend = Output.stackRef<string>("Backend");
+      yield* (yield* backend).asEffect();
+      yield* (yield* backend).asEffect();
+      const alias = Output.named(Output.literal("other"), "stackRef(Backend)").asEffect();
+      expect(String(yield* Effect.flip(Effect.sandbox(alias)))).toContain("bound to this host as");
+      // A reference to a resource of this stack is that resource, and one to another stack's isn't.
+      const ref = (options?: { stack?: string; stage?: string }) =>
+        (
+          LookupTarget.ref("East/Chat", options) as unknown as Effect.Effect<
+            ReturnType<typeof chat>
+          >
+        ).pipe(Effect.flatMap((target) => target.deploymentName.bind("Chat.deploymentName")));
+      yield* ref();
+      for (const elsewhere of [ref({ stack: "Other" }), ref({ stage: "undefined" })])
+        expect(String(yield* Effect.flip(Effect.sandbox(elsewhere)))).toContain("Output.named");
+      // What a lookup is given can be known only at deploy, and is not in its text.
+      const found = (name: any) =>
+        LookupTarget.lookup({ name }).value as unknown as Output.Output<string, never>;
+      const named = (region: string) => Output.named(Output.literal("runner"), region);
+      yield* found(named("East")).asEffect();
+      yield* found(named("East")).asEffect();
+      yield* found("east").asEffect();
+      expect(found(named("East")).toString()).toBe(found(named("West")).toString());
+      expect(String(yield* Effect.flip(Effect.sandbox(found(named("West")).asEffect())))).toContain(
+        "Output.named",
+      );
+      yield* plain(Output.interpolate`port-${80}`);
+      yield* plain(Output.interpolate`port-${"80"}`);
+    }).pipe(
+      Effect.provideService(RuntimeContext, {
+        Type: "Test.Host",
+        id: "host",
+        env: {},
+        get: () => Effect.succeed(undefined),
+        set: (key, output) =>
+          Effect.sync(() => {
+            env[key] = output;
+            return key;
+          }),
+      }),
+    );
   });
 
   describe("a value that reads no resource of this stack", () => {

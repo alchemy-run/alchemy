@@ -740,6 +740,7 @@ class Vaults extends Domain.Model("Vaults", { aggregates: [Vault], views: [Holdi
 /** Mentions one command and one view of the model, and nothing else of it. */
 class Keeper extends (AI.Process<Keeper>()("Keeper", {
   description: "Look after one owner's vault.",
+  as: [Owner],
 })`
   Put what the owner hands you away with ${Vaults.Store}, and read it back with ${Vaults.Holdings}.
 `) {}
@@ -747,6 +748,7 @@ class Keeper extends (AI.Process<Keeper>()("Keeper", {
 /** Mentions the aggregate: every command it takes, one of them behind a challenge. */
 class Clerk extends (AI.Process<Clerk>()("Clerk", {
   description: "Do anything to one owner's vault.",
+  as: [Owner],
 })`
   Use ${Vaults.Vault}.
 `) {}
@@ -754,6 +756,7 @@ class Clerk extends (AI.Process<Clerk>()("Clerk", {
 /** Mentions a command of each of two models hosted in the same process. */
 class Banker extends (AI.Process<Banker>()("Banker", {
   description: "Look after one owner's vault and wallet.",
+  as: [Owner],
 })`
   Put valuables away with ${Vaults.Store}, and cash in with ${Wallets.Deposit}.
 `) {}

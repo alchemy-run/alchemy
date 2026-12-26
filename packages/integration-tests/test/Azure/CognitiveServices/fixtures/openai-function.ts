@@ -136,10 +136,14 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
   },
   Effect.gen(function* () {
     const account = yield* OpenAIAccount;
-    yield* ChatDeployment;
+    const chatDeployment = yield* ChatDeployment;
     yield* EmbedDeployment;
     yield* BatchDeployment;
 
+    const respondWith = yield* Azure.CognitiveServices.OpenAICreateResponse(
+      account,
+      chatDeployment,
+    );
     const chat = yield* Azure.CognitiveServices.OpenAICreateChatCompletion(account);
     const complete = yield* Azure.CognitiveServices.OpenAICreateCompletion(account);
     const embed = yield* Azure.CognitiveServices.OpenAICreateEmbedding(account);
@@ -195,6 +199,23 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
                 const choice = reply.choices[0];
                 const content = choice && "message" in choice ? choice.message.content : undefined;
                 return { object: reply.object, content, missing };
+              }),
+            );
+          case "/response":
+            return yield* respond(
+              Effect.gen(function* () {
+                const response = yield* respondWith({
+                  // Not a deployment: the binding names the bound one.
+                  body: JSON.stringify({
+                    model: "gpt-unbound",
+                    input: "Reply with exactly the word: pong",
+                    stream: true,
+                  }),
+                });
+                const events = yield* response.text;
+                if (response.status !== 200)
+                  return yield* Effect.fail(new Error(`${response.status}: ${events}`));
+                return { completed: events.includes("event: response.completed") };
               }),
             );
           case "/completion":
@@ -392,6 +413,7 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
       Layer.mergeAll(
         Azure.CognitiveServices.OpenAICreateChatCompletionHttp,
         Azure.CognitiveServices.OpenAICreateCompletionHttp,
+        Azure.CognitiveServices.OpenAICreateResponseHttp,
         Azure.CognitiveServices.OpenAICreateEmbeddingHttp,
         Azure.CognitiveServices.OpenAICreateImageGenerationHttp,
         Azure.CognitiveServices.OpenAICreateTranscriptionHttp,

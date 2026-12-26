@@ -3,13 +3,20 @@
  *
  * @module
  */
+import { hostNamespaceOf } from "@alchemy.run/cloudflare/Workers/DurableObject";
 import {
   layerObjectHost,
+  connectObject,
   type ObjectHostOptions,
 } from "@alchemy.run/cloudflare/Workers/ObjectHost";
-import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import * as Output from "alchemy/Output";
+import { escapeKey } from "alchemy/RuntimeContext";
+import { ObjectHost, unwrapDefects } from "alchemy/Workers/ObjectHost";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { ObjectSessions } from "../Host.ts";
+import { ObjectSessions, processBinding } from "../Host.ts";
+import { HostedTypeId, type ProcessTag, type ProcessService } from "../Process.ts";
 
 /**
  * Host a process on Cloudflare Durable Objects: each session in an object
@@ -113,6 +120,8 @@ import { ObjectSessions } from "../Host.ts";
  * ```
  *
  * @layer
+ * @provides AI.Process
+ * @peer @alchemy.run/cloudflare
  */
 export const DurableObjectSessions: {
   <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E, Exclude<R, A> | Worker>;
@@ -126,3 +135,61 @@ export const DurableObjectSessions: {
   const [props, layer] = args.length === 1 ? [undefined, args[0]] : args;
   return ObjectSessions(layer).pipe(Layer.provide(layerObjectHost(props)));
 };
+
+/**
+ * Bind a process hosted by DurableObjectSessions on another Worker. Share
+ * the process tag between Workers and provide the model, tools and harness
+ * only on the host. Session calls and socket upgrades go to the same objects.
+ *
+ * ### Calling hosted sessions
+ * **Example:** Reach another Worker's sessions
+ * ```ts
+ * const Sessions = RemoteDurableObjectSessions(Engineer, Worker.ref("Agents"));
+ * ```
+ * @layer
+ * @provides AI.Process
+ * @peer @alchemy.run/cloudflare
+ */
+export const RemoteDurableObjectSessions = <Service, Name extends string, As, R>(
+  process: ProcessTag<Service, Name, As>,
+  host: Effect.Effect<Worker, never, R>,
+  options?: ObjectHostOptions,
+) =>
+  Layer.effect(
+    process,
+    Effect.gen(function* () {
+      const className = processBinding(process.processName);
+      // Two processes on two hosts can have one class name, so the binding has its own.
+      // A process hosted here has a binding that ends in `Process`, never in `_`.
+      const name = "RemoteProcess_" + escapeKey(process.processName) + "_";
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        const worker = yield* Worker;
+        const scriptName = (yield* host).workerName;
+        yield* Output.claimTarget(
+          worker,
+          name,
+          scriptName,
+          `Reach the sessions of ${process.processName} on one host, or from different Workers.`,
+        );
+        yield* worker.bind`${name}`({
+          bindings: [
+            {
+              type: "durable_object_namespace",
+              name,
+              className,
+              scriptName,
+              hostNamespace: hostNamespaceOf(scriptName, className),
+            },
+          ],
+        });
+      }
+      const namespace = (yield* ObjectHost).lookup?.(name);
+      if (globalThis.__ALCHEMY_RUNTIME__ && !namespace)
+        return yield* Effect.die(new Error(`Missing Durable Object binding ${name}`));
+      return process[HostedTypeId].client({
+        call: (key, method, ...args) =>
+          unwrapDefects(namespace!.getByName(key).call!(key, method, args)),
+        connect: (key, attachment) => connectObject(namespace!, key, attachment),
+      }) as ProcessService<As>;
+    }),
+  ).pipe(Layer.provide(layerObjectHost(options)));

@@ -2,6 +2,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
 import type { SandboxGranted } from "alchemy/Sandbox";
 import { base64ToBytes } from "alchemy/Util/base64";
+import { messageOf } from "alchemy/Util/error";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,8 @@ export interface ExecResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  /** The sandbox cut the output off at its own limit. */
+  readonly truncated?: boolean;
 }
 
 export interface ExecOptions {
@@ -96,6 +99,8 @@ export interface SandboxHandle {
       readonly stderr?: string;
       /** Daytona prints both streams as one. */
       readonly result?: string;
+      /** The platform cut the output off at its own limit. */
+      readonly truncated?: boolean;
     },
     unknown,
     RuntimeContext
@@ -215,13 +220,20 @@ export class Sandboxes extends Context.Service<
   }
 >()("AI.Sandboxes") {}
 
+/**
+ * A file's text for a tool that writes the whole file back: every byte comes
+ * back as it was, and a file that is not UTF-8 is refused.
+ *
+ * @internal
+ */
+export const editableText = (path: string, bytes: Uint8Array) =>
+  Effect.try({
+    try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    catch: () => `${path} is not UTF-8 text`,
+  });
+
 /** Bytes per write command: its base64 stays far below the 128 KiB Linux allows one argument. */
 const WRITE_BYTES = 30 * 1024;
-
-const messageOf = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String((cause as { message: unknown }).message)
-    : String(cause);
 
 /**
  * A platform's sandbox handle as the `AI.Sandbox` a tool call uses, built
@@ -260,18 +272,22 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
           exitCode: result.exitCode ?? 0,
           stdout: result.stdout ?? result.result ?? "",
           stderr: result.stderr ?? "",
+          ...(result.truncated ? { truncated: true } : {}),
         })),
         // A harness runs this where the platform's runtime context is provided.
       ) as unknown as Effect.Effect<ExecResult, SandboxError>;
   const file = (operation: string, path: string, script: string, ...args: ReadonlyArray<string>) =>
     Effect.flatMap(run(operation, ["sh", "-c", script, path, ...args], undefined, path), (result) =>
-      result.exitCode === 0
+      result.exitCode === 0 && !result.truncated
         ? Effect.succeed(result.stdout)
         : Effect.fail(
             new SandboxError({
               operation,
               code: "unknown",
-              message: result.stderr.trim() || `exited ${result.exitCode}`,
+              // Part of a file must not pass for the whole: an edit would write it back.
+              message: result.truncated
+                ? "the sandbox cut the file off at its output limit"
+                : result.stderr.trim() || `exited ${result.exitCode}`,
               path,
             }),
           ),
@@ -281,24 +297,24 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
     effect.pipe(
       Effect.mapError(
         (cause) =>
-          new SandboxError({ operation, code: "unknown", message: messageOf(cause), path }),
+          new SandboxError({
+            operation,
+            code: "unknown",
+            message: messageOf(cause),
+            path,
+          }),
       ),
       // A harness runs this where the platform's runtime context is provided.
     ) as unknown as Effect.Effect<A, SandboxError>;
   const files = handle.files;
+  // A platform's own file calls can be shell commands, which take a leading hyphen as an option.
+  const named = (path: string) => (path.startsWith("-") ? `./${path}` : path);
   const readFile = (operation: string, path: string) =>
     files !== undefined
-      ? own(operation, path, files.read(path))
-      : // A pipeline ends with its last command's status: a file that
-        // cannot be read is refused first, not read as empty.
-        Effect.map(
-          file(
-            operation,
-            path,
-            `[ -r "$0" ] || { echo "cannot read $0" >&2; exit 1; }; base64 <"$0" | tr -d '\\n'`,
-          ),
-          (text) => base64ToBytes(text.trim()),
-        );
+      ? own(operation, path, files.read(named(path)))
+      : // Not a pipeline, whose status is its last command's: a file that
+        // cannot be read, or a directory, would be read as empty.
+        Effect.map(file(operation, path, 'base64 <"$0"'), base64ToBytes);
   return {
     exec: (command, options) =>
       run("exec", typeof command === "string" ? command : (command as SandboxApi.Command), options),
@@ -307,10 +323,10 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
       Effect.map(readFile("readTextFile", path), (bytes) => new TextDecoder().decode(bytes)),
     writeFile: (path, content) =>
       files !== undefined
-        ? Effect.asVoid(own("writeFile", path, files.write(path, content)))
+        ? Effect.asVoid(own("writeFile", path, files.write(named(path), content)))
         : Effect.gen(function* () {
             const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
-            yield* file("writeFile", path, `mkdir -p "$(dirname "$0")" && : >"$0"`);
+            yield* file("writeFile", path, `mkdir -p -- "$(dirname -- "$0")" && : >"$0"`);
             for (let offset = 0; offset < bytes.length; offset += WRITE_BYTES) {
               yield* file(
                 "writeFile",

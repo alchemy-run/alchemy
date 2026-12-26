@@ -221,6 +221,7 @@ export default defineConfig({
       files: [
         "packages/*/src/Bootstrap.ts",
         "packages/*/src/Bootstrap/**",
+        "packages/daytona/src/Bootstrap.ts",
         "packages/alchemy/src/Apply.ts",
         "packages/alchemy/src/Local/RpcSerialization.ts",
         "packages/alchemy/src/Local/RpcServer.ts",
@@ -257,6 +258,9 @@ export default defineConfig({
         // whose error and requirement types are erased by the registry
         // (`AI.Sandboxes` takes any platform's handle).
         "packages/ai/src/**",
+        "packages/nanocode/src/Harness.ts",
+        "packages/nanocode/src/internal/model.ts",
+        "packages/nanocode/src/internal/tools.ts",
         "packages/opencode/src/**",
         "packages/pi/src/**",
         "packages/domain/src/**",
@@ -285,6 +289,8 @@ export default defineConfig({
       files: [
         "packages/ai/src/McpServer.ts",
         "packages/ai/src/internal/HostTools.ts",
+        "packages/nanocode/src/McpHttp.ts",
+        "packages/nanocode/src/internal/tools.ts",
         "packages/opencode/src/Harness.ts",
         "packages/pi/src/Harness.ts",
         "packages/pi/src/internal/mcp.ts",
