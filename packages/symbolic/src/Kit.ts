@@ -56,13 +56,17 @@ export interface Host {
   readonly stepper: (value: V) => (() => Eval<Step>) | undefined;
   /** A value the code being read has just made: it may change it, as it may what it wrote itself. */
   readonly fresh: <A extends V>(value: A) => A;
-  /** An array's method that takes a function, such as `map`. */
+  /**
+   * An array's method that takes a function, such as `map`. The function is handed the
+   * array itself, after the item and its place, only where `self` is given.
+   */
   readonly array: (
     name: string,
     items: ReadonlyArray<V>,
     fn: V,
     initial: V | undefined,
     site: Site,
+    self?: V,
   ) => Eval<V>;
   /** The values of contexts provided around the code being run, by tag. */
   readonly provided: Map<unknown, V>;
@@ -345,11 +349,11 @@ export const make = (host: Host) => {
   const onArray = (
     name: string,
     arity: number,
-    body: (items: ReadonlyArray<V>, rest: ReadonlyArray<V>, site: Site) => Eval<V>,
+    body: (items: ReadonlyArray<V>, rest: ReadonlyArray<V>, site: Site, self: V) => Eval<V>,
   ): Model =>
     dual(name, arity, ([self, ...rest], site) => {
       const items = itemsOf(self);
-      return items ? body(items, rest, site) : wrongArguments(site, name);
+      return items ? body(items, rest, site, self!) : wrongArguments(site, name);
     });
 
   /** What is known of a condition, as a value: nothing known is not translated. */

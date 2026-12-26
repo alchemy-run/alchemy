@@ -361,10 +361,15 @@ export const make = (host: Host) => {
     ([value]) =>
       Effect.succeed(!value || nothing.includes(value._tag) ? Value.none : Value.some(value));
 
-  /** An array's own method, as the library's function of the same name. */
-  const method = (name: string, as = name): Model =>
-    onArray(`Array.${name}`, 2, (items, [fn], site) =>
-      fn ? host.array(as, items, fn, undefined, site) : wrongArguments(site, `Array.${name}`),
+  /**
+   * An array's own method, as the library's function of the same name. Where the library
+   * calls the array's method itself (`native`), the function is handed the array too.
+   */
+  const method = (name: string, native = false): Model =>
+    onArray(`Array.${name}`, 2, (items, [fn], site, self) =>
+      fn
+        ? host.array(name, items, fn, undefined, site, native ? self : undefined)
+        : wrongArguments(site, `Array.${name}`),
     );
 
   /** `Math.floor` and the functions like it: a whole number stays what it is. */
@@ -1277,11 +1282,13 @@ export const make = (host: Host) => {
         arr(Object.entries(fields).map(([key, value]) => arr([Value.str(key), value]))),
       ),
     ),
-    "effect/Array:map": method("map"),
+    // `map`, `some` and `every` are the array's own methods; `filter` and `flatMap` call the
+    // function with the item and its place alone.
+    "effect/Array:map": method("map", true),
     "effect/Array:filter": method("filter"),
     "effect/Array:flatMap": method("flatMap"),
-    "effect/Array:some": method("some"),
-    "effect/Array:every": method("every"),
+    "effect/Array:some": method("some", true),
+    "effect/Array:every": method("every", true),
     "effect/Array:reduce": onArray("Array.reduce", 3, (items, [initial, fn], site) =>
       initial && fn
         ? host.array("reduce", items, fn, initial, site)
