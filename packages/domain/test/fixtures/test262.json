@@ -417,7 +417,7 @@
   },
   "built-ins/RegExp": {
     "units": 1307,
-    "run": 228
+    "run": 229
   },
   "built-ins/Object/keys": {
     "units": 86,

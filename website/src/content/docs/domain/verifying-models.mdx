@@ -1310,6 +1310,60 @@ evolve: {
 },
 ```
 
+### Lists in a state
+
+Look an item up by its key, take it out, change it, count it or add it up. The rule is proved for a list of any length:
+
+```typescript title="src/Bill.aggregate.ts"
+decide: {
+  ChargeTo: (bill, cmd) =>
+    bill.charges.some((charge) => charge.key === cmd.key)
+      ? new BillRefused()
+      : [new Charged({ key: cmd.key, amount: cmd.amount })],
+  Waive: (bill, cmd) => {
+    const found = bill.charges.find((charge) => charge.key === cmd.key);
+    return found ? [new Waived({ key: found.key, amount: found.amount })] : new BillRefused();
+  },
+},
+evolve: {
+  Charged: (bill, e) => ({
+    charges: [...bill.charges, { key: e.key, amount: e.amount }],
+    total: bill.total + e.amount,
+  }),
+  Waived: (bill, e) => ({
+    charges: bill.charges.filter((charge) => charge.key !== e.key),
+    total: bill.total - e.amount,
+  }),
+},
+```
+
+A total the state keeps is proved to be the sum of its list once you also say no key is there twice. Without that rule, waiving one charge could take out two:
+
+```typescript title="src/Bill.aggregate.ts"
+invariants: {
+  NoKeyTwice: (bill) =>
+    bill.charges.every((one) => bill.charges.filter((other) => other.key === one.key).length === 1),
+  TheTotalIsTheSum: (bill) =>
+    bill.total === bill.charges.reduce((sum, charge) => sum + charge.amount, 0),
+},
+```
+
+A loop is proved too, where each turn adds to a number, sets a flag, pushes to a list, or returns:
+
+```typescript title="src/Room.aggregate.ts"
+SetOutSeats: (room, cmd) => {
+  if (room.open || cmd.rows.length === 0) return new RoomRefused();
+  const seats: Array<{ row: string; by: string | null; price: number }> = [];
+  for (const { row, price } of cmd.rows) {
+    if (cmd.rows.filter((other) => other.row === row).length > 1) return new RoomRefused();
+    seats.push({ row, by: null, price });
+  }
+  return [new SeatsSetOut({ seats })];
+},
+```
+
+Each item can hold texts, booleans, whole numbers, `null` and structs of those. A list inside an item, or a turn that depends on the one before it, is left to the search.
+
 ### Effect's library
 
 `Option`, `Result`, `Number.clamp` and `Predicate.isTagged` are read in a proof:
@@ -1491,7 +1545,7 @@ state.vans[van.id] === true; // a record read by a key
 journal.Log.some((entry) => entry.id === note.id); // a join, on a rewrite's step
 Number.between(a, { minimum: 0, maximum: 9 }); // a library function a proof does not read
 `${t.ratio}`; // a number with a fraction written into text
-for (const line of state.lines) total += line.price; // a loop over a list from the state
+for (const line of state.lines) if ((total += line.price) > 100) return false; // a turn that reads what earlier turns added
 ```
 
 And these aren't run at all, so the rule isn't verified:
