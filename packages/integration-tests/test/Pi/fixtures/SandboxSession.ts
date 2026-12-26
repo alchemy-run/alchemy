@@ -21,7 +21,7 @@ const ModelsLive = AICloudflare.Model(Fast, {
 const Base = Boat.Snapshot("PiBase", { run: ["node --version"] });
 
 /** Boat finds a sandbox by a label and stops it on `suspend`, keeping its disk. */
-const SandboxLive = AIBoat.Sandboxes(Base);
+const SandboxLive = AIBoat.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 
 /** A tool of our own that works in the conversation's sandbox, through `AI.Sandbox`. */
 class CountBytes extends AI.Tool<CountBytes>()(
@@ -94,6 +94,14 @@ export default class PiSandboxSession extends Cloudflare.DurableObject<PiSandbox
               ? [{ tool: message.toolName, isError: message.isError }]
               : [],
           );
+        }),
+        /** The directories pi-env daemons were installed in. */
+        daemons: Effect.fn(function* (name: string) {
+          const sandbox = yield* sandboxes.connect((yield* sandboxOf(name))!.id);
+          const entries = yield* sandbox.files.list("/tmp");
+          return entries
+            .map((entry) => entry.path.split("/").at(-1)!)
+            .filter((entry) => entry.startsWith("alchemy-pi-env-"));
         }),
         /** The sandbox's state on Boat: `running`, `paused` (stopped, disk kept), or `null` when it has none. */
         sandboxState: Effect.fn(function* (name: string) {

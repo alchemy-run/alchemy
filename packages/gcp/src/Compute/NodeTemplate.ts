@@ -35,7 +35,7 @@ export type NodeTemplateProps = {
   /**
    * Region the template lives in. Immutable — changing it replaces the
    * template. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**

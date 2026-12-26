@@ -2,7 +2,7 @@ import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import { Region } from "@distilled.cloud/aws/Region";
 import * as Bundle from "alchemy/Bundle/Bundle";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -457,7 +457,8 @@ export const LaunchTemplateProvider = () =>
 
       return {
         stables: ["launchTemplateId", "launchTemplateArn", "launchTemplateName"],
-        diff: Effect.fn(function* ({ id, olds, news: _news, output }) {
+        diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
+          const _news = stripExportEffects(desired);
           if (!isResolved(_news)) return undefined;
           const news = _news as typeof olds;
           const oldName = yield* toName(id, olds ?? {});

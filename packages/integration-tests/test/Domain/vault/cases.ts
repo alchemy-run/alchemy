@@ -14,7 +14,8 @@ export const caseNames = [
   "the same value seals to a different box each time",
   "a box does not open under another subject",
   "a shredded subject's values no longer open",
-  "a subject sealed for again gets a new key",
+  "nothing is sealed for a shredded subject again",
+  "a subject shredded for reuse gets a new key",
   "first seals made at once all open",
   "shredding one subject leaves another's values",
   "shredding a subject with no key is not an error",
@@ -24,15 +25,17 @@ const check = (found: boolean, otherwise: string): true | string => (found ? tru
 
 /**
  * Run every case against the Vault provided, under subjects that start with
- * `prefix`. Each case shreds its subjects first, so a run can follow another
- * on a store that keeps its rows.
+ * `prefix`. Each case shreds its subjects for reuse first, so a run can
+ * follow another on a store that keeps its rows.
  */
 export const runCases = Effect.fn(function* (prefix: string) {
   const vault = yield* Domain.Vault;
   const results: CaseResults = {};
   const subject = (name: string) => `${prefix}/${name}`;
   const fresh = (...names: ReadonlyArray<string>) =>
-    Effect.forEach(names, (name) => vault.shred(subject(name)), { discard: true });
+    Effect.forEach(names, (name) => vault.shred(subject(name), { reuse: true }), {
+      discard: true,
+    });
   const run = (name: (typeof caseNames)[number], body: Effect.Effect<true | string, unknown>) =>
     body.pipe(
       Effect.catchCause((cause) => Effect.succeed(`failed: ${String(cause)}`)),
@@ -88,11 +91,33 @@ export const runCases = Effect.fn(function* (prefix: string) {
     }),
   );
   yield* run(
-    "a subject sealed for again gets a new key",
+    "nothing is sealed for a shredded subject again",
+    Effect.gen(function* () {
+      yield* fresh("k", "l");
+      const before = yield* vault.seal(Name, subject("k"), "Sam");
+      yield* vault.shred(subject("k"));
+      const late = yield* vault.seal(Name, subject("k"), "Samuel").pipe(Effect.flip);
+      // Shredding again changes nothing, and neither does a subject that never had a key.
+      yield* vault.shred(subject("k"));
+      yield* vault.shred(subject("l"));
+      const never = yield* vault.seal(Name, subject("l"), "Alex").pipe(Effect.flip);
+      const opened = yield* vault.open(Name, before);
+      return check(
+        late._tag === "SubjectShredded" &&
+          never._tag === "SubjectShredded" &&
+          Option.isNone(opened),
+        `sealed ${late._tag} and ${never._tag}, opened ${JSON.stringify(opened)}`,
+      );
+    }),
+  );
+  yield* run(
+    "a subject shredded for reuse gets a new key",
     Effect.gen(function* () {
       yield* fresh("f");
       const before = yield* vault.seal(Name, subject("f"), "Sam");
+      // Shredded for good first: shredding for reuse lifts that too.
       yield* vault.shred(subject("f"));
+      yield* vault.shred(subject("f"), { reuse: true });
       const after = yield* vault.seal(Name, subject("f"), "Sam");
       const opened = yield* Effect.all([vault.open(Name, before), vault.open(Name, after)]);
       return check(

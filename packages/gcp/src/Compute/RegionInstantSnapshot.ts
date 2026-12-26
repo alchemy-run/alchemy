@@ -33,7 +33,7 @@ export type RegionInstantSnapshotProps = {
    * Region the instant snapshot lives in (e.g. `us-central1`). Immutable —
    * changing it replaces the snapshot. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**

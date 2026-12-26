@@ -51,8 +51,12 @@ export const packCommand = Command.make(
       ),
       Flag.atLeast(0),
     ),
+    list: Flag.Boolean("list").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Print the name of each package that would be packed, and pack nothing"),
+    ),
   },
-  ({ group, registry, out, since, all, rebuildAllPaths }) =>
+  ({ group, registry, out, since, all, rebuildAllPaths, list }) =>
     Effect.gen(function* () {
       const cwd = yield* Effect.sync(() => process.cwd());
       yield* pack({
@@ -63,6 +67,7 @@ export const packCommand = Command.make(
         since: Option.getOrUndefined(since),
         all,
         rebuildAllPaths,
+        list,
       });
     }),
 ).pipe(

@@ -1,6 +1,7 @@
 import * as cs from "@distilled.cloud/azure/containerservice";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
@@ -134,16 +135,13 @@ export const whileFleetBusy = {
   times: 30,
 } as const;
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 /**
  * Overlay the defined values of `patch` onto an observed ARM model, merging
  * nested objects (arrays and scalars are replaced). Used to build a full
  * PUT body from a GET response plus the desired deltas.
  */
 export const deepMerge = <T>(base: unknown, patch: unknown): T => {
-  if (!isPlainObject(base) || !isPlainObject(patch)) {
+  if (!Predicate.isObject(base) || !Predicate.isObject(patch)) {
     return (patch === undefined ? base : patch) as T;
   }
   const merged: Record<string, unknown> = { ...base };

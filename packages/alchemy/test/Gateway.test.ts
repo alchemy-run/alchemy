@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@alchemy.run/test";
+import { assert, describe, expect, it } from "@alchemy.run/test";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 import * as Binding from "@/Binding.ts";
 import * as Gateway from "@/Gateway.ts";
 import { serve } from "@/Gateway/Serve.ts";
-import { decodeFramedResponse } from "@/Rpc.ts";
+import { decodeFramedResponse, isRpcDefect, RpcRemoteStreamError } from "@/Rpc.ts";
 import { createHostRuntimeContext } from "@/Runtime/Process.ts";
 import { packEnvValue, RuntimeContext } from "@/RuntimeContext.ts";
 
@@ -43,6 +43,8 @@ const notes = (name: string) => ({
     Effect.succeed({ bytes: Uint8Array.from(input.bytes).reverse() }),
   // A stream as the result.
   ticks: (count: number) => Stream.range(1, count).pipe(Stream.map((n) => ({ n }))),
+  // A stream that crashes after its first element.
+  crashingTicks: () => Stream.concat(Stream.succeed({ n: 1 }), Stream.die(new Error("secret"))),
   // A stream in the result.
   download: (size: number) =>
     Effect.succeed({
@@ -352,6 +354,29 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
       withGateway(({ notes }) =>
         Effect.gen(function* () {
           expect(yield* Stream.runCollect(notes.ticks(3))).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+        }),
+      ),
+    options,
+  );
+
+  it.effect(
+    "a stream that crashes fails after what came before it, without its cause",
+    () =>
+      withGateway(({ notes }) =>
+        Effect.gen(function* () {
+          const seen: Array<{ readonly n: number }> = [];
+          const exit = yield* notes.crashingTicks().pipe(
+            Stream.runForEach((tick) => Effect.sync(() => seen.push(tick))),
+            Effect.exit,
+          );
+          expect(seen).toEqual([{ n: 1 }]);
+          assert(Exit.isFailure(exit));
+          // The client's type is the binding's, which cannot fail.
+          const error = Cause.squash(exit.cause);
+          assert(error instanceof RpcRemoteStreamError);
+          assert(isRpcDefect(error.error));
+          expect(error.error.message).toBe("the remote stream died");
+          expect(JSON.stringify(error.error)).not.toContain("secret");
         }),
       ),
     options,

@@ -44,7 +44,7 @@ const verify = Effect.fn(function* (
     "CREATE TABLE IF NOT EXISTS alchemy_connect_marker (value text); TRUNCATE alchemy_connect_marker; INSERT INTO alchemy_connect_marker VALUES ('parent');",
   );
   yield* runSql(
-    Redacted.make(branch.connectionUri),
+    branch.connectionUri,
     "CREATE TABLE IF NOT EXISTS alchemy_connect_marker (value text); TRUNCATE alchemy_connect_marker; INSERT INTO alchemy_connect_marker VALUES ('branch');",
   );
   const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
@@ -75,7 +75,7 @@ const verify = Effect.fn(function* (
     role_name: branch.roleName,
     pooled: false,
   });
-  expect(branch.connectionUri === direct.uri).toBe(true);
+  expect(Redacted.value(branch.connectionUri) === direct.uri).toBe(true);
 });
 
 functionTest.provider(

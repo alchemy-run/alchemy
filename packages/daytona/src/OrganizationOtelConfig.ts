@@ -2,6 +2,7 @@ import * as organizations from "@distilled.cloud/daytona/organizations";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { declarable } from "./internal/Declared.ts";
@@ -70,12 +71,7 @@ export const OrganizationOtelConfig = declarable<OrganizationOtelConfig>()(
 const plainHeaders = (headers: OrganizationOtelConfigProps["headers"]) =>
   headers === undefined
     ? undefined
-    : Object.fromEntries(
-        Object.entries(headers).map(([k, v]) => [
-          k,
-          Redacted.isRedacted(v) ? Redacted.value(v) : v,
-        ]),
-      );
+    : Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, reveal(v)]));
 
 // Daytona stores the endpoint normalized (`https://host` -> `https://host/`).
 const sameEndpoint = (observed: string | undefined, desired: string) =>

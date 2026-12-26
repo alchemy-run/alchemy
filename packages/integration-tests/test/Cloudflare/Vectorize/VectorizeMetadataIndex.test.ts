@@ -20,7 +20,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 const waitForIndexGone = (accountId: string, indexName: string) =>
   poll({
     description: `parent index ${indexName} is gone`,
-    effect: vectorize.getIndex({ accountId, indexName }).pipe(
+    effect: vectorize.getVectorize({ accountId, indexName }).pipe(
       Effect.timeout("5 seconds"),
       Effect.as(false),
       Effect.catchTag(["NotFound", "Gone"], () => Effect.succeed(true)),
@@ -260,7 +260,7 @@ describe.skipIf(!!process.env.FAST)(
           // On Cloudflare's side this also removes the metadata index.
           // Deletion must work even while the metadata mutation is pending;
           // waiting for query visibility is not a prerequisite for teardown.
-          yield* vectorize.deleteIndex({ accountId, indexName: index.indexName });
+          yield* vectorize.deleteVectorize({ accountId, indexName: index.indexName });
 
           // Bounded typed wait for the out-of-band delete to actually settle
           // before exercising the idempotent `destroy` path.
@@ -277,7 +277,7 @@ describe.skipIf(!!process.env.FAST)(
 );
 
 const listMetadataIndexes = Effect.fn(function* (accountId: string, indexName: string) {
-  return yield* vectorize.listIndexMetadataIndexes({ accountId, indexName }).pipe(
+  return yield* vectorize.listMetadataIndexes({ accountId, indexName }).pipe(
     Effect.timeout("5 seconds"),
     Effect.map((res) => res.metadataIndexes ?? []),
     Effect.catchTag(["NotFound", "Gone"], () =>

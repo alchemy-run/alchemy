@@ -5,6 +5,7 @@ import * as app from "@distilled.cloud/azure/app";
 import * as authorization from "@distilled.cloud/azure/authorization";
 import * as acr from "@distilled.cloud/azure/containerregistry-data";
 import * as Alchemy from "alchemy";
+import { reveal } from "alchemy/Util/Redaction";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -12,8 +13,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { withManagedEnvironment } from "../gates.ts";
-import { reveal } from "../secret.ts";
 import {
   APP_LOCATION,
   AppAudit,
@@ -22,7 +23,7 @@ import {
   AppOrders,
 } from "./fixtures/app-resources.ts";
 import { AsyncApp, AsyncAppContainer } from "./fixtures/async-app-stack.ts";
-import EffectApp from "./fixtures/effect-app.ts";
+import EffectApp, { EFFECT_APP_TOKEN } from "./fixtures/effect-app.ts";
 import { logLevel, QUICKSTART_IMAGE, waitGone } from "./fixtures/shared.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -117,7 +118,9 @@ test.provider(
       expect(observed.tags?.env).toEqual("test");
       expect(observed.tags?.["alchemy::id"]).toEqual("Api");
       const secrets = yield* listSecrets(group.resourceGroupName, api.containerAppName);
-      expect(reveal(secrets.value.find((s) => s.name === "api-key")?.value)).toEqual("one");
+      expect(secrets.value.find((s) => s.name === "api-key")?.value?.pipe(Redacted.value)).toEqual(
+        "one",
+      );
 
       // The quickstart image answers on the public ingress.
       const client = yield* HttpClient.HttpClient;
@@ -141,7 +144,9 @@ test.provider(
       ).toEqual("goodbye");
       expect(reobserved.tags?.env).toEqual("prod");
       const resecrets = yield* listSecrets(group.resourceGroupName, api.containerAppName);
-      expect(reveal(resecrets.value.find((s) => s.name === "api-key")?.value)).toEqual("two");
+      expect(
+        resecrets.value.find((s) => s.name === "api-key")?.value?.pipe(Redacted.value),
+      ).toEqual("two");
 
       // Replacement: a new name creates a new app; the environment stays.
       const replaced = yield* stack.deploy(
@@ -238,7 +243,15 @@ const RuntimeStack = Alchemy.Stack(
   { providers: Azure.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
     const environment = yield* AppEnvironment;
-    const effectApp = yield* EffectApp;
+    // Only the deploy reads the token; the app gets it through its binding.
+    const effectApp = yield* EffectApp.pipe(
+      Effect.provide(
+        ConfigProvider.layerAdd(
+          ConfigProvider.fromUnknown({ AZURE_CA_EFFECT_TOKEN: EFFECT_APP_TOKEN }),
+          { asPrimary: true },
+        ),
+      ),
+    );
     const asyncApp = yield* AsyncApp;
     const container = yield* AsyncAppContainer;
     const jobs = yield* AppJobs;
@@ -318,15 +331,14 @@ describe.sequential(
             observed.properties?.configuration?.registries?.map((r) => [
               r.server,
               // The SDK marks the secret's name sensitive.
-              Redacted.isRedacted(r.passwordSecretRef)
-                ? Redacted.value(r.passwordSecretRef)
-                : r.passwordSecretRef,
+              reveal(r.passwordSecretRef),
             ]),
           ).toEqual([[loginServer, "alchemy-registry"]]);
           const secrets = yield* listSecrets(out.resourceGroup, out.name);
+          // The secret holds the string the process reads.
           expect(
-            JSON.parse(reveal(secrets.value.find((s) => s.name === "env-secret")?.value) ?? "{}"),
-          ).toEqual({ _tag: "Redacted", value: "s3cret" });
+            secrets.value.find((s) => s.name === "env-secret")?.value?.pipe(Redacted.value),
+          ).toBe("s3cret");
 
           // The image is the base plus one program layer, tagged with the code hash.
           const manifest = yield* acr.GetContainerRegistryManifest({
@@ -347,8 +359,15 @@ describe.sequential(
         Effect.gen(function* () {
           const out = (yield* runtime).effect;
           expect(yield* fetchOk(`${out.url}/hello`)).toBe("hello from container apps");
+          expect(yield* fetchOk(`${out.url}/token`)).toBe("match");
 
           const observed = yield* getApp(out.resourceGroup, out.name);
+          // A secret read with Config.Redacted is bound through a Container Apps secret.
+          expect(
+            observed.properties?.template?.containers?.[0]?.env?.find(
+              (e) => e.name === "AZURE_CA_EFFECT_TOKEN",
+            ),
+          ).toEqual({ name: "AZURE_CA_EFFECT_TOKEN", secretRef: "env-azure-ca-effect-token" });
           const scale = observed.properties?.template?.scale;
           expect(scale?.minReplicas).toBe(1);
           const rules = (scale?.rules ?? []).map((r) => ({
@@ -490,4 +509,31 @@ describe.sequential(
       { timeout: 900_000 },
     );
   },
+);
+
+test.provider(
+  "Effect-native container app updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      // Runs in the suite's managed environment: a subscription holds few.
+      const { environmentId } = yield* runtime;
+      yield* stack.destroy();
+      const config = yield* ConfigProvider.ConfigProvider;
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-app", import.meta.url),
+        resource: "SourceChangeApp",
+      }).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.orElse(
+            ConfigProvider.fromEnv({ env: { SOURCE_CHANGE_ENVIRONMENT_ID: environmentId } }),
+            config,
+          ),
+        ),
+      );
+      expect(updated.containerAppName).toBe(created.containerAppName);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:azure", "provider:azure:containerapps", "live"], timeout: 900_000 },
 );

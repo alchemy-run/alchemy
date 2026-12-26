@@ -142,13 +142,15 @@ const walletTools = DomainAi.toToolkit(WalletApi, {
 });
 
 /** Call a tool as a model would, with JSON, and get its final result. */
-const call = (name: string, params: unknown, owner?: string) =>
-  Effect.gen(function* () {
+const call = Effect.fn(
+  function* (name: string, params: unknown, owner?: string) {
     const toolkit = yield* walletTools.toolkit;
     const results = yield* toolkit.handle(name, params as never);
     const last = yield* Stream.runLast(results).pipe(Effect.flatMap(Effect.fromOption));
     return { isFailure: last.isFailure, encoded: last.encodedResult as unknown };
-  }).pipe(Effect.provideService(ActingFor, owner));
+  },
+  (effect, _name, _params, owner?: string) => effect.pipe(Effect.provideService(ActingFor, owner)),
+);
 
 const ToolsLive = walletTools.layer.pipe(Layer.provideMerge(WalletsLive));
 

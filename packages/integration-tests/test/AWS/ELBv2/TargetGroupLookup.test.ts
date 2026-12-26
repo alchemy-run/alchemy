@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as elbv2 from "@distilled.cloud/aws/elastic-load-balancing-v2";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -71,8 +73,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-target-group", {
-            value: AWS.ELBv2.TargetGroup.lookup({ targetGroupName: name.slice(0, 32) })
-              .targetGroupArn,
+            value: AWS.ELBv2.TargetGroup.lookup({
+              targetGroupName: name.slice(0, 32),
+            }).targetGroupArn.pipe(Output.map(Redacted.make)),
           }),
         ),
         ["LookupNotFoundError"],
@@ -100,8 +103,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-target-group-consumer", {
-              value: AWS.ELBv2.TargetGroup.lookup({ targetGroupArn: attrs.targetGroupArn })
-                .targetGroupArn,
+              value: AWS.ELBv2.TargetGroup.lookup({
+                targetGroupArn: attrs.targetGroupArn,
+              }).targetGroupArn.pipe(Output.map(Redacted.make)),
             });
           }),
         ),

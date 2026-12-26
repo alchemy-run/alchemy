@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
@@ -115,7 +116,7 @@ export type AutonomousDatabaseProps = {
    * Region (`us-central1`, `us-east4`, …). Immutable — changing it
    * replaces the database. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -153,7 +154,7 @@ export type AutonomousDatabaseProps = {
    * ADMIN user password. Create-only. Mutually exclusive with
    * `adminPasswordSecretVersion`.
    */
-  adminPassword?: string;
+  adminPassword?: Redacted.Redacted<string>;
   /**
    * Secret Manager version holding the ADMIN password
    * (`projects/{project}/secrets/{secret}/versions/{version}`).

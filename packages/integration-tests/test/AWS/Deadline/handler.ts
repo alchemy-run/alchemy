@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -41,11 +42,11 @@ export default DeadlineTestFunction.make(
     // The farm + queue the bindings are bound to. No fleet is associated,
     // so submitted jobs stay READY and never provision workers.
     const farm = yield* Deadline.Farm("BindingsFarm", {
-      description: "alchemy deadline bindings fixture farm",
+      description: Redacted.make("alchemy deadline bindings fixture farm"),
     });
     const queue = yield* Deadline.Queue("BindingsQueue", {
       farmId: farm.farmId,
-      description: "alchemy deadline bindings fixture queue",
+      description: Redacted.make("alchemy deadline bindings fixture queue"),
       jobRunAsUser: { runAs: "WORKER_AGENT_USER" },
     });
     const QueueId = yield* queue.queueId;
@@ -127,7 +128,7 @@ export default DeadlineTestFunction.make(
             // CreateJob idempotent if AWS accepted the first request but the
             // Lambda response was lost.
             clientToken: "alchemy-deadline-bindings-job",
-            template: JOB_TEMPLATE,
+            template: Redacted.make(JOB_TEMPLATE),
             templateType: "JSON",
             priority: 50,
           });

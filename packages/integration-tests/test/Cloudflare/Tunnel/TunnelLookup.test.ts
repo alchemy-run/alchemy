@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as tunnels from "@distilled.cloud/cloudflare/tunnels";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -58,7 +58,7 @@ test.provider(
       expect(Redacted.value(out.token).length).toBeGreaterThan(0);
 
       // The configuration landed on the looked-up tunnel.
-      const config = yield* zeroTrust.getTunnelCloudflaredConfiguration({ accountId, tunnelId });
+      const config = yield* tunnels.getConfig({ accountId, tunnelId });
       expect(config.config?.ingress?.[0]?.hostname).toBe(ingressHost);
 
       // A lookup re-resolves to the same tunnel, so nothing changes.
@@ -67,7 +67,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the tunnel alone.
       yield* stack.destroy();
-      const survivor = yield* zeroTrust.getTunnelCloudflared({ accountId, tunnelId });
+      const survivor = yield* tunnels.getTunnel({ accountId, tunnelId });
       expect(survivor.name).toBe(name);
       expect(survivor.deletedAt ?? undefined).toBeUndefined();
     }),

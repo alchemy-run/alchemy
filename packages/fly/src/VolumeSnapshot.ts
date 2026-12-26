@@ -256,14 +256,21 @@ export const VolumeSnapshotProvider = () =>
     nuke: { skip: true },
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const desiredApp = appNameOf(news.app);
-      const appChanged = desiredApp !== undefined && desiredApp !== output.appName;
-      const desiredVolume = volumeIdOf(news.volumeId);
-      const volumeChanged = desiredVolume !== undefined && desiredVolume !== output.volumeId;
-      if (appChanged || volumeChanged) {
+      if (news === undefined || output === undefined || !("app" in news)) {
+        return undefined;
+      }
+      if (!isResolved(news.app)) {
         return { action: "replace" as const };
+      }
+      const desiredApp = appNameOf(news.app);
+      if (desiredApp !== undefined && desiredApp !== output.appName) {
+        return { action: "replace" as const };
+      }
+      if (isResolved(news.volumeId)) {
+        const desiredVolume = volumeIdOf(news.volumeId);
+        if (desiredVolume !== undefined && desiredVolume !== output.volumeId) {
+          return { action: "replace" as const };
+        }
       }
       return undefined;
     }),

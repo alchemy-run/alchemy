@@ -1,4 +1,4 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as mcp from "@distilled.cloud/cloudflare/unstable/mcp";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -120,7 +120,7 @@ export const McpPortalProvider = () =>
       // Attributes `read` returns. Accounts without the AI Controls
       // entitlement reject the route with the typed `Forbidden` — treat
       // them as having no portals.
-      return yield* zeroTrust.listAccessAiControlMcpPortals.pages({ accountId }).pipe(
+      return yield* mcp.listPortals.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -162,7 +162,7 @@ export const McpPortalProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const created = yield* zeroTrust.createAccessAiControlMcpPortal({
+        const created = yield* mcp.createPortal({
           accountId,
           id: portalId,
           hostname: news.hostname,
@@ -191,7 +191,7 @@ export const McpPortalProvider = () =>
       if (!dirty) {
         return toAttributes(observed, accountId);
       }
-      const updated = yield* zeroTrust.updateAccessAiControlMcpPortal({
+      const updated = yield* mcp.updatePortal({
         accountId,
         id: portalId,
         name,
@@ -204,8 +204,8 @@ export const McpPortalProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* zeroTrust
-        .deleteAccessAiControlMcpPortal({
+      yield* mcp
+        .deletePortal({
           accountId: output.accountId,
           id: output.portalId,
         })
@@ -230,8 +230,8 @@ type ObservedPortal = {
  * Read a portal by id, mapping "gone" to `undefined`.
  */
 const observePortal = (accountId: string, id: string) =>
-  zeroTrust
-    .readAccessAiControlMcpPortal({ accountId, id })
+  mcp
+    .readPortal({ accountId, id })
     .pipe(Effect.catchTag("McpPortalNotFound", () => Effect.undefined));
 
 const createPortalId = (id: string, portalId: string | undefined) =>

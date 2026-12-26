@@ -57,13 +57,13 @@ Use a token you already have, for example in tests:
 ```typescript
 Effect.provide(
   Turso.fromToken({
-    apiToken: "...",
+    apiToken: Redacted.make("..."),
     organization: "my-org",
   }),
 )
 ```
 
-`apiToken` can be a string or a `Redacted` value.
+`apiToken` is a `Redacted` value.
 
 ## Next steps
 

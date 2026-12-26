@@ -2,6 +2,7 @@ import * as pageRules from "@distilled.cloud/cloudflare/page-rules";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { normalizeNulls, stableValue } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
@@ -356,28 +357,14 @@ const targetOf = (rule: {
 }): string | undefined => rule.targets[0]?.constraint?.value;
 
 /**
- * Deep-canonicalise a JSON-ish value for comparison: drop `null` /
- * `undefined` members and sort object keys. Action arrays are compared
- * order-insensitively (sorted by action id) because Cloudflare reorders
- * them on echo.
+ * Actions in a comparable form: `null` / `undefined` members dropped, object
+ * keys sorted, and the list sorted by action id, because Cloudflare reorders
+ * actions on echo.
  */
-const canonical = (v: unknown): unknown => {
-  if (Array.isArray(v)) return v.map(canonical);
-  if (v !== null && typeof v === "object") {
-    return Object.fromEntries(
-      Object.entries(v as Record<string, unknown>)
-        .filter(([, val]) => val !== undefined && val !== null)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([k, val]) => [k, canonical(val)]),
-    );
-  }
-  return v;
-};
-
 const canonicalActions = (actions: ReadonlyArray<Action>): string =>
   JSON.stringify(
     actions
-      .map((a) => canonical(a) as { id?: string })
+      .map((a) => stableValue(normalizeNulls(a)) as { id?: string })
       .sort((a, b) => ((a.id ?? "") < (b.id ?? "") ? -1 : (a.id ?? "") > (b.id ?? "") ? 1 : 0)),
   );
 

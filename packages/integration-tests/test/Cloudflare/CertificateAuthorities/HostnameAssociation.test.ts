@@ -3,8 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as certificateAuthorities from "@distilled.cloud/cloudflare/certificate-authorities";
-import * as mtls from "@distilled.cloud/cloudflare/mtls-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -35,7 +34,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getHostnames = (zoneId: string, mtlsCertificateId?: string) =>
-  certificateAuthorities.getHostnameAssociation({ zoneId, mtlsCertificateId }).pipe(
+  ssl.getCertificateAuthorityHostnameAssociation({ zoneId, mtlsCertificateId }).pipe(
     Effect.map((r) => [...(r.hostnames ?? [])].sort()),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -48,13 +47,15 @@ const getHostnames = (zoneId: string, mtlsCertificateId?: string) =>
 // starts from the same cloud state regardless of what a previous (possibly
 // interrupted) run left behind.
 const clearAssociation = (zoneId: string, mtlsCertificateId?: string) =>
-  certificateAuthorities.putHostnameAssociation({ zoneId, mtlsCertificateId, hostnames: [] }).pipe(
-    Effect.retry({
-      while: (e) => e._tag === "Forbidden",
-      schedule: forbiddenRetrySchedule,
-      times: 6,
-    }),
-  );
+  ssl
+    .updateCertificateAuthorityHostnameAssociation({ zoneId, mtlsCertificateId, hostnames: [] })
+    .pipe(
+      Effect.retry({
+        while: (e) => e._tag === "Forbidden",
+        schedule: forbiddenRetrySchedule,
+        times: 6,
+      }),
+    );
 
 // PUT→GET on the association is eventually consistent at the edge — poll
 // with a typed, bounded retry until the observed set matches.
@@ -79,7 +80,7 @@ const waitForHostnames = (
   );
 
 const waitForCertDelete = (accountId: string, mtlsCertificateId: string) =>
-  mtls.getMtlsCertificate({ accountId, mtlsCertificateId }).pipe(
+  ssl.getMtlsCertificate({ accountId, mtlsCertificateId }).pipe(
     Effect.flatMap((cert) =>
       cert.id === mtlsCertificateId
         ? Effect.fail({ _tag: "CertificateNotDeleted" } as const)

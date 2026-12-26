@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -10,7 +11,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_LOCATION,
   DlpNotResolved,
-  fingerprint,
   lastSegment,
   normalizeLocation,
   organizationLocationParent,
@@ -37,7 +37,7 @@ export type OrganizationsLocationsConnectionProps = {
    * Location of the Cloud SQL instance (`us-central1`, …). Must match the
    * region of `cloudSql.connectionName`. Immutable — changing it replaces
    * the connection.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -245,7 +245,7 @@ export const OrganizationsLocationsConnectionProvider = () =>
 
       const currentName = current.name ?? "";
       const stateChanged = !sameText(current.state, state);
-      const sqlChanged = fingerprint(current.cloudSql) !== fingerprint(cloudSql);
+      const sqlChanged = stablePrunedJson(current.cloudSql) !== stablePrunedJson(cloudSql);
       const updateMask = updateMaskOf(
         stateChanged ? "state" : undefined,
         sqlChanged ? "cloudSql" : undefined,

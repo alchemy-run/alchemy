@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler-assessment.ts");
@@ -33,7 +34,7 @@ export default AuditManagerAssessmentTestFunction.make(
   },
   Effect.gen(function* () {
     const control = yield* AuditManager.Control("BindingsControl", {
-      description: "AuditManager bindings fixture control",
+      description: Redacted.make("AuditManager bindings fixture control"),
       controlMappingSources: [
         {
           sourceName: "manual-evidence",
@@ -64,7 +65,7 @@ export default AuditManagerAssessmentTestFunction.make(
     });
 
     const assessment = yield* AuditManager.Assessment("BindingsAssessment", {
-      description: "AuditManager bindings fixture assessment",
+      description: Redacted.make("AuditManager bindings fixture assessment"),
       frameworkId: framework.frameworkId,
       assessmentReportsDestination: {
         destination: Output.interpolate`s3://${reports.bucketName}`,

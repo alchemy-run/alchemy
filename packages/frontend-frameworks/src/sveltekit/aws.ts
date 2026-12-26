@@ -200,12 +200,14 @@ const makeAwsAdapterTarget = (config: SvelteKitAwsTargetConfig = {}): SvelteKitT
         // for Node. `dist/server` must be self-contained: the Lambda ships
         // it as-is (`bundle: false`), so only Node builtins and the
         // runtime-provided `@aws-sdk/*` stay external.
+        const sourcemaps = FrameworkCore.finishSourcemapOptions(config.sourcemap);
         yield* Effect.tryPromise({
           try: async () => {
             const bundle = await rolldown({
               cwd: root,
               input: entry,
               platform: "node",
+              plugins: sourcemaps.plugins,
               resolve: {
                 conditionNames: ["node", "import", "module"],
               },
@@ -217,7 +219,7 @@ const makeAwsAdapterTarget = (config: SvelteKitAwsTargetConfig = {}): SvelteKitT
                 format: "esm",
                 entryFileNames: "index.mjs",
                 chunkFileNames: "chunks/[name].mjs",
-                sourcemap: false,
+                sourcemap: sourcemaps.sourcemap,
               });
             } finally {
               await bundle.close();

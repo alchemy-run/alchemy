@@ -15,6 +15,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { isManagedInstanceOwnedByStack, lower, readyState, sameId } from "./common.ts";
 
@@ -185,7 +186,8 @@ export const ManagedInstancePrivateEndpointConnectionProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.managedInstance) !== lower(output.managedInstance) ||

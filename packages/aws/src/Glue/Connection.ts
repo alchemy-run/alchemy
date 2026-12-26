@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -167,10 +168,7 @@ export const ConnectionProvider = () =>
         ConnectionType: props.connectionType,
         Description: props.description,
         ConnectionProperties: Object.fromEntries(
-          Object.entries(props.connectionProperties).map(([key, value]) => [
-            key,
-            Redacted.isRedacted(value) ? Redacted.value(value) : value,
-          ]),
+          Object.entries(props.connectionProperties).map(([key, value]) => [key, reveal(value)]),
         ),
         MatchCriteria: props.matchCriteria,
         PhysicalConnectionRequirements: props.physicalConnectionRequirements

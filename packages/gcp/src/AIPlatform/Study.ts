@@ -58,7 +58,7 @@ export type StudySpec = {
 export type StudyProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the Study.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

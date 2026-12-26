@@ -884,13 +884,38 @@ test.skipIf(skipBench)(
     expect(warmStale).toBeGreaterThan(1024);
     const stalePlane = yield* planeAt(stale);
     results.push(`  stale arm served by: ${stalePlane}`);
-    yield* measure(
-      `${N} clones, STALE bundle (dynamic fallback), concurrency 32`,
+    /** One stale clone: its latency and which plane answered it. */
+    const timedStale = Effect.gen(function* () {
+      const started = performance.now();
+      const response = yield* request(stale);
+      const bytes = (yield* response.arrayBuffer).byteLength;
+      return {
+        bytes,
+        ms: performance.now() - started,
+        via: response.headers["x-git-served-by"] ?? "dynamic",
+      };
+    });
+    const storm = yield* measure(
+      `${N} clones, STALE bundle, concurrency 32`,
       Effect.all(
-        Array.from({ length: N }, () => cloneAt(stale)),
+        Array.from({ length: N }, () => timedStale),
         { concurrency: 32 },
       ),
-      throughput,
+      (rs, ms) =>
+        throughput(
+          rs.map((r) => r.bytes),
+          ms,
+        ),
+    );
+    const ms = storm.map((r) => r.ms).sort((a, b) => a - b);
+    const at = (q: number) => ms[Math.min(ms.length - 1, Math.floor(q * ms.length))]!.toFixed(0);
+    const planes = Object.entries(
+      storm.reduce<Record<string, number>>((n, r) => ({ ...n, [r.via]: (n[r.via] ?? 0) + 1 }), {}),
+    )
+      .map(([via, count]) => `${via} x${count}`)
+      .join(", ");
+    results.push(
+      `  stale clone latency p50 ${at(0.5)}ms, p95 ${at(0.95)}ms, max ${at(1)}ms (${planes})`,
     );
   }).pipe(logLevel),
   {
@@ -1015,6 +1040,23 @@ test.skipIf(skipBench)(
         return `${(total / 1048576 / (ms / 1000)).toFixed(1)} MiB/s aggregate over ${(ms / 1000).toFixed(2)}s`;
       },
     );
+
+    // After a one-line push the bundle stays (§22.17), so a clone wants a
+    // tip the bundle doesn't name, and a client at the old head fetches one
+    // changed file (§22.18).
+    yield* mustSh(
+      tmp,
+      `cd src && echo bench >> README.md && git commit -qam "one line" && git push -q origin main`,
+    );
+    const tip = (yield* mustSh(tmp, `cd src && git rev-parse HEAD`)).stdout;
+    const afterPush = {
+      clone: `${pkt(`want ${tip}\n`)}0000${pkt("done\n")}`,
+      fetch: `${pkt(`want ${tip}\n`)}${pkt(`have ${head}\n`)}0000${pkt("done\n")}`,
+    };
+    for (const [name, body] of Object.entries(afterPush)) {
+      yield* timedClone(body); // warm
+      yield* measure(`after a one-line push — ${name}`, timedClone(body), (r) => describe(r));
+    }
   }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "live"],

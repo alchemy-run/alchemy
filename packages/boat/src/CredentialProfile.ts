@@ -2,14 +2,15 @@ import * as boat from "@distilled.cloud/boat-dev/boat";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { BoatUnexpectedResponse } from "./Errors.ts";
 import { inOrg, isOrgAccount, sameOrg, stackOrg } from "./internal/Org.ts";
 import { boatName, isGeneratedName } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
-type Secret = string | Redacted.Redacted<string>;
+type Secret = Redacted.Redacted<string>;
 
 /** A secret for any HTTPS API, and the base URL it is sent to. */
 export interface CredentialProfileApi {
@@ -184,9 +185,6 @@ const PROVIDER_KEYS = {
 const providerKeys = Object.entries(PROVIDER_KEYS) as Array<
   [keyof typeof PROVIDER_KEYS, (typeof PROVIDER_KEYS)[keyof typeof PROVIDER_KEYS]]
 >;
-
-const reveal = (value: Secret | undefined) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** The profiles of the stack's owner: the organization, or you. */
 const listProfiles = Effect.fn(function* (org: string | undefined) {

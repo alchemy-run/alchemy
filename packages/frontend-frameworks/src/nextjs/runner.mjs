@@ -16,7 +16,7 @@ import fs from "node:fs";
 //
 // Usage: node runner.mjs '<json>' where json is Build.ts's RunnerConfig:
 //   { appDir, configPath, compatibilityDate, skipNextBuild, minify, debug,
-//     buildCommand }
+//     buildCommand, wranglerConfig }
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -69,11 +69,9 @@ const openNextDistDir = path.dirname(cfRequire.resolve("@opennextjs/aws/index.js
 const options = normalizeOptions(config, openNextDistDir, buildDir);
 logger.setLevel(runnerConfig.debug ? "debug" : "info");
 
-// Only these two Wrangler fields are read by the OpenNext build pipeline.
-const wranglerConfig = {
-  compatibility_date: runnerConfig.compatibilityDate,
-  assets: { run_worker_first: true },
-};
+// The in-memory wrangler-config stand-in (Runner.ts `makeWranglerConfig`):
+// only the fields the OpenNext build pipeline reads.
+const wranglerConfig = runnerConfig.wranglerConfig;
 const projectOptions = {
   sourceDir: appDir,
   skipNextBuild: !!runnerConfig.skipNextBuild,

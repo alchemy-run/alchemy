@@ -150,10 +150,22 @@ const objectBodyOf = (key: string, response: HttpClientResponse.HttpClientRespon
     body: response.stream.pipe(Stream.mapError(toR2Error)),
     bodyUsed: false,
     arrayBuffer: () => consume(response.arrayBuffer),
-    bytes: () => consume(Effect.map(response.arrayBuffer, (buffer) => new Uint8Array(buffer))),
+    bytes: () =>
+      response.arrayBuffer.pipe(
+        Effect.map((buffer) => new Uint8Array(buffer)),
+        consume,
+      ),
     text: () => consume(response.text),
-    json: <T>() => consume(Effect.map(response.json, (json) => json as T)),
-    blob: () => consume(Effect.map(response.arrayBuffer, (buffer) => new Blob([buffer]))),
+    json: <T>() =>
+      response.json.pipe(
+        Effect.map((json) => json as T),
+        consume,
+      ),
+    blob: () =>
+      response.arrayBuffer.pipe(
+        Effect.map((buffer) => new Blob([buffer])),
+        consume,
+      ),
   };
 };
 

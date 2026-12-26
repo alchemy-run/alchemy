@@ -7,14 +7,12 @@ import type { DockerfileBuildOptions } from "@alchemy.run/docker/ImageSource";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import { isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
-import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost as ServerHostService } from "alchemy/Runtime/ServerHost";
-import { packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
@@ -567,19 +565,9 @@ export const Deployment: Platform<
         : props.cluster;
       return { ...props, cluster };
     }),
-  createRuntimeContext: (id: string): DeploymentRuntimeContext => {
-    const base = createHostRuntimeContext("Kubernetes.Deployment")(id);
-    return {
-      ...base,
-      // A Redacted stays Redacted, so the Deployment keeps it in its Secret.
-      set: (bindingId: string, output: Output.Output) =>
-        Effect.sync(() => {
-          const key = bindingId.replaceAll(/[^a-zA-Z0-9]/g, "_");
-          base.env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
-          return key;
-        }),
-    } as DeploymentRuntimeContext;
-  },
+  createRuntimeContext: (id: string): DeploymentRuntimeContext =>
+    // A Redacted stays Redacted, so the Deployment keeps it in its Secret.
+    createHostRuntimeContext("Kubernetes.Deployment")(id) as DeploymentRuntimeContext,
 });
 
 /**

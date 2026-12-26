@@ -5,10 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import { ALCHEMY_LABEL_PREFIX } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { recoverIfInstanceMissing, waitForSqlOperation } from "./operations.ts";
@@ -51,7 +51,7 @@ export type SslCert = Resource<
      * PEM-encoded private key. Returned only by insert and persisted in
      * state — subsequent gets omit it.
      */
-    privateKey: string | undefined;
+    privateKey: Redacted.Redacted<string> | undefined;
     /** Serial number extracted from the certificate. */
     certSerialNumber: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -150,7 +150,7 @@ const toCommonName = (id: string, commonName: string | undefined, existing?: str
   });
 
 type SslCertSecrets = {
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   serverCaCert?: string;
 };
 
@@ -364,7 +364,7 @@ export const SslCertProvider = () =>
 
         if (inserted !== undefined) {
           secrets = {
-            privateKey: revealOptional(inserted.clientCert?.certPrivateKey) ?? secrets.privateKey,
+            privateKey: inserted.clientCert?.certPrivateKey ?? secrets.privateKey,
             serverCaCert: inserted.serverCaCert?.cert ?? secrets.serverCaCert,
           };
           const fingerprint = inserted.clientCert?.certInfo?.sha1Fingerprint ?? "";

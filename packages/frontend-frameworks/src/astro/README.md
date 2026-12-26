@@ -245,8 +245,10 @@ generated `_redirects` and `_headers` files). No `wrangler.json`, no
   cloudflare-runtime).
 - **Version pinning.** Astro's JS API is `@experimental`, and the integration
   internals (virtual module names, adapter features) are versioned with Astro
-  majors. The fork tracks `astro` >=7.4 / adapter v14.4.2 (the vendored runtime; `integration.ts` is still based on v14.1.3); treat version bumps
-  as deliberate migrations backed by the fixture e2e suite.
+  majors. The fork tracks `astro` >=7.4 / adapter v15.0.0 (the vendored
+  runtime and the ported fixes below; `integration.ts`'s structure is still
+  based on v14.1.3); treat version bumps as deliberate migrations backed by
+  the fixture e2e suite.
 
 ## Testing
 
@@ -267,4 +269,37 @@ generated `_redirects` and `_headers` files). No `wrangler.json`, no
 
 ## Upstream references
 
-- Astro: [`a2240c43830e29c1d85667f4c610655d6b10253f`](https://github.com/withastro/astro/tree/a2240c43830e29c1d85667f4c610655d6b10253f)
+- Astro: [`e5cd3347b605d598d50995825f7eb149937fc3e8`](https://github.com/withastro/astro/tree/e5cd3347b605d598d50995825f7eb149937fc3e8)
+  (`astro@7.5.2`, `@astrojs/cloudflare@15.0.0`, `@astrojs/internal-helpers@0.14.0`,
+  `@astrojs/underscore-redirects@1.0.5`).
+
+Ported from the `astro@7.4.2` → `astro@7.5.2` range:
+
+- The workerd prerenderer reads the prerender build from the directory Vite
+  resolved (`setPrerenderer`'s factory form and `outputDirectories.prerender`,
+  available since `astro@7.4.0`).
+- The `process` shim banner and the `process.env` define apply to the `ssr`
+  and `prerender` environments only, so client bundles keep Vite's default
+  `process.env` replacement (astro#18182, astro#18507).
+- The passthrough `/_image` endpoint fetches the full local asset and answers
+  `If-None-Match` revalidation with `304` (astro#18560).
+- The redirect splat (`:splat`) and remote-pattern protocol/port fixes arrive
+  through the `@astrojs/underscore-redirects` and `@astrojs/internal-helpers`
+  dependencies; no code here reimplements them.
+
+Deliberately not ported:
+
+- `@cloudflare/vite-plugin` v2 / `cloudflare.config.ts` / `cf` deploy, the
+  Wrangler-config migration check, `CLOUDFLARE_ENV` handling and the
+  `prerenderWorker` config callback: this fork has no Wrangler or upstream
+  vite plugin (see the core README's "Doctrine").
+- Moving the `base !== "/"` client-dir nesting into a Vite `configResolved`
+  plugin: upstream needs it for vite-plugin v2; nesting `config.build.client`
+  at `astro:config:done` still determines the client environment's `outDir`
+  on 7.4 and 7.5.
+- `cf()`'s dev route matching (`@astrojs/cloudflare/fetch`) and the
+  frontmatter dep-scan fix: this fork vendors neither the `fetch`/`hono`
+  companions nor the frontmatter scan plugin (the vendored handler already
+  dev-matches).
+- Image binding/transform services (`cloudflare-binding`, `compile`): the
+  image service is hardwired to `passthrough`.

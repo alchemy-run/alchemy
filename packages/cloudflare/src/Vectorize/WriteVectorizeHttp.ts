@@ -28,7 +28,7 @@ export const WriteVectorizeHttp = Layer.effect(
         createIndex: (name, createOptions) =>
           authorize(
             Effect.gen(function* () {
-              const created = yield* vectorize.createIndex({
+              const created = yield* vectorize.createVectorize({
                 accountId: yield* accountId,
                 name,
                 // `!== undefined`, not truthiness, narrows the union: a preset can be "".
@@ -44,7 +44,7 @@ export const WriteVectorizeHttp = Layer.effect(
         deleteIndex: (name) =>
           authorize(
             Effect.gen(function* () {
-              yield* vectorize.deleteIndex({ accountId: yield* accountId, indexName: name });
+              yield* vectorize.deleteVectorize({ accountId: yield* accountId, indexName: name });
             }).pipe(Effect.catchTag(["NotFound", "Gone"], () => Effect.void)),
           ),
       };

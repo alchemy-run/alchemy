@@ -6,6 +6,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -15,7 +16,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import { waitForOperation } from "./operations.ts";
 import {
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   listMetadataFeeds,
@@ -57,7 +57,7 @@ export type MetadataFeedProps = {
   metadataFeedId?: string;
   /**
    * Region. Immutable — changing it replaces the feed.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -388,8 +388,8 @@ export const MetadataFeedProvider = () =>
       const observedLabels = tagRecord(current.labels);
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
-      const scopeChanged = fingerprint(current.scope) !== fingerprint(scope);
-      const filtersChanged = fingerprint(current.filters) !== fingerprint(filters);
+      const scopeChanged = stablePrunedJson(current.scope) !== stablePrunedJson(scope);
+      const filtersChanged = stablePrunedJson(current.filters) !== stablePrunedJson(filters);
       const topicChanged = (current.pubsubTopic ?? "") !== (news.pubsubTopic ?? "");
 
       if (labelsChanged || scopeChanged || filtersChanged || topicChanged) {

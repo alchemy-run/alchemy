@@ -37,7 +37,7 @@ const resolveZoneId = Effect.gen(function* () {
 const transientRetrySchedule = Schedule.exponential("500 millis");
 
 const getUniversal = (zoneId: string) =>
-  ssl.getUniversalSetting({ zoneId }).pipe(
+  ssl.getUniversalSettings({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden" || e._tag === "TooManyRequests",
       schedule: transientRetrySchedule,
@@ -49,7 +49,7 @@ const getUniversal = (zoneId: string) =>
 // same cloud state regardless of what a previous (possibly interrupted)
 // run left behind. Cloudflare's default for Universal SSL is enabled.
 const setBaseline = (zoneId: string, enabled: boolean) =>
-  ssl.patchUniversalSetting({ zoneId, enabled }).pipe(
+  ssl.editUniversalSettings({ zoneId, enabled }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden" || e._tag === "TooManyRequests",
       schedule: transientRetrySchedule,

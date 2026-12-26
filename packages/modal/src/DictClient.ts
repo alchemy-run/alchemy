@@ -1,6 +1,7 @@
 import * as dict from "@distilled.cloud/modal/dict";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { decodeJson, encodeJson, type ModalValueNotJson } from "./BindingHttp.ts";
 import { type OpError, operations } from "./internal.ts";
 
@@ -103,11 +104,9 @@ export const makeReadDictClient = (
   entries: <A>() =>
     Effect.gen(function* () {
       const id = yield* dictId;
-      const { items } = yield* ops.dictContents({
-        dictId: id,
-        keys: true,
-        values: true,
-      });
+      const items = yield* Stream.runCollect(
+        ops.dictContents({ dictId: id, keys: true, values: true }),
+      );
       return yield* Effect.forEach(items, (entry) =>
         Effect.all([decodeJson(entry.key ?? ""), decodeJson<A>(entry.value ?? "")] as const),
       );

@@ -1,6 +1,6 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { revealDeep } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { type WaitBudget, waitForProvisioned } from "../Arm.ts";
 import type { NexusIdentity } from "./Types.ts";
 
@@ -106,21 +106,12 @@ export const propertyDelta = <T extends object>(
 export const differs = (a: unknown, b: unknown) =>
   JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
 
-const unredact = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return Redacted.value(value);
-  if (Array.isArray(value)) return value.map(unredact);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, unredact(inner)]));
-  }
-  return value;
-};
-
 /**
  * Inequality of two prop values that may carry `Redacted` secrets. Azure
  * never returns secrets, so secret-bearing props are compared against the
  * previous props instead of observed state.
  */
-export const secretsDiffer = (a: unknown, b: unknown) => differs(unredact(a), unredact(b));
+export const secretsDiffer = (a: unknown, b: unknown) => differs(revealDeep(a), revealDeep(b));
 
 /** The ARM identity body for a {@link NexusIdentity}. */
 export const identityBody = (identity: NexusIdentity | undefined) =>

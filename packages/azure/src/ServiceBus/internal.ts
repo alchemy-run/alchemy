@@ -95,14 +95,13 @@ export interface ConnectionSecrets {
   secondaryConnectionString: Redacted.Redacted<string> | undefined;
 }
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 export const toSecrets = (keys: servicebus.AccessKeys): ConnectionSecrets => ({
-  primaryKey: redact(keys.primaryKey),
-  secondaryKey: redact(keys.secondaryKey),
-  primaryConnectionString: redact(keys.primaryConnectionString),
-  secondaryConnectionString: redact(keys.secondaryConnectionString),
+  // The API returns this secret as a plain string.
+  primaryKey: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
+  // The API returns this secret as a plain string.
+  secondaryKey: keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+  primaryConnectionString: keys.primaryConnectionString,
+  secondaryConnectionString: keys.secondaryConnectionString,
 });
 
 export const sameName = (a: string | undefined, b: string | undefined) =>

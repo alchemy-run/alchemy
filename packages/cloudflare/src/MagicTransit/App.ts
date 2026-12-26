@@ -143,7 +143,7 @@ export const MagicAppProvider = () =>
         (news.hostnames !== undefined && !sameList(observed.hostnames, news.hostnames)) ||
         (news.ipSubnets !== undefined && !sameList(observed.ipSubnets, news.ipSubnets));
       if (dirty) {
-        const updated = yield* magicTransit.patchApp({
+        const updated = yield* magicTransit.editApp({
           accountId,
           accountAppId: observed.accountAppId,
           name: news.name,

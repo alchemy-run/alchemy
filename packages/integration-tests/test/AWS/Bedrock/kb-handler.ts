@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -110,7 +111,7 @@ export default BedrockKbTestFunction.make(
                     sourceType: "IN_LINE",
                     inlineContent: {
                       type: "TEXT",
-                      textContent: { data: DOC_TEXT },
+                      textContent: { data: Redacted.make(DOC_TEXT) },
                     },
                   },
                 },

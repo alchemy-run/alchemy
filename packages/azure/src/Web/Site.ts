@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import { changedKeys, lower, matchesDesired, nameOf, sameLocation } from "./common.ts";
 
 /**
@@ -310,7 +311,8 @@ export const makeSiteLifecycle = <P extends SiteProps>(spec: SiteKind<P>) => {
       olds: P;
       output: SiteAttributes | undefined;
     }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       const resolved = news as P;
       if (
         lower(resolved.resourceGroup) !== lower(output.resourceGroup) ||

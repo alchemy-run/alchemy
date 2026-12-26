@@ -45,7 +45,7 @@ export const makeWriteKVHttpClient = (
           toKVBody(value).pipe(
             Effect.flatMap((body) =>
               authorize(
-                kv.putNamespaceValue({
+                kv.putKey({
                   accountId,
                   namespaceId,
                   keyName: key,
@@ -64,7 +64,7 @@ export const makeWriteKVHttpClient = (
     delete: ((key: string) =>
       scope.pipe(
         Effect.flatMap(({ accountId, namespaceId }) =>
-          authorize(kv.deleteNamespaceValue({ accountId, namespaceId, keyName: key })),
+          authorize(kv.deleteKey({ accountId, namespaceId, keyName: key })),
         ),
         Effect.mapError(toKVNamespaceError),
         Effect.asVoid,

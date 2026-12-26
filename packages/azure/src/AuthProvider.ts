@@ -2,9 +2,9 @@ import { getEnvRedactedRequired, getEnvRequired } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -69,11 +69,11 @@ const azureAuth = makeStoredAuthProvider<AzureResolvedCredentials>({
   ],
   toResolved: (values) => ({
     type: "servicePrincipal",
-    tenantId: storedValueText(values.tenantId) ?? "",
-    clientId: storedValueText(values.clientId) ?? "",
+    tenantId: reveal(values.tenantId) ?? "",
+    clientId: reveal(values.clientId) ?? "",
     clientSecret: storedSecret(values.clientSecret) ?? Redacted.make(""),
-    subscriptionId: storedValueText(values.subscriptionId) ?? "",
-    location: storedValueText(values.location) ?? DEFAULT_AZURE_LOCATION,
+    subscriptionId: reveal(values.subscriptionId) ?? "",
+    location: reveal(values.location) ?? DEFAULT_AZURE_LOCATION,
     source: { type: "stored" },
   }),
   readEnvironment: Effect.all({

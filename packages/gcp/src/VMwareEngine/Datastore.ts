@@ -69,7 +69,7 @@ export type DatastoreProps = {
   /**
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the datastore. `US-CENTRAL1` is accepted and normalized.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;

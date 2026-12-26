@@ -12,7 +12,7 @@ import { resourceNameFromOperation as resourceNameFromOperationImpl } from "./op
 
 export const MAX_ID_LENGTH = 63;
 export const MAX_DISPLAY_NAME_LENGTH = 128;
-/** Locations `list` scans: the pre-`GCP.Region` default plus the stack region. */
+/** Locations `list` scans: the pre-`GCP.region` default plus the stack region. */
 export const listLocations = (region: string): string[] => [...new Set(["us-central1", region])];
 
 export const createInternalLabels = createInternalLabelsImpl;
@@ -96,18 +96,6 @@ export const toDisplayName = (
 
 export const compact = <T extends Record<string, unknown>>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
-
-export const stableJson = (value: unknown): string =>
-  JSON.stringify(value ?? null, (_key, item) => {
-    if (item && typeof item === "object" && !Array.isArray(item)) {
-      return Object.fromEntries(
-        Object.entries(item as Record<string, unknown>).sort(([left], [right]) =>
-          left.localeCompare(right),
-        ),
-      );
-    }
-    return item;
-  });
 
 export const userLabels = (
   labels: Record<string, string | undefined> | null | undefined,

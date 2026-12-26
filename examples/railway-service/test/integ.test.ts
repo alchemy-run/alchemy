@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Bun";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Stack from "../alchemy.run.ts";
 import { SECRET_NAME } from "../src/shared.ts";
@@ -45,7 +46,8 @@ test(
     expect(out.secretName).toBeString();
     expect(out.volumeId).toBeString();
     expect(out.postgresServiceId).toBeString();
-    expect(out.postgresPublic).toBeString();
+    expect(Redacted.isRedacted(out.postgresPublic)).toBe(true);
+    expect(Redacted.value(out.postgresPublic)).toStartWith("postgres");
     expect(out.mysqlServiceId).toBeString();
     expect(out.mysqlName).toBeString();
     expect(out.databaseUrlName).toBe("APP_DATABASE_URL");

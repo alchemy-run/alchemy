@@ -3,6 +3,7 @@ import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Providers } from "./Providers.ts";
@@ -81,8 +82,6 @@ export const Checkpoint = Resource<Checkpoint>("Archil.Checkpoint");
 
 const checkpointName = (id: string, name: string | undefined) =>
   name ? Effect.succeed(name) : createPhysicalName({ id, maxLength: 63, delimiter: "-" });
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /** Seed a disk and take a checkpoint of it in one serverless exec. */
 export const takeCheckpoint = Effect.fn(function* (

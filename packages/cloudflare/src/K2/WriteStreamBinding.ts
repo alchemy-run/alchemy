@@ -1,5 +1,5 @@
 import { UnknownCloudflareError } from "@distilled.cloud/cloudflare/Errors";
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";

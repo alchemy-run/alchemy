@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
  * re-bundles that graph with rolldown into `dist/server`, then writes a
  * Node HTTP program that serves `clientDirectory` first, then falls
  * through to kit's `Server.respond` on `PORT` (default 3000), and answers
- * `GET /health`.
+ * `GET /__alchemy/health`.
  *
  * - **`adapter(context)`** — an in-memory kit `Adapter` that writes client
  *   assets + prerendered pages and an unbundled fetch-handler entry.
@@ -157,12 +157,14 @@ const makeNodeAdapterTarget = (config: SvelteKitNodeTargetConfig = {}): SvelteKi
           .remove(serverOutDir, { recursive: true, force: true })
           .pipe(Effect.mapError((error) => fail("Failed to clean dist/server", error)));
 
+        const sourcemaps = FrameworkCore.finishSourcemapOptions(config.sourcemap);
         yield* Effect.tryPromise({
           try: async () => {
             const bundle = await rolldown({
               cwd: root,
               input: entry,
               platform: "node",
+              plugins: sourcemaps.plugins,
               resolve: {
                 conditionNames: [...NODE_BUNDLE_CONDITIONS],
               },
@@ -174,7 +176,7 @@ const makeNodeAdapterTarget = (config: SvelteKitNodeTargetConfig = {}): SvelteKi
                 format: "esm",
                 entryFileNames: "index.mjs",
                 chunkFileNames: "chunks/[name].mjs",
-                sourcemap: false,
+                sourcemap: sourcemaps.sourcemap,
               });
             } finally {
               await bundle.close();

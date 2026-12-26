@@ -4,8 +4,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
-import { collectPages, retryOrganizations, unredact } from "./common.ts";
+import { collectPages, retryOrganizations } from "./common.ts";
 
 export class DelegatedAdministratorUnexpectedResponse extends Data.TaggedError(
   "DelegatedAdministratorUnexpectedResponse",
@@ -40,11 +41,11 @@ export interface DelegatedAdministrator extends Resource<
     /**
      * Friendly name of the delegated administrator account.
      */
-    accountName: string | undefined;
+    accountName: Redacted.Redacted<string> | undefined;
     /**
      * Email address of the delegated administrator account.
      */
-    accountEmail: string | undefined;
+    accountEmail: Redacted.Redacted<string> | undefined;
     /**
      * Service principal delegated to the account.
      */
@@ -70,8 +71,8 @@ export interface DelegatedAdministrator extends Resource<
  * **Example:** Delegate GuardDuty to a Security Account
  * ```typescript
  * const security = yield* Account("Security", {
- *   name: "security",
- *   email: "aws-security@example.com",
+ *   name: Redacted.make("security"),
+ *   email: Redacted.make("aws-security@example.com"),
  *   parentId: root.rootId,
  * });
  *
@@ -185,8 +186,8 @@ export const DelegatedAdministratorProvider = () =>
                           ({
                             accountId: admin.Id,
                             accountArn: admin.Arn,
-                            accountName: unredact(admin.Name),
-                            accountEmail: unredact(admin.Email),
+                            accountName: admin.Name,
+                            accountEmail: admin.Email,
                             servicePrincipal: service.ServicePrincipal,
                             delegationEnabledDate:
                               service.DelegationEnabledDate ?? admin.DelegationEnabledDate,
@@ -290,8 +291,8 @@ const readDelegatedAdministrator = Effect.fn(function* ({
     ? ({
         accountId,
         accountArn: account.Arn,
-        accountName: unredact(account.Name),
-        accountEmail: unredact(account.Email),
+        accountName: account.Name,
+        accountEmail: account.Email,
         servicePrincipal,
         delegationEnabledDate: service.DelegationEnabledDate ?? account.DelegationEnabledDate,
       } satisfies DelegatedAdministrator["Attributes"])

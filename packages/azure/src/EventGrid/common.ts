@@ -3,7 +3,6 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
-import { secret } from "../internal/Secret.ts";
 import type { JsonInputSchemaMapping } from "./Topic.ts";
 
 /** Managed identity type of an Event Grid resource. */
@@ -96,14 +95,13 @@ export const createEventGridName = Effect.fn(function* (id: string, maxLength: n
   return name.replace(/[^A-Za-z0-9-]/g, "-");
 });
 
-/** Shared access keys as redacted attributes. */
-export const redactKeys = (
-  keys:
-    | { key1?: string | Redacted.Redacted<string>; key2?: string | Redacted.Redacted<string> }
-    | undefined,
-) => ({
-  primaryKey: secret(keys?.key1),
-  secondaryKey: secret(keys?.key2),
+/**
+ * Shared access keys as redacted attributes. The list-keys APIs return them
+ * as plain strings; they are secrets, so the attributes are `Redacted`.
+ */
+export const redactKeys = (keys: { key1?: string; key2?: string } | undefined) => ({
+  primaryKey: keys?.key1 === undefined ? undefined : Redacted.make(keys.key1),
+  secondaryKey: keys?.key2 === undefined ? undefined : Redacted.make(keys.key2),
 });
 
 /** Case-insensitive equality for Azure names and locations. */

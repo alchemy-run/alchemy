@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as resourceTagging from "@distilled.cloud/cloudflare/resource-tagging";
+import * as tagsUnstable from "@distilled.cloud/cloudflare/unstable/tags";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Cause from "effect/Cause";
@@ -31,7 +31,7 @@ const forbiddenRetry = {
 } as const;
 
 const getTags = (accountId: string, resourceId: string, resourceType: string) =>
-  resourceTagging.getAccountTag({ accountId, resourceId, resourceType }).pipe(
+  tagsUnstable.getTagsForAccount({ accountId, resourceId, resourceType }).pipe(
     Effect.map((r) => r.tags as Record<string, string>),
     Effect.retry(forbiddenRetry),
   );
@@ -171,14 +171,14 @@ test.provider(
       yield* stack.destroy();
       // Normalize the baseline — clear any leftover tags on the account
       // from interrupted runs.
-      yield* resourceTagging
-        .deleteAccountTag({ accountId, resourceId: accountId, resourceType: "account" })
+      yield* tagsUnstable
+        .deleteTagsForAccount({ accountId, resourceId: accountId, resourceType: "account" })
         .pipe(Effect.retry(forbiddenRetry));
 
       // Tag the account out-of-band so the stack has no state of its own
       // for it — exactly the "tags already exist" scenario.
-      const pre = yield* resourceTagging
-        .putAccountTag({
+      const pre = yield* tagsUnstable
+        .updateTagsForAccount({
           accountId,
           resourceId: accountId,
           resourceType: "account",

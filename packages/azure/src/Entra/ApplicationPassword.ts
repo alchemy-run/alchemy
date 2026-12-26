@@ -272,7 +272,7 @@ export const ApplicationPasswordProvider = () =>
       return {
         keyId: created.keyId,
         applicationObjectId: news.applicationObjectId,
-        secretText: Redacted.isRedacted(secret) ? secret : Redacted.make(secret),
+        secretText: secret,
         hint: created.hint ?? undefined,
         displayName: created.displayName ?? undefined,
         startDateTime: created.startDateTime ?? undefined,

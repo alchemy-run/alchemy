@@ -10,6 +10,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as cip from "@distilled.cloud/aws/cognito-identity-provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -64,7 +65,7 @@ test.provider(
 
       expect(created.branding.managedLoginBrandingId).toBeDefined();
       expect(created.branding.userPoolId).toBe(created.pool.userPoolId);
-      expect(created.branding.clientId).toBe(created.clientA.clientId);
+      expect(Redacted.value(created.branding.clientId)).toBe(created.clientA.clientId);
       expect(created.domain.domain).toBeDefined();
 
       // out-of-band: the client has the style assigned with Cognito's
@@ -101,7 +102,7 @@ test.provider(
       expect(replaced.branding.managedLoginBrandingId).not.toBe(
         created.branding.managedLoginBrandingId,
       );
-      expect(replaced.branding.clientId).toBe(created.clientB.clientId);
+      expect(Redacted.value(replaced.branding.clientId)).toBe(created.clientB.clientId);
       yield* assertBrandingDeleted(
         created.pool.userPoolId,
         created.branding.managedLoginBrandingId,

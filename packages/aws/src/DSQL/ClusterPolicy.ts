@@ -2,6 +2,7 @@ import * as dsql from "@distilled.cloud/aws/dsql";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -96,25 +97,6 @@ export interface ClusterPolicy extends Resource<
  */
 export const ClusterPolicy = Resource<ClusterPolicy>("AWS.DSQL.ClusterPolicy");
 
-/** Order-insensitive canonical form of a JSON policy document. */
-const canonicalJson = (document: string): string => {
-  const sort = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(sort)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.entries(value as Record<string, unknown>)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, v]) => [k, sort(v)]),
-          )
-        : value;
-  try {
-    return JSON.stringify(sort(JSON.parse(document)));
-  } catch {
-    return document;
-  }
-};
-
 export const ClusterPolicyProvider = () =>
   Provider.effect(
     ClusterPolicy,
@@ -164,7 +146,7 @@ export const ClusterPolicyProvider = () =>
           // typed ConflictException instead of a silent overwrite.
           if (
             observed !== undefined &&
-            canonicalJson(observed.policy) === canonicalJson(news!.policy)
+            stableJsonDocument(observed.policy) === stableJsonDocument(news!.policy)
           ) {
             yield* session.note(clusterId);
             return toAttrs(clusterId, observed.policy, observed.policyVersion);

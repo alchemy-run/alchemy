@@ -39,9 +39,16 @@ it("releases the step callback's RPC result and preserves the live data shape", 
   const dispose = vi.fn();
   let result: unknown;
   await runWorkflowAndAwait(crypto.randomUUID(), async (_event, step) => {
-    result = await step.do("RPC result", async () =>
-      withDisposer({ value: 42, bytes: new Uint8Array(new ArrayBuffer(8), 2, 2) }, dispose),
-    );
+    // workers-types rejects symbol keys in RPC results, but workerd disposes
+    // results that define `Symbol.dispose`.
+    result = await step.do<{
+      value: number;
+      bytes: Uint8Array<ArrayBuffer>;
+    }>("RPC result", async () => ({
+      value: 42,
+      bytes: new Uint8Array(new ArrayBuffer(8), 2, 2),
+      [Symbol.dispose]: dispose,
+    }));
   });
 
   expect(result).toEqual({ value: 42, bytes: new Uint8Array(2) });
@@ -292,7 +299,9 @@ it("cleans up a late callback that lands after its step has finished", async ({ 
   let cleanupSeenByLaterStep = false;
 
   await runWorkflowAndAwait(crypto.randomUUID(), async (_event, step) => {
-    await step.do(
+    // workers-types rejects symbol keys in RPC results, but workerd disposes
+    // results that define `Symbol.dispose`.
+    await step.do<{ attempt: number }>(
       "late callback result",
       {
         timeout: "1 second",

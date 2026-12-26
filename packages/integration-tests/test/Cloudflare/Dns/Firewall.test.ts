@@ -66,7 +66,7 @@ test.provider.skipIf(entitled)(
         .pipe(Effect.flip);
       expect(error._tag).toEqual("DnsFirewallNotEntitled");
 
-      const list = yield* dnsFirewall.listDnsFirewalls({ accountId }).pipe(
+      const list = yield* dnsFirewall.listDnsFirewall({ accountId }).pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
           schedule: Schedule.exponential("500 millis"),

@@ -7,19 +7,10 @@ import * as Result from "effect/Result";
 
 export const POSTGRES_PORT = 3000;
 
-export const MpgSite = Fly.App("MpgSite", {
-  enableSubdomains: true,
-});
-
 export const Db = Fly.Postgres("Db", {
   region: "iad",
   plan: "basic",
   volumeSizeGb: 10,
-});
-
-export const MpgIp = Fly.IpAssignment("Shared", {
-  app: MpgSite,
-  type: "shared_v4",
 });
 
 /**
@@ -29,7 +20,6 @@ export const MpgIp = Fly.IpAssignment("Shared", {
 export default class PostgresApi extends Fly.Service<PostgresApi>()(
   "PostgresApi",
   {
-    app: MpgSite,
     main: import.meta.url,
     region: "iad",
     port: POSTGRES_PORT,

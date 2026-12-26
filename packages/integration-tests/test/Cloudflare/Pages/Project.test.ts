@@ -27,7 +27,7 @@ const NAME_LIST = testName("alchemy-e3-pages-list");
 // declared in the distilled error union) on the test's own out-of-band
 // verification calls.
 const getProject = (accountId: string, projectName: string) =>
-  pages.getProject({ accountId, projectName }).pipe(
+  pages.getPage({ accountId, projectName }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -50,7 +50,7 @@ const expectGone = (accountId: string, projectName: string) =>
 // Purge leftovers from interrupted runs so deterministically-named tests
 // start from a clean slate.
 const purgeProject = (accountId: string, projectName: string) =>
-  pages.deleteProject({ accountId, projectName }).pipe(
+  pages.deletePage({ accountId, projectName }).pipe(
     Effect.catchTag("ProjectNotFound", () => Effect.void),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",

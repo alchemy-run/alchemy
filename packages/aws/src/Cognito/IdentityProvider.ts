@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
@@ -130,12 +131,7 @@ export const IdentityProvider = Resource<IdentityProvider>("AWS.Cognito.Identity
 const plainDetails = (
   details: Record<string, string | Redacted.Redacted<string>>,
 ): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(details).map(([key, value]) => [
-      key,
-      typeof value === "string" ? value : Redacted.value(value),
-    ]),
-  );
+  Object.fromEntries(Object.entries(details).map(([key, value]) => [key, reveal(value)]));
 
 const definedRecord = (
   record: { [key: string]: string | undefined } | undefined,

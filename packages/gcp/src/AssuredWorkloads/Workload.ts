@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -14,7 +15,6 @@ import {
   type ApiWorkload,
   deleteChildResources,
   fieldMask,
-  fingerprint,
   lastSegment,
   listOwnedWorkloads,
   listWorkloads,
@@ -129,7 +129,7 @@ export type WorkloadProps = {
    * Location (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the workload. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -439,13 +439,13 @@ export const WorkloadProvider = () =>
             previousSovereign !== news.enableSovereignControls) ||
           (news.resourceSettings !== undefined &&
             olds?.resourceSettings !== undefined &&
-            fingerprint(olds.resourceSettings) !== fingerprint(news.resourceSettings)) ||
+            stablePrunedJson(olds.resourceSettings) !== stablePrunedJson(news.resourceSettings)) ||
           (news.kmsSettings !== undefined &&
             olds?.kmsSettings !== undefined &&
-            fingerprint(olds.kmsSettings) !== fingerprint(news.kmsSettings)) ||
+            stablePrunedJson(olds.kmsSettings) !== stablePrunedJson(news.kmsSettings)) ||
           (news.workloadOptions !== undefined &&
             olds?.workloadOptions !== undefined &&
-            fingerprint(olds.workloadOptions) !== fingerprint(news.workloadOptions)),
+            stablePrunedJson(olds.workloadOptions) !== stablePrunedJson(news.workloadOptions)),
       );
     }),
 
@@ -552,7 +552,7 @@ export const WorkloadProvider = () =>
 
       const partnerChanged =
         news.partnerPermissions !== undefined &&
-        fingerprint(current.partnerPermissions) !== fingerprint(news.partnerPermissions);
+        stablePrunedJson(current.partnerPermissions) !== stablePrunedJson(news.partnerPermissions);
       if (partnerChanged) {
         current = yield* assuredworkloads.mutatePartnerPermissionsOrganizationsLocationsWorkloads({
           etag: current.etag,

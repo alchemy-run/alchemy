@@ -1,12 +1,15 @@
 import * as AWS from "@alchemy.run/aws";
 import { KeyValueStore, KvEntries, KvRoutesUpdate } from "@alchemy.run/aws/CloudFront";
-import { extractValue, withKvsRegion } from "@alchemy.run/aws/CloudFront/common";
+import { withKvsRegion } from "@alchemy.run/aws/CloudFront/common";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
 import * as kvs from "@distilled.cloud/aws/cloudfront-keyvaluestore";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { driftActions, repairDrift, waitForDrift } from "../drift.ts";
 
@@ -31,7 +34,11 @@ describe(
         Effect.gen(function* () {
           yield* stack.destroy();
 
+          const unchanged = Object.fromEntries(
+            Array.from({ length: 48 }, (_, index) => [`/page-${index}`, `/page-${index}.html`]),
+          );
           const initialEntries = {
+            ...unchanged,
             "/": "/index.html",
             "/about": "/about.html",
             "/old": "/old.html",
@@ -60,46 +67,61 @@ describe(
             kvs.describeKeyValueStore({ KvsARN: deployed.store.keyValueStoreArn }),
           );
           expect(described.KvsARN).toBe(deployed.store.keyValueStoreArn);
-          expect(described.ItemCount).toBeGreaterThanOrEqual(3);
+          expect(described.ItemCount).toBe(51);
 
-          yield* assertEntries(deployed.store.keyValueStoreArn, "routes", {
-            "/": "/index.html",
-            "/about": "/about.html",
-            "/old": "/old.html",
-          });
+          yield* assertEntries(deployed.store.keyValueStoreArn, "routes", initialEntries, [
+            "/",
+            "/about",
+            "/old",
+          ]);
 
           const updatedEntries = {
+            ...unchanged,
             "/": "/index.html",
             "/about": "/about-v2.html",
             "/contact": "/contact.html",
           };
 
-          const updated = yield* stack.deploy(
-            Effect.gen(function* () {
-              const store = yield* KeyValueStore("EntriesStore", {
-                comment: "kv-entries lifecycle",
-              });
-              const entries = yield* KvEntries("Routes", {
-                store: store.keyValueStoreArn,
-                namespace: "routes",
-                entries: updatedEntries,
-                purge: true,
-              });
-              return { store, entries };
-            }),
+          const requests: string[] = [];
+          const client = (yield* HttpClient.HttpClient).pipe(
+            HttpClient.tap((response) =>
+              Effect.sync(() => {
+                const { url, method } = response.request;
+                if (response.status < 300 && new URL(url).pathname.endsWith("/keys")) {
+                  requests.push(method);
+                }
+              }),
+            ),
           );
+          const updated = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const store = yield* KeyValueStore("EntriesStore", {
+                  comment: "kv-entries lifecycle",
+                });
+                const entries = yield* KvEntries("Routes", {
+                  store: store.keyValueStoreArn,
+                  namespace: "routes",
+                  entries: updatedEntries,
+                  purge: true,
+                });
+                return { store, entries };
+              }),
+            )
+            .pipe(Effect.provideService(HttpClient.HttpClient, client));
 
           expect(updated.store.keyValueStoreArn).toBe(deployed.store.keyValueStoreArn);
           expect(updated.entries.entries).toEqual(updatedEntries);
 
-          yield* assertEntries(updated.store.keyValueStoreArn, "routes", {
-            "/": "/index.html",
-            "/about": "/about-v2.html",
-            "/contact": "/contact.html",
-          });
+          yield* assertEntries(updated.store.keyValueStoreArn, "routes", updatedEntries, [
+            "/",
+            "/about",
+            "/contact",
+          ]);
 
           yield* stack.destroy();
           yield* assertKeyValueStoreDeleted(deployed.store.keyValueStoreName);
+          expect(requests).toEqual(["GET", "GET", "POST"]);
         }),
       { timeout: 120_000 },
     );
@@ -162,10 +184,10 @@ const listNamespacedEntries = (store: string, namespace: string) =>
       const out: Record<string, string> = {};
       let nextToken: string | undefined;
       do {
-        const resp = yield* kvs.listKeys({ KvsARN: store, NextToken: nextToken });
+        const resp = yield* kvs.listKeys({ KvsARN: store, NextToken: nextToken, MaxResults: 50 });
         for (const item of resp.Items ?? []) {
           if (!item.Key.startsWith(prefix)) continue;
-          out[item.Key.slice(prefix.length)] = extractValue(item.Value);
+          out[item.Key.slice(prefix.length)] = reveal(item.Value);
         }
         nextToken = resp.NextToken;
       } while (nextToken);
@@ -175,7 +197,7 @@ const listNamespacedEntries = (store: string, namespace: string) =>
 
 const getNamespacedEntry = (store: string, namespace: string, key: string) =>
   withKvsRegion(kvs.getKey({ KvsARN: store, Key: `${namespace}:${key}` })).pipe(
-    Effect.map((resp) => extractValue(resp.Value)),
+    Effect.map((resp) => reveal(resp.Value)),
   );
 
 const entriesMatch = (got: Record<string, string>, expected: Record<string, string>) => {
@@ -227,9 +249,9 @@ test.provider(
         );
       yield* write(
         [
-          { Key: "routes:/", Value: "/out-of-band.html" },
-          { Key: "routes:/stray", Value: "/stray.html" },
-          { Key: "app:routes", Value: "[]" },
+          { Key: "routes:/", Value: Redacted.make("/out-of-band.html") },
+          { Key: "routes:/stray", Value: Redacted.make("/stray.html") },
+          { Key: "app:routes", Value: Redacted.make("[]") },
         ],
         [{ Key: "routes:/about" }],
       );
@@ -247,7 +269,12 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:cloudfront", "live"], timeout: 240_000 },
 );
 
-const assertEntries = (store: string, namespace: string, expected: Record<string, string>) =>
+const assertEntries = (
+  store: string,
+  namespace: string,
+  expected: Record<string, string>,
+  keys = Object.keys(expected),
+) =>
   Effect.gen(function* () {
     const listed = yield* listNamespacedEntries(store, namespace).pipe(
       Effect.repeat({
@@ -258,8 +285,8 @@ const assertEntries = (store: string, namespace: string, expected: Record<string
     );
     expect(listed).toEqual(expected);
 
-    for (const [key, value] of Object.entries(expected)) {
-      expect(yield* getNamespacedEntry(store, namespace, key)).toBe(value);
+    for (const key of keys) {
+      expect(yield* getNamespacedEntry(store, namespace, key)).toBe(expected[key]);
     }
   });
 

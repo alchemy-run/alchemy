@@ -1,5 +1,4 @@
 import * as sagemaker from "@distilled.cloud/aws/sagemaker";
-import * as preview from "@distilled.cloud/aws/unstable/sagemaker";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -44,7 +43,7 @@ class ModelMonitorConfigNotReady extends Data.TaggedError("ModelMonitorConfigNot
   readonly status: string | undefined;
 }> {}
 
-export type ModelMonitorConfigStatus = preview.ModelMonitorConfigStatus;
+export type ModelMonitorConfigStatus = sagemaker.ModelMonitorConfigStatus;
 
 /**
  * What a model monitor configuration monitors: exactly one of a SageMaker
@@ -281,12 +280,12 @@ const createMonitorName = (id: string, props: { name?: string | undefined }) =>
   props.name ? Effect.succeed(props.name) : createPhysicalName({ id, maxLength: 128 });
 
 const getMonitorOrUndefined = (nameOrArn: string) =>
-  preview
+  sagemaker
     .getModelMonitorConfig({ ModelMonitorConfigNameOrArn: nameOrArn })
     .pipe(Effect.catchTag("ResourceNotFound", () => Effect.undefined));
 
 const toAttrs = (
-  described: preview.GetModelMonitorConfigResponse,
+  described: sagemaker.GetModelMonitorConfigResponse,
 ): ModelMonitorConfig["Attributes"] => ({
   modelMonitorConfigArn: described.ModelMonitorConfigArn,
   modelMonitorConfigName: described.ModelMonitorConfigName,
@@ -305,7 +304,7 @@ const fetchMonitorTags = Effect.fn(function* (arn: string) {
 });
 
 /** The first (during the preview, only) evaluation criteria of a config. */
-const criteriaOf = (config: preview.EvaluationConfig | undefined) =>
+const criteriaOf = (config: sagemaker.EvaluationConfig | undefined) =>
   config?.EvalCriteria ?? config?.EvalCriteriaList?.[0];
 
 /**
@@ -313,7 +312,7 @@ const criteriaOf = (config: preview.EvaluationConfig | undefined) =>
  * is only compared when it is declared: SageMaker may fill it in.
  */
 const criteriaMatch = (
-  observed: preview.EvalCriteriaConfig | undefined,
+  observed: sagemaker.EvalCriteriaConfig | undefined,
   desired: ModelMonitorEvalCriteria,
 ) =>
   observed?.EvalCriteriaArn === desired.EvalCriteriaArn &&
@@ -423,7 +422,7 @@ export const ModelMonitorConfigProvider = () =>
           // Ensure — create if missing. A ConflictException means a
           // concurrent create won the race; the wait below observes it.
           if (described === undefined) {
-            yield* preview
+            yield* sagemaker
               .createModelMonitorConfig({
                 ModelMonitorConfigName: name,
                 MonitoringSource: news.monitoringSource,
@@ -449,7 +448,7 @@ export const ModelMonitorConfigProvider = () =>
           const roleChanged = described.RoleArn !== news.roleArn;
           const enabledChanged = (described.Status === "Active") !== enabled;
           if (criteriaChanged || scheduleChanged || roleChanged || enabledChanged) {
-            yield* preview.updateModelMonitorConfig({
+            yield* sagemaker.updateModelMonitorConfig({
               ModelMonitorConfigNameOrArn: name,
               EvaluationConfig: criteriaChanged ? { EvalCriteria: news.evalCriteria } : undefined,
               ScheduleConfig: scheduleChanged
@@ -486,7 +485,7 @@ export const ModelMonitorConfigProvider = () =>
           // Deletion is asynchronous: the status turns `Deleting` and the
           // configuration disappears when it completes.
           yield* (
-            preview
+            sagemaker
               .deleteModelMonitorConfig({
                 ModelMonitorConfigNameOrArn: output.modelMonitorConfigName,
               })

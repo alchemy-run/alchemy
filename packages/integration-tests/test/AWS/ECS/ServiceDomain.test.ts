@@ -9,6 +9,7 @@ import * as ec2 from "@distilled.cloud/aws/ec2";
 import * as elbv2 from "@distilled.cloud/aws/elastic-load-balancing-v2";
 import * as route53 from "@distilled.cloud/aws/route-53";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { getDefaultVpcNetwork } from "../DefaultVpc.ts";
@@ -110,7 +111,7 @@ test.provider.skipIf(!!process.env.FAST)(
       // out); ALB HTTPS listeners require an in-region ACM certificate.
       const imported = yield* acm.importCertificate({
         Certificate: new TextEncoder().encode(CERT_PEM),
-        PrivateKey: new TextEncoder().encode(KEY_PEM),
+        PrivateKey: Redacted.make(new TextEncoder().encode(KEY_PEM)),
       });
       const certificateArn = imported.CertificateArn!;
       pendingCertificates.add(certificateArn);
@@ -145,7 +146,7 @@ test.provider.skipIf(!!process.env.FAST)(
         Effect.gen(function* () {
           const zone = yield* HostedZone("DomainZone", { name: ZONE_NAME });
           if (!includeService) {
-            return { zoneId: zone.id.as<string>() };
+            return { zoneId: zone.hostedZoneId.as<string>() };
           }
           const cluster = yield* Cluster("DomainCluster", {
             clusterName: "alchemy-test-ecs-domain",
@@ -163,7 +164,7 @@ test.provider.skipIf(!!process.env.FAST)(
             },
           });
           return {
-            zoneId: zone.id.as<string>(),
+            zoneId: zone.hostedZoneId.as<string>(),
             url: service.url.as<string>(),
             loadBalancerArn: service.loadBalancerArn.as<string>(),
             listenerArn: service.listenerArn.as<string>(),

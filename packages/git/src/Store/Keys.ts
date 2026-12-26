@@ -8,7 +8,7 @@
  * change once written.
  *
  * ```
- * {repoId}/objects/{oid}            oversize loose objects, zlib(content)
+ * {repoId}/objects/{oid}.{nonce}    oversize loose objects, zlib(content) (a key per write)
  * {repoId}/packs/pack-{sha1}.pack   v1.1 compaction output
  * {repoId}/incoming/{pushId}.pack   v1.x streaming-push tee (reserved)
  * {repoId}/lfs/{sha256}             LFS objects (reserved)
@@ -26,6 +26,25 @@
  * to what an `objects.location = 'row'` row would hold in `zdata`.
  */
 export const objectKey = (repoId: string, oid: string): string => `${repoId}/objects/${oid}`;
+
+/**
+ * R2 key for one write of an oversize loose object:
+ * `{repoId}/objects/{oid}.{nonce}`. A key per write, never reused: GC
+ * deletes an earlier copy's key an hour after its row, and that delete
+ * must not land on a later copy. Rows name their key (`r2_key`); keys of
+ * the older form ({@link objectKey}) stay readable.
+ */
+export const objectWriteKey = (repoId: string, oid: string): string => {
+  const nonce = new Uint8Array(8);
+  crypto.getRandomValues(nonce);
+  return `${objectKey(repoId, oid)}.${Array.from(nonce, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+};
+
+/** The oid an oversize object's key names (either form), or `undefined`. */
+export const oidOfObjectKey = (key: string): string | undefined => {
+  const name = key.slice(key.lastIndexOf("/") + 1);
+  return /^[0-9a-f]{40}(\.[0-9a-f]+)?$/.test(name) ? name.slice(0, 40) : undefined;
+};
 
 /**
  * R2 key for a compacted pack (v1.1): `{repoId}/packs/pack-{sha1}.pack`.
@@ -63,6 +82,15 @@ export const incomingKey = (repoId: string, pushId: string): string =>
   `${repoId}/incoming/${pushId}.pack`;
 
 /**
+ * R2 key of a push's scratch object `seq` (DESIGN §22.16), beside its wire
+ * pack `wireKey`: `{repoId}/incoming/{pushId}.s{seq}.pack`. Ingest deletes
+ * it when it ends; the `.pack` suffix lets GC's reconcile reclaim one a
+ * crashed ingest left behind (no row ever names it).
+ */
+export const incomingScratchKey = (wireKey: string, seq: number): string =>
+  `${wireKey.replace(/\.pack$/, "")}.s${seq}.pack`;
+
+/**
  * Pack-id prefix of a **promoted wire pack** (DESIGN §22.5): a push whose
  * body spilled to blob storage already holds every non-delta blob in the
  * compaction layout (`typeSize header + zdata`), so ingest points those
@@ -79,6 +107,29 @@ export const packKeyOf = (repoId: string, packId: string): string =>
   isWirePackId(packId)
     ? incomingKey(repoId, packId.slice(WIRE_PACK_PREFIX.length))
     : packKey(repoId, packId);
+
+/**
+ * The pack id a pack key of `repoId` names (inverse of {@link packKeyOf}),
+ * or `undefined` for any other key.
+ */
+export const packIdOfKey = (repoId: string, key: string): string | undefined => {
+  const packs = /^pack-([0-9a-f]+)\.pack$/.exec(key.slice(packsPrefix(repoId).length));
+  if (key.startsWith(packsPrefix(repoId)) && packs !== null) return packs[1]!;
+  const incoming = /^([^/]+)\.pack$/.exec(key.slice(incomingPrefix(repoId).length));
+  if (key.startsWith(incomingPrefix(repoId)) && incoming !== null)
+    return `${WIRE_PACK_PREFIX}${incoming[1]!}`;
+  return undefined;
+};
+
+/**
+ * R2 key of the pack a `location='pack'` row points into. A fork's copy
+ * of its parent's row carries the parent's full key in `r2_key` (the
+ * fork has no copy of the pack); a repository's own rows leave it NULL.
+ */
+export const packKeyOfRow = (
+  repoId: string,
+  row: { readonly pack_id: string; readonly r2_key: string | null },
+): string => row.r2_key ?? packKeyOf(repoId, row.pack_id);
 
 /**
  * R2 key reserved for a future LFS object (DESIGN.md §10):

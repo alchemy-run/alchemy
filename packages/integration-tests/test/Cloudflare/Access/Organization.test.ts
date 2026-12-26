@@ -28,7 +28,7 @@ const brandingDir = pathe.resolve(import.meta.dirname, "fixtures/branding");
 const resolveAuthDomain = (accountId: string) =>
   process.env.CLOUDFLARE_TEST_AUTH_DOMAIN
     ? Effect.succeed(process.env.CLOUDFLARE_TEST_AUTH_DOMAIN)
-    : zeroTrust.listOrganizationsForAccount({ accountId }).pipe(
+    : zeroTrust.getAccessOrganizationForAccount({ accountId }).pipe(
         Effect.map((org) => {
           expect(org.authDomain).toBeTruthy();
           return org.authDomain!;
@@ -37,7 +37,7 @@ const resolveAuthDomain = (accountId: string) =>
 // The organization's settings as an update body, to restore it after a test.
 // A `serviceTokenInactivity` without an `action` is left out: Cloudflare
 // rejects the bare `{ enabled: false }` shape it returns.
-const restorable = (accountId: string, org: zeroTrust.ListOrganizationsResponse) => ({
+const restorable = (accountId: string, org: zeroTrust.GetAccessOrganizationForAccountResponse) => ({
   accountId,
   authDomain: org.authDomain ?? undefined,
   name: org.name ?? undefined,
@@ -77,10 +77,12 @@ const withoutNulls = <T extends object>(value: T | null | undefined) =>
 const restoringOrganization = <A, E, R>(test: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const original = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+    const original = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
     return yield* test.pipe(
       Effect.ensuring(
-        zeroTrust.updateOrganizationForAccount(restorable(accountId, original)).pipe(Effect.ignore),
+        zeroTrust
+          .updateAccessOrganizationForAccount(restorable(accountId, original))
+          .pipe(Effect.ignore),
       ),
     );
   });
@@ -109,12 +111,12 @@ describe.sequential(
         expect(org.accountId).toEqual(accountId);
         expect(org.authDomain).toEqual(authDomain);
 
-        const live = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const live = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         expect(live.authDomain).toEqual(authDomain);
 
         // Singleton: delete is a no-op, so destroy must NOT remove the org.
         yield* stack.destroy();
-        const stillThere = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const stillThere = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         expect(stillThere.authDomain).toEqual(authDomain);
       }).pipe(restoringOrganization, logLevel),
     );
@@ -126,7 +128,7 @@ describe.sequential(
         const { accountId } = yield* yield* CloudflareEnvironment;
         const authDomain = yield* resolveAuthDomain(accountId);
 
-        const original = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const original = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         const originalWarp = original.allowAuthenticateViaWarp ?? false;
         const originalName = original.name ?? authDomain;
 
@@ -141,7 +143,7 @@ describe.sequential(
           }),
         );
         expect(enabled.allowAuthenticateViaWarp).toEqual(true);
-        const liveEnabled = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const liveEnabled = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         expect(liveEnabled.allowAuthenticateViaWarp).toEqual(true);
 
         // Step 2 — flip to false.
@@ -155,7 +157,7 @@ describe.sequential(
           }),
         );
         expect(disabled.allowAuthenticateViaWarp).toEqual(false);
-        const liveDisabled = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const liveDisabled = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         expect(liveDisabled.allowAuthenticateViaWarp).toEqual(false);
 
         // Restore to original value via a final deploy so the account
@@ -180,7 +182,7 @@ describe.sequential(
       Effect.gen(function* () {
         const { accountId } = yield* yield* CloudflareEnvironment;
         const authDomain = yield* resolveAuthDomain(accountId);
-        const original = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const original = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         const name = original.name ?? authDomain;
 
         const org = yield* stack.deploy(
@@ -205,7 +207,7 @@ describe.sequential(
         expect(org.mfaConfig?.allowedAuthenticators).toEqual(["totp"]);
         expect(org.disableEndUserAppCreation).toEqual(true);
 
-        const live = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const live = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         expect(live.sessionDuration).toEqual("13h");
         expect(live.loginDesign?.footerText).toEqual("alchemy footer");
         expect(live.disableEndUserAppCreation).toEqual(true);
@@ -227,7 +229,7 @@ describe.sequential(
           }),
         );
 
-        const converged = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const converged = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         expect(converged.mfaConfig?.allowedAuthenticators).toEqual(["totp", "security_key"]);
         expect(converged.mfaConfig?.sessionDuration).toEqual("8h");
         expect(converged.sessionDuration ?? undefined).not.toEqual("13h");
@@ -247,7 +249,7 @@ describe.sequential(
       Effect.gen(function* () {
         const { accountId } = yield* yield* CloudflareEnvironment;
         const authDomain = yield* resolveAuthDomain(accountId);
-        const original = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const original = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         const fs = yield* FileSystem.FileSystem;
 
         const { org, logoUrl, forbiddenPageId } = yield* stack.deploy(
@@ -281,7 +283,7 @@ describe.sequential(
           }),
         );
 
-        const live = yield* zeroTrust.listOrganizationsForAccount({ accountId });
+        const live = yield* zeroTrust.getAccessOrganizationForAccount({ accountId });
         expect(live.loginDesign?.logoPath).toEqual(logoUrl);
         expect(live.loginDesign?.backgroundColor).toEqual("#111111");
         if (forbiddenPageId) {
@@ -291,7 +293,7 @@ describe.sequential(
         yield* expectUrlContains(logoUrl, "alchemy-access-logo");
 
         // Unset the custom page before destroy deletes it.
-        yield* zeroTrust.updateOrganizationForAccount(restorable(accountId, original));
+        yield* zeroTrust.updateAccessOrganizationForAccount(restorable(accountId, original));
         yield* stack.destroy();
       }).pipe(restoringOrganization, logLevel),
     );

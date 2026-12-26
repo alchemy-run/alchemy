@@ -59,10 +59,13 @@ describe(
  * A credentials store in memory, encoding through each schema like the disk
  * store. Files are keyed by directory, so a scoped store is its own folder.
  */
+/** The home directory the in-memory store keys its files under. */
+const ROOT = "home";
+
 const memoryStore = () => {
   const files = new Map<string, unknown>();
-  const make = (dirFor: (profile: string) => string): CredentialsStoreService => {
-    const key = (profile: string, provider: string) => `${dirFor(profile)}/${provider}`;
+  const make = (dirFor: (root: string, profile: string) => string): CredentialsStoreService => {
+    const key = (profile: string, provider: string) => `${dirFor(ROOT, profile)}/${provider}`;
     return {
       // Yields after reading, so concurrent read-modify-writes interleave as
       // they can on disk.
@@ -83,11 +86,11 @@ const memoryStore = () => {
       scoped: make,
     };
   };
-  return { store: make((profile) => `credentials/${profile}`), files };
+  return { store: make((_root, profile) => `credentials/${profile}`), files };
 };
 
 const LEGACY = `credentials/default/${LEGACY_CREDENTIALS_FILE}`;
-const CURRENT = `${profileStateStoresDirPath("default")}/${CREDENTIALS_FILE}`;
+const CURRENT = `${profileStateStoresDirPath(ROOT, "default")}/${CREDENTIALS_FILE}`;
 
 const credentials = (url: string) => ({ url, authToken: "t", accountId: ACCOUNT_A });
 

@@ -322,7 +322,10 @@ export const ClusterProvider = () =>
       );
       if (named === undefined) return undefined;
       const full = yield* observeKubernetesCluster(named.id);
-      return Option.getOrUndefined(Option.map(full, (c) => Unowned(toAttrs(c))));
+      return full.pipe(
+        Option.map((c) => Unowned(toAttrs(c))),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

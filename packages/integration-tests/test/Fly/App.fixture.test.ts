@@ -92,7 +92,7 @@ test(
 
     expect(out.appName).toEqual(expect.any(String));
     expect(out.appName).toMatch(/^[a-z][a-z0-9-]*$/);
-    expect(out.appName.length).toBeLessThanOrEqual(30);
+    expect(out.appName.length).toBeLessThanOrEqual(63);
     expect(out.appId).toEqual(expect.any(String));
     expect(out.workerMounts[0]?.volumeId).toEqual(expect.any(String));
     expect(out.secretName).toEqual(SECRET_NAME);

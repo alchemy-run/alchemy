@@ -1,0 +1,57 @@
+---
+title: Groups & members
+description: Workspace groups — a shared address that delivers to its members, and that Drive, Calendar and Google Cloud IAM can grant access to — and the users and groups in them.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A **group** is an address, like `engineering@example.com`, that delivers to its members. Drive, Calendar and Google Cloud IAM can grant a group access, so everyone in it gets that access, and leaving the group takes it away.
+
+## Members
+
+A member is a user or another group, with a **role**: `MEMBER`, `MANAGER` or `OWNER`. A group inside a group passes its own members through.
+
+<Tree
+  nodes={[
+    { id: "eng", label: "engineering@", type: "group", icon: "users", tone: "accent" },
+    { id: "ada", label: "ada@", type: "user", parent: "eng", icon: "user", specs: [["role", "MANAGER"]] },
+    { id: "grace", label: "grace@", type: "user", parent: "eng", icon: "user", specs: [["role", "MEMBER"]] },
+    { id: "interns", label: "interns@", type: "group", parent: "eng", icon: "users", specs: [["role", "MEMBER"]] },
+    { id: "alan", label: "alan@", type: "user", parent: "interns", icon: "user" },
+  ]}
+  caption="Mail to engineering@ reaches Ada, Grace, and through interns@, Alan. A Drive folder shared with engineering@ is shared with all three."
+/>
+
+Declare the group, then each membership:
+
+```typescript
+const engineering = yield* GCP.Directory.Group("Engineering", {
+  email: "engineering@example.com",
+  description: "Everyone who ships code",
+});
+
+yield* GCP.Directory.GroupMember("AdaInEngineering", {
+  group: engineering.groupId,
+  email: ada.primaryEmail,
+  role: "MANAGER",
+});
+```
+
+A group joins another group the same way, by its email:
+
+```typescript
+yield* GCP.Directory.GroupMember("InternsInEngineering", {
+  group: engineering.groupId,
+  email: interns.email,
+});
+```
+
+## Changing a group
+
+Changing a group's `email` renames it in place, and the old address becomes an alias, so mail sent to it still arrives. Changing a member's `role` updates the membership in place. Changing its `group` or `email` makes it a different membership, so Alchemy adds the new one and removes the old.
+
+## Groups in Google Cloud IAM
+
+A group's email is a principal in IAM. Grant a role to `group:engineering@example.com` and membership in the Stack decides who holds it. See [IAM & bindings](/gcp/security/iam).
+
+Every prop of the [Group](/providers/gcp/directory#group) and [GroupMember](/providers/gcp/directory#groupmember) is in the API reference.

@@ -1,56 +1,46 @@
 import * as Convex from "@alchemy.run/convex";
 import { fromDeployment } from "@alchemy.run/convex/Credentials";
-import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
+import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as deployments from "@distilled.cloud/convex/deployment";
+import * as Push from "@distilled.cloud/convex/unstable/functions";
+import { RemovalPolicy, renamedFrom } from "alchemy";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
+import { State } from "alchemy/State/State";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as HttpClient from "effect/http/HttpClient";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import * as Schedule from "effect/Schedule";
-import { findAvailablePort } from "../Docker/Runtime.ts";
-import { BACKEND_IMAGE } from "./aws/support.ts";
-import { scratchApp } from "./support.ts";
+import {
+  mintTestKey,
+  type Backend,
+  containerFor,
+  makeBackend,
+  options,
+  ready,
+  startBackend,
+} from "./selfhosted.ts";
+import {
+  addExternalPackage,
+  EFFECT_FIXTURE_DIR,
+  PUSH_REQUEST_FIXTURE_DIR,
+  scratchApp,
+} from "./support.ts";
 
 // A self-hosted backend in Docker, so the push path runs on this machine with
-// no cloud account: the CLI runner, variable ordering, rollback and ownership.
+// no cloud account: the push requests, variable ordering, rollback and ownership.
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Convex.providers(), Docker.providers()),
-});
-
-const options = {
-  tags: ["local", "provider:convex", "provider:convex:functions"],
-  timeout: 300_000,
-};
-
-const INSTANCE_NAME = "alchemy-push-test";
-/** A fixed test secret: 32 bytes, hex. */
-const INSTANCE_SECRET = Redacted.make(
-  "4361726c4d6172784361726c4d6172784361726c4d6172784361726c4d617278",
-);
-
-interface Backend {
-  readonly url: string;
-  readonly adminKey: Redacted.Redacted<string>;
-  readonly port: number;
-}
-
-const makeBackend = Effect.gen(function* () {
-  const port = yield* findAvailablePort();
-  const adminKey = yield* mintAdminKey({
-    instanceName: INSTANCE_NAME,
-    instanceSecret: INSTANCE_SECRET,
-  });
-  return { url: `http://127.0.0.1:${port}`, adminKey, port } satisfies Backend;
 });
 
 const app = (
@@ -60,45 +50,28 @@ const app = (
     rootDir: string;
     env?: Record<string, string | Redacted.Redacted<string>>;
     adopting?: boolean;
+    /** Another address of the same backend, such as a proxy in front of it. */
+    url?: string;
+    allowUnstagingSchema?: boolean;
+    skipLargeIndexesCheck?: boolean;
   },
 ) =>
   Effect.gen(function* () {
-    const container = yield* Docker.Container("Backend", {
-      name: `alchemy-test-convex-push-${suffix}`,
-      image: BACKEND_IMAGE,
-      environment: { INSTANCE_NAME, INSTANCE_SECRET },
-      ports: [{ external: backend.port, internal: 3210 }],
-      start: true,
-    });
+    const container = yield* containerFor(`Backend-${suffix}`, backend);
     if (functions !== undefined) {
       yield* Convex.Functions("Functions", {
         // Through the container, so the push waits for it and destroy removes
         // the variables before the container goes.
         backend: {
-          url: Output.map(container.id, () => backend.url),
+          url: Output.map(container.id, () => functions.url ?? backend.url),
           adminKey: backend.adminKey,
         },
         rootDir: functions.rootDir,
         env: functions.env,
+        allowUnstagingSchema: functions.allowUnstagingSchema,
+        skipLargeIndexesCheck: functions.skipLargeIndexesCheck,
       }).pipe(adopt(functions.adopting ?? false));
     }
-  });
-
-/** Deploys the container alone, and waits for the backend to answer. */
-const startBackend = (
-  stack: { deploy: (program: ReturnType<typeof app>) => Effect.Effect<unknown, unknown> },
-  suffix: string,
-  backend: Backend,
-) =>
-  Effect.gen(function* () {
-    yield* stack.deploy(app(suffix, backend));
-    const client = yield* HttpClient.HttpClient;
-    yield* client.get(`${backend.url}/version`).pipe(
-      Effect.flatMap((response) =>
-        response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
-      ),
-      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
-    );
   });
 
 const variables = (backend: Backend) =>
@@ -112,12 +85,105 @@ const hello = (backend: Backend) =>
 
 const READS_AUTH_DOMAIN = `export default { providers: [{ domain: process.env.AUTH_DOMAIN, applicationID: "convex" }] };\n`;
 
+/** Makes the backend refuse the app once TOKEN is set, with an error that repeats its value. */
 const breakApp = Effect.fn(function* (rootDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(rootDir, "convex/hello.ts");
-  yield* fs.writeFileString(file, `${yield* fs.readFileString(file)}import "./does-not-exist";\n`);
+  yield* fs.writeFileString(
+    file,
+    `${yield* fs.readFileString(file)}if (process.env.TOKEN !== undefined) throw new Error("refused with " + process.env.TOKEN + " and " + process.env.OLD);\n`,
+  );
 });
+
+const START_PUSH = "/api/deploy2/start_push";
+const FINISH_PUSH = "/api/deploy2/finish_push";
+const EVALUATE_SCHEMA = "/api/deploy2/evaluate_schema";
+
+/**
+ * Forward pushes to a real backend. Tests can interrupt the reply after a
+ * commit, route evaluation to a missing endpoint or interleave another writer.
+ */
+const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
+  Effect.gen(function* () {
+    const editMode = deployments
+      .updateEnvironmentVariables({ changes: [{ name: "MODE", value: "theirs" }] })
+      .pipe(
+        Effect.provide(fromDeployment({ url: backend.url, token: backend.adminKey })),
+        Effect.provide(FetchHttpClient.layer),
+      );
+    const state: {
+      nextBackend?: Backend;
+      intercept?: (path: string) => Response | undefined;
+      loseWriteReply?: boolean;
+      startBody?: string;
+      loseCommitReply?: boolean;
+      changeVariableBeforeStart?: boolean;
+      changeVariableBeforeCommit?: boolean;
+      changeVariableAfterCommit?: boolean;
+      refuseSchemaEvaluation?: boolean;
+    } = {};
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          hostname: "127.0.0.1",
+          fetch: async (request) => {
+            const { pathname, search } = new URL(request.url);
+            const intercepted = state.intercept?.(pathname);
+            if (intercepted) return intercepted;
+            const destination = pathname.startsWith("/instance-1/")
+              ? backend
+              : (state.nextBackend ?? backend);
+            const route =
+              state.refuseSchemaEvaluation && pathname === EVALUATE_SCHEMA
+                ? "/api/deploy2/missing"
+                : pathname;
+            if (pathname === "/api/deploy2/wait_for_schema") await beforeWait?.();
+            const headers = new Headers();
+            for (const name of ["content-type", "authorization"]) {
+              const value = request.headers.get(name);
+              if (value !== null) headers.set(name, value);
+            }
+            if (pathname === START_PUSH) state.startBody = await request.clone().text();
+            if (
+              (state.changeVariableBeforeStart && pathname === START_PUSH) ||
+              (state.changeVariableBeforeCommit && pathname === FINISH_PUSH)
+            )
+              await Effect.runPromise(editMode);
+            const path = route.replace(/^\/instance-\d+\//, "/");
+            const answer = await fetch(`${destination.url}${path}${search}`, {
+              method: request.method,
+              headers,
+              body: request.method === "GET" ? undefined : await request.arrayBuffer(),
+            });
+            const body = await answer.arrayBuffer();
+            if (state.changeVariableAfterCommit && pathname === FINISH_PUSH && answer.ok)
+              await Effect.runPromise(editMode);
+            if (
+              state.loseWriteReply &&
+              path === "/api/v1/update_environment_variables" &&
+              answer.ok
+            ) {
+              state.loseWriteReply = false;
+              return Response.error();
+            }
+            return state.loseCommitReply && pathname === FINISH_PUSH && answer.ok
+              ? Response.error()
+              : new Response(body, {
+                  status: answer.status,
+                  headers: { "content-type": answer.headers.get("content-type") ?? "text/plain" },
+                });
+          },
+        }),
+      ),
+      (server) => Effect.sync(() => void server.stop(true)),
+    );
+    return {
+      url: `http://127.0.0.1:${server.port}`,
+      state,
+    };
+  });
 
 test.provider(
   "pushes to a self-hosted backend and a query answers",
@@ -130,6 +196,28 @@ test.provider(
       yield* stack.deploy(app("push", backend, { rootDir, env: { MODE: "one" } }));
       expect(yield* hello(backend)).toBe("hello from the fixture");
       expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "functions declared with Effect Schema and served from Layers are pushed and answer",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-effect", EFFECT_FIXTURE_DIR);
+      yield* startBackend(stack, "effect", backend);
+      yield* stack.deploy(app("effect", backend, { rootDir, env: { MESSAGE_PREFIX: "> " } }));
+      const client = new ConvexHttpClient(backend.url);
+      const id: unknown = yield* Effect.tryPromise(() =>
+        client.mutation(anyApi.messages!.add!, { channel: "general", body: "hello" }),
+      );
+      const listed: unknown = yield* Effect.tryPromise(() =>
+        client.query(anyApi.messages!.list!, { channel: "general" }),
+      );
+      expect(listed).toMatchObject([{ _id: id, channel: "general", body: "> hello" }]);
       yield* stack.destroy();
     }),
   options,
@@ -152,8 +240,74 @@ test.provider(
       );
 
       yield* fs.writeFileString(authConfig, "export default { providers: [] };\n");
+      const plan = yield* stack.plan(app("drop", backend, { rootDir }));
+      expect(
+        Object.values(plan.resources).find((entry) => entry.resource.Type === "Convex.Functions"),
+      ).toMatchObject({
+        action: "update",
+        deletes: [{ name: "environment variable AUTH_DOMAIN", type: "Convex.EnvironmentVariable" }],
+      });
       yield* stack.deploy(app("drop", backend, { rootDir }));
       expect(yield* variables(backend)).not.toHaveProperty("AUTH_DOMAIN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a rejected environment write keeps its error tag without exposing auth diagnostics",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("rejected-env");
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        (yield* Path.Path).join(rootDir, "convex/auth.config.ts"),
+        'if (process.env.MODE && process.env.MODE !== "ok") throw new Error(process.env.MODE); export default { providers: [] };',
+      );
+      yield* startBackend(stack, "reject", backend);
+      const deploy = (value: string) =>
+        stack.deploy(app("reject", backend, { rootDir, env: { MODE: Redacted.make(value) } }));
+      yield* deploy("ok");
+      const error = yield* deploy("synthetic-private-value").pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "BadRequest" });
+      expect(String(error) + JSON.stringify(error)).not.toContain("synthetic-private-value");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "cleanup blocked by auth remains in the plan and a revert removes the new variable",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("pending-cleanup");
+      yield* (yield* FileSystem.FileSystem).writeFileString(
+        (yield* Path.Path).join(rootDir, "convex/auth.config.ts"),
+        READS_AUTH_DOMAIN,
+      );
+      yield* startBackend(stack, "cleanup", backend);
+      const original = app("cleanup", backend, {
+        rootDir,
+        env: { AUTH_DOMAIN: "https://example.org" },
+      });
+      const changed = app("cleanup", backend, { rootDir, env: { NEW: "added" } });
+      yield* stack.deploy(original);
+      yield* stack.deploy(changed);
+      expect(yield* variables(backend)).toMatchObject({
+        NEW: "added",
+        AUTH_DOMAIN: "https://example.org",
+      });
+      expect((yield* stack.plan(changed)).resources.Functions).toMatchObject({
+        action: "update",
+        deletes: [{ name: "environment variable AUTH_DOMAIN" }],
+      });
+      yield* stack.deploy(original);
+      expect(yield* variables(backend)).not.toHaveProperty("NEW");
+      expect((yield* stack.plan(original)).resources.Functions).toMatchObject({ action: "noop" });
       yield* stack.destroy();
     }),
   options,
@@ -167,26 +321,299 @@ test.provider(
       const backend = yield* makeBackend;
       const rootDir = yield* scratchApp("selfhosted-rollback");
       yield* startBackend(stack, "rollback", backend);
-      yield* stack.deploy(app("rollback", backend, { rootDir, env: { MODE: "one" } }));
+      const proxy = yield* lossyProxy(backend);
+      const retired = "previous-test-value";
+      const secret = "123456";
+      const deploy = (env: Record<string, string | Redacted.Redacted<string>>) =>
+        stack.deploy(app("rollback", backend, { url: proxy.url, rootDir, env }));
+      yield* deploy({ MODE: "one", OLD: Redacted.make(retired) });
 
       yield* breakApp(rootDir);
-      const secret = "s3cr3t-value-123";
-      const failed = yield* stack
-        .deploy(
-          app("rollback", backend, {
-            rootDir,
-            env: { MODE: "two", TOKEN: Redacted.make(secret) },
-          }),
-        )
-        .pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "CodePushFailed" });
+      const changes = { MODE: "two", TOKEN: Redacted.make(secret) };
+      const failed = yield* deploy(changes).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       const text = `${String(failed)} ${JSON.stringify(failed)}`;
-      expect(text).toContain("does-not-exist");
+      // The backend's answer repeats the value, and the error text must not.
+      expect(text).toContain("refused with [REDACTED] and [REDACTED]");
+      expect(text).not.toContain(retired);
       expect(text).not.toContain(secret);
       expect(text).not.toContain(Redacted.value(backend.adminKey).split("|")[1]);
       const after = yield* variables(backend);
       expect(after.MODE).toBe("one");
       expect(after).not.toHaveProperty("TOKEN");
+      proxy.state.changeVariableBeforeStart = true;
+      const concurrent = yield* deploy(changes).pipe(Effect.flip);
+      expect(concurrent).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
+      const current = yield* variables(backend);
+      expect(current.MODE).toBe("theirs");
+      expect(current).not.toHaveProperty("TOKEN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a schema that existing documents do not match fails the push and puts the variables back",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-schema");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* startBackend(stack, "schema", backend);
+      yield* stack.deploy(app("schema", backend, { rootDir, env: { MODE: "one" } }));
+      // The backend's answer quotes the document that does not match.
+      const secret = "s3cr3t-value-456";
+      yield* Effect.tryPromise(() =>
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: secret }),
+      );
+
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(
+        schema,
+        (yield* fs.readFileString(schema)).replace("body: v.string()", "body: v.number()"),
+      );
+      const failed = yield* stack
+        .deploy(app("schema", backend, { rootDir, env: { MODE: "two" } }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "SchemaValidationFailed", tableName: "messages" });
+      const text = `${String(failed)} ${JSON.stringify(failed)}`;
+      expect(text).not.toContain(secret);
+      expect(text).toContain("messages");
+      const after = yield* variables(backend);
+      expect(after.MODE).toBe("one");
+      expect(after).not.toHaveProperty("TOKEN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a push retries transient read failures without repeating writes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("read-retry");
+      yield* startBackend(stack, "retry", backend);
+      const proxy = yield* lossyProxy(backend);
+      const reads = [
+        "/api/v1/list_environment_variables",
+        EVALUATE_SCHEMA,
+        "/api/deploy2/wait_for_schema",
+      ];
+      const calls: Record<string, number> = {};
+      proxy.state.intercept = (path) => {
+        const attempt = (calls[path] = (calls[path] ?? 0) + 1);
+        // Outlast the SDK default of three attempts.
+        if (reads.includes(path) && attempt <= 3) return Response.error();
+      };
+      yield* stack.deploy(app("retry", backend, { rootDir, url: proxy.url, env: { MODE: "one" } }));
+      for (const path of reads) expect(calls[path]).toBeGreaterThanOrEqual(4);
+      for (const path of ["/api/v1/update_environment_variables", START_PUSH, FINISH_PUSH])
+        expect(calls[path]).toBe(1);
+      expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a lost commit answer leaves the variables as they are",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-unknown");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const proxy = yield* lossyProxy(backend);
+      yield* startBackend(stack, "unknown", backend);
+      yield* stack.deploy(
+        app("unknown", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }),
+      );
+
+      const file = path.join(rootDir, "convex/hello.ts");
+      const original = yield* fs.readFileString(file);
+      yield* fs.writeFileString(file, original.replace("hello from the fixture", "lost"));
+      proxy.state.loseCommitReply = true;
+      const update = app("unknown", backend, {
+        rootDir,
+        env: { MODE: "two", ADDED: "new" },
+        url: proxy.url,
+      });
+      const failed = yield* stack.deploy(update).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "PushOutcomeUnknown" });
+      // Convex committed the push, so the new code needs the new value.
+      expect(yield* hello(backend)).toBe("lost");
+      expect((yield* variables(backend)).MODE).toBe("two");
+      proxy.state.loseCommitReply = false;
+      yield* stack.deploy(update);
+      yield* fs.writeFileString(file, original);
+      yield* stack.deploy(
+        app("unknown", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }),
+      );
+      expect((yield* variables(backend)).ADDED).toBeUndefined();
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a concurrent write to the same variable survives the failed push",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-race");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const proxy = yield* lossyProxy(backend);
+      yield* startBackend(stack, "race", backend);
+      yield* stack.deploy(app("race", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }));
+
+      const file = path.join(rootDir, "convex/hello.ts");
+      yield* fs.writeFileString(
+        file,
+        (yield* fs.readFileString(file)).replace("hello from the fixture", "hello again"),
+      );
+      proxy.state.changeVariableBeforeCommit = true;
+      const failed = yield* stack
+        .deploy(app("race", backend, { rootDir, env: { MODE: "two" }, url: proxy.url }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+      expect((yield* variables(backend)).MODE).toBe("theirs");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+const schemaOf = (table: string) => `import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+export default defineSchema({ messages: ${table} });
+`;
+
+const MESSAGES = `defineTable({ body: v.string(), tag: v.optional(v.string()) })`;
+
+test.provider(
+  "another push replaces a pending schema before validation finishes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* startBackend(stack, "schema-race", backend);
+      const rootDir = yield* scratchApp("selfhosted-schema-race");
+      const other = yield* scratchApp("selfhosted-schema-other");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.writeFileString(path.join(other, "convex/schema.ts"), schemaOf(MESSAGES));
+      const request = yield* buildPushRequest({ appDir: other });
+      const competing = Push.startPush({ ...request, adminKey: backend.adminKey }).pipe(
+        Effect.provide(fromDeployment({ url: backend.url })),
+        Effect.provide(FetchHttpClient.layer),
+      );
+      const proxy = yield* lossyProxy(backend, () => Effect.runPromise(competing));
+      const failed = yield* stack
+        .deploy(app("schema-race", backend, { rootDir, url: proxy.url, env: { MODE: "two" } }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+      expect((yield* variables(backend)).MODE).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a failed schema evaluation stops the push and restores variables unless both checks are disabled",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-evaluation");
+      const proxy = yield* lossyProxy(backend);
+      const deploy = (mode: string, skipLargeIndexesCheck = false, allowUnstagingSchema = false) =>
+        stack.deploy(
+          app("evaluation", backend, {
+            rootDir,
+            env: { MODE: mode },
+            url: proxy.url,
+            skipLargeIndexesCheck,
+            allowUnstagingSchema,
+          }),
+        );
+      yield* startBackend(stack, "evaluation", backend);
+      yield* deploy("one");
+      delete proxy.state.startBody;
+      proxy.state.refuseSchemaEvaluation = true;
+      for (const [skip, allow] of [
+        [false, false],
+        [true, false],
+        [false, true],
+      ] as const) {
+        const failed = yield* deploy("two", skip, allow).pipe(Effect.flip);
+        expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "evaluateSchema" });
+        expect(proxy.state.startBody).toBeUndefined();
+        expect((yield* variables(backend)).MODE).toBe("one");
+      }
+      yield* deploy("two", true, true);
+      expect(proxy.state.startBody).toBeDefined();
+      expect((yield* variables(backend)).MODE).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a push that discards a staged validator fails before the push, and passes when allowed",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-staged");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.staged({ tag: v.string() })`));
+      yield* startBackend(stack, "staged", backend);
+      yield* stack.deploy(app("staged", backend, { rootDir, env: { MODE: "one" } }));
+
+      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
+      const failed = yield* stack
+        .deploy(app("staged", backend, { rootDir, env: { MODE: "two" } }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        _tag: "StagedValidatorDeletion",
+        tables: [{ componentPath: "", tableName: "messages" }],
+      });
+      expect((yield* variables(backend)).MODE).toBe("one");
+
+      yield* stack.deploy(
+        app("staged", backend, { rootDir, env: { MODE: "two" }, allowUnstagingSchema: true }),
+      );
+      expect((yield* variables(backend)).MODE).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a mutation calls a component that uses another component outside the functions folder",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-components", PUSH_REQUEST_FIXTURE_DIR);
+      yield* addExternalPackage(rootDir);
+      yield* startBackend(stack, "components", backend);
+      yield* stack.deploy(app("components", backend, { rootDir }));
+      const client = new ConvexHttpClient(backend.url);
+      const measured = yield* Effect.tryPromise(() =>
+        client.mutation(anyApi.notes!.measured!, { name: "four" }),
+      );
+      expect(measured).toBe(4);
       yield* stack.destroy();
     }),
   options,
@@ -252,9 +679,45 @@ test.provider(
       yield* stack.deploy(app("memo", backend, { rootDir, env: { MODE: "one" } }));
       const plan = yield* stack.plan(app("memo", backend, { rootDir, env: { MODE: "one" } }));
       const action = Object.values(plan.resources).find(
-        (entry: any) => entry.resource.Type === "Convex.Functions",
+        (entry) => entry.resource.Type === "Convex.Functions",
       )?.action;
       expect(action).toBe("noop");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a folder tracks its configured functions and their imports outside rootDir",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const backend = yield* makeBackend;
+      const project = yield* scratchApp("selfhosted-sibling");
+      const rootDir = path.join(project, "frontend");
+      yield* fs.makeDirectory(rootDir);
+      yield* fs.copyFile(path.join(project, "package.json"), path.join(rootDir, "package.json"));
+      yield* fs.writeFileString(path.join(rootDir, "convex.json"), '{"functions":"../convex/"}');
+      yield* startBackend(stack, "sibling", backend);
+      const deploy = app("sibling", backend, { rootDir });
+      yield* stack.deploy(deploy);
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+
+      const shared = path.join(project, "shared.ts");
+      yield* fs.writeFileString(shared, 'export const message = "one";');
+      yield* fs.writeFileString(
+        path.join(project, "convex/hello.ts"),
+        `import { queryGeneric } from "convex/server";
+import { message } from "../shared";
+export const get = queryGeneric({ args: {}, handler: () => message });`,
+      );
+      yield* stack.deploy(deploy);
+      expect(yield* hello(backend)).toBe("one");
+      yield* fs.writeFileString(shared, 'export const message = "two";');
+      yield* stack.deploy(deploy);
+      expect(yield* hello(backend)).toBe("two");
       yield* stack.destroy();
     }),
   options,
@@ -270,20 +733,8 @@ test.provider(
       const rootDir = yield* scratchApp("selfhosted-switch");
       const both = (target: Backend, env?: Record<string, string>, adopting?: boolean) =>
         Effect.gen(function* () {
-          const a = yield* Docker.Container("BackendA", {
-            name: "alchemy-test-convex-push-switch-a",
-            image: BACKEND_IMAGE,
-            environment: { INSTANCE_NAME, INSTANCE_SECRET },
-            ports: [{ external: first.port, internal: 3210 }],
-            start: true,
-          });
-          const b = yield* Docker.Container("BackendB", {
-            name: "alchemy-test-convex-push-switch-b",
-            image: BACKEND_IMAGE,
-            environment: { INSTANCE_NAME, INSTANCE_SECRET },
-            ports: [{ external: second.port, internal: 3210 }],
-            start: true,
-          });
+          const a = yield* containerFor("BackendA", first);
+          const b = yield* containerFor("BackendB", second);
           if (env === undefined) return;
           const container = target === first ? a : b;
           yield* Convex.Functions("Functions", {
@@ -296,15 +747,8 @@ test.provider(
           }).pipe(adopt(adopting ?? false));
         });
       yield* stack.deploy(both(first));
-      for (const backend of [first, second]) {
-        const client = yield* HttpClient.HttpClient;
-        yield* client.get(`${backend.url}/version`).pipe(
-          Effect.flatMap((response) =>
-            response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
-          ),
-          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
-        );
-      }
+      yield* ready(first);
+      yield* ready(second);
       yield* stack.deploy(both(first, { SHARED: "mine", ONLY_A: "a" }));
       yield* deployments
         .updateEnvironmentVariables({ changes: [{ name: "SHARED", value: "theirs" }] })
@@ -321,6 +765,355 @@ test.provider(
       const left = yield* variables(first);
       expect(left).not.toHaveProperty("SHARED");
       expect(left).not.toHaveProperty("ONLY_A");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a variable edit immediately before startPush prevents a false success",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("before-start");
+      yield* startBackend(stack, "start", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = (MODE: string) =>
+        app("start", backend, { rootDir, url: proxy.url, env: { MODE } });
+      yield* stack.deploy(program("one"));
+      proxy.state.changeVariableBeforeStart = true;
+      const failed = yield* stack.deploy(program("two")).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+      expect((yield* variables(backend)).MODE).toBe("theirs");
+      expect((yield* stack.plan(program("two"))).resources.Functions?.action).toBe("update");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+// Older versions stored only the origin, with the path and revision in props.
+const useLegacyState = Effect.fn(function* (stack: Test.ScratchStack, origin: string) {
+  const state = yield* yield* State;
+  const key = { stack: stack.name, stage: stack.stage, fqn: "Functions" };
+  const row = yield* state.get(key);
+  if (row?.status !== "created") return yield* Effect.die("Missing Functions state");
+  const { envNames, hash, salt } = row.attr;
+  yield* state.set({ ...key, value: { ...row, attr: { url: origin, envNames, hash, salt } } });
+});
+
+for (const change of ["path", "dataRevision", "dataRevision after upgrade"] as const) {
+  test.provider(
+    `a different backend selected by ${change} has its own variable ownership`,
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const a = yield* makeBackend;
+        const b = yield* makeBackend;
+        const rootDir = yield* scratchApp("ownership-" + change);
+        const containers = Effect.gen(function* () {
+          yield* app("first-" + change, a);
+          yield* app("second-" + change, b);
+        });
+        yield* stack.deploy(containers);
+        yield* ready(a);
+        yield* ready(b);
+        // Both local instances accept the fixture key. The proxy selects the live instance.
+        const proxy = yield* lossyProxy(a);
+        const program = (revision: string, url = proxy.url, reverted = false) =>
+          Effect.gen(function* () {
+            yield* containers;
+            yield* Convex.Functions("Functions", {
+              rootDir,
+              backend: {
+                url: change === "path" ? proxy.url + "/instance-" + revision : url,
+                dataRevision: change === "path" ? undefined : revision,
+                adminKey: a.adminKey,
+              },
+              env: reverted
+                ? { MODE: "mine", EDIT: "changed" }
+                : { MODE: "mine", EDIT: "old", SHARED: "same" },
+            }).pipe(adopt(false));
+          });
+        yield* stack.deploy(program("1"));
+        if (change === "dataRevision after upgrade") yield* useLegacyState(stack, proxy.url);
+        yield* deployments
+          .updateEnvironmentVariables({
+            changes: [
+              { name: "MODE", value: "theirs" },
+              { name: "SHARED", value: "same" },
+            ],
+          })
+          .pipe(Effect.provide(fromDeployment({ url: b.url, token: b.adminKey })));
+        proxy.state.nextBackend = b;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const failed = yield* stack.deploy(program("2")).pipe(Effect.flip);
+          expect(failed).toMatchObject({ _tag: "VariablesOwnedBySomeoneElse", names: ["MODE"] });
+        }
+        if (change === "path") {
+          // Return to A. Cleanup of its old generation must drop only SHARED.
+          const reverted = program("1", proxy.url, true);
+          yield* stack.deploy(reverted);
+          const live = yield* variables(a);
+          expect(live.MODE).toBe("mine");
+          expect(live.EDIT).toBe("changed");
+          expect(live.SHARED).toBeUndefined();
+          expect((yield* stack.plan(reverted)).resources.Functions?.action).toBe("noop");
+        } else {
+          // The replacement database at the same address owns SHARED, even
+          // though its value matches A. A later switch must leave it alone.
+          yield* stack.deploy(program("3", a.url));
+        }
+        yield* stack.deploy(containers);
+        if (change === "path") expect((yield* variables(a)).MODE).toBeUndefined();
+        expect(yield* variables(b)).toMatchObject({ MODE: "theirs", SHARED: "same" });
+        yield* stack.destroy();
+      }),
+    options,
+  );
+}
+
+test.provider(
+  "the first upgraded deploy records ownership even when the app is unchanged",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("legacy-delete");
+      yield* startBackend(stack, "legacy", backend);
+      const containers = app("legacy", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = Effect.gen(function* () {
+        yield* containers;
+        yield* Convex.Functions("Functions", {
+          rootDir: Effect.succeed(rootDir),
+          backend: {
+            url: proxy.url + "/instance-1",
+            adminKey: backend.adminKey,
+            dataRevision: "first",
+          },
+          env: { MODE: "mine" },
+        });
+      });
+      yield* stack.deploy(program);
+      expect((yield* variables(backend)).MODE).toBe("mine");
+      yield* useLegacyState(stack, proxy.url);
+      yield* stack.deploy(program);
+      yield* stack.deploy(containers);
+      expect((yield* variables(backend)).MODE).toBeUndefined();
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "an ambiguous env write before any push restores the previous value when it still matches",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("env-write");
+      yield* startBackend(stack, "env-write", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = (MODE: string) =>
+        app("env-write", backend, { rootDir, url: proxy.url, env: { MODE } });
+      yield* stack.deploy(program("one"));
+      proxy.state.startBody = undefined;
+      proxy.state.loseWriteReply = true;
+      const failure = yield* stack.deploy(program("two")).pipe(Effect.flip);
+      const mode = (yield* variables(backend)).MODE;
+      yield* stack.destroy();
+      expect(failure._tag).toBe("HttpClientError");
+      expect(proxy.state.startBody).toBeUndefined();
+      expect(mode).toBe("one");
+    }),
+  options,
+);
+
+interface Issuer extends Resource<"Test.Issuer", {}, { domain: string }, { backendUrl: string }> {}
+const Issuer = Resource<Issuer>("Test.Issuer");
+
+const cyclic = Test.make({
+  providers: Layer.mergeAll(
+    Convex.providers(),
+    Docker.providers(),
+    Provider.succeed(Issuer, {
+      list: () => Effect.succeed([]),
+      diff: () => Effect.void,
+      precreate: () => Effect.succeed({ domain: "https://placeholder.example.org" }),
+      reconcile: () => Effect.succeed({ domain: "https://actual.example.org" }),
+      delete: () => Effect.void,
+    }),
+  ),
+});
+
+cyclic.test.provider(
+  "a cyclic dependency pushes the resolved auth issuer",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* startBackend(stack, "auth-cycle", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = Effect.gen(function* () {
+        yield* app("auth-cycle", backend);
+        const issuer = yield* Issuer("Issuer", {});
+        const functions = yield* Convex.Functions("Functions", {
+          backend: Effect.succeed({ url: proxy.url, adminKey: backend.adminKey }),
+          auth: { providers: [{ domain: issuer.domain, applicationID: "convex" }] },
+        });
+        yield* issuer.bind("backend", { backendUrl: functions.url });
+      });
+      yield* stack.deploy(program);
+      expect((yield* variables(backend)).ALCHEMY_STACK_NAME).toBe(stack.name);
+      const lastPush = proxy.state.startBody;
+      expect(lastPush?.includes("https://actual.example.org")).toBe(true);
+      expect(lastPush?.includes("https://placeholder.example.org")).toBe(false);
+      expect((yield* stack.plan(program)).resources.Functions?.action).toBe("noop");
+      yield* stack.deploy(app("auth-cycle", backend));
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a post-commit edit must not orphan a new variable",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("postcommit-edit");
+      yield* startBackend(stack, "postcommit", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = (env: Record<string, string>) =>
+        app("postcommit", backend, { rootDir, env, url: proxy.url });
+      yield* stack.deploy(program({ MODE: "old", UNTOUCHED: "old" }));
+      proxy.state.changeVariableAfterCommit = true;
+      const update = program({ ADDED: "new" });
+      yield* stack.deploy(update);
+      proxy.state.changeVariableAfterCommit = false;
+      const live = yield* variables(backend);
+      expect(live).toMatchObject({ MODE: "theirs", ADDED: "new" });
+      expect(live).not.toHaveProperty("UNTOUCHED");
+      expect((yield* stack.plan(update)).resources.Functions?.action).toBe("noop");
+      yield* stack.deploy(update);
+      // Remove Functions while the backend remains reachable.
+      yield* stack.deploy(app("postcommit", backend));
+      const remaining = yield* variables(backend);
+      expect(remaining.MODE).toBe("theirs");
+      expect(remaining).not.toHaveProperty("ADDED");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a rotated backend key is persisted for later cleanup",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("rotated-key");
+      yield* startBackend(stack, "rotated", backend);
+      const program = (key: Backend["adminKey"]) =>
+        app("rotated", { ...backend, adminKey: key }, { rootDir, env: { MODE: "one" } });
+      yield* stack.deploy(program(backend.adminKey));
+      const rotated = yield* mintTestKey;
+      yield* stack.deploy(program(rotated));
+      expect((yield* stack.plan(program(rotated))).resources.Functions?.action).toBe("noop");
+      const state = yield* yield* State;
+      const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn: "Functions" });
+      if (row?.status !== "created" && row?.status !== "updated")
+        return yield* Effect.die("Missing Functions state");
+      expect(Redacted.value(row.props.backend.adminKey) === Redacted.value(rotated)).toBe(true);
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a hoisted Convex installation cannot turn a sibling package into an empty app",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("invalid-project-root");
+      yield* startBackend(stack, "project-root", backend);
+      yield* stack.deploy(app("project-root", backend, { rootDir }));
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const other = path.join(rootDir, "other");
+      yield* fs.makeDirectory(path.join(other, "convex"), { recursive: true });
+      yield* fs.writeFileString(path.join(other, "package.json"), '{"private":true}');
+      yield* fs.writeFileString(path.join(other, "convex/README.md"), "Unused");
+      const failure = yield* stack
+        .deploy(app("project-root", backend, { rootDir: other }))
+        .pipe(Effect.flip);
+      expect(failure).toMatchObject({ _tag: "InvalidConvexProject" });
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "destroy after a failed first upgrade preserves variables it cannot verify",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("legacy-update");
+      yield* startBackend(stack, "legacy", backend);
+      const program = (env: Record<string, string>) => app("legacy", backend, { rootDir, env });
+      yield* stack.deploy(program({ MODE: "x", DROPPED: "old", EDITED: "original" }));
+      yield* useLegacyState(stack, backend.url);
+      yield* breakApp(rootDir);
+      const failed = yield* stack
+        .deploy(program({ TOKEN: "test", EDITED: "theirs", MODE: "y" }))
+        .pipe(Effect.flip);
+      const restored = yield* variables(backend);
+      yield* deployments
+        .updateEnvironmentVariables({ changes: [{ name: "EDITED", value: "theirs" }] })
+        .pipe(Effect.provide(fromDeployment({ url: backend.url, token: backend.adminKey })));
+      yield* stack.deploy(app("legacy", backend));
+      const removed = yield* variables(backend);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed" });
+      expect(restored).toMatchObject({ MODE: "x", DROPPED: "old", EDITED: "original" });
+      expect(removed).toMatchObject({ MODE: "x", DROPPED: "old", EDITED: "theirs" });
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "renamedFrom and retain preserve live variables across a rename and a proxy URL change",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("rename-proxy");
+      const proxy = yield* lossyProxy(backend);
+      yield* startBackend(stack, "rename", backend);
+      const program = (id: string, prefix: string, retain = false) =>
+        Effect.gen(function* () {
+          yield* app("rename", backend);
+          const functions = Convex.Functions(id, {
+            rootDir,
+            backend: { url: proxy.url + prefix, adminKey: backend.adminKey },
+            env: { MODE: "one" },
+          });
+          yield* (id === "Renamed" ? functions.pipe(renamedFrom("Original")) : functions).pipe(
+            RemovalPolicy.retain(retain),
+          );
+        });
+      yield* stack.deploy(program("Original", "/instance-1"));
+      yield* stack.deploy(program("Renamed", "/instance-1"));
+      expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.deploy(program("Renamed", "/instance-2", true));
+      expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.deploy(program("Renamed", "/instance-2"));
+      yield* stack.deploy(app("rename", backend));
+      expect((yield* variables(backend)).MODE).toBeUndefined();
       yield* stack.destroy();
     }),
   options,

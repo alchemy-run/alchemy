@@ -40,7 +40,7 @@ them.
 ```typescript
 const web = yield* Fly.Machine("Web", {
   app: Site,
-  region: "syd",
+  region: "fra",
   image: "nginx:alpine",
 });
 ```
@@ -115,31 +115,44 @@ const region = yield* Config.String("FLY_REGION");
 
 ## Region codes
 
-Codes are three letters. This list is what Fly published as of
-August 2026. Run `fly platform regions` or see
+Codes are three letters. Fly is consolidating its footprint to six
+permanent regions. Run `fly platform regions` or see
 [Fly's regions](https://fly.io/docs/reference/regions/) for the
 live set.
 
 | Code | Location |
 | --- | --- |
-| `ams` | Amsterdam, Netherlands |
-| `arn` | Stockholm, Sweden |
-| `bom` | Mumbai, India |
-| `cdg` | Paris, France |
-| `dfw` | Dallas, Texas (US) |
-| `ewr` | Secaucus, NJ (US) |
 | `fra` | Frankfurt, Germany |
-| `gru` | São Paulo, Brazil |
 | `iad` | Ashburn, Virginia (US) |
-| `jnb` | Johannesburg, South Africa |
-| `lax` | Los Angeles, California (US) |
 | `lhr` | London, United Kingdom |
 | `nrt` | Tokyo, Japan |
-| `ord` | Chicago, Illinois (US) |
 | `sin` | Singapore |
 | `sjc` | San Jose, California (US) |
-| `syd` | Sydney, Australia |
-| `yyz` | Toronto, Canada |
+
+:::caution[Closing regions (January to March 2027)]
+Fly is consolidating 11 regions into the six permanent regions above
+between January and March 2027 (Managed Postgres clusters begin moving
+January 15, 2027; other workloads begin moving February 1, 2027; see
+[Fly's consolidation announcement](https://fly.io/changelog/2027-region-consolidation)).
+New provisioning is already rejected in several closing regions, and
+`bom` has been removed. `Fly.Region` completes only the six permanent
+codes while still accepting any string so existing stacks continue to
+compile while you migrate.
+:::
+
+| Closing code | Location | Consolidates into |
+| --- | --- | --- |
+| `ams` | Amsterdam, Netherlands | `fra` |
+| `arn` | Stockholm, Sweden | `fra` |
+| `cdg` | Paris, France | `fra` |
+| `dfw` | Dallas, Texas (US) | `iad` |
+| `ewr` | Secaucus, NJ (US) | `iad` |
+| `gru` | São Paulo, Brazil | `sjc` |
+| `jnb` | Johannesburg, South Africa | `fra` |
+| `lax` | Los Angeles, California (US) | `sjc` |
+| `ord` | Chicago, Illinois (US) | `iad` |
+| `syd` | Sydney, Australia | `sin` |
+| `yyz` | Toronto, Canada | `iad` |
 
 A dedicated [`IpAssignment`](/fly/networking) can take `region`
 too. Shared Anycast (`shared_v4`) ignores it.

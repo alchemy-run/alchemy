@@ -2,6 +2,7 @@ import * as DigitalOcean from "@alchemy.run/digitalocean";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { getSecuritySecret } from "@distilled.cloud/digitalocean";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { logLevel, testName } from "../support.ts";
@@ -19,10 +20,7 @@ const observedValues = (name: string) =>
         secret.values === undefined || secret.values === null
           ? undefined
           : Object.fromEntries(
-              Object.entries(secret.values).map(([key, value]) => [
-                key,
-                value === undefined || typeof value === "string" ? value : Redacted.value(value),
-              ]),
+              Object.entries(secret.values).map(([key, value]) => [key, reveal(value)]),
             ),
     })),
   );
@@ -35,7 +33,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         DigitalOcean.Security.Secret("Secret", {
-          values: { API_KEY: Redacted.make("one"), MODE: "test" },
+          values: { API_KEY: Redacted.make("one"), MODE: Redacted.make("test") },
         }),
       );
       expect(created.version).toEqual(1);
@@ -71,14 +69,17 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const name = testName(stack.stage, "secret").slice(0, 63);
-      const secret = DigitalOcean.Security.Secret("Named", { name, values: { A: "1" } });
+      const secret = DigitalOcean.Security.Secret("Named", {
+        name,
+        values: { A: Redacted.make("1") },
+      });
 
       yield* stack.deploy(secret);
       yield* stack.destroy();
       expect((yield* observedValues(name)).pending).toBe(true);
 
       const restored = yield* stack.deploy(
-        DigitalOcean.Security.Secret("Named", { name, values: { A: "2" } }),
+        DigitalOcean.Security.Secret("Named", { name, values: { A: Redacted.make("2") } }),
       );
       expect(restored.name).toEqual(name);
       expect(yield* observedValues(name)).toMatchObject({ pending: false, values: { A: "2" } });

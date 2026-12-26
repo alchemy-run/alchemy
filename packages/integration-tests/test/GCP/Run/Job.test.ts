@@ -3,10 +3,12 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
+import * as Drift from "alchemy/Drift";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { expectFound } from "../lookup.ts";
 import MarkerJobUnmounted from "./fixtures/job-unmounted.ts";
 import MarkerJob, {
@@ -22,6 +24,8 @@ const { test } = Test.make({ providers: GCP.providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const IMAGE = "us-docker.pkg.dev/cloudrun/container/job:latest";
+// The same image under another reference, to tell the `image` shorthand apart.
+const SHORTHAND_IMAGE = "us-docker.pkg.dev/cloudrun/container/job";
 
 class JobRunNotReady extends Data.TaggedError("JobRunNotReady")<{
   reason: string;
@@ -158,6 +162,41 @@ test.provider(
       expect(unmounted.template?.template?.volumes ?? []).toEqual([]);
       expect(unmounted.template?.template?.containers?.[0]?.volumeMounts ?? []).toEqual([]);
 
+      // `maxRetries: 0` is omitted by Cloud Run v2's proto3 JSON, so a forced
+      // re-reconcile with `maxRetries: 0` must not PATCH the job again.
+      const zeroRetries = (jobId: string) =>
+        Effect.gen(function* () {
+          return yield* GCP.Run.Job("Migrate", {
+            jobId,
+            location: "us-central1",
+            labels: { env: "prod", role: "migrate" },
+            maxRetries: 0,
+            timeout: "120s",
+            volumes: [],
+            containers: [{ image: IMAGE, env: [{ name: "STAGE", value: "prod" }] }],
+          });
+        });
+      const noRetries = yield* stack.deploy(zeroRetries(created.jobId));
+      expect(noRetries.maxRetries).toEqual(0);
+      const beforeForce = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      yield* stack.deploy(zeroRetries(created.jobId), { force: true });
+      const afterForce = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      expect(afterForce.generation).toEqual(beforeForce.generation);
+
+      // `image` alone is shorthand for `containers: [{ image }]`.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.Job("Migrate", {
+            jobId: created.jobId,
+            location: "us-central1",
+            labels: { env: "prod", role: "migrate" },
+            image: SHORTHAND_IMAGE,
+          });
+        }),
+      );
+      const shorthand = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      expect(shorthand.template?.template?.containers?.[0]?.image).toEqual(SHORTHAND_IMAGE);
+
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(created.name);
@@ -224,6 +263,13 @@ test.provider(
       });
       expect(mounted.size).toEqual(String("staged in memory".length));
 
+      // Running the job updates executionCount and latestCreatedExecution on
+      // Cloud Run, which must not report the job as drifted.
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.MarkerJob?.action).toEqual("unchanged");
+
       yield* stack.destroy();
       const gone = yield* waitUntilGone(out.name);
       expect(gone).toEqual("gone");
@@ -271,4 +317,20 @@ test.provider(
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 540_000 },
+);
+
+test.provider(
+  "Effect-native Job updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-job", import.meta.url),
+        resource: "SourceChangeJob",
+      });
+      expect(updated.jobId).toBe(created.jobId);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
 );

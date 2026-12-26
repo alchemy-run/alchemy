@@ -105,6 +105,7 @@ describe("make().build", () => {
           clientDirectory: yield* canonicalPath(output.clientDirectory!),
           distDirectory: yield* canonicalPath(output.distDirectory!),
           serverModules: output.serverModules,
+          immutableDirectory: output.immutableDirectory,
           indexHtml,
           expectedOutDir: yield* canonicalPath(path.join(root, "dist")),
         };
@@ -113,7 +114,45 @@ describe("make().build", () => {
     expect(result.clientDirectory).toBe(result.expectedOutDir);
     expect(result.distDirectory).toBe(result.expectedOutDir);
     expect(result.serverModules).toBeUndefined();
+    expect(result.immutableDirectory).toBe("assets");
     expect(result.indexHtml).toContain("VITE_BUILD_MARKER");
+  }, 120_000);
+
+  it("reports a custom assetsDir as the immutable directory", async () => {
+    const immutableDirectory = await runWithNode(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* writeFixtureProject("VITE_ASSETS_DIR_MARKER");
+        yield* fs.writeFileString(
+          path.join(root, "vite.config.mjs"),
+          `export default { build: { assetsDir: "static" } };\n`,
+        );
+        const framework = yield* make({ root, target: inProcessTarget });
+        return (yield* framework.build({ root })).immutableDirectory;
+      }),
+    );
+    expect(immutableDirectory).toBe("static");
+  }, 120_000);
+
+  it("caches nothing forever when public/ ships files into assetsDir", async () => {
+    const immutableDirectory = await runWithNode(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* writeFixtureProject("VITE_PUBLIC_ASSETS_MARKER");
+        // Only the production build copies this public dir.
+        yield* fs.writeFileString(
+          path.join(root, "vite.config.mjs"),
+          `export default ({ mode }) => ({ publicDir: mode === "production" ? "public-prod" : false });\n`,
+        );
+        yield* fs.makeDirectory(path.join(root, "public-prod", "assets"), { recursive: true });
+        yield* fs.writeFileString(path.join(root, "public-prod", "assets", "logo.svg"), "<svg/>");
+        const framework = yield* make({ root, target: inProcessTarget });
+        return (yield* framework.build({ root })).immutableDirectory;
+      }),
+    );
+    expect(immutableDirectory).toBeUndefined();
   }, 120_000);
 
   it("honors an explicit outDir override", async () => {

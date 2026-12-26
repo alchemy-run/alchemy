@@ -173,7 +173,8 @@ export const runBuildChild = (
           stderr: "pipe",
           // Default builds to production rather than inheriting the CLI/test
           // runner's mode, while preserving deliberate build-env overrides.
-          env: { ...process.env, NODE_ENV: "production", ...options.env },
+          env: { NODE_ENV: "production", ...options.env },
+          extendEnv: true,
         }).pipe(
           Effect.mapError(
             fail(`Failed to spawn the ${options.framework} build child (${executable})`),

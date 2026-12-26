@@ -451,14 +451,14 @@ describe.sequential("Railway.Website domain.dns (live)", () => {
               outdir: "dist",
               domain: {
                 name: R53_HOSTNAME,
-                dns: AWS.Route53.Adapter({ hostedZoneId: hostedZone.id }),
+                dns: AWS.Route53.Adapter({ hostedZoneId: hostedZone.hostedZoneId }),
               },
             });
             return { site, hostedZone };
           }),
         );
         expect(deployed.site.url).toBe(`https://${R53_HOSTNAME}`);
-        const hostedZoneId = deployed.hostedZone.id;
+        const hostedZoneId = deployed.hostedZone.hostedZoneId;
         const nameServers = deployed.hostedZone.nameServers;
 
         const attrs = yield* customDomainAttrs(stack, "Site");

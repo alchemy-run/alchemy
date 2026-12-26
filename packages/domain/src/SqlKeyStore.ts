@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { SqlClient } from "effect/sql/SqlClient";
-import { KeyStore } from "./KeyStore.ts";
+import { DestroyedKey, KeyStore } from "./KeyStore.ts";
 import { VaultError } from "./VaultError.ts";
 
 /** Options for {@link SqlKeyStore}. */
@@ -16,8 +16,9 @@ export interface SqlKeyStoreOptions {
 
 /**
  * A Vault's keys in a SQL database, one row per subject, over the
- * `SqlClient` you provide, on Postgres. Use a database whose backups
- * you control: a restored backup brings shredded keys back.
+ * `SqlClient` you provide, on Postgres. A shredded subject's row stays,
+ * holding no key. Use a database whose backups you control: a backup
+ * restored over it brings shredded keys back.
  *
  * ### Keeping keys in Postgres
  * **Example:** Keys in a database of their own
@@ -80,6 +81,14 @@ export const SqlKeyStore = (
             Effect.mapError(failed(subject)),
             Effect.andThen(get(subject)),
             Effect.map(Option.getOrElse(() => key)),
+          ),
+        destroy: (subject) =>
+          ready.pipe(
+            Effect.andThen(
+              sql`INSERT INTO ${table} (subject, key) VALUES (${subject}, ${DestroyedKey}) ON CONFLICT (subject) DO UPDATE SET key = excluded.key`,
+            ),
+            Effect.asVoid,
+            Effect.mapError(failed(subject)),
           ),
         delete: (subject) =>
           ready.pipe(

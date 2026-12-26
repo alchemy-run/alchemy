@@ -2,11 +2,11 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, sameName } from "./Common.ts";
-import { entityLifecycle, reveal, sameSecrets } from "./Entity.ts";
+import { entityLifecycle, sameSecrets } from "./Entity.ts";
 
 export interface AuthorizationProps {
   /** Resource group of the API Management service. Changing it replaces the authorization. */
@@ -181,8 +181,9 @@ export const AuthorizationResourceProvider = () =>
             parameters:
               news.parameters === undefined
                 ? undefined
-                : Object.fromEntries(
-                    Object.entries(news.parameters).map(([k, v]) => [k, reveal(v)]),
+                : // The API takes the grant parameters as plain strings.
+                  Object.fromEntries(
+                    Object.entries(news.parameters).map(([k, v]) => [k, Redacted.value(v)]),
                   ),
           },
         }),

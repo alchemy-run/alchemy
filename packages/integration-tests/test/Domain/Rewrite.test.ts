@@ -313,13 +313,12 @@ const CardsLive = Cards.toLayer(
 );
 
 /** A key's cards, as `[seq, owner, balance]`. */
-const cardsOf = (id: string) =>
-  Effect.gen(function* () {
-    const page = yield* (yield* Card).list(Account.ref(id));
-    return page.entries.map(
-      (entry) => [entry.envelope.seq, entry.event.owner, entry.event.balance] as const,
-    );
-  });
+const cardsOf = Effect.fn(function* (id: string) {
+  const page = yield* (yield* Card).list(Account.ref(id));
+  return page.entries.map(
+    (entry) => [entry.envelope.seq, entry.event.owner, entry.event.balance] as const,
+  );
+});
 
 // ---------------------------------------------------------------- rewrites and a compaction
 
@@ -425,14 +424,13 @@ const bankOn = (platform: keyof typeof platforms, after?: number) =>
   );
 
 /** The stored events of an account, as `[seq, tag]`. */
-const stored = (aggregate: string, id: string) =>
-  Effect.gen(function* () {
-    const { aggregates } = yield* Internals;
-    const events = yield* aggregates.get(aggregate)!.events!(id);
-    return events.map(
-      (row) => [row.envelope.seq, (row.event as { readonly _tag: string })._tag] as const,
-    );
-  });
+const stored = Effect.fn(function* (aggregate: string, id: string) {
+  const { aggregates } = yield* Internals;
+  const events = yield* aggregates.get(aggregate)!.events!(id);
+  return events.map(
+    (row) => [row.envelope.seq, (row.event as { readonly _tag: string })._tag] as const,
+  );
+});
 
 /** Sam, with one account that has a deposit and two notes, read by every view and projection. */
 const seeded = Effect.gen(function* () {

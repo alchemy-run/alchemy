@@ -99,7 +99,7 @@ it.effect("a risky withdrawal freezes the account", () =>
 
 ## Prove it
 
-A story tests the cases you thought of. An [invariant](https://alchemy.run/domain/verifying-models) is a predicate that must hold in every case. One test proves each aggregate's invariants for every state and every input, then explores every short sequence of commands for one that breaks a rule.
+A story tests the cases you thought of. An [invariant](https://alchemy.run/domain/verifying-models) is a predicate that must hold in every case. One test proves each rule for every state and every input, then searches for a sequence of commands that breaks what it could not prove.
 
 ```typescript
 // rules sit on the aggregate, beside decide
@@ -110,20 +110,17 @@ invariants: {
 
 // one test verifies every rule in the model
 it.effect("the bank keeps its promises", () =>
-  Verify.model(Bank, { apis: [CustomerApi, SupportApi], story }),
+  Verify.model(Bank, { apis: [CustomerApi, SupportApi] }),
 );
 ```
 
 ```
-Proved: for every state and every input, after any number of commands
-  ✓ Account.NeverOverdrawn
-  ✓ Account.AClosedAccountStaysClosed
-
-Checked: every sequence of up to 2 commands (19,641 sequences, 10,648 states)
-  ✓ Bank.TransfersLoseNoMoney
+  ✓ Bank.TransfersLoseNoMoney: proved, of every state and every input
+  ✓ Account.NeverOverdrawn: proved, of every state and every input
+  ✓ Account.AClosedAccountStaysClosed: proved, of every state and every input
 ```
 
-A broken invariant fails with the shortest sequence that breaks it, written as a story. An [AI process](https://alchemy.run/ai) sends the same commands as anyone else, so every rule you proved holds whatever the agent does.
+A broken invariant fails with the shortest sequence of commands that breaks it. An [AI process](https://alchemy.run/ai) sends the same commands as anyone else, so every rule you proved holds whatever the agent does.
 
 ## Ground it in a real platform
 

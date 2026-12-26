@@ -294,7 +294,7 @@ export const DnssecProvider = () =>
       // 3. Sync — patch only when the observed state differs from the
       //    desired one.
       if (!matchesDesired(observed, news, desiredStatus)) {
-        observed = yield* dns.patchDnssec({
+        observed = yield* dns.editDnssec({
           zoneId,
           status: desiredStatus,
           dnssecMultiSigner: news.dnssecMultiSigner,
@@ -334,7 +334,7 @@ export const DnssecProvider = () =>
         // Skip the call when it's already off (idempotent re-delete).
         if (statusFamily(observed.status) === "disabled") return;
         yield* dns
-          .patchDnssec({ zoneId, status: "disabled" })
+          .editDnssec({ zoneId, status: "disabled" })
           .pipe(Effect.catchTag("InvalidRoute", () => Effect.void));
         return;
       }
@@ -349,7 +349,7 @@ export const DnssecProvider = () =>
         return;
       }
       yield* dns
-        .patchDnssec({
+        .editDnssec({
           zoneId,
           status: "active",
           dnssecMultiSigner: output.initialMultiSigner,
@@ -412,7 +412,7 @@ const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefi
 
 const toAttributes = (
   zoneId: string,
-  observed: dns.GetDnssecResponse | dns.PatchDnssecResponse,
+  observed: dns.GetDnssecResponse | dns.EditDnssecResponse,
   initial: InitialDnssec,
 ): DnssecAttributes => ({
   zoneId,

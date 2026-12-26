@@ -1,4 +1,4 @@
-import * as certificateAuthorities from "@distilled.cloud/cloudflare/certificate-authorities";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -148,7 +148,7 @@ export const HostnameAssociationProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          certificateAuthorities.getHostnameAssociation({ zoneId: zone.id }).pipe(
+          ssl.getCertificateAuthorityHostnameAssociation({ zoneId: zone.id }).pipe(
             Effect.map((observed): HostnameAssociationAttributes | undefined => {
               const hostnames = [...(observed.hostnames ?? [])];
               // An empty list is the singleton's "unconfigured"
@@ -220,7 +220,7 @@ export const HostnameAssociationProvider = () =>
           : typeof olds?.mtlsCertificateId === "string"
             ? olds.mtlsCertificateId
             : undefined;
-      const observed = yield* certificateAuthorities.getHostnameAssociation({
+      const observed = yield* ssl.getCertificateAuthorityHostnameAssociation({
         zoneId,
         mtlsCertificateId,
       });
@@ -247,7 +247,7 @@ export const HostnameAssociationProvider = () =>
 
       // 1. Observe — the association always "exists" (possibly empty);
       //    read the live hostname list.
-      const observed = yield* certificateAuthorities.getHostnameAssociation({
+      const observed = yield* ssl.getCertificateAuthorityHostnameAssociation({
         zoneId,
         mtlsCertificateId,
       });
@@ -258,7 +258,7 @@ export const HostnameAssociationProvider = () =>
       if (hostnameSetEquals(current, desired)) {
         return { zoneId, mtlsCertificateId, hostnames: current };
       }
-      const updated = yield* certificateAuthorities.putHostnameAssociation({
+      const updated = yield* ssl.updateCertificateAuthorityHostnameAssociation({
         zoneId,
         mtlsCertificateId,
         hostnames: desired,
@@ -279,12 +279,12 @@ export const HostnameAssociationProvider = () =>
       // stale hostnames would come back attached to the new upload. Failing
       // here keeps the CA (deleted after this) in place instead.
       const clear = Effect.gen(function* () {
-        yield* certificateAuthorities.putHostnameAssociation({
+        yield* ssl.updateCertificateAuthorityHostnameAssociation({
           zoneId: output.zoneId,
           mtlsCertificateId: output.mtlsCertificateId,
           hostnames: [],
         });
-        const observed = yield* certificateAuthorities.getHostnameAssociation({
+        const observed = yield* ssl.getCertificateAuthorityHostnameAssociation({
           zoneId: output.zoneId,
           mtlsCertificateId: output.mtlsCertificateId,
         });

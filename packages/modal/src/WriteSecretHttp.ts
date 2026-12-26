@@ -1,7 +1,7 @@
 import * as secret from "@distilled.cloud/modal/secret";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import { makeModalBinding } from "./BindingHttp.ts";
 import { operations } from "./internal.ts";
 import type { Secret } from "./Secret.ts";
@@ -24,7 +24,7 @@ export const makeWriteSecretClient = (
       const { metadata } = yield* ops.getInfo({ secretId: id });
       const values = Object.entries(env).map(([key, value]) => ({
         key,
-        value: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+        value: reveal(value),
       }));
       const removed = (metadata?.keys ?? []).filter((key) => !(key in env));
       yield* ops.update({

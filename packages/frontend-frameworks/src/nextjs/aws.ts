@@ -185,11 +185,7 @@ const runOpenNextBuild = (options: {
       // `BuildChild`: an inherited NODE_ENV (left by an in-process dev server
       // in the same long-lived process) breaks prerendering `/_global-error`
       // ("Cannot read properties of null (reading 'useContext')").
-      const env = yield* Effect.sync(() => ({
-        ...process.env,
-        NODE_ENV: "production",
-        ...options.env,
-      }));
+      const env = { NODE_ENV: "production", ...options.env };
       const child = yield* ChildProcess.make(
         "node",
         [options.cli, "build", "--config-path", options.configPath, ...options.extraArgs],
@@ -199,6 +195,7 @@ const runOpenNextBuild = (options: {
           stdout: "pipe",
           stderr: "pipe",
           env,
+          extendEnv: true,
         },
       ).pipe(
         Effect.mapError(fail("Failed to spawn the @opennextjs/aws build CLI (is `node` on PATH?)")),

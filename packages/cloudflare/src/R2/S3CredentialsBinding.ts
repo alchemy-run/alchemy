@@ -77,13 +77,16 @@ export const bindS3Credentials = Effect.fn(function* (
         Effect.map((secretAccessKey): WorkerBinding => ({
           type: "secret_text",
           name: bindingName,
-          text: JSON.stringify({
-            endpoint: liveEndpoint(accountId, jurisdiction),
-            bucketName,
-            region: "auto",
-            accessKeyId: tokenId,
-            secretAccessKey,
-          } satisfies S3CredentialsValue),
+          // `Redacted`, so the secret access key is sealed in state.
+          text: Redacted.make(
+            JSON.stringify({
+              endpoint: liveEndpoint(accountId, jurisdiction),
+              bucketName,
+              region: "auto",
+              accessKeyId: tokenId,
+              secretAccessKey,
+            } satisfies S3CredentialsValue),
+          ),
         })),
       ),
     ),

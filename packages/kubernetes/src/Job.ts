@@ -11,8 +11,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { captureServices } from "alchemy/Runtime/CaptureServices";
 import type { HostRuntimeContext } from "alchemy/Runtime/Process";
-import { packEnvValueKeepRedacted, unpackEnvValue, RuntimeContext } from "alchemy/RuntimeContext";
+import { packEnvValueKeepRedacted, readEnvValue, RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags } from "alchemy/Tags";
 import { unwrapRedacted } from "alchemy/Util/data";
@@ -452,12 +453,11 @@ export const Job: Platform<Job, JobServices, JobShape, JobRuntimeContext> = Plat
             env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
             return key;
           }),
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- runtime ctx.get must read raw env, never Config (see unpackEnvValue)
-        get: <T>(key: string) => Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T),
+        get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
         run: (effect: Effect.Effect<void, never, any>) =>
-          Effect.sync(() => {
+          Effect.map(captureServices(), (services) => {
             // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- host programs keep their own requirements; the generated entry satisfies them
-            runners.push(effect);
+            runners.push(Effect.provide(effect, services));
           }),
         serve: ((_handler, options) =>
           Effect.sync(() => {

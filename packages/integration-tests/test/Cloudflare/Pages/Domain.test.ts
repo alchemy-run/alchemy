@@ -37,7 +37,7 @@ const forbiddenRetry = {
 } as const;
 
 const getDomain = (accountId: string, projectName: string, domainName: string) =>
-  pages.getProjectDomain({ accountId, projectName, domainName }).pipe(Effect.retry(forbiddenRetry));
+  pages.getDomain({ accountId, projectName, domainName }).pipe(Effect.retry(forbiddenRetry));
 
 // Attaching a domain is asynchronous: the attachment, its zone tag and
 // validation/verification blocks propagate across Cloudflare's edge a beat
@@ -46,7 +46,7 @@ const getDomain = (accountId: string, projectName: string, domainName: string) =
 // observable with a status. We assert reachability — NOT a terminal `active`
 // status, since certificate issuance needs a real CNAME and stays pending.
 const waitForDomain = (accountId: string, projectName: string, domainName: string) =>
-  pages.getProjectDomain({ accountId, projectName, domainName }).pipe(
+  pages.getDomain({ accountId, projectName, domainName }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden" || e._tag === "PagesDomainNotFound",
       schedule: Schedule.spaced("2 seconds"),
@@ -72,7 +72,7 @@ const expectDomainGone = (accountId: string, projectName: string, domainName: st
 // Purge leftovers from interrupted runs so deterministically-named tests
 // start from a clean slate (deleting the project detaches its domains).
 const purgeProject = (accountId: string, projectName: string) =>
-  pages.deleteProject({ accountId, projectName }).pipe(
+  pages.deletePage({ accountId, projectName }).pipe(
     Effect.catchTag("ProjectNotFound", () => Effect.void),
     Effect.retry(forbiddenRetry),
   );

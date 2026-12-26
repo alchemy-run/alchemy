@@ -1,0 +1,220 @@
+---
+title: AgentCore Runtime
+description: Host an AI process on AgentCore Runtime with a microVM for each session, run Claude Code in it, or use a Runtime's sessions as any harness's sandboxes.
+---
+
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+An **AgentCore Runtime** hosts a program in a container image and runs it in a microVM for each **session**. A caller names the session with an id of at least 33 characters. The first call with a new id starts a microVM, later calls with the same id reach the same one, and nothing in one session can see another's memory, disk or processes.
+
+That makes a Runtime two things for an [AI process](/ai/processes). It can be the process's [host](/ai/hosting): every session of the process lives in a microVM of its own, with a harness like Claude Code running beside your program. Or it can be the process's [sandboxes](/ai/sandboxes): the harness runs elsewhere, and each sandbox is a session of the Runtime.
+
+## How a Session runs
+
+A session is **active** while it answers a call, and **idle** between calls. After 15 minutes idle, or 8 hours in all, AgentCore stops its microVM. The session isn't gone: the next call with its id starts a fresh microVM and carries on. What the old microVM held in memory or on its own disk is lost.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "ana", label: "session-ana" },
+    { id: "sam", label: "session-sam" },
+  ]}
+  bars={[
+    { lane: "ana", start: 0, end: 0.6, tone: "warn" },
+    { lane: "ana", start: 0.6, end: 1.8, label: "call" },
+    { lane: "ana", start: 2.4, end: 3.4, label: "call" },
+    { lane: "ana", start: 3.4, end: 5.4, tone: "muted", label: "idle" },
+    { lane: "ana", start: 7.2, end: 7.8, tone: "warn" },
+    { lane: "ana", start: 7.8, end: 9.2, label: "call" },
+    { lane: "sam", start: 1.2, end: 1.8, tone: "warn" },
+    { lane: "sam", start: 1.8, end: 3.2, label: "call" },
+    { lane: "sam", start: 3.8, end: 4.9, label: "call" },
+  ]}
+  marks={[{ at: 5.4, label: "idle timeout: microVM stops" }]}
+  legend={[{ tone: "accent", label: "call" }, { tone: "warn", label: "microVM starts" }]}
+  caption="Each session id gets a microVM of its own. session-ana sits idle past the timeout, so its microVM stops, and its next call starts a new one."
+/>
+
+A session's files outlive its microVM only on mounted storage; see [Workspaces](/aws/bedrock/workspaces).
+
+## Run Claude Code in each Session
+
+`ClaudeCode.Harness` runs the Claude Code CLI itself, headless. `AI.LocalSandboxes` makes the machine your program runs on its sandbox, which on a Runtime is the session's own microVM, so Claude Code runs beside your program:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart } from "./Models.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
+          AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+        ),
+      ),
+    ),
+  ),
+);
+```
+
+`AIAWS.Model` grants the model to the role of the host that provides it: here the Runtime's role, which Claude Code calls Bedrock with, so no key enters the microVM. `AIAWS.AgentCoreWorkspaces` mounts session storage and gives each session a directory on it, where Claude Code works and keeps its transcript.
+
+## Host the Processes on the Runtime
+
+`AIAWS.AgentCoreSessions` declares the Runtime and hosts every process in the Layer on it. Give it the Runtime's name and props, with Claude Code installed in its image:
+
+```typescript title="src/Sessions.ts"
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import { Live } from "./Layers.ts";
+
+export default AIAWS.AgentCoreSessions(
+  "Engineers",
+  {
+    main: import.meta.filename,
+    docker: {
+      base: "node:22-bookworm",
+      setup: ["npm install -g bun @anthropic-ai/claude-code && npm cache clean --force"],
+    },
+  },
+  Live,
+);
+```
+
+The image is built for ARM64, so the machine that deploys needs Docker's emulation (Docker Desktop has it).
+
+## Reach a Session from your app
+
+Whatever serves your app provides `Sessions`, and holds a session by its key. Each call is an `InvokeAgentRuntime` to that session's microVM, made as the caller's role, so the caller holds none of the session's grants:
+
+```typescript title="src/Api.ts"
+import * as Lambda from "@alchemy.run/aws/Lambda";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Engineer } from "./Engineer.process.ts";
+import Sessions from "./Sessions.ts";
+
+export default class Api extends Lambda.Function<Api>()(
+  "Api",
+  { main: import.meta.url, functionUrl: true },
+  Effect.gen(function* () {
+    const engineer = yield* Engineer;
+    return {
+      fetch: Effect.gen(function* () {
+        const url = new URL((yield* HttpServerRequest).originalUrl);
+        const session = engineer.get(url.searchParams.get("session") ?? "pr-142");
+        return yield* HttpServerResponse.json(yield* session.prompt(url.searchParams.get("text") ?? ""));
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Sessions)),
+) {}
+```
+
+## Your Tools run in the microVM
+
+A [tool](/ai/tools) of yours, an [MCP server](/ai/mcp-servers)'s tools and [code mode](/ai/code-mode) programs run in your program, and here your program is in the session's microVM. Claude Code sees your tools as one MCP server. A tool runs as the Runtime's role, with the bindings your program made, so a binding that holds a secret fails the deploy unless it runs in a [gateway](/ai/sandbox-gateway); see [Identity and Keys](/aws/bedrock/identity).
+
+## Use a Runtime as another Harness's Sandboxes
+
+To keep your program on a Lambda Function, give its harness sandboxes on a Runtime instead. `AIAWS.AgentCoreSandboxes` makes each sandbox one session of the Runtime, a microVM started from its image the first time it is used:
+
+```typescript title="src/Sandboxes.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+import * as Layer from "effect/Layer";
+
+const Base = AWS.Bedrock.ToolRunner("MyBase", {
+  packages: ["git", "curl", "nodejs", "npm"],
+});
+
+export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
+```
+
+Provide it where the harness's sandboxes come from, in place of [another platform's](/ai/sandboxes). Claude Code then runs in the sandbox one command at a time, and your tools stay in the Function. A started command's output is followed over one request and takes no input.
+
+`AI.EphemeralWorkspaces` keeps a sandbox's files in its microVM, so the next `open` after an idle stop starts an empty one. Give the sandboxes a workspace that lasts to keep them:
+
+```diff lang="typescript" title="src/Sandboxes.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+import * as Layer from "effect/Layer";
+
+const Base = AWS.Bedrock.ToolRunner("MyBase", {
+  packages: ["git", "curl", "nodejs", "npm"],
+});
+
+-export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
++export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces()));
+```
+
+The workspace is mounted on `MyBase`, the Runtime the sandboxes run on, not on the Function. `suspend` then stops the session, which stops paying for it, and its files are there when it is opened again. `remove` deletes the sandbox's directory before it stops the session. Any [workspaces Layer](/aws/bedrock/workspaces) fits here, `AIAWS.EfsWorkspaces` included.
+
+## Versions and Endpoints
+
+A Runtime is immutable once deployed. Each deploy that changes the program, its bindings or a setting makes a new **version**, and new sessions start on it. A **Runtime endpoint** stays on the version it names, for callers you move by hand:
+
+```typescript
+const stable = yield* AWS.BedrockAgentCore.RuntimeEndpoint("Stable", {
+  agentRuntimeId: agent.agentRuntimeId,
+  agentRuntimeVersion: "1",
+});
+```
+
+## Settings
+
+`lifecycleConfiguration` changes the idle timeout and the maximum lifetime, in seconds. `networkConfiguration` is `PUBLIC` by default, which lets a session reach the internet; `VPC` mode puts sessions in your subnets. `platformVersion: "V2"` starts each microVM from a snapshot, and is what mounts need; a Runtime with mounts uses it unless told otherwise.
+
+## Without a Process
+
+A Runtime with a `main` hosts any program. Each invocation reaches its `fetch` as `POST /invocations`, and what it binds lands on the Runtime's role, like a Lambda Function's:
+
+```typescript title="src/MyAgent.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Notes = AWS.S3.Bucket("Notes", {});
+
+export class MyAgent extends AWS.BedrockAgentCore.Runtime<MyAgent>()("MyAgent") {}
+
+export default MyAgent.make(
+  { main: import.meta.filename },
+  Effect.gen(function* () {
+    const putObject = yield* AWS.S3.PutObject(Notes);
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { note } = (yield* request.json) as { note: string };
+        yield* putObject({ Key: `notes/${note}.txt`, Body: note });
+        return yield* HttpServerResponse.json({ wrote: note });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(AWS.S3.PutObjectHttp)),
+);
+```
+
+`AWS.BedrockAgentCore.InvokeAgentRuntime` grants a caller's role the invocation, and sends a payload to one session:
+
+```typescript
+// init
+const invoke = yield* AWS.BedrockAgentCore.InvokeAgentRuntime(MyAgent);
+
+// runtime
+const response = yield* invoke({
+  runtimeSessionId: `user-${userId}-conversation-${conversationId}`,
+  payload: JSON.stringify({ note: "hello" }),
+});
+```
+
+On platform version `V2`, a session created with a user's identity is pinned to that user. `AWS.BedrockAgentCore.StopRuntimeSession` stops a session's microVM before its idle timeout.
+
+Next, keep each session's files across idle stops and deploys with [Workspaces](/aws/bedrock/workspaces).

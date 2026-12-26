@@ -1,6 +1,7 @@
 import type { IamAction } from "@alchemy.run/aws/IAM/actions.generated";
 import {
   normalizePolicyDocument,
+  policyDocumentsEqual,
   stringifyPolicyDocument,
   type PolicyDocument,
   type ServiceControlPolicyDocument,
@@ -100,6 +101,44 @@ describe(
       expect(normalizePolicyDocument(document)).toContain(
         '"Action":["s3:GetObject","s3:ListBucket"]',
       );
+    });
+  },
+);
+
+describe(
+  "policyDocumentsEqual",
+  { tags: ["unit", "provider:aws", "provider:aws:iam", "local"] },
+  () => {
+    const declared: PolicyDocument = {
+      Version: "2012-10-17",
+      Statement: [{ Effect: "Allow", Action: ["s3:ListBucket"], Resource: "*" }],
+    };
+
+    it("ignores key order and one-item lists written as scalars", () => {
+      expect(
+        policyDocumentsEqual(declared, {
+          Statement: [{ Resource: ["*"], Action: ["s3:ListBucket"], Effect: "Allow" }],
+          Version: "2012-10-17",
+        }),
+      ).toBe(true);
+    });
+
+    it("detects a changed value", () => {
+      expect(
+        policyDocumentsEqual(declared, {
+          ...declared,
+          Statement: [{ Effect: "Deny", Action: ["s3:ListBucket"], Resource: "*" }],
+        }),
+      ).toBe(false);
+    });
+
+    it("keeps the order of multi-value lists", () => {
+      expect(
+        policyDocumentsEqual(document, {
+          ...document,
+          Statement: [{ ...document.Statement[0], Action: ["s3:ListBucket", "s3:GetObject"] }],
+        }),
+      ).toBe(false);
     });
   },
 );

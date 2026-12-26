@@ -1,6 +1,6 @@
 import * as automation from "@distilled.cloud/azure/automation";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -13,16 +13,10 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import {
-  accountOwnedByStage,
-  childNuke,
-  createChildName,
-  reveal,
-  sameName,
-  sameText,
-} from "./Common.ts";
+import { accountOwnedByStage, childNuke, createChildName, sameName, sameText } from "./Common.ts";
 
 export type SourceControlType = "GitHub" | "VsoGit" | "VsoTfvc";
 
@@ -173,14 +167,20 @@ const toAttrs = (
 });
 
 const toToken = (token: SourceControlSecurityToken) => ({
-  accessToken: reveal(token.accessToken) as string,
-  refreshToken:
-    token.refreshToken === undefined ? undefined : (reveal(token.refreshToken) as string),
+  accessToken: token.accessToken,
+  refreshToken: token.refreshToken,
+  tokenType: token.tokenType ?? "PersonalAccessToken",
+});
+
+const toRequestToken = (token: SourceControlSecurityToken) => ({
+  accessToken: token.accessToken,
+  refreshToken: token.refreshToken,
   tokenType: token.tokenType ?? "PersonalAccessToken",
 });
 
 const sameToken = (a: SourceControlSecurityToken | undefined, b: SourceControlSecurityToken) =>
-  a !== undefined && JSON.stringify(toToken(a)) === JSON.stringify(toToken(b));
+  // deepEqual compares the tokens by value.
+  a !== undefined && deepEqual(toToken(a), toToken(b));
 
 export const SourceControlProvider = () =>
   Provider.succeed(SourceControl, {
@@ -199,7 +199,8 @@ export const SourceControlProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.automationAccount, output.automationAccount) ||
@@ -258,7 +259,7 @@ export const SourceControlProvider = () =>
           properties: {
             repoUrl: news.repoUrl,
             sourceType: news.sourceType,
-            securityToken: toToken(news.securityToken),
+            securityToken: toRequestToken(news.securityToken),
             ...desired,
           },
         });
@@ -284,7 +285,7 @@ export const SourceControlProvider = () =>
             properties: {
               ...desired,
               description: desired.description ?? "",
-              securityToken: tokenChanged ? toToken(news.securityToken) : undefined,
+              securityToken: tokenChanged ? toRequestToken(news.securityToken) : undefined,
             },
           });
         }

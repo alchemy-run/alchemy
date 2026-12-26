@@ -32,7 +32,7 @@ test.provider.skipIf(entitled)(
       yield* stack.destroy();
 
       const error = yield* zeroTrust
-        .createDeviceDexTest({
+        .createDexTest({
           accountId,
           name: "alchemy-dex-entitlement-probe",
           enabled: true,
@@ -82,7 +82,7 @@ test.provider.skipIf(!entitled)(
       expect(created.interval).toEqual("0h30m0s");
       expect(created.enabled).toEqual(true);
 
-      const live = yield* zeroTrust.getDeviceDexTest({
+      const live = yield* zeroTrust.getDexTest({
         accountId,
         dexTestId: created.testId,
       });
@@ -112,7 +112,7 @@ test.provider.skipIf(!entitled)(
       yield* stack.destroy();
 
       const gone = yield* zeroTrust
-        .getDeviceDexTest({ accountId, dexTestId: created.testId })
+        .getDexTest({ accountId, dexTestId: created.testId })
         .pipe(Effect.flip);
       expect(gone._tag).toEqual("DexTestNotFound");
     }).pipe(logLevel),

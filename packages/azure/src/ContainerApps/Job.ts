@@ -4,7 +4,7 @@ import * as containerregistry from "@distilled.cloud/azure/containerregistry";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
@@ -12,12 +12,11 @@ import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
 import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
-import { packEnvValue, type RuntimeContext } from "alchemy/RuntimeContext";
+import { splitEnvStrings, type RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Scope } from "effect/Scope";
 import {
@@ -37,6 +36,7 @@ import {
 import { managedIdentityHostBundle } from "../AzureBindings.ts";
 import { Registry } from "../ContainerRegistry/Registry.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import {
@@ -792,12 +792,6 @@ const makeBundler = Effect.gen(function* () {
   });
 });
 
-const envString = (value: unknown): string =>
-  typeof value === "string" ? value : packEnvValue(value);
-
-/** How `packEnvValue` encodes a `Redacted` value. */
-const REDACTED_MARKER = /^\{"_tag":"Redacted",/;
-
 /** Job secret holding the env var `key` (lowercase letters, digits, `-`). */
 const envSecretName = (key: string) =>
   `env-${key
@@ -807,22 +801,20 @@ const envSecretName = (key: string) =>
 
 /**
  * Container env vars and the job secrets backing the secret ones: a
- * `Redacted` value (or one packed as Redacted) becomes a job secret
- * referenced with `secretRef`.
+ * `Redacted` value becomes a job secret referenced with `secretRef`.
  */
 const toEnv = (vars: Record<string, unknown>) => {
+  const { plain, secrets: secretValues } = splitEnvStrings(vars);
   const env: app.EnvironmentVar[] = [];
   const secrets: app.Secret[] = [];
-  for (const key of Object.keys(vars).sort()) {
-    const value = vars[key];
-    if (value === undefined) continue;
-    const packed = Redacted.isRedacted(value) ? packEnvValue(value) : envString(value);
-    if (REDACTED_MARKER.test(packed)) {
+  for (const key of Object.keys({ ...plain, ...secretValues }).sort()) {
+    const secret = secretValues[key];
+    if (secret !== undefined) {
       const secretRef = envSecretName(key);
-      secrets.push({ name: secretRef, value: packed });
+      secrets.push({ name: secretRef, value: secret });
       env.push({ name: key, secretRef });
     } else {
-      env.push({ name: key, value: packed });
+      env.push({ name: key, value: plain[key] });
     }
   }
   return { env, secrets };
@@ -984,8 +976,10 @@ export const JobProvider = () =>
           });
         }),
 
-        diff: Effect.fn(function* ({ news, output }) {
-          if (!isResolved(news) || output === undefined) return undefined;
+        diff: Effect.fn(function* ({ news: desired, output }) {
+          const news = stripExportEffects(desired);
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as JobProps;
           if (
             (props.resourceGroup !== undefined &&

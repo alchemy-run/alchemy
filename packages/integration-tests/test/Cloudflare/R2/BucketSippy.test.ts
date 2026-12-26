@@ -83,7 +83,7 @@ test.provider(
 
       // Disabling Sippy when it was never enabled succeeds — the
       // provider's `delete` is idempotent by construction.
-      const disabled = yield* r2.deleteBucketSippy({
+      const disabled = yield* r2.disableBucketSippy({
         accountId,
         bucketName: bucket.bucketName,
       });
@@ -93,20 +93,22 @@ test.provider(
       // `InvalidUpstreamCredentials` tag (code 10063) — the error a
       // failed reconcile propagates.
       const putError = yield* r2
-        .putBucketSippy({
+        .enableBucketSippy({
           accountId,
           bucketName: bucket.bucketName,
           source: {
             provider: "aws",
             bucket: "alchemy-nonexistent-source",
             region: "us-east-1",
-            accessKeyId: "AKIAFAKEFAKEFAKEFAKE",
-            secretAccessKey: "fakefakefakefakefakefakefakefakefakefake",
+            accessKeyId: Redacted.make("AKIAFAKEFAKEFAKEFAKE"),
+            secretAccessKey: Redacted.make("fakefakefakefakefakefakefakefakefakefake"),
           },
           destination: {
             provider: "r2",
-            accessKeyId: "deadbeefdeadbeefdeadbeefdeadbeef",
-            secretAccessKey: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            accessKeyId: Redacted.make("deadbeefdeadbeefdeadbeefdeadbeef"),
+            secretAccessKey: Redacted.make(
+              "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            ),
           },
         })
         .pipe(Effect.flip);

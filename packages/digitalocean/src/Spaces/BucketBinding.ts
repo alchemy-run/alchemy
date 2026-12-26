@@ -77,14 +77,14 @@ const grantOnBucket = Effect.fn(function* (
  */
 const scopeOf = Effect.fn(function* (bucket: Bucket, access: SpacesAccess) {
   const runtime = yield* CurrentRuntimeContext;
-  const read = (field: string) =>
+  const read = <T>(field: string) =>
     runtime === undefined
       ? Effect.succeed(undefined)
-      : runtime.get<string | Redacted.Redacted<string>>(envKey(bucket, access, field));
-  const accessKeyId = yield* read("access_key");
-  const secretAccessKey = yield* read("secret_key");
-  const bucketName = yield* read("bucket");
-  const region = yield* read("region");
+      : runtime.get<T>(envKey(bucket, access, field));
+  const accessKeyId = yield* read<string>("access_key");
+  const secretAccessKey = yield* read<Redacted.Redacted<string>>("secret_key");
+  const bucketName = yield* read<string>("bucket");
+  const region = yield* read<string>("region");
   if (
     accessKeyId === undefined ||
     secretAccessKey === undefined ||
@@ -93,15 +93,7 @@ const scopeOf = Effect.fn(function* (bucket: Bucket, access: SpacesAccess) {
   ) {
     return undefined;
   }
-  const plain = (value: string | Redacted.Redacted<string>) =>
-    typeof value === "string" ? value : Redacted.value(value);
-  return {
-    bucketName: plain(bucketName),
-    region: plain(region),
-    accessKeyId: plain(accessKeyId),
-    secretAccessKey:
-      typeof secretAccessKey === "string" ? Redacted.make(secretAccessKey) : secretAccessKey,
-  } satisfies SpacesScope;
+  return { bucketName, region, accessKeyId, secretAccessKey } satisfies SpacesScope;
 });
 
 const signedWith = (scope: SpacesScope) =>

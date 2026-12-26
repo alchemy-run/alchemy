@@ -1,5 +1,5 @@
 import * as LocalFlagship from "@alchemy.run/cloudflare-runtime/core/bindings/flagship";
-import * as flagship from "@distilled.cloud/cloudflare/flagship";
+import * as flagship from "@distilled.cloud/cloudflare/unstable/flagship";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -44,7 +44,7 @@ export type FlagConditionOperator =
  * Value a flat condition compares against — a scalar, a JSON object, or a
  * list (for `in` / `not_in`).
  */
-export type FlagConditionValue = string | number | boolean | { [key: string]: unknown } | unknown[];
+export type FlagConditionValue = flagship.JsonValue;
 
 export type FlagCondition =
   | {

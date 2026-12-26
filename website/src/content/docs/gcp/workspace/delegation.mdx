@@ -1,0 +1,80 @@
+---
+title: Workspace & delegation
+description: How GCP.Directory resources reach Google Workspace — a service account with domain-wide delegation acting as one of your Workspace administrators, signed by your GCP profile without a key.
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+import Boundaries from "../../../../components/diagrams/Boundaries.astro";
+
+Google Workspace is a separate system from Google Cloud: its users, groups and domains belong to a Workspace account (or a free Cloud Identity account), and Workspace admin roles, not GCP IAM, decide who may change them. `GCP.Directory` resources reach it by acting as one of your Workspace administrators.
+
+## Two systems, one Google login
+
+Your GCP profile signs in to Google Cloud, and IAM decides what it may do there. A Workspace account knows nothing about that IAM: a project Owner has no power over Workspace users. To change the Directory, a call has to come from a Workspace administrator.
+
+**Domain-wide delegation** bridges the two. A Workspace super administrator allows one service account to act as any user in the account, for a fixed list of OAuth scopes. `GCP.Directory` resources use that service account to act as the administrator you name.
+
+<Boundaries
+  nodes={[
+    { id: "you", label: "your profile", type: "gcloud login or key", col: 0, row: 0 },
+    { id: "sa", label: "directory@", type: "service account", col: 0, row: 1, tone: "accent" },
+    { id: "admin", label: "admin@", type: "Workspace admin", col: 1, row: 1 },
+    { id: "users", label: "users & groups", type: "Directory", col: 2, row: 1 },
+  ]}
+  zones={[
+    { id: "gcp", label: "my-project", type: "Google Cloud", nodes: ["you", "sa"] },
+    { id: "workspace", label: "example.com", type: "Google Workspace", nodes: ["admin", "users"], labelAt: "right" },
+  ]}
+  links={[
+    { from: "you", to: "sa", label: "signs as" },
+    { from: "sa", to: "admin", kind: "tunnel", label: "acts as" },
+    { from: "admin", to: "users", label: "manages" },
+  ]}
+  caption="Your profile asks IAM Credentials to sign a token for the service account, naming the admin as its subject. Workspace accepts it because a super administrator allowed that service account through domain-wide delegation. Only GCP.Directory resources cross this wall; every other GCP resource keeps your profile's own token."
+/>
+
+Your profile signs the delegated token through IAM Credentials, so no service-account key is downloaded. The identity your profile signs in as needs `roles/iam.serviceAccountTokenCreator` on the service account:
+
+```sh
+gcloud iam service-accounts add-iam-policy-binding directory@my-project.iam.gserviceaccount.com \
+  --member=user:you@example.com \
+  --role=roles/iam.serviceAccountTokenCreator
+```
+
+## Allow the scopes
+
+In the Admin console, under **Security › Access and data control › API controls › Domain-wide delegation**, add the service account's client ID with the scopes of the resources your Stack uses. Each resource asks only for its own scope, so you can leave out the rest:
+
+| Resource | Scope |
+| --- | --- |
+| `GCP.Directory.User` | `https://www.googleapis.com/auth/admin.directory.user` |
+| `GCP.Directory.Group`, `GCP.Directory.GroupMember` | `https://www.googleapis.com/auth/admin.directory.group` |
+| `GCP.Directory.OrgUnit` | `https://www.googleapis.com/auth/admin.directory.orgunit` |
+| `GCP.Directory.Domain` | `https://www.googleapis.com/auth/admin.directory.domain` |
+
+Enable the Admin SDK API (`admin.googleapis.com`) on the service account's project.
+
+## Add it to your profile
+
+The GCP profile asks about Workspace at the end of `alchemy profile edit`. The answer defaults to no, so a plain GCP setup is unchanged:
+
+```text
+? Manage Google Workspace users and groups (GCP.Directory)?  Yes
+? Workspace admin to act as                                  admin@example.com
+? Service account with domain-wide delegation                directory@my-project.iam.gserviceaccount.com
+```
+
+Without prompts, set the same two fields:
+
+<PackageManagers script={`{run} alchemy profile edit --reconfigure GCP --method gcloud \\
+  --set configuration=work \\
+  --set workspaceAdmin=admin@example.com \\
+  --set workspaceServiceAccount=directory@my-project.iam.gserviceaccount.com`} />
+
+In CI, set `GOOGLE_WORKSPACE_ADMIN` and `GOOGLE_WORKSPACE_SERVICE_ACCOUNT` next to the GCP credentials. See [CI](/environments/ci).
+
+A `GCP.Directory` resource deployed without these settings fails before it calls Google, and the error names the two fields to set.
+
+:::note
+No Workspace subscription? A free Cloud Identity account has the same Directory of users, groups, organizational units and domains, without Gmail or Drive.
+:::

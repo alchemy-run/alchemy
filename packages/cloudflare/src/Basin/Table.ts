@@ -687,8 +687,8 @@ const syncMaintenance = (
       namespace,
       tableName,
     };
-    const { maintenanceConfig: observed } = yield* basin.getNamespacesTablesMaintenanceConfig(key);
-    const request: basin.UpdateNamespacesTablesMaintenanceConfigRequest = { ...key };
+    const { maintenanceConfig: observed } = yield* basin.getNamespaceTableMaintenanceConfig(key);
+    const request: basin.UpdateNamespaceTableMaintenanceConfigRequest = { ...key };
     let dirty = false;
 
     if (maintenance.compaction !== undefined) {
@@ -736,7 +736,7 @@ const syncMaintenance = (
       }
     }
 
-    if (dirty) yield* basin.updateNamespacesTablesMaintenanceConfig(request);
+    if (dirty) yield* basin.updateNamespaceTableMaintenanceConfig(request);
   });
 
 const toAttributes = (

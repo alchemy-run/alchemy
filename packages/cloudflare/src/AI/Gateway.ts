@@ -556,7 +556,7 @@ export const GatewayResourceProvider = () =>
       // returns 404 when the gateway is missing, which we tolerate so the
       // reconciler can fall through to create.
       const observed = yield* aiGateway
-        .getAiGateway({
+        .getGateway({
           accountId: acct,
           id: gatewayId,
         })
@@ -570,10 +570,10 @@ export const GatewayResourceProvider = () =>
         // resource if the generator's output for this id ever drifts.
         const request = { ...(yield* createRequest(id, news)), id: gatewayId };
         yield* aiGateway
-          .createAiGateway(request)
+          .createGateway(request)
           .pipe(
             Effect.catchTag("GatewayAlreadyExists", () =>
-              aiGateway.getAiGateway({ accountId: acct, id: request.id }),
+              aiGateway.getGateway({ accountId: acct, id: request.id }),
             ),
           );
       }
@@ -587,12 +587,12 @@ export const GatewayResourceProvider = () =>
         ...(yield* updateRequest(id, news, acct, observed?.authentication)),
         id: gatewayId,
       };
-      const gateway = yield* aiGateway.updateAiGateway(update);
+      const gateway = yield* aiGateway.updateGateway(update);
       return mapGateway(gateway, acct);
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* aiGateway
-        .deleteAiGateway({
+        .deleteGateway({
           accountId: output.accountId,
           id: output.gatewayId,
         })
@@ -600,7 +600,7 @@ export const GatewayResourceProvider = () =>
     }),
     lookup: Effect.fn(function* (props) {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* aiGateway.getAiGateway({ accountId, id: props.id }).pipe(
+      return yield* aiGateway.getGateway({ accountId, id: props.id }).pipe(
         Effect.map((gateway) => mapGateway(gateway, accountId)),
         Effect.catchTag("GatewayNotFound", () => Effect.undefined),
       );
@@ -611,7 +611,7 @@ export const GatewayResourceProvider = () =>
       const gatewayId = output?.gatewayId ?? (yield* createGatewayId(id, olds?.id));
       const acct = output?.accountId ?? accountId;
       return yield* aiGateway
-        .getAiGateway({
+        .getGateway({
           accountId: acct,
           id: gatewayId,
         })
@@ -626,7 +626,7 @@ export const GatewayResourceProvider = () =>
     // shape `read` produces (via `mapGateway`).
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* aiGateway.listAiGateways.pages({ accountId }).pipe(
+      return yield* aiGateway.listGateways.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -693,9 +693,9 @@ const resolveSpendLimits = (spendLimits: GatewaySpendLimits | null | undefined) 
 
 const mapGateway = (
   gateway:
-    | aiGateway.GetAiGatewayResponse
-    | aiGateway.CreateAiGatewayResponse
-    | aiGateway.UpdateAiGatewayResponse,
+    | aiGateway.GetGatewayResponse
+    | aiGateway.CreateGatewayResponse
+    | aiGateway.UpdateGatewayResponse,
   accountId: string,
 ): Gateway["Attributes"] => ({
   gatewayId: gateway.id,
@@ -847,7 +847,7 @@ const createRequest = Effect.fn(function* (id: string, props: GatewayProps | und
     logpushPublicKey: next.logpushPublicKey,
     zdr: next.zdr,
     workersAiBillingMode: next.workersAiBillingMode,
-  } satisfies aiGateway.CreateAiGatewayRequest;
+  } satisfies aiGateway.CreateGatewayRequest;
 });
 
 const updateRequest = Effect.fn(function* (
@@ -879,5 +879,5 @@ const updateRequest = Effect.fn(function* (
     spendLimits: next.spendLimits,
     zdr: next.zdr,
     workersAiBillingMode: next.workersAiBillingMode,
-  } satisfies aiGateway.UpdateAiGatewayRequest;
+  } satisfies aiGateway.UpdateGatewayRequest;
 });

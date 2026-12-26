@@ -80,11 +80,9 @@ const instance = <T>(resource: ResourceInput<T>): Effect.Effect<T> =>
 
 /** `https://<service>.<region>.amazonaws.com/v1/<signal>` in the stack's region. */
 const endpoint = (service: string, signal: string) =>
-  Output.fromEffect(
-    Effect.map(
-      AWSEnvironment.current,
-      ({ region }) => `https://${service}.${region}.amazonaws.com/v1/${signal}`,
-    ),
+  AWSEnvironment.current.pipe(
+    Effect.map(({ region }) => `https://${service}.${region}.amazonaws.com/v1/${signal}`),
+    Output.fromEffect,
   ) as Output.Output<string>;
 
 /**

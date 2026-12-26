@@ -8,7 +8,7 @@
  * server entry, and forces the server build to be **self-contained**
  * (`vite.ssr.noExternal: true`). The finishing pass writes a Node HTTP
  * program that serves `clientDirectory` first, then falls through to that
- * handler on `PORT` (default 3000), and answers `GET /health`.
+ * handler on `PORT` (default 3000), and answers `GET /__alchemy/health`.
  *
  * - **`integration`** — the adapter integration: registers itself via
  *   `setAdapter` at `astro:config:done` (rejecting a user-declared adapter

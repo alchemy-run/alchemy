@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -55,7 +56,7 @@ export default BdaTestFunction.make(
   },
   Effect.gen(function* () {
     const project = yield* BDA.DataAutomationProject("BindingsProject", {
-      projectDescription: "alchemy bindings test project",
+      projectDescription: Redacted.make("alchemy bindings test project"),
       standardOutputConfiguration: {
         document: {
           extraction: {
@@ -72,10 +73,10 @@ export default BdaTestFunction.make(
     });
     const blueprint = yield* BDA.Blueprint("BindingsBlueprint", {
       type: "DOCUMENT",
-      schema: INVOICE_SCHEMA,
+      schema: Redacted.make(INVOICE_SCHEMA),
     });
     const library = yield* BDA.DataAutomationLibrary("BindingsLibrary", {
-      libraryDescription: "alchemy bindings test library",
+      libraryDescription: Redacted.make("alchemy bindings test library"),
     });
     // Bedrock Data Automation reads the input and writes the output with the
     // CALLER's S3 permissions (forward access sessions), so the Lambda role
@@ -216,7 +217,9 @@ export default BdaTestFunction.make(
                   {
                     vocabulary: {
                       language: "EN",
-                      phrases: [{ text: "Alchemy", displayAsText: "Alchemy" }],
+                      phrases: [
+                        { text: Redacted.make("Alchemy"), displayAsText: Redacted.make("Alchemy") },
+                      ],
                     },
                   },
                 ],

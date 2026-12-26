@@ -20,6 +20,10 @@ const ArchilBindings = Layer.mergeAll(
   Archil.ReadWriteDiskHttp,
   Archil.BranchDiskHttp,
   Archil.CreateDiskHttp,
+  Archil.CreatePostgresDatabaseHttp,
+  Archil.GetPostgresDatabaseHttp,
+  Archil.ListPostgresDatabasesHttp,
+  Archil.DeletePostgresDatabaseHttp,
   Archil.CreateImageHttp,
   Archil.CreateSandboxHttp,
   Archil.ConnectSandboxHttp,
@@ -55,6 +59,10 @@ export default class ArchilWorker extends Cloudflare.Worker<ArchilWorker>()(
     const files = yield* Archil.ReadWriteDisk(Dataset);
     const seeds = yield* Archil.BranchDisk(Seed);
     const disks = yield* Archil.CreateDisk();
+    const createDatabase = yield* Archil.CreatePostgresDatabase();
+    const getDatabase = yield* Archil.GetPostgresDatabase();
+    const listDatabases = yield* Archil.ListPostgresDatabases();
+    const deleteDatabase = yield* Archil.DeletePostgresDatabase();
     const images = yield* Archil.CreateImage();
     const sandboxes = yield* Archil.CreateSandbox(Agent);
     const preview = yield* Archil.ConnectSandbox(Preview);
@@ -219,6 +227,29 @@ export default class ArchilWorker extends Cloudflare.Worker<ArchilWorker>()(
               name: disk.name,
               gone,
             });
+          }
+          case "/postgres": {
+            // The test connects with the connection string and deletes it.
+            const db = yield* createDatabase(q("name"));
+            const again = yield* createDatabase(q("name"));
+            const got = yield* getDatabase(q("name"));
+            const listed = (yield* listDatabases()).map((d) => d.name);
+            return yield* HttpServerResponse.json({
+              instanceId: db.instanceId,
+              name: db.name,
+              port: db.port,
+              connectionString: Redacted.value(db.connectionString),
+              again: again.instanceId,
+              got: got?.instanceId ?? null,
+              listed,
+            });
+          }
+          case "/postgres-delete": {
+            yield* deleteDatabase(q("name"));
+            // Deleting a missing database succeeds.
+            yield* deleteDatabase(q("name"));
+            const gone = (yield* getDatabase(q("name"))) === undefined;
+            return yield* HttpServerResponse.json({ gone });
           }
           case "/tagged": {
             // The test checks these out of band and deletes them itself.

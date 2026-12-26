@@ -197,7 +197,7 @@ export const ShareRecipientProvider = () =>
       // Parent fan-out: recipients are keyed by their parent Share, which is
       // account-scoped. Enumerate the account's owned (sent) shares, then list
       // recipients within each share with bounded concurrency.
-      const shareIds = yield* resourceSharing.listResourceSharings
+      const shareIds = yield* resourceSharing.listResourceSharing
         .pages({ accountId, kind: "sent" })
         .pipe(
           Stream.runCollect,

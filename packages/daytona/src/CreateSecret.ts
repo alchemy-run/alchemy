@@ -14,7 +14,7 @@ export interface CreateSecretClient {
    */
   put(input: {
     readonly name: string;
-    readonly value: string | Redacted.Redacted<string>;
+    readonly value: Redacted.Redacted<string>;
     readonly description?: string;
     readonly hosts?: string[];
   }): Effect.Effect<

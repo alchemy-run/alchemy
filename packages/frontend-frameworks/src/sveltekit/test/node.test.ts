@@ -78,7 +78,7 @@ describe("makeNodeTarget", () => {
     try {
       await vi.waitFor(
         async () => {
-          expect((await fetch(`${base}/health`)).status).toBe(200);
+          expect((await fetch(`${base}/__alchemy/health`)).status).toBe(200);
         },
         { timeout: 5_000, interval: 50 },
       );

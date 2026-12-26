@@ -2,6 +2,7 @@ import * as organizations from "@distilled.cloud/aws/organizations";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { ServiceControlPolicyDocument } from "../IAM/Policy.ts";
 import * as IdentityCenter from "../IdentityCenter/index.ts";
 import type { Providers } from "../Providers.ts";
@@ -35,9 +36,9 @@ export interface TenantAccountSpec extends Omit<AccountProps, "parentId" | "name
   /** Stable key identifying the account within the tenant (used in logical IDs and `targetKeys`). */
   key: string;
   /** Friendly account name. */
-  name: string;
+  name: Redacted.Redacted<string>;
   /** Globally unique email address for the account. */
-  email: string;
+  email: Redacted.Redacted<string>;
 }
 
 export interface TenantOrganizationalUnitSpec extends Omit<
@@ -85,9 +86,9 @@ export interface TenantIdentityCenterGroupSpec {
   /** Stable key identifying the group within the tenant. */
   key: string;
   /** Display name of the Identity Center group. */
-  displayName: string;
+  displayName: Redacted.Redacted<string>;
   /** Group description. */
-  description?: string;
+  description?: Redacted.Redacted<string>;
 }
 
 export interface TenantIdentityCenterPermissionSetSpec {
@@ -193,13 +194,13 @@ const defaultTenantOrganizationalUnits = (): TenantOrganizationalUnitSpec[] => [
     accounts: [
       {
         key: "security",
-        name: "security",
-        email: "security@example.com",
+        name: Redacted.make("security"),
+        email: Redacted.make("security@example.com"),
       },
       {
         key: "log-archive",
-        name: "log-archive",
-        email: "log-archive@example.com",
+        name: Redacted.make("log-archive"),
+        email: Redacted.make("log-archive@example.com"),
       },
     ],
   },
@@ -209,8 +210,8 @@ const defaultTenantOrganizationalUnits = (): TenantOrganizationalUnitSpec[] => [
     accounts: [
       {
         key: "shared-services",
-        name: "shared-services",
-        email: "shared-services@example.com",
+        name: Redacted.make("shared-services"),
+        email: Redacted.make("shared-services@example.com"),
       },
     ],
   },
@@ -220,8 +221,8 @@ const defaultTenantOrganizationalUnits = (): TenantOrganizationalUnitSpec[] => [
     accounts: [
       {
         key: "prod",
-        name: "prod",
-        email: "prod@example.com",
+        name: Redacted.make("prod"),
+        email: Redacted.make("prod@example.com"),
       },
     ],
   },
@@ -250,7 +251,7 @@ const toLogicalIdSegment = (value: string) =>
  *   identityCenter: {
  *     mode: "existing",
  *     groups: [
- *       { key: "platform", displayName: "platform-engineers" },
+ *       { key: "platform", displayName: Redacted.make("platform-engineers") },
  *     ],
  *     permissionSets: [
  *       {

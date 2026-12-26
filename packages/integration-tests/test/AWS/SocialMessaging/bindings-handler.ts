@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "bindings-handler.ts");
@@ -214,13 +215,15 @@ export default SocialMessagingBindingsFunction.make(
           const typed = yield* sendMessage({
             originationPhoneNumberId: BOGUS_PHONE_ID,
             metaApiVersion: "v20.0",
-            message: new TextEncoder().encode(
-              JSON.stringify({
-                messaging_product: "whatsapp",
-                to: "+10000000000",
-                type: "text",
-                text: { body: "alchemy-socialmessaging-probe" },
-              }),
+            message: Redacted.make(
+              new TextEncoder().encode(
+                JSON.stringify({
+                  messaging_product: "whatsapp",
+                  to: "+10000000000",
+                  type: "text",
+                  text: { body: "alchemy-socialmessaging-probe" },
+                }),
+              ),
             ),
           }).pipe(
             Effect.map(() => false),

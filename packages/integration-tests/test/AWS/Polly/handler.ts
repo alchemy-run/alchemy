@@ -1,4 +1,5 @@
 import * as AWS from "@alchemy.run/aws";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -53,7 +54,7 @@ export const PollyFixturesLive = Layer.effect(
     });
     const lexicon = yield* AWS.Polly.Lexicon("BindingsLexicon", {
       lexiconName: LEXICON_NAME,
-      content: PLS_CONTENT,
+      content: Redacted.make(PLS_CONTENT),
     });
     return { bucket, lexicon };
   }),
@@ -126,12 +127,7 @@ export default PollyTestFunction.make(
         if (request.method === "GET" && pathname === "/lexicon-content") {
           const result = yield* getLexicon();
           const content = result.Lexicon?.Content;
-          const xml =
-            content === undefined
-              ? undefined
-              : Redacted.isRedacted(content)
-                ? Redacted.value(content)
-                : content;
+          const xml = reveal(content);
           return yield* HttpServerResponse.json({
             name: result.Lexicon?.Name ?? null,
             containsAlias: xml?.includes("infrastructure as effects") ?? false,

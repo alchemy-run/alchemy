@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as kusto from "@distilled.cloud/azure/azure_kusto";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { runExpensive } from "../gates.ts";
 import { devCluster, logLevel, subscription, tags, waitGone } from "./util.ts";
 
@@ -35,7 +36,7 @@ const program = (props: { content: string; continueOnErrors?: boolean }) =>
       resourceGroup: group.resourceGroupName,
       cluster: cluster.clusterName,
       database: database.databaseName,
-      content: props.content,
+      content: Redacted.make(props.content),
       continueOnErrors: props.continueOnErrors,
     });
     return { group, cluster, database, script };

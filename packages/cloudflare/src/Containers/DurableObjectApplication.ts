@@ -65,9 +65,9 @@ export interface DurableObjectApplication extends Resource<
     /** ISO-8601 creation time. Empty before creation. */
     createdAt: string;
     /** Application-wide container configuration (SSH and authorized keys). */
-    configuration: Containers.DurableObjectContainerConfiguration;
+    configuration: Containers.DurableObjectApplicationConfiguration;
     /** Application-wide logging. */
-    observability: Containers.ContainerApplicationObservability | undefined;
+    observability: Containers.DeploymentObservability | undefined;
     /** The merged settings last applied, used to reset settings a Container stops declaring. */
     settings: DurableObjectApplicationSettings;
   },
@@ -105,7 +105,7 @@ const releaseFleetApplication = Effect.fn(function* (
   namespaceId: string,
   session: { readonly note: (message: string) => Effect.Effect<void> },
 ) {
-  const attached = Containers.listContainerApplications({ accountId }).pipe(
+  const attached = Containers.listApplications({ accountId }).pipe(
     Effect.map((apps) =>
       apps.find(
         (app) =>
@@ -119,7 +119,7 @@ const releaseFleetApplication = Effect.fn(function* (
   yield* session.note(
     `Replacing fleet container application ${fleet.name} with Durable Object scheduling...`,
   );
-  yield* Containers.deleteContainerApplication({ accountId, applicationId: fleet.id }).pipe(
+  yield* Containers.deleteApplication({ accountId, applicationId: fleet.id }).pipe(
     Effect.catchTag("ContainerApplicationNotFound", () => Effect.void),
   );
   yield* attached.pipe(
@@ -213,7 +213,7 @@ const placeholder = (
 });
 
 const toAttributes = (
-  application: Containers.GetContainerApplicationResponse,
+  application: Containers.GetApplicationResponse,
   className: string,
   settings: DurableObjectApplicationSettings,
 ): DurableObjectApplication["Attributes"] => ({
@@ -225,7 +225,7 @@ const toAttributes = (
   createdAt: application.createdAt,
   configuration: normalizeNulls(
     application.configuration,
-  ) as Containers.DurableObjectContainerConfiguration,
+  ) as Containers.DurableObjectApplicationConfiguration,
   observability: normalizeNulls(application.observability ?? undefined),
   settings,
 });
@@ -310,8 +310,8 @@ export const LiveDurableObjectApplicationProvider = () =>
 
       // The application's id is the id of the namespace it serves.
       const applicationId = durableObjects.namespaceId;
-      const getApplication = Containers.getContainerApplication({ accountId, applicationId });
-      const assertServesNamespace = (application: Containers.GetContainerApplicationResponse) =>
+      const getApplication = Containers.getApplication({ accountId, applicationId });
+      const assertServesNamespace = (application: Containers.GetApplicationResponse) =>
         application.schedulingPolicy === "durable_object" &&
         application.durableObjects?.namespaceId === applicationId
           ? Effect.void
@@ -337,7 +337,7 @@ export const LiveDurableObjectApplicationProvider = () =>
         yield* releaseFleetApplication(accountId, durableObjects.namespaceId, session);
         yield* session.note(`Creating container application ${name}...`);
         application = yield* retryNamespacePropagation(
-          Containers.createDurableObjectContainerApplication({
+          Containers.createApplication({
             accountId,
             name,
             schedulingPolicy: "durable_object",
@@ -357,7 +357,7 @@ export const LiveDurableObjectApplicationProvider = () =>
       // 3. Sync declared settings and reset settings no Container declares anymore.
       const patch = durableObjectSettingsPatch(settings, output?.settings, application);
       if (patch.configuration !== undefined || patch.observability !== undefined) {
-        application = yield* Containers.updateContainerApplication({
+        application = yield* Containers.editApplication({
           accountId,
           applicationId,
           ...patch,
@@ -370,7 +370,7 @@ export const LiveDurableObjectApplicationProvider = () =>
       yield* deleteSnapshotImages(output.accountId, output.applicationId).pipe(
         Effect.catchTag("ContainerApplicationNotFound", () => Effect.void),
       );
-      yield* Containers.deleteContainerApplication({
+      yield* Containers.deleteApplication({
         accountId: output.accountId,
         applicationId: output.applicationId,
       }).pipe(Effect.catchTag("ContainerApplicationNotFound", () => Effect.void));
@@ -379,7 +379,7 @@ export const LiveDurableObjectApplicationProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       const className = olds?.className ?? output?.className ?? "";
       if (output !== undefined && isLiveApplication(output.applicationId)) {
-        return yield* Containers.getContainerApplication({
+        return yield* Containers.getApplication({
           accountId: output.accountId,
           applicationId: output.applicationId,
         }).pipe(
@@ -390,7 +390,7 @@ export const LiveDurableObjectApplicationProvider = () =>
       // Generated names identify this instance, so a match is ours.
       const name =
         output?.applicationName || (yield* createContainerApplicationName(id, undefined));
-      const found = yield* Containers.listContainerApplications({ accountId }).pipe(
+      const found = yield* Containers.listApplications({ accountId }).pipe(
         Effect.map((apps) =>
           apps.find((app) => app.name === name && app.schedulingPolicy === "durable_object"),
         ),

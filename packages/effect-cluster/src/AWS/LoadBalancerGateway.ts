@@ -1,5 +1,6 @@
 import type { DnsConfig } from "alchemy/DNS/Adapter";
 import type { Input } from "alchemy/Input";
+import type * as Duration from "effect/Duration";
 
 /** Who may connect to a load balancer gateway. */
 export type GatewayIngress =
@@ -49,6 +50,12 @@ export interface LoadBalancerGatewayOptions {
    * a network given without its `cidrBlock` needs an `ingress`.
    */
   readonly ingress?: ReadonlyArray<GatewayIngress>;
+  /**
+   * How long the load balancer waits for in-flight calls when a runner
+   * leaves the target group. AWS accepts 0 to 3600 seconds.
+   * @default "300 seconds" on a new target group
+   */
+  readonly deregistrationDelay?: Duration.Input;
   /**
    * Serve HTTPS on port 443 for this domain, with an ACM certificate. When
    * omitted, the gateway serves plain HTTP on port 80.

@@ -23,7 +23,7 @@ export interface BudgetSubscriber {
    * The destination — an email address (for `EMAIL`) or an SNS topic ARN
    * (for `SNS`).
    */
-  address: string;
+  address: Redacted.Redacted<string>;
 }
 
 /**
@@ -231,7 +231,7 @@ export interface BudgetLookup {
  *       comparisonOperator: "GREATER_THAN",
  *       threshold: 80,
  *       thresholdType: "PERCENTAGE",
- *       subscribers: [{ subscriptionType: "EMAIL", address: "team@example.com" }],
+ *       subscribers: [{ subscriptionType: "EMAIL", address: Redacted.make("team@example.com") }],
  *     },
  *   ],
  * });
@@ -306,13 +306,10 @@ const toCostTypes = (c: BudgetCostTypes): budgets.CostTypes => ({
 });
 
 /**
- * Distilled marks `Subscriber.Address` sensitive, so observed subscribers
- * come back as `Redacted` — unwrap before diffing, or every observed
- * subscriber compares as `<redacted>` and gets torn down (and deleting the
- * last subscriber deletes the whole notification).
+ * Subscribers are matched by type and plain address: a `Redacted` address
+ * stringifies as `<redacted>`, so every subscriber would match every other.
  */
-const subscriberAddress = (s: budgets.Subscriber): string =>
-  Redacted.isRedacted(s.Address) ? Redacted.value(s.Address) : s.Address;
+const subscriberAddress = (s: budgets.Subscriber): string => Redacted.value(s.Address);
 
 const subscriberKey = (s: budgets.Subscriber): string =>
   `${s.SubscriptionType}:${subscriberAddress(s)}`;

@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -206,8 +207,8 @@ export default AccessAnalyzerTestFunction.make(
 
         if (request.method === "POST" && pathname === "/check-no-new-access") {
           const result = yield* checkNoNewAccess({
-            existingPolicyDocument: WIDER_IDENTITY_POLICY,
-            newPolicyDocument: IDENTITY_POLICY,
+            existingPolicyDocument: Redacted.make(WIDER_IDENTITY_POLICY),
+            newPolicyDocument: Redacted.make(IDENTITY_POLICY),
             policyType: "IDENTITY_POLICY",
           });
           return yield* HttpServerResponse.json({ result: result.result });
@@ -215,7 +216,7 @@ export default AccessAnalyzerTestFunction.make(
 
         if (request.method === "POST" && pathname === "/check-access-not-granted") {
           const result = yield* checkAccessNotGranted({
-            policyDocument: IDENTITY_POLICY,
+            policyDocument: Redacted.make(IDENTITY_POLICY),
             policyType: "IDENTITY_POLICY",
             access: [{ actions: ["s3:DeleteBucket"] }],
           });
@@ -224,7 +225,7 @@ export default AccessAnalyzerTestFunction.make(
 
         if (request.method === "POST" && pathname === "/check-no-public-access") {
           const result = yield* checkNoPublicAccess({
-            policyDocument: PRIVATE_BUCKET_POLICY,
+            policyDocument: Redacted.make(PRIVATE_BUCKET_POLICY),
             resourceType: "AWS::S3::Bucket",
           });
           return yield* HttpServerResponse.json({ result: result.result });

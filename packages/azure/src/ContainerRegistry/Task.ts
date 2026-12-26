@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   desiredTags,
   ensureRegistered,
@@ -16,6 +17,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -43,7 +45,7 @@ interface TaskStepCommon {
    */
   contextPath?: string;
   /** Token (Git PAT or blob SAS) for a private context; never read back. */
-  contextAccessToken?: string;
+  contextAccessToken?: Redacted.Redacted<string>;
 }
 
 export interface DockerTaskStep extends TaskStepCommon {
@@ -258,7 +260,10 @@ const toAttrs = (
 });
 
 /** The step as sent to ARM (`isSecret` values are never read back). */
-const stepInput = (step: TaskStep) => ({ ...step });
+const stepInput = (step: TaskStep) => ({
+  ...step,
+  contextAccessToken: step.contextAccessToken,
+});
 
 /** The comparable part of the step (secrets and tokens are not returned). */
 const comparableStep = (step: TaskStep) => {
@@ -291,7 +296,8 @@ export const TaskProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.registry, output.registry) ||

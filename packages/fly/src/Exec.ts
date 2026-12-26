@@ -1,8 +1,31 @@
-import type { ExecCommandError, ExecResult } from "@distilled.cloud/fly-io/sprites";
+import type { ExecChunk, ExecCommandError } from "@distilled.cloud/fly-io/sprites";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import type { Sprite } from "./Sprite.ts";
+
+/** A finished command's output and exit code. */
+export interface ExecResult {
+  stdout: string;
+  stderr: string;
+  exit_code: number;
+}
+
+/** Run an exec stream to the end and collect its output and exit code. */
+export const collectExec = <E, R>(
+  chunks: Stream.Stream<ExecChunk, E, R>,
+): Effect.Effect<ExecResult, E, R> =>
+  Stream.runFold(
+    chunks,
+    (): ExecResult => ({ stdout: "", stderr: "", exit_code: 0 }),
+    (result, chunk) => {
+      if (chunk.type === "exit") result.exit_code = chunk.exit_code;
+      else if (chunk.type === "stderr") result.stderr += chunk.data;
+      else result.stdout += chunk.data;
+      return result;
+    },
+  );
 
 export interface ExecRequest {
   /** Command and args. */

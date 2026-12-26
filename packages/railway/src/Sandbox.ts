@@ -16,6 +16,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { waitUntilDeleted } from "./GraphQL.ts";
@@ -393,7 +394,7 @@ const toTemplateInput = (template: SandboxTemplate): SandboxTemplateInput => ({
   ...(template.region !== undefined ? { region: template.region } : {}),
   ...(template.instructions !== undefined ? { instructions: [...template.instructions] } : {}),
   ...(template.name !== undefined ? { name: template.name } : {}),
-  ...(template.variables !== undefined ? { variables: template.variables } : {}),
+  ...(template.variables !== undefined ? { variables: Redacted.make(template.variables) } : {}),
 });
 
 const varsKey = (vars: Record<string, string> | undefined) => {
@@ -770,7 +771,7 @@ export const SandboxProvider = () =>
         const created = yield* sandboxCreate({
           environmentId,
           ...(props.idleTimeoutMinutes !== undefined
-            ? { idleTimeoutMinutes: props.idleTimeoutMinutes }
+            ? { destroyAfterIdleMinutes: props.idleTimeoutMinutes }
             : {}),
           ...(props.networkIsolation !== undefined
             ? { networkIsolation: props.networkIsolation }
@@ -782,7 +783,7 @@ export const SandboxProvider = () =>
             ? { sourceSandboxId: props.sourceSandboxId }
             : {}),
           ...(props.template !== undefined ? { template: toTemplateInput(props.template) } : {}),
-          ...(props.variables !== undefined ? { variables: props.variables } : {}),
+          ...(props.variables !== undefined ? { variables: Redacted.make(props.variables) } : {}),
         });
         current = isGone(created)
           ? undefined

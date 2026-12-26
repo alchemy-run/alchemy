@@ -1,0 +1,285 @@
+---
+title: What is an ontology?
+description: "The concepts of an ontology: individuals, classes, properties, defined classes, facts and rules, and how one definition of a business's words lays out every store that holds its data."
+---
+
+import DAG from "../../../components/DAG.astro";
+import Records from "../../../components/diagrams/Records.astro";
+
+An ontology is a written account of what a business's words mean. It names the kinds of thing the business deals with, what can be said about each, and how one word is defined from others. "An overdrawn account is an account whose balance is below zero" is a line of an ontology.
+
+Most software holds that meaning in many places at once: a `WHERE balance < 0` in a report, a filter in an API handler, a sentence in a prompt, a column comment in a warehouse. They drift apart. An ontology writes the meaning down once, in a form precise enough for a program to evaluate, and everything else is derived from it.
+
+The examples come from a bank, the same one the [Domain tutorial](/domain/tutorial/part-1) builds.
+
+## Individuals: the things themselves
+
+An **individual** is one thing the business knows by name: the account `a-1`, the customer `sam`. Individuals are what facts are about.
+
+In a [Domain](/domain) model, the individuals already exist. Each instance of an aggregate is one, and its id is its name.
+
+## Classes: kinds of thing
+
+A **class** is a kind of thing, and the individuals of that kind are its **members**. `Account` is a class, and `a-1` is a member of it.
+
+An aggregate is a class: every account a fact has been stated of is a member of `Account`. A class can also be narrower than an aggregate. A savings account is a kind of account, which is to say every savings account is an account:
+
+```typescript title="src/SavingsAccount.class.ts"
+export class SavingsAccount extends Ontology.Class("SavingsAccount").pipe(
+  Ontology.subClassOf(Account),
+) {}
+```
+
+See [Class](/ontology/class).
+
+## Properties: what is said of a thing
+
+A **property** is something that can be said of an individual. It goes from one class, its **domain**, to another, its **range**: an account is held by a customer.
+
+```typescript title="src/HeldBy.property.ts"
+export class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
+  Ontology.functional,
+) {}
+```
+
+A property's range can be a kind of value instead of a kind of thing. A balance is a number of cents, and the range is the Effect Schema of that number:
+
+```typescript title="src/Balance.property.ts"
+export const Cents = Schema.Int;
+
+export class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
+  Ontology.functional,
+) {}
+```
+
+`functional` says each account has at most one. A property without it can have many values: a customer may have several phone numbers.
+
+See [Property](/ontology/property).
+
+## Facts: what is known
+
+A **fact** is one statement: this individual has this value of this property. "`a-1` is held by `sam`" and "`a-1` has a balance of -20" are facts.
+
+<Records
+  title="The bank's facts"
+  columns={["property", "subject", "value"]}
+  rows={[
+    ["Balance", "a-1", "-20"],
+    ["Balance", "a-2", "75"],
+    ["HeldBy", "a-1", "sam"],
+    ["HeldBy", "a-2", "sam"],
+  ]}
+  caption="Every fact names a property, the individual it is about, and a value: another individual, or a number, a text or a boolean."
+/>
+
+Facts are stated; nothing computes them. In a Domain model they come from events: opening an account states who holds it, and moving money states the new balance.
+
+```typescript title="src/Balance.property.ts"
+export class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
+  Ontology.functional,
+  Ontology.on(MoneyMoved, (event) => event.balanceAfter),
+) {}
+```
+
+See [Facts](/ontology/facts).
+
+## Defined classes: a meaning written as an expression
+
+Some classes have no facts of their own. Nobody states that an account is overdrawn. It is overdrawn because of its balance, and the class says so with an **expression**:
+
+```typescript title="src/Overdrawn.class.ts"
+export class Overdrawn extends Ontology.Class("Overdrawn").pipe(
+  Ontology.equivalentTo(
+    Ontology.and(Account, Ontology.some(Balance, Cents.check(Schema.isLessThan(0)))),
+  ),
+) {}
+```
+
+Read it as the business would say it: an Overdrawn account is an Account that has some Balance below zero. The members of `Overdrawn` are computed from the facts, so the moment `a-1`'s balance is stated as -20, `a-1` is overdrawn, and when it is stated as 30, it isn't.
+
+<DAG
+  nodes={[
+    { id: "fact", label: "Balance a-1 = -20", type: "a fact, stated", layer: 0 },
+    { id: "class", label: "Overdrawn", type: "Account and Balance < 0", layer: 1, tone: "accent" },
+    { id: "member", label: "a-1", type: "a member, computed", layer: 2 },
+  ]}
+  edges={[
+    { from: "fact", to: "class" },
+    { from: "class", to: "member" },
+  ]}
+  caption="Facts go in. A defined class's members come out."
+/>
+
+An expression can cross the boundaries a Domain model draws. A premium customer holds at least three accounts. No single aggregate knows that, and no view was built for it, yet the definition is one line:
+
+```typescript title="src/PremiumCustomer.class.ts"
+export class PremiumCustomer extends Ontology.Class("PremiumCustomer").pipe(
+  Ontology.equivalentTo(
+    Ontology.and(Customer, Ontology.min(Ontology.inverse(HeldBy), 3, Account)),
+  ),
+) {}
+```
+
+`inverse(HeldBy)` reads the property the other way round: from a customer to the accounts they hold.
+
+## What isn't stated isn't so
+
+An expression is evaluated over the facts there are. An account with no stated balance is not overdrawn, and a customer with two known accounts is not premium, even though a third might exist somewhere unrecorded.
+
+That is called a **closed world**, and it is how a database behaves. It means `not`, `only` and `max` have answers: "the accounts that are not overdrawn" is every account the facts don't make overdrawn.
+
+## Rules the facts must keep
+
+Some statements of an ontology are rules, not definitions. A savings account has exactly one holder and never a negative balance, and is never also a checking account:
+
+```typescript title="src/SavingsAccount.class.ts"
+export class SavingsAccount extends Ontology.Class("SavingsAccount").pipe(
+  Ontology.subClassOf(Account),
+  Ontology.subClassOf(Ontology.exactly(HeldBy, 1, Customer)),
+  Ontology.subClassOf(Ontology.only(Balance, Cents.check(Schema.isGreaterThanOrEqualTo(0)))),
+  Ontology.disjointWith(CheckingAccount),
+) {}
+```
+
+Facts can break a rule. A **violation** is one rule and one individual it doesn't hold of, and a store lists them:
+
+```typescript title="src/audit.ts"
+const store = yield* BankOntology.Store;
+const broken = yield* store.violations;
+// SavingsAccount SubClassOf s-9: HeldBy exactly 1 Customer
+```
+
+Rules here report; they don't refuse. Refusing a change is the job of an [aggregate](/domain/aggregate), which decides before anything is recorded.
+
+## Who may read what
+
+A class says what a thing is. Who may see it is a separate question, answered per kind of thing with another class expression: a customer reads the accounts they hold.
+
+```typescript title="src/Account.readable.ts"
+export const AccountReadable = Ontology.readable(
+  Account,
+  Effect.gen(function* () {
+    const actor = yield* CurrentActor;
+    return actor._tag === "Customer" ? Ontology.value(HeldBy, actor.customerId) : Account;
+  }),
+);
+```
+
+Because the rule is an expression, it is applied inside the query. Asking for the overdrawn accounts returns the caller's overdrawn accounts, and a count never includes what was left out.
+
+See [Reading and access rules](/ontology/reading).
+
+## One meaning, many stores
+
+The classes and properties are gathered into one ontology:
+
+```typescript title="src/BankOntology.ts"
+export class BankOntology extends Ontology.Graph("Bank", {
+  classes: [Overdrawn, PremiumCustomer, SavingsAccount, CheckingAccount],
+  properties: [HeldBy, Balance],
+}) {}
+```
+
+A **store** keeps its facts and answers its expressions. Which store is a Layer you provide, and the definitions don't change with it. A test keeps them in memory:
+
+```typescript title="test/Bank.test.ts"
+const BankStore = Ontology.MemoryStore(BankOntology);
+```
+
+### In a relational database
+
+Provide `OntologySql.Store` over a database connection. Each kind of thing is a table, each single-valued property a column, and each defined class a view.
+
+```typescript title="src/BankStore.ts"
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+import * as SQL from "@alchemy.run/sql/Postgres";
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.PostgresLayer({ url: hyperdrive.connectionString })),
+);
+```
+
+```sql
+SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
+```
+
+See [Relational database](/ontology/relational-database).
+
+### In a graph database
+
+Provide `PropertyGraph.Store` over a graph. Individuals are nodes, and properties are edges and node properties.
+
+```typescript title="src/BankStore.ts"
+import * as OntologyAWS from "@alchemy.run/ontology/AWS";
+import * as PropertyGraph from "@alchemy.run/ontology/PropertyGraph";
+
+export const BankStore = PropertyGraph.Store(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Neptune(graph)),
+  Layer.provide(AWS.NeptuneGraph.ExecuteQueryHttp),
+);
+```
+
+```cypher
+MATCH (a:Account)-[:HeldBy]->(c:Customer {id: 'sam'}) WHERE a.Balance < 0 RETURN a.id
+```
+
+See [Graph database](/ontology/graph-database).
+
+### In a data lake
+
+A data lake is appended to, never updated, so it is filled by its own projection: every fact is a row of one table, and the same tables and class views are views over it. Declare the lake, and provide the writer for its table.
+
+```typescript title="src/AccountHistory.live.ts"
+import * as Lake from "@alchemy.run/ontology/Lake";
+
+const lake = yield* OntologyAWS.DataLake(BankOntology);
+
+export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+  Layer.provide(OntologyAWS.Writer(lake.table)),
+  Layer.provide(AWS.S3Tables.PutRowsHttp),
+);
+```
+
+```sql
+SELECT id FROM overdrawn; -- the same view, in Athena
+```
+
+See [Data lake](/ontology/data-lake).
+
+### In several at once
+
+Each projection has its own Layer, so one model can fill a database and a lake together. `AccountFacts` keeps the current values in Postgres, and `AccountHistory` appends every statement to the lake:
+
+```typescript title="src/Bank.live.ts"
+export const BankLive = Bank.layer(
+  Layer.mergeAll(Facts.toLayer(AccountFacts, BankOntology), AccountHistoryLive),
+).pipe(Layer.provideMerge(BankStore));
+```
+
+In each store the data is plain: a dashboard, a notebook or another team's service can query it with no knowledge of the ontology.
+
+See [Store](/ontology/store).
+
+## The same words for people and agents
+
+The definitions are also text. Each term prints as the sentence it is, which is what a data catalog shows a person and what a tool's description tells a model:
+
+```typescript title="src/describe.ts"
+Ontology.describe(Overdrawn);
+// Class: Overdrawn
+//     EquivalentTo: Account and (Balance some integer[< 0])
+```
+
+The notation is OWL 2's, the W3C's language for ontologies, so an ontology exports to the tools that read it. See [Exporting OWL](/ontology/owl).
+
+## How it relates to a Domain model
+
+A Domain model and an ontology describe the same business from two sides. The model is about behaviour: which commands exist, who decides them, what events record. The ontology is about meaning: what an account is, what makes one overdrawn, who holds it.
+
+They meet at two points. An aggregate is a class and its instances are the individuals, and events state the properties. Everything else in the ontology, every defined class and every rule, is written over those.
+
+## How @alchemy.run/ontology models these concepts
+
+A term is declared as a class: `Ontology.Class` and `Ontology.Property` make named terms, and combinators such as `and`, `some`, `min` and `inverse` build expressions over them, typed so that an expression that makes no sense doesn't compile. `Ontology.Graph` gathers terms into an ontology, and its `Store` is a service whose Layer chooses where the facts live: `Ontology.MemoryStore`, `OntologySql.Store`, `Lake.Store` or `PropertyGraph.Store`. A `Facts.Projection` is a Domain projection that states properties from events, and `Ontology.members`, `has`, `values` and `subjects` read on behalf of whoever is calling.
+
+Next: declare a [Property](/ontology/property).

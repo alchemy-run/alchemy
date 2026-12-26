@@ -95,7 +95,7 @@ export const KeyConfigurationProvider = () =>
       // Cloudflare default and there is no enumeration API — read the one
       // instance and return it as a one-element array. The observed
       // interval becomes the value restored on destroy (adoption read).
-      const observed = yield* zeroTrust.getAccessKey({ accountId });
+      const observed = yield* zeroTrust.getAccessSigningKey({ accountId });
       return [toAttributes(accountId, observed, observed.keyRotationIntervalDays ?? undefined)];
     }),
 
@@ -113,7 +113,7 @@ export const KeyConfigurationProvider = () =>
     read: Effect.fn(function* ({ output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
-      const observed = yield* zeroTrust.getAccessKey({ accountId: acct });
+      const observed = yield* zeroTrust.getAccessSigningKey({ accountId: acct });
       // The configuration is a singleton that always exists with a
       // Cloudflare default — there is nothing to "own", so a cold read
       // adopts freely (never `Unowned`). The observed interval at adoption
@@ -129,7 +129,7 @@ export const KeyConfigurationProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
 
       // 1. Observe — the configuration always exists; read the live value.
-      const observed = yield* zeroTrust.getAccessKey({ accountId });
+      const observed = yield* zeroTrust.getAccessSigningKey({ accountId });
 
       // 2. Capture — the pre-management interval, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -144,7 +144,7 @@ export const KeyConfigurationProvider = () =>
       if (observed.keyRotationIntervalDays === news.keyRotationIntervalDays) {
         return toAttributes(accountId, observed, initial);
       }
-      const updated = yield* zeroTrust.putAccessKey({
+      const updated = yield* zeroTrust.updateAccessSigningKey({
         accountId,
         keyRotationIntervalDays: news.keyRotationIntervalDays,
       });
@@ -157,13 +157,13 @@ export const KeyConfigurationProvider = () =>
       // If Cloudflare reported no interval at adoption time there is
       // nothing to restore to; leave the current value in place.
       if (initialKeyRotationIntervalDays === undefined) return;
-      const observed = yield* zeroTrust.getAccessKey({ accountId });
+      const observed = yield* zeroTrust.getAccessSigningKey({ accountId });
       // Skip the PUT when the live value already matches (idempotent
       // re-delete after a crashed run).
       if (observed.keyRotationIntervalDays === initialKeyRotationIntervalDays) {
         return;
       }
-      yield* zeroTrust.putAccessKey({
+      yield* zeroTrust.updateAccessSigningKey({
         accountId,
         keyRotationIntervalDays: initialKeyRotationIntervalDays,
       });
@@ -172,7 +172,7 @@ export const KeyConfigurationProvider = () =>
 
 const toAttributes = (
   accountId: string,
-  observed: zeroTrust.GetAccessKeyResponse | zeroTrust.PutAccessKeyResponse,
+  observed: zeroTrust.GetAccessSigningKeyResponse | zeroTrust.UpdateAccessSigningKeyResponse,
   initialKeyRotationIntervalDays: number | undefined,
 ): KeyConfigurationAttributes => ({
   accountId,

@@ -1,4 +1,4 @@
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -130,7 +130,7 @@ export const ConfigurationProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          apiGateway.getConfiguration({ zoneId }).pipe(
+          apiSecurity.getSessionIdentifier({ zoneId }).pipe(
             Effect.map((observed) => {
               const characteristics = toCharacteristics(observed.authIdCharacteristics);
               return toAttributes(
@@ -167,7 +167,7 @@ export const ConfigurationProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (zoneId === undefined) return undefined;
-      const observed = yield* apiGateway.getConfiguration({ zoneId }).pipe(
+      const observed = yield* apiSecurity.getSessionIdentifier({ zoneId }).pipe(
         // Zone deleted out-of-band — the configuration is gone with it.
         Effect.catchTag("InvalidObjectIdentifier", () => Effect.undefined),
       );
@@ -188,7 +188,7 @@ export const ConfigurationProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the configuration always exists; read its live value.
-      const observed = yield* apiGateway.getConfiguration({ zoneId });
+      const observed = yield* apiSecurity.getSessionIdentifier({ zoneId });
 
       // 2. Capture — the pre-management characteristics, restored on
       //    destroy. `output` (including an adoption read) already carries
@@ -208,7 +208,7 @@ export const ConfigurationProvider = () =>
       ) {
         return toAttributes(zoneId, observed.authIdCharacteristics, initial);
       }
-      const synced = yield* apiGateway.putConfiguration({
+      const synced = yield* apiSecurity.updateSessionIdentifier({
         zoneId,
         authIdCharacteristics: news.authIdCharacteristics,
       });
@@ -218,8 +218,8 @@ export const ConfigurationProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       const { zoneId, initialAuthIdCharacteristics } = output;
       // Observe — if the zone itself is gone, so is the configuration.
-      const observed = yield* apiGateway
-        .getConfiguration({ zoneId })
+      const observed = yield* apiSecurity
+        .getSessionIdentifier({ zoneId })
         .pipe(Effect.catchTag("InvalidObjectIdentifier", () => Effect.undefined));
       if (observed === undefined) return;
       // Restore the pre-management characteristics; skip the call when
@@ -232,8 +232,8 @@ export const ConfigurationProvider = () =>
       ) {
         return;
       }
-      yield* apiGateway
-        .putConfiguration({
+      yield* apiSecurity
+        .updateSessionIdentifier({
           zoneId,
           authIdCharacteristics: initialAuthIdCharacteristics,
         })

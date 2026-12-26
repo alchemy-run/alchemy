@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
 import { defaultProviderMode } from "alchemy/ProviderMode";
 import { CurrentRuntimeContext, type RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -114,7 +115,7 @@ export const makeStorageBinding = (scope: "storage:read" | "storage:write") =>
                     message: `Missing storage binding variable ${key}`,
                   }),
                 )
-              : Effect.succeed(Redacted.isRedacted(value) ? Redacted.value(value) : value),
+              : Effect.succeed(reveal(value)),
           ),
         );
       const config = Effect.gen(function* () {
@@ -152,8 +153,10 @@ export const makeStorageBinding = (scope: "storage:read" | "storage:write") =>
         head: (key: string) => client.pipe(Effect.flatMap((c) => c.head(key))),
         list: (options?: Parameters<StorageClient["list"]>[0]) =>
           client.pipe(Effect.flatMap((c) => c.list(options))),
-        presign: (...args: Parameters<StorageClient["presign"]>) =>
-          client.pipe(Effect.flatMap((c) => c.presign(...args))),
+        presignGet: (...args: Parameters<StorageClient["presignGet"]>) =>
+          client.pipe(Effect.flatMap((c) => c.presignGet(...args))),
+        presignPut: (...args: Parameters<StorageClient["presignPut"]>) =>
+          client.pipe(Effect.flatMap((c) => c.presignPut(...args))),
         put: (...args: Parameters<StorageClient["put"]>) =>
           client.pipe(Effect.flatMap((c) => c.put(...args))),
         delete: (key: string) => client.pipe(Effect.flatMap((c) => c.delete(key))),

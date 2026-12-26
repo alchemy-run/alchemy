@@ -542,7 +542,7 @@ previewTest.provider(
       });
       const first = yield* stack.deploy(parent);
       const parentRequest = { project_id: first.auth.projectId, branch_id: first.auth.branchId };
-      const parentUri = Redacted.make(first.project.connectionUri);
+      const parentUri = first.project.connectionUri;
       const query = (uri: Redacted.Redacted<string>, sql: string) =>
         withPgClient(uri, (client) => makePgMigrationExecutor(client).query(sql));
       yield* runSql(
@@ -602,7 +602,7 @@ previewTest.provider(
       const childRequest = { project_id: child.auth.projectId, branch_id: child.auth.branchId };
       expect((yield* SDKUnstable.getNeonAuth(childRequest)).name).toBe("Deferred adoption child");
       expect((yield* SDK.getNeonAuthAllowLocalhost(childRequest)).allow_localhost).toBe(false);
-      const childUri = Redacted.make(child.branch.connectionUri);
+      const childUri = child.branch.connectionUri;
       expect(yield* query(childUri, usersSql)).toEqual(parentUsers);
       expect(yield* query(childUri, "SELECT * FROM auth_preview_probe")).toEqual([
         { id: 1, value: "parent" },

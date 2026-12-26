@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -17,7 +18,6 @@ import {
   defaultWorkerConfig,
   defaultYarnConfig,
   emptyOnMissing,
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   normalizeLocation,
@@ -40,7 +40,7 @@ export type AutoscalingPolicyProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * policy. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -236,7 +236,7 @@ const policyChanged = (current: dataproc.AutoscalingPolicy, desired: dataproc.Au
   !sameJson(current.workerConfig, desired.workerConfig) ||
   !sameJson(current.secondaryWorkerConfig, desired.secondaryWorkerConfig) ||
   (current.clusterType ?? "") !== (desired.clusterType ?? "") ||
-  fingerprint(current.basicAlgorithm) !== fingerprint(desired.basicAlgorithm);
+  stablePrunedJson(current.basicAlgorithm) !== stablePrunedJson(desired.basicAlgorithm);
 
 export const AutoscalingPolicyProvider = () =>
   Provider.succeed(AutoscalingPolicy, {

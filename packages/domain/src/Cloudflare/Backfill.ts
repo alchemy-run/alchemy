@@ -265,7 +265,7 @@ const BackfillLive = () =>
       // checking runs no one waits on. Best effort: it ends by itself once they complete.
       if (output?.instanceId !== undefined && output.status !== "complete")
         yield* workflows
-          .patchInstanceStatus({
+          .editInstanceStatus({
             accountId,
             workflowName: news.workflowName,
             instanceId: output.instanceId,
@@ -284,40 +284,39 @@ const BackfillLive = () =>
        * it only starts the runs and reports on them, and starting a run that is already
        * started finds it, so a new instance never starts a backfill over.
        */
-      const start = (attempt: number) =>
-        Effect.gen(function* () {
-          const id = instanceIdOf(news.targets, resource, `${started.toString(36)}${attempt}`);
-          yield* workflows
-            .createInstance({
-              accountId,
-              workflowName: news.workflowName,
-              instanceId: id,
-              params: { targets: news.targets, plans: news.plans ?? {} },
-            })
-            .pipe(
-              Effect.asVoid,
-              Effect.catchTag("InstanceAlreadyExists", () => Effect.void),
-              // The Workflow is uploaded with the Worker: it can take a moment to appear.
-              Effect.retry({
-                while: (error) =>
-                  error._tag === "WorkflowNotFound" || error._tag === "WorkflowInternalError",
-                schedule: Schedule.spaced("2 seconds"),
-                times: 30,
-              }),
-            );
-          // On a Workflow created in the same deploy, the instance just created can read as
-          // missing for a moment. Wait for it here, once: later polls treat a missing
-          // instance as missing.
-          yield* workflows
-            .getInstance({
-              accountId,
-              workflowName: news.workflowName,
-              instanceId: id,
-              simple: true,
-            })
-            .pipe(Effect.retry(retryJustStarted));
-          return id;
-        });
+      const start = Effect.fn(function* (attempt: number) {
+        const id = instanceIdOf(news.targets, resource, `${started.toString(36)}${attempt}`);
+        yield* workflows
+          .createInstance({
+            accountId,
+            workflowName: news.workflowName,
+            instanceId: id,
+            params: { targets: news.targets, plans: news.plans ?? {} },
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag("InstanceAlreadyExists", () => Effect.void),
+            // The Workflow is uploaded with the Worker: it can take a moment to appear.
+            Effect.retry({
+              while: (error) =>
+                error._tag === "WorkflowNotFound" || error._tag === "WorkflowInternalError",
+              schedule: Schedule.spaced("2 seconds"),
+              times: 30,
+            }),
+          );
+        // On a Workflow created in the same deploy, the instance just created can read as
+        // missing for a moment. Wait for it here, once: later polls treat a missing
+        // instance as missing.
+        yield* workflows
+          .getInstance({
+            accountId,
+            workflowName: news.workflowName,
+            instanceId: id,
+            simple: true,
+          })
+          .pipe(Effect.retry(retryJustStarted));
+        return id;
+      });
 
       let attempt = 0;
       let id = yield* start(attempt);
@@ -387,7 +386,7 @@ const BackfillLive = () =>
     // only stop the instance a deploy may have left waiting.
     delete: Effect.fn(function* ({ output }) {
       yield* workflows
-        .patchInstanceStatus({
+        .editInstanceStatus({
           accountId: output.accountId,
           workflowName: output.workflowName,
           instanceId: output.instanceId,

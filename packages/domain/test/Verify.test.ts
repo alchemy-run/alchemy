@@ -27,14 +27,18 @@ it.effect(
   "a model that keeps its rules is verified, and its sequences run on the real model",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Chores, {
+      const report = yield* Verify.replay(Chores, {
         apis: [ChoresApi],
         depth: 1,
         story: Story.make(Chores, { layer: Layer.mergeAll(ReminderLive, GiveUpLive) }),
       });
       expect(report.rules).toMatchObject([
-        { name: "Chores.EveryChoreIsDropped", kind: "eventually", standing: "checked" },
+        // One chore by itself runs out of things to do, and no chore reaches another.
+        { name: "Chores.EveryChoreIsDropped", kind: "eventually", standing: "proved" },
       ]);
+      expect(Verify.render(report)).toContain(
+        "✓ Chores.EveryChoreIsDropped  in the end, once nothing is left to come due",
+      );
       // Start, then the nudge an hour later, then the drop a day after that.
       expect(report.runs.length).toBeGreaterThan(0);
       expect(report.runs.filter((run) => run.failure !== undefined)).toEqual([]);
@@ -49,7 +53,7 @@ it.effect(
   "a broken rule fails with the sequence as a story to paste into a test",
   () =>
     Effect.gen(function* () {
-      const failed = yield* Verify.model(Shop, { apis: [ShopApi], depth: 1, story: shop }).pipe(
+      const failed = yield* Verify.replay(Shop, { apis: [ShopApi], depth: 1, story: shop }).pipe(
         Effect.flip,
       );
       expect(failed._tag).toBe("NotVerified");
@@ -58,8 +62,10 @@ it.effect(
         failed.report.rules.map((rule) => [rule.name, rule.standing]),
       );
       expect(standing).toEqual({
-        "Shop.OnlyBigOrdersAreHeld": "checked",
-        "Shop.SpendIsTheTotal": "checked",
+        // Only the policy holds an order, and only one the view said was big.
+        "Shop.OnlyBigOrdersAreHeld": "proved",
+        // What the view holds of an order is the order's total: each command keeps the two level.
+        "Shop.SpendIsTheTotal": "proved",
         "Shop.NoOrderIsBig": "broken",
         "Shop.NoOrderIsHeld": "broken",
       });
@@ -116,7 +122,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const verify = (layer: typeof ReviewLive) =>
-        Verify.model(Shop, {
+        Verify.replay(Shop, {
           apis: [ShopApi],
           depth: 1,
           story: Story.make(Shop, { layer, stub: [Risk] }),
@@ -157,7 +163,7 @@ it.effect(
       // the implementation is looked for in the files the model's file imports:
       // that finds `ReviewLive`, and this runs `Strict`.
       const made = Story.make(Shop, { layer: Strict, stub: [Risk] });
-      const failed = yield* Verify.model(Shop, {
+      const failed = yield* Verify.replay(Shop, {
         apis: [ShopApi],
         depth: 1,
         story: (...steps: ReadonlyArray<never>) => made(...(steps as [])),
@@ -224,4 +230,34 @@ it.effect(
       ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
+);
+
+it.effect(
+  "every rule can be required to be proved, and one that is only checked then fails",
+  () =>
+    Effect.gen(function* () {
+      const garage = yield* Effect.promise(() => import("./fixtures/Odometer.model.ts"));
+      const options = {
+        source: new URL("./fixtures/Odometer.model.ts", import.meta.url),
+        apis: [garage.GarageApi],
+        require: { proved: "all" },
+        strict: true,
+        // An odometer only goes up: a search of every number of drives never runs out.
+        depth: 2,
+      } as const;
+      // A drive is of any whole number of miles, so the odometer's rule is not proved.
+      const report = yield* Verify.report(garage.Garage, options);
+      expect(report.undone).toEqual([
+        "Odometer.ADriveMoves is required to be proved, and is only checked",
+      ]);
+      const failed = yield* Effect.flip(Verify.model(garage.Garage, options));
+      expect(failed.message).toContain(
+        "Odometer.ADriveMoves is required to be proved, and is only checked",
+      );
+      // Its numbers taken as exact, every rule is proved, and nothing is left undone.
+      const exact = yield* Verify.report(garage.Garage, { ...options, strict: false });
+      expect(exact.undone).toEqual([]);
+      yield* Verify.model(garage.Garage, { ...options, strict: false });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );

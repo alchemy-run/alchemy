@@ -20,6 +20,7 @@ import { adopt, OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -30,10 +31,10 @@ const { test } = Test.make({ providers: providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const expectPooledOrigin = (branch: {
-  pooledConnectionUri: string;
+  pooledConnectionUri: Redacted.Redacted<string>;
   pooledOrigin: PostgresOrigin;
 }) => {
-  const uri = new URL(branch.pooledConnectionUri);
+  const uri = new URL(Redacted.value(branch.pooledConnectionUri));
   expect(branch.pooledOrigin).toMatchObject({
     scheme: uri.protocol === "postgresql:" ? "postgresql" : "postgres",
     host: uri.hostname,
@@ -75,7 +76,7 @@ describe.concurrent(
         expect(found).toBeDefined();
         expect(found?.projectId).toEqual(project.projectId);
         expect(found?.branchName).toEqual(branch.branchName);
-        expect(found?.connectionUri).toContain("postgres");
+        expect(found?.connectionUri.pipe(Redacted.value)).toContain("postgres");
         expectPooledOrigin(branch);
         expectPooledOrigin(found!);
 
@@ -113,6 +114,51 @@ describe.concurrent(
 
         yield* stack.destroy();
       }).pipe(logLevel),
+    );
+
+    test.provider(
+      "connection URIs are stored Redacted, and older plain-string state converges",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const program = Effect.gen(function* () {
+            const project = yield* Project("RedactedUriProject");
+            return yield* Branch("RedactedUriBranch", { project });
+          });
+          const deployed = yield* stack.deploy(program);
+
+          // The secret never lands in state as plain text.
+          const stored = yield* branchRow(stack);
+          expect(Redacted.isRedacted(stored.row.attr.connectionUri)).toBe(true);
+          expect(Redacted.isRedacted(stored.row.attr.pooledConnectionUri)).toBe(true);
+
+          // State written before the URIs became `Redacted` holds plain
+          // strings, which `Redacted.value` can't read. The next deploy
+          // reconciles the branch to store them redacted.
+          yield* setBranchRow(stack, stored.fqn, {
+            ...stored.row,
+            attr: {
+              ...stored.row.attr,
+              connectionUri: Redacted.value(stored.row.attr.connectionUri),
+              pooledConnectionUri: Redacted.value(stored.row.attr.pooledConnectionUri),
+            },
+          });
+          const plan = yield* stack.plan(program);
+          expect(plan.resources.RedactedUriBranch).toMatchObject({ action: "update" });
+
+          const converged = yield* stack.deploy(program);
+          expect(converged.branchId).toEqual(deployed.branchId);
+          expect(Redacted.isRedacted(converged.connectionUri)).toBe(true);
+          const restored = yield* branchRow(stack);
+          expect(Redacted.isRedacted(restored.row.attr.connectionUri)).toBe(true);
+          expect(Redacted.isRedacted(restored.row.attr.pooledConnectionUri)).toBe(true);
+          expect((yield* stack.plan(program)).resources.RedactedUriBranch).toMatchObject({
+            action: "noop",
+          });
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
     );
 
     test.provider("replaces branch when project changes to another pre-existing project", (stack) =>
@@ -287,7 +333,7 @@ describe.concurrent(
             role_name: recovered.branch.roleName,
             pooled: false,
           });
-          expect(recovered.branch.connectionUri === uri.uri).toBe(true);
+          expect(Redacted.value(recovered.branch.connectionUri) === uri.uri).toBe(true);
           yield* stack.destroy();
           yield* stack.destroy();
           expect(
@@ -782,6 +828,33 @@ describe.concurrent(
     );
   },
 );
+
+/** The deployed branch's state row. */
+const branchRow = (stack: { name: string; stage: string }) =>
+  Effect.gen(function* () {
+    const state = yield* yield* State;
+    const fqns = yield* state.list({ stack: stack.name, stage: stack.stage });
+    const rows = yield* Effect.forEach(fqns, (fqn) =>
+      state
+        .get({ stack: stack.name, stage: stack.stage, fqn })
+        .pipe(Effect.map((row) => ({ fqn, row }))),
+    );
+    const found = rows.find(
+      (r): r is { fqn: string; row: ResourceState } =>
+        isResourceState(r.row) && r.row.resourceType === "Neon.Branch",
+    );
+    const attr = found?.row.attr;
+    if (!found || attr === undefined) {
+      return yield* Effect.die(new Error("no deployed Branch state row found"));
+    }
+    return { fqn: found.fqn, row: { ...found.row, attr } };
+  });
+
+const setBranchRow = (stack: { name: string; stage: string }, fqn: string, value: ResourceState) =>
+  Effect.gen(function* () {
+    const state = yield* yield* State;
+    yield* state.set({ stack: stack.name, stage: stack.stage, fqn, value });
+  });
 
 /** Rewrite the deployed branch's state row into a wedged `creating` row. */
 const wedgeBranchRow = (stack: { name: string; stage: string }, project: unknown) =>

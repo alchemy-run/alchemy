@@ -91,7 +91,7 @@ const sasUrl = (ids: Where) =>
     .pipe(
       Effect.map(
         ({ accountSasToken }) =>
-          `https://${ids.storageAccount}.blob.core.windows.net/?${Redacted.isRedacted(accountSasToken) ? Redacted.value(accountSasToken) : accountSasToken}`,
+          `https://${ids.storageAccount}.blob.core.windows.net/?${accountSasToken?.pipe(Redacted.value)}`,
       ),
       Effect.provide(azure),
     );

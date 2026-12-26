@@ -12,9 +12,6 @@ import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const findLibrary = (libraryArn: string) =>
   bda.getDataAutomationLibrary({ libraryArn }).pipe(
     Effect.map((r) => r.library),
@@ -42,7 +39,7 @@ const sweepLeakedProbeLibraries = Effect.gen(function* () {
   const summaries = yield* bda.listDataAutomationLibraries.items({}).pipe(Stream.runCollect);
   yield* Effect.forEach(
     Array.from(summaries).filter(
-      (s) => s.libraryName !== undefined && unredact(s.libraryName) === "alchemy-probe-lib",
+      (s) => s.libraryName !== undefined && Redacted.value(s.libraryName) === "alchemy-probe-lib",
     ),
     (s) =>
       bda
@@ -80,7 +77,7 @@ test.provider(
       const library = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("TestLibrary", {
-            libraryDescription: "alchemy test library",
+            libraryDescription: Redacted.make("alchemy test library"),
             tags: { Environment: "test" },
           });
         }),
@@ -92,8 +89,8 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findLibrary(library.libraryArn);
       expect(created).toBeDefined();
-      expect(unredact(created!.libraryName)).toBe(library.libraryName);
-      expect(unredact(created!.libraryDescription ?? "")).toBe("alchemy test library");
+      expect(Redacted.value(created!.libraryName)).toBe(Redacted.value(library.libraryName));
+      expect(created!.libraryDescription?.pipe(Redacted.value) ?? "").toBe("alchemy test library");
       const tags = yield* bda
         .listTagsForResource({ resourceARN: library.libraryArn })
         .pipe(Effect.map((r) => Object.fromEntries((r.tags ?? []).map((t) => [t.key, t.value]))));
@@ -104,7 +101,7 @@ test.provider(
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("TestLibrary", {
-            libraryDescription: "alchemy test library (updated)",
+            libraryDescription: Redacted.make("alchemy test library (updated)"),
             tags: { Environment: "test" },
           });
         }),
@@ -112,7 +109,7 @@ test.provider(
       expect(updated.libraryArn).toBe(library.libraryArn);
 
       const afterUpdate = yield* findLibrary(library.libraryArn);
-      expect(unredact(afterUpdate!.libraryDescription ?? "")).toBe(
+      expect(afterUpdate!.libraryDescription?.pipe(Redacted.value) ?? "").toBe(
         "alchemy test library (updated)",
       );
 
@@ -134,21 +131,21 @@ test.provider(
       const first = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("NamedLibrary", {
-            libraryName: "alchemy-test-library-a",
+            libraryName: Redacted.make("alchemy-test-library-a"),
           });
         }),
       );
-      expect(first.libraryName).toBe("alchemy-test-library-a");
+      expect(Redacted.value(first.libraryName)).toBe("alchemy-test-library-a");
 
       // renaming triggers a replacement: new physical library, old one gone
       const second = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("NamedLibrary", {
-            libraryName: "alchemy-test-library-b",
+            libraryName: Redacted.make("alchemy-test-library-b"),
           });
         }),
       );
-      expect(second.libraryName).toBe("alchemy-test-library-b");
+      expect(Redacted.value(second.libraryName)).toBe("alchemy-test-library-b");
       expect(second.libraryArn).not.toBe(first.libraryArn);
 
       yield* assertLibraryDeleted(first.libraryArn);

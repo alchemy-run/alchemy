@@ -1,0 +1,95 @@
+{
+  "name": "@alchemy.run/ontology",
+  "version": "2.0.0-beta.88",
+  "description": "OWL-level ontology modeling on Effect Schema: class and property expressions, closed-world evaluation, and OWL export.",
+  "keywords": [
+    "alchemy",
+    "effect",
+    "ontology",
+    "owl",
+    "rdf"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/ontology"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "bun": "./src/index.ts",
+        "default": "./lib/index.js"
+      },
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "bun": "./src/*.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"{.}...\" run build:package",
+    "build:package": "node scripts/build.ts"
+  },
+  "devDependencies": {
+    "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/domain": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "neo4j-driver": "^6.3.2",
+    "typescript": "catalog:"
+  },
+  "peerDependencies": {
+    "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/domain": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "neo4j-driver": ">=5"
+  },
+  "peerDependenciesMeta": {
+    "neo4j-driver": {
+      "optional": true
+    },
+    "@alchemy.run/aws": {
+      "optional": true
+    },
+    "@alchemy.run/gcp": {
+      "optional": true
+    },
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "@alchemy.run/domain": {
+      "optional": true
+    },
+    "alchemy": {
+      "optional": true
+    }
+  }
+}

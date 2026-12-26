@@ -10,7 +10,7 @@ import { CACHE_CONTROL_BROWSER } from "../constants.ts";
 import { HEADERS_VERSION } from "../handler.ts";
 import type { AssetIntentWithResolver } from "../handler.ts";
 import type { NormalizedAssetConfig } from "../types.ts";
-import type { Env } from "../worker.ts";
+import type { SharedBindings } from "../worker.ts";
 import { generateRulesMatcher, replacer } from "./rules-engine.ts";
 
 /**
@@ -64,7 +64,7 @@ export function attachCustomHeaders(
   request: Request,
   response: Response,
   configuration: NormalizedAssetConfig,
-  env: Env,
+  env: SharedBindings,
 ) {
   const jaeger: JaegerTracing = env.JAEGER ?? mockJaegerBinding();
   return jaeger.enterSpan("add_headers", (span) => {

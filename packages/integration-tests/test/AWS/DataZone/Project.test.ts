@@ -3,13 +3,11 @@ import { Domain, Project } from "@alchemy.run/aws/DataZone";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as datazone from "@distilled.cloud/aws/datazone";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
-
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 // Once the parent domain is deleted, GetProject is reported as
 // AccessDeniedException rather than ResourceNotFoundException — DataZone
@@ -34,7 +32,7 @@ test.provider(
           });
           const project = yield* Project("TestProject", {
             domainId: domain.domainId,
-            description: "analytics project",
+            description: Redacted.make("analytics project"),
           });
           return {
             domainId: domain.domainId,
@@ -52,10 +50,8 @@ test.provider(
       // out-of-band: project exists inside the domain.
       const created = yield* findProject(result.domainId, result.projectId);
       expect(created).toBeDefined();
-      expect(unredact(created!.name)).toBe(result.projectName);
-      expect(created!.description === undefined ? undefined : unredact(created!.description)).toBe(
-        "analytics project",
-      );
+      expect(Redacted.value(created!.name)).toBe(result.projectName);
+      expect(reveal(created!.description)).toBe("analytics project");
 
       // 2. Update the description — converges via updateProject, same project.
       const updated = yield* stack.deploy(
@@ -65,7 +61,7 @@ test.provider(
           });
           const project = yield* Project("TestProject", {
             domainId: domain.domainId,
-            description: "analytics project (updated)",
+            description: Redacted.make("analytics project (updated)"),
           });
           return { projectId: project.projectId };
         }),
@@ -73,9 +69,7 @@ test.provider(
       expect(updated.projectId).toBe(result.projectId);
 
       const observed = yield* findProject(result.domainId, result.projectId);
-      expect(
-        observed!.description === undefined ? undefined : unredact(observed!.description),
-      ).toBe("analytics project (updated)");
+      expect(reveal(observed!.description)).toBe("analytics project (updated)");
 
       // 3. Destroy — the project is deleted before its domain.
       yield* stack.destroy();

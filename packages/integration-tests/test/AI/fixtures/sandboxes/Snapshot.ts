@@ -1,6 +1,8 @@
+import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { api, desk } from "./desk.ts";
 
 /** A small image with only busybox: the sandbox needs nothing installed. */
@@ -9,8 +11,10 @@ export class SnapshotBase extends Cloudflare.Container<SnapshotBase>()("Snapshot
   image: "alpine:3.21",
 }) {}
 
-/** Sandboxes that keep everything in a snapshot, which is the default. */
-const SandboxLive = AICloudflare.Sandboxes(SnapshotBase, { snapshot: { after: "2 seconds" } });
+/** Sandboxes that keep everything in a snapshot of their disk. */
+const SandboxLive = AICloudflare.Sandboxes(SnapshotBase).pipe(
+  Layer.provide(AICloudflare.SnapshotWorkspaces({ after: "2 seconds" })),
+);
 
 /** Builds the Layer for itself, as each session of a hosted process does. */
 export class SnapshotDesk extends Cloudflare.DurableObject<SnapshotDesk>()(

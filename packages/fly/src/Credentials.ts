@@ -36,9 +36,8 @@ export {
  */
 export const bindFlyApiToken = (): Effect.Effect<void, never, Credentials> =>
   Effect.gen(function* () {
-    // Bound as Redacted so a Service that owns its App stores the token
-    // as an App secret, not plain Machine env. The runtime reads it back
-    // with `CredentialsFromEnv`.
+    // Bound as Redacted so a Service stores the token as a scoped App secret,
+    // not plain Machine env. The runtime reads it back with `CredentialsFromEnv`.
     const token = globalThis.__ALCHEMY_RUNTIME__
       ? Redacted.make("")
       : yield* Credentials.pipe(
@@ -60,9 +59,8 @@ export const bindFlyApiToken = (): Effect.Effect<void, never, Credentials> =>
  * `FLY_API_TOKEN` in its env once the token lives in the Alchemy profile.
  * Inside a deployed Machine there is no profile; `bindFlyApiToken`
  * has already `RuntimeContext.set` the org token, which reaches the
- * Machine as `FLY_API_TOKEN` (an App secret, or Machine env in a shared
- * App). So: reuse the ambient `Credentials` when present, otherwise read
- * it with {@link CredentialsFromEnv}.
+ * Machine as `FLY_API_TOKEN` via a scoped App secret. So: reuse the ambient
+ * `Credentials` when present, otherwise read it with {@link CredentialsFromEnv}.
  */
 export const CredentialsFromAmbientOrEnv: Layer.Layer<Credentials> = Layer.effect(
   Credentials,
@@ -127,31 +125,39 @@ export const SpritesCredentialsFromAmbientOrEnv: Layer.Layer<SpritesCredentials>
 /**
  * Build a `SpritesCredentials` layer from the current Alchemy profile's
  * Fly `spritesToken`, or `SPRITES_TOKEN` in CI. The Sprites API rejects a
- * Fly token, so a profile without a Sprites token fails the first Sprites
- * call with `CredentialsUnavailable`; nothing else needs one.
+ * Fly token, so a profile saved without a Sprites token mints one from its
+ * Fly token on the first Sprites call and saves it. In CI, a missing
+ * `SPRITES_TOKEN` fails that call with `CredentialsUnavailable`; nothing
+ * else needs one.
  */
 export const spritesFromAuthProvider = () =>
   Layer.effect(
     SpritesCredentials,
-    lazyCredentials<FlyResolvedCredentials>()(
-      FLY_AUTH_PROVIDER_NAME,
-      (creds) => creds.spritesToken,
-    ).pipe(
+    lazyCredentials<FlyResolvedCredentials>()(FLY_AUTH_PROVIDER_NAME, (creds) => creds).pipe(
       Effect.map((resolve) =>
         resolve.pipe(
-          Effect.flatMap((token) =>
-            token !== undefined && Redacted.value(token).trim().length > 0
-              ? Effect.succeed({ token })
-              : Effect.fail(
-                  CredentialsUnavailable.make({
-                    provider: FLY_AUTH_PROVIDER_NAME,
-                    message:
-                      "Sprites need a Sprites token: the Sprites API rejects a Fly token. " +
-                      "Create one at sprites.dev/account or with `sprite login`, then set " +
-                      "`SPRITES_TOKEN` or add `spritesToken` to the Fly profile " +
-                      "(`alchemy login fly`).",
-                  }),
-                ),
+          Effect.flatMap(({ spritesToken, mintSpritesToken }) =>
+            spritesToken !== undefined && Redacted.value(spritesToken).trim().length > 0
+              ? Effect.succeed({ token: spritesToken })
+              : mintSpritesToken !== undefined
+                ? mintSpritesToken.pipe(
+                    Effect.map((token) => ({ token })),
+                    Effect.mapError((cause) =>
+                      CredentialsUnavailable.make({
+                        provider: FLY_AUTH_PROVIDER_NAME,
+                        message: `Could not create a Sprites token: ${cause.message}`,
+                        cause,
+                      }),
+                    ),
+                  )
+                : Effect.fail(
+                    CredentialsUnavailable.make({
+                      provider: FLY_AUTH_PROVIDER_NAME,
+                      message:
+                        "Sprites need a Sprites token: the Sprites API rejects a Fly token. " +
+                        "Set `SPRITES_TOKEN` to one from `fly tokens create sprites`.",
+                    }),
+                  ),
           ),
           Effect.orDie,
         ),

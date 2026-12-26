@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as grafana from "@distilled.cloud/aws/grafana";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -51,8 +52,8 @@ test.provider.skipIf(!process.env.AWS_TEST_GRAFANA)(
       const created = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Workspace("Dashboards", {
-            name: "alchemy-test-grafana",
-            description: "initial",
+            name: Redacted.make("alchemy-test-grafana"),
+            description: Redacted.make("initial"),
             accountAccessType: "CURRENT_ACCOUNT",
             authenticationProviders: ["AWS_SSO"],
             permissionType: "SERVICE_MANAGED",
@@ -74,8 +75,8 @@ test.provider.skipIf(!process.env.AWS_TEST_GRAFANA)(
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Workspace("Dashboards", {
-            name: "alchemy-test-grafana",
-            description: "updated",
+            name: Redacted.make("alchemy-test-grafana"),
+            description: Redacted.make("updated"),
             accountAccessType: "CURRENT_ACCOUNT",
             authenticationProviders: ["AWS_SSO"],
             permissionType: "SERVICE_MANAGED",

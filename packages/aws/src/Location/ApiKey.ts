@@ -37,9 +37,10 @@ export interface ApiKeyRestrictions {
   allowResources: string[];
   /**
    * Optional HTTP referer patterns the key may be used from, e.g.
-   * `["https://example.com/*"]`.
+   * `[Redacted.make("https://example.com/*")]` (Location marks referers
+   * sensitive).
    */
-  allowReferers?: string[];
+  allowReferers?: Redacted.Redacted<string>[];
 }
 
 export interface ApiKeyProps {
@@ -148,7 +149,7 @@ export interface ApiKeyLookup {
  *   restrictions: {
  *     allowActions: ["geo:GetMap*"],
  *     allowResources: ["arn:aws:geo:*:*:map/*"],
- *     allowReferers: ["https://example.com/*"],
+ *     allowReferers: [Redacted.make("https://example.com/*")],
  *   },
  *   expireTime: "2027-01-01T00:00:00Z",
  * });
@@ -174,16 +175,10 @@ const createKeyName = (id: string, props: { keyName?: string | undefined }) =>
     return yield* createPhysicalName({ id, maxLength: 100 });
   });
 
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const toRestrictions = (restrictions: location.ApiKeyRestrictions): ApiKeyRestrictions => ({
   allowActions: [...restrictions.AllowActions],
   allowResources: [...restrictions.AllowResources],
-  allowReferers:
-    restrictions.AllowReferers === undefined
-      ? undefined
-      : (restrictions.AllowReferers as (string | Redacted.Redacted<string>)[]).map(unredact),
+  allowReferers: restrictions.AllowReferers ? [...restrictions.AllowReferers] : undefined,
 });
 
 /** Order-insensitive structural comparison of key restrictions. */
@@ -192,7 +187,8 @@ const sameRestrictions = (a: ApiKeyRestrictions, b: ApiKeyRestrictions) => {
     JSON.stringify({
       actions: [...r.allowActions].sort(),
       resources: [...r.allowResources].sort(),
-      referers: [...(r.allowReferers ?? [])].sort(),
+      // Referers compare by their plain text.
+      referers: (r.allowReferers ?? []).map((referer) => Redacted.value(referer)).sort(),
     });
   return norm(a) === norm(b);
 };
@@ -205,7 +201,7 @@ const readKey = Effect.fn(function* (keyName: string) {
   return {
     keyName: found.KeyName,
     keyArn: found.KeyArn,
-    key: Redacted.make(unredact(found.Key)),
+    key: found.Key,
     restrictions: toRestrictions(found.Restrictions),
     expireTime: found.ExpireTime ? found.ExpireTime.toISOString() : undefined,
     description: found.Description ? found.Description : undefined,

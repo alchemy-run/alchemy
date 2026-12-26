@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -79,25 +80,6 @@ export interface ResourcePolicy extends Resource<
  * @resource
  */
 export const ResourcePolicy = Resource<ResourcePolicy>("AWS.XRay.ResourcePolicy");
-
-/** Order-insensitive canonical form of a JSON policy document. */
-const canonicalJson = (document: string): string => {
-  const sort = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(sort)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.entries(value as Record<string, unknown>)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, v]) => [k, sort(v)]),
-          )
-        : value;
-  try {
-    return JSON.stringify(sort(JSON.parse(document)));
-  } catch {
-    return document;
-  }
-};
 
 export const ResourcePolicyProvider = () =>
   Provider.effect(
@@ -176,7 +158,7 @@ export const ResourcePolicyProvider = () =>
 
           const policy =
             existing?.PolicyDocument !== undefined &&
-            canonicalJson(existing.PolicyDocument) === canonicalJson(news.policyDocument)
+            stableJsonDocument(existing.PolicyDocument) === stableJsonDocument(news.policyDocument)
               ? existing
               : yield* putPolicy(existing?.PolicyRevisionId).pipe(
                   Effect.catchTag("InvalidPolicyRevisionIdException", () =>

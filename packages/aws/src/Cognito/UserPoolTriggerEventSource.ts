@@ -1,6 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import type * as lambda from "aws-lambda";
 import type * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { UserPool, UserPoolTriggerName } from "./UserPool.ts";
 
 /**
@@ -61,7 +62,7 @@ export type UserPoolTriggerEventSourceService = <T extends UserPoolTriggerName, 
   userPool: UserPool,
   props: UserPoolTriggerProps<T>,
   handler: UserPoolTriggerHandler<T, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting a Cognito {@link UserPool} Lambda trigger to the
@@ -133,7 +134,7 @@ export function onUserPoolTrigger<T extends UserPoolTriggerName, Req = never>(
   userPool: UserPool,
   props: UserPoolTriggerProps<T>,
   handler: UserPoolTriggerHandler<T, Req>,
-): Effect.Effect<void, never, UserPoolTriggerEventSource> {
+): Effect.Effect<void, never, UserPoolTriggerEventSource | HandlerRequirements<Req>> {
   return UserPoolTriggerEventSource.use((source) => source(userPool, props, handler));
 }
 

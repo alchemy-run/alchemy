@@ -11,9 +11,9 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { reveal } from "../secret.ts";
 import QueueFunction, {
   AclGetQueue,
   AclSetQueue,
@@ -173,7 +173,7 @@ const sasEndpoint = (secondary = false) =>
       signedExpiry: new Date(Date.now() + 3_600_000).toISOString(),
     });
     const host = secondary ? `${accountName}-secondary` : accountName;
-    return `https://${host}.queue.core.windows.net/?${reveal(accountSasToken)}`;
+    return `https://${host}.queue.core.windows.net/?${accountSasToken?.pipe(Redacted.value)}`;
   });
 
 /**

@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as ag from "@distilled.cloud/aws/api-gateway";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -62,7 +63,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-REST-API", {
-            value: AWS.ApiGateway.RestApi.lookup({ name }).restApiId,
+            value: Redacted.make(AWS.ApiGateway.RestApi.lookup({ name }).restApiId),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -84,7 +85,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-REST-API-consumer", {
-              value: AWS.ApiGateway.RestApi.lookup({ restApiId: attrs.restApiId }).restApiId,
+              value: Redacted.make(
+                AWS.ApiGateway.RestApi.lookup({ restApiId: attrs.restApiId }).restApiId,
+              ),
             });
           }),
         ),

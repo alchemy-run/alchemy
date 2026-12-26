@@ -145,7 +145,7 @@ export const SubdomainProvider = () =>
       if (observed === news.subdomain) {
         return { accountId, subdomain: observed, initialSubdomain };
       }
-      const updated = yield* workers.putSubdomain({
+      const updated = yield* workers.updateSubdomain({
         accountId,
         subdomain: news.subdomain,
       });
@@ -167,7 +167,7 @@ export const SubdomainProvider = () =>
         return;
       }
       if (observed === undefined) return;
-      yield* workers.putSubdomain({
+      yield* workers.updateSubdomain({
         accountId,
         subdomain: initialSubdomain,
       });

@@ -14,7 +14,6 @@ import {
   deploySite,
   failAsConfigError,
   localWebsite,
-  unwrapEnv,
   type FrameworkSiteProps,
 } from "./FrameworkSite.ts";
 
@@ -239,7 +238,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
         command: `${bun} ${servePath}`,
         cwd: path.dirname(servePath),
         env: {
-          ...unwrapEnv(props.env),
+          ...props.env,
           // Restarts the server when the build output changes.
           ALCHEMY_BUILD_HASH: Output.map(build.hash.output, (hash) => hash ?? ""),
           PORT: "0",

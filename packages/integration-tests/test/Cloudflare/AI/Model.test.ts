@@ -28,9 +28,9 @@ test.provider(
         }),
       );
       expect(updated.modelName).toBe("@cf/baai/bge-base-en-v1.5");
-      yield* ai.getModelSchema({ accountId, model: first.modelName });
+      yield* ai.getAiModelSchema({ accountId, model: first.modelName });
       yield* stack.destroy();
-      yield* ai.getModelSchema({ accountId, model: updated.modelName });
+      yield* ai.getAiModelSchema({ accountId, model: updated.modelName });
     }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie))),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:ai", "live"],
@@ -177,7 +177,7 @@ test.provider(
       );
       expect(delivered()).toBe(true);
       yield* stack.deploy(model);
-      yield* ai.getModelSchema({ accountId, model: "@cf/baai/bge-m3" });
+      yield* ai.getAiModelSchema({ accountId, model: "@cf/baai/bge-m3" });
       yield* stack.destroy();
     }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie))),
   {

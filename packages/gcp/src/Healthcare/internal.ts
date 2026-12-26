@@ -247,7 +247,7 @@ export const listMessages = (parent: string) =>
           Effect.catchTag("NotFound", () => emptyList<healthcare.Message>()),
         );
 
-// `us-central1` was the fixed default before `GCP.Region`; list paths keep
+// `us-central1` was the fixed default before `GCP.region`; list paths keep
 // it alongside the stack region so datasets created under it are found.
 export const listRegionDatasets = (project: string, region: string) =>
   Effect.forEach([...new Set([region, "us-central1"])], (location) =>

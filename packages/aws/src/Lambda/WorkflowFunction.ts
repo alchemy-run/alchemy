@@ -2,6 +2,8 @@ import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { readEnvString } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   CurrentActivity,
   decodeExit,
@@ -206,68 +208,67 @@ export const DurableFunctionEngine = <
   never,
   LambdaServices | Function["Providers"]
 > =>
-  Layer.merge(
-    Layer.effect(
-      WorkflowEngine.WorkflowEngine,
-      Effect.gen(function* () {
-        const bind = yield* AWSBindings.Bind;
-        const context = yield* Effect.context<LambdaServices>();
-        const routes = new Map<string, Calls>();
-        for (const host of hosts) {
-          const fn = yield* host;
-          if (!globalThis.__ALCHEMY_RUNTIME__) {
-            yield* bind`AWS.Lambda.DurableFunctionEngine(${fn})`({
-              policyStatements: [
-                {
-                  Effect: "Allow",
-                  Action: ["lambda:InvokeFunction"],
-                  Resource: [fn.functionArn, Output.interpolate`${fn.functionArn}:*`],
-                },
-                // Durable execution ARNs aren't function ARNs, so reading and
-                // signalling runs is granted account-wide, as the host's own is.
-                {
-                  Effect: "Allow",
-                  Action: [
-                    "lambda:ListDurableExecutionsByFunction",
-                    "lambda:GetDurableExecution",
-                    "lambda:GetDurableExecutionHistory",
-                    "lambda:StopDurableExecution",
-                    "lambda:SendDurableExecutionCallbackSuccess",
-                    "lambda:SendDurableExecutionCallbackFailure",
-                  ],
-                  Resource: ["*"],
-                },
+  Effect.gen(function* () {
+    const bind = yield* AWSBindings.Bind;
+    const context = yield* Effect.context<LambdaServices>();
+    const routes = new Map<string, Calls>();
+    for (const host of hosts) {
+      const fn = yield* host;
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        yield* bind`AWS.Lambda.DurableFunctionEngine(${fn})`({
+          policyStatements: [
+            {
+              Effect: "Allow",
+              Action: ["lambda:InvokeFunction"],
+              Resource: [fn.functionArn, Output.interpolate`${fn.functionArn}:*`],
+            },
+            // Durable execution ARNs aren't function ARNs, so reading and
+            // signalling runs is granted account-wide, as the host's own is.
+            {
+              Effect: "Allow",
+              Action: [
+                "lambda:ListDurableExecutionsByFunction",
+                "lambda:GetDurableExecution",
+                "lambda:GetDurableExecutionHistory",
+                "lambda:StopDurableExecution",
+                "lambda:SendDurableExecutionCallbackSuccess",
+                "lambda:SendDurableExecutionCallbackFailure",
               ],
-            });
-          }
-          const functionName = yield* fn.functionName;
-          // Runs start on the host's alias when it sets one.
-          // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the host provides RuntimeContext at runtime
-          const qualifier = yield* qualifierOf(fn).bind(
-            `${fn.LogicalId}.qualifier`,
-          ) as Effect.Effect<Effect.Effect<string>>;
-          const calls = makeCalls(
-            (effect) => effect.pipe(Effect.provide(context)),
-            functionName,
-            qualifier,
-          );
-          for (const workflow of host.workflows) routes.set(workflow._tag, calls);
-        }
-        return makeEngine({
-          route: (workflowName) => {
-            const calls = routes.get(workflowName);
-            return calls
-              ? Effect.succeed(calls)
-              : Effect.die(new Error(`No WorkflowFunction hosts workflow ${workflowName}`));
-          },
-          // Workflows run on their hosts; nothing registers here.
-          register: () => undefined,
+              Resource: ["*"],
+            },
+          ],
         });
-      }),
+      }
+      const functionName = yield* fn.functionName;
+      // Runs start on the host's alias when it sets one.
+      // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the host provides RuntimeContext at runtime
+      const qualifier = yield* qualifierOf(fn).bind(`${fn.LogicalId}.qualifier`) as Effect.Effect<
+        Effect.Effect<string>
+      >;
+      const calls = makeCalls(
+        (effect) => effect.pipe(Effect.provide(context)),
+        functionName,
+        qualifier,
+      );
+      for (const workflow of host.workflows) routes.set(workflow._tag, calls);
+    }
+    return makeEngine({
+      route: (workflowName) => {
+        const calls = routes.get(workflowName);
+        return calls
+          ? Effect.succeed(calls)
+          : Effect.die(new Error(`No WorkflowFunction hosts workflow ${workflowName}`));
+      },
+      // Workflows run on their hosts; nothing registers here.
+      register: () => undefined,
+    });
+  }).pipe(
+    Layer.effect(WorkflowEngine.WorkflowEngine),
+    Layer.merge(
+      implemented(
+        hosts.flatMap((host) => host.workflows.map((workflow) => workflow._tag)),
+      ) as Layer.Layer<ImplementedEach<HostedBy<Hosts[number]>>>,
     ),
-    implemented(
-      hosts.flatMap((host) => host.workflows.map((workflow) => workflow._tag)),
-    ) as Layer.Layer<ImplementedEach<HostedBy<Hosts[number]>>>,
   ) as Layer.Layer<
     WorkflowEngine.WorkflowEngine | ImplementedEach<HostedBy<Hosts[number]>>,
     never,
@@ -301,13 +302,12 @@ const makeWorkflowRunner = <ROut, E, RIn>(
 > =>
   Effect.gen(function* () {
     const context = yield* Effect.context<LambdaServices>();
-    // Facts about the executing process, read raw: a Config read here would be
-    // bound into the function's env at plan time (reserved Lambda keys).
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads the executing Lambda's identity
-    const functionName = yield* Effect.sync(() => process.env.AWS_LAMBDA_FUNCTION_NAME);
+    // Facts about the executing process, read outside Config: a Config read
+    // here would be bound into the function's env at plan time (reserved
+    // Lambda keys).
+    const functionName = yield* readEnvString("AWS_LAMBDA_FUNCTION_NAME");
     // Child workflows start on the version this function is running.
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads the executing Lambda's identity
-    const version = yield* Effect.sync(() => process.env.AWS_LAMBDA_FUNCTION_VERSION ?? "$LATEST");
+    const version = (yield* readEnvString("AWS_LAMBDA_FUNCTION_VERSION")) ?? "$LATEST";
     const handlers = new Map<string, Registration>();
     const calls = makeCalls(
       (effect) => effect.pipe(Effect.provide(context)),
@@ -441,10 +441,13 @@ const waitFor = (run: CurrentRun["Service"], pending: Pending) =>
   });
 
 const currentRun = (operation: string) =>
-  Effect.flatMap(Effect.serviceOption(CurrentRun), (run) =>
-    Option.isSome(run)
-      ? Effect.succeed(run.value)
-      : Effect.die(new Error(`WorkflowFunction: ${operation} only runs inside a workflow run`)),
+  CurrentRun.pipe(
+    Effect.serviceOption,
+    Effect.flatMap((run) =>
+      Option.isSome(run)
+        ? Effect.succeed(run.value)
+        : Effect.die(new Error(`WorkflowFunction: ${operation} only runs inside a workflow run`)),
+    ),
   );
 
 /** A callback failed with this type interrupts the run waiting on it. */
@@ -492,9 +495,6 @@ interface Calls {
   readonly fail: (callbackId: string, errorType: string) => Effect.Effect<void>;
 }
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const makeCalls = (
   provide: <A, E>(effect: Effect.Effect<A, E, LambdaServices>) => Effect.Effect<A, E>,
   functionName: Effect.Effect<string>,
@@ -533,7 +533,8 @@ const makeCalls = (
         Lambda.getDurableExecution({ DurableExecutionArn: executionArn }).pipe(
           Effect.map((execution) => ({
             status: execution.Status,
-            result: unwrap(execution.Result),
+            // The workflow engine decodes the result's JSON itself.
+            result: reveal(execution.Result),
           })),
         ),
       ),
@@ -556,7 +557,7 @@ const makeCalls = (
       run(
         Lambda.sendDurableExecutionCallbackFailure({
           CallbackId: callbackId,
-          Error: { ErrorType: errorType, ErrorMessage: errorType },
+          Error: { ErrorType: Redacted.make(errorType), ErrorMessage: Redacted.make(errorType) },
         }).pipe(Effect.asVoid),
       ),
   };

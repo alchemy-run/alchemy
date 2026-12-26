@@ -317,9 +317,7 @@ export const events = (
   url: string,
   options?: ConnectOptions,
 ): Stream.Stream<SessionEvent, SessionSocketClosed> =>
-  Stream.unwrap(
-    Effect.map(
-      connect(url, { ...options, reconnect: options?.reconnect ?? true }),
-      (connection) => connection.events,
-    ),
+  connect(url, { ...options, reconnect: options?.reconnect ?? true }).pipe(
+    Effect.map((connection) => connection.events),
+    Stream.unwrap,
   );

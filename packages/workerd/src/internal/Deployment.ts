@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -122,10 +123,7 @@ export const WorkerDeploymentProvider = () =>
               stderr: "pipe",
               extendEnv: true,
               env: Object.fromEntries(
-                Object.entries(news.environment).map(([name, value]) => [
-                  name,
-                  Redacted.isRedacted(value) ? Redacted.value(value) : value,
-                ]),
+                Object.entries(news.environment).map(([name, value]) => [name, reveal(value)]),
               ),
             },
           ),

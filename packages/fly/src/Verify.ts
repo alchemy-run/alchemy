@@ -2,11 +2,12 @@ import type { VerifySecretKeyError } from "@distilled.cloud/fly-io/machines";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { SecretKey } from "./SecretKey.ts";
 
 export interface VerifyRequest {
   /** Original payload. */
-  plaintext: Uint8Array | ArrayLike<number>;
+  plaintext: Redacted.Redacted<Uint8Array>;
   /** Signature produced by {@link Sign}. */
   signature: Uint8Array | ArrayLike<number>;
 }

@@ -1,5 +1,6 @@
 import { deepEqual } from "alchemy/Diff";
 import { isPlainObject } from "alchemy/Util/data";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -131,7 +132,7 @@ const fieldValue = (
 ): string | number | undefined => {
   if (isPlainObject(item)) {
     const raw = item[key];
-    const value = Redacted.isRedacted(raw) ? Redacted.value(raw) : raw;
+    const value = reveal(raw);
     if (typeof value === "string") return key === "protocol" ? value.toUpperCase() : value;
     if (typeof value === "number") return value;
   }
@@ -243,7 +244,7 @@ const builtinTopo = (declaration: unknown): ListTopo => {
     if (!isPlainObject(node)) return;
     for (const [key, child] of Object.entries(node)) {
       const next = [...path, key];
-      const value = Redacted.isRedacted(child) ? Redacted.value(child) : child;
+      const value = reveal(child);
       if (Array.isArray(value)) {
         const id = next.join(".");
         if (scalarSets.has(key)) topo.set(id, "set");
@@ -265,7 +266,7 @@ const builtinTopo = (declaration: unknown): ListTopo => {
 const listPaths = (declaration: unknown): ReadonlySet<string> => {
   const paths = new Set<string>();
   const visit = (node: unknown, path: string[]) => {
-    const value = Redacted.isRedacted(node) ? Redacted.value(node) : node;
+    const value = reveal(node);
     if (Array.isArray(value)) {
       if (path.length > 0) paths.add(path.join("."));
       for (const item of value) visit(item, path);
@@ -320,7 +321,7 @@ const mergeKey = (item: unknown, keys: readonly string[], field: string | undefi
   keys.map((key) => String(fieldValue(item, key, field))).join("\0");
 
 const scalarIdentity = (item: unknown): string | undefined => {
-  const value = Redacted.isRedacted(item) ? Redacted.value(item) : item;
+  const value = reveal(item);
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return JSON.stringify(value);
   return undefined;

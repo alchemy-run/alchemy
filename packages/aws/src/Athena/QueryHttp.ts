@@ -4,6 +4,7 @@ import type { Output as OutputType } from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import * as AWSBindings from "../AWSBindings.ts";
 import type { Bucket } from "../S3/Bucket.ts";
 import { AthenaQueryFailed, Query, type QueryResult, type RunQueryRequest } from "./Query.ts";
@@ -113,18 +114,28 @@ export const QueryHttp = Layer.effect(
           return yield* new AthenaQueryFailed({ queryExecutionId, state, reason });
         }
 
-        const results = yield* getQueryResults({
-          QueryExecutionId: queryExecutionId,
-        });
-        const columns = (results.ResultSet?.ResultSetMetadata?.ColumnInfo ?? []).map((c) => c.Name);
-        const rows = (results.ResultSet?.Rows ?? []).map((row) =>
-          (row.Data ?? []).map((d) => d.VarCharValue ?? ""),
+        // `GetQueryResults` returns at most 1,000 rows a page. Read the first page now for the
+        // column metadata; `rows` reads every later page only as the caller pulls it.
+        const first = yield* getQueryResults({ QueryExecutionId: queryExecutionId });
+        const info = first.ResultSet?.ResultSetMetadata?.ColumnInfo ?? [];
+        // A `SELECT`'s first row repeats the column names; other statements have no header.
+        const header = exec?.SubstatementType?.toUpperCase() === "SELECT" ? 1 : 0;
+        const rest =
+          first.NextToken === undefined
+            ? Stream.empty
+            : getQueryResults
+                .pages({ QueryExecutionId: queryExecutionId, NextToken: first.NextToken })
+                .pipe(Stream.flatMap((page) => Stream.fromIterable(page.ResultSet?.Rows ?? [])));
+        const rows = Stream.fromIterable((first.ResultSet?.Rows ?? []).slice(header)).pipe(
+          Stream.concat(rest),
+          Stream.map((row) => (row.Data ?? []).map((d) => d.VarCharValue ?? null)),
         );
         return {
           queryExecutionId,
           state,
           stateChangeReason: reason,
-          columns,
+          columns: info.map((c) => c.Name),
+          types: info.map((c) => c.Type),
           rows,
         } satisfies QueryResult;
       });

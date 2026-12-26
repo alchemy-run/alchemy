@@ -62,12 +62,14 @@ export const lifecycle: StateStoreLifecycle<CloudflareStateStoreOptions> = {
     Effect.gen(function* () {
       const { layer, accountId, workerName, profile } = yield* stateStoreScope(name);
       return yield* Effect.gen(function* () {
-        const existed = yield* workers.getScriptSetting({ accountId, scriptName: workerName }).pipe(
-          Effect.as(true),
-          Effect.catchTag(["WorkerNotFound", "InvalidRoute", "WorkerHasNoVersions"], () =>
-            Effect.succeed(false),
-          ),
-        );
+        const existed = yield* workers
+          .getLegacyScriptSettings({ accountId, scriptName: workerName })
+          .pipe(
+            Effect.as(true),
+            Effect.catchTag(["WorkerNotFound", "InvalidRoute", "WorkerHasNoVersions"], () =>
+              Effect.succeed(false),
+            ),
+          );
         const store = yield* bootstrapStateStore({
           workerName,
           domain,

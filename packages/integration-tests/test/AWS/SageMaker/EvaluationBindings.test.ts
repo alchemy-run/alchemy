@@ -4,7 +4,6 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as sagemaker from "@distilled.cloud/aws/sagemaker";
-import * as preview from "@distilled.cloud/aws/unstable/sagemaker";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -218,7 +217,7 @@ describe(
           expect(body.schedule).toBe("rate(7 days)");
 
           // out-of-band verification via distilled
-          const observed = yield* preview.getModelMonitorConfig({
+          const observed = yield* sagemaker.getModelMonitorConfig({
             ModelMonitorConfigNameOrArn: body.name,
           });
           expect(observed.ScheduleConfig.ScheduleExpression).toBe("rate(7 days)");

@@ -123,7 +123,7 @@ describe.sequential(
           // detection subscription — the distilled PUT must fail with the
           // typed entitlement tag (Cloudflare error code 10400). Reads on the
           // same zone succeed, proving the gate is on writes, not the token.
-          const error = yield* fraud.putFraud({ zoneId, userProfiles: "disabled" }).pipe(
+          const error = yield* fraud.updateFraud({ zoneId, userProfiles: "disabled" }).pipe(
             Effect.retry({
               while: (e) => e._tag === "Forbidden",
               schedule: Schedule.exponential("500 millis"),
@@ -212,7 +212,7 @@ describe.sequential(
           }).pipe(
             Effect.ensuring(
               fraud
-                .putFraud({
+                .updateFraud({
                   zoneId,
                   userProfiles: original.userProfiles === "enabled" ? "enabled" : "disabled",
                   usernameExpressions: [...(original.usernameExpressions ?? [])],

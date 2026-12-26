@@ -141,6 +141,30 @@ const _stripUnresolved = (
  */
 export const stripEffects = <T>(value: T): T => _stripEffects(value) as T;
 
+/**
+ * Strip the Effects inside a program host's `exports` prop, leaving every
+ * other prop as it is.
+ *
+ * A `Platform` host (an Effect-native Lambda, Cloud Run service, systemd unit,
+ * …) carries its program's runtime handlers in `exports`. They are Effects, so
+ * they never resolve at plan time, and `isResolved(news)` stays `false` for
+ * every such host. A `diff` that returns early on `isResolved(news)` then never
+ * reaches its code-hash comparison, and a change to the program alone plans as
+ * a `noop`. The code hash stands for the program, so strip `exports` first:
+ *
+ * ```ts
+ * diff: Effect.fn(function* ({ id, news: desired, output }) {
+ *   const news = stripExportEffects(desired);
+ *   if (!isResolved(news)) return undefined;
+ *   // … compare the bundle hash against `output`
+ * }),
+ * ```
+ */
+export const stripExportEffects = <T>(news: T): T =>
+  typeof news === "object" && news !== null && "exports" in news
+    ? ({ ...news, exports: stripEffects((news as { exports: unknown }).exports) } as T)
+    : news;
+
 const _stripEffects = (
   value: unknown,
   // Ancestor-path cycle guard — see _stripUnresolved (#1082).

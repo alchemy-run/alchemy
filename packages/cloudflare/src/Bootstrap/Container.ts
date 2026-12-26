@@ -5,6 +5,7 @@ import {
   runProcess,
   stackConstant,
 } from "alchemy/Runtime/Bootstrap";
+import { DebugLogLevel, optionalEnv } from "alchemy/Util/Env";
 /**
  * Process bootstrap core for `Cloudflare.Container` images. The runtime
  * (`bun` | `node`) is chosen at deploy time, and each is an optional peer,
@@ -18,7 +19,6 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import { MinimumLogLevel } from "effect/References";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 
 export interface ContainerBootstrapOptions {
@@ -62,14 +62,14 @@ export const bootstrapContainer = (
         Layer.provideMerge(
           Layer.succeed(
             CloudflareEnvironment,
-            Effect.succeed({
-              account: process.env.ALCHEMY_CLOUDFLARE_ACCOUNT_ID,
-            }) as any,
+            Effect.map(optionalEnv("ALCHEMY_CLOUDFLARE_ACCOUNT_ID"), (account) => ({
+              account,
+            })) as any,
           ),
         ),
         Layer.provideMerge(platform),
         Layer.provideMerge(RuntimeConfigProviderLive),
-        Layer.provideMerge(Layer.succeed(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info")),
+        Layer.provideMerge(DebugLogLevel),
       ),
     ),
     Effect.scoped,

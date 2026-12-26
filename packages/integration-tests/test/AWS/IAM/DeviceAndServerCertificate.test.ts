@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as IAM from "@distilled.cloud/aws/iam";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { testCertificateBody, testPrivateKey } from "./fixtures.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -21,7 +22,7 @@ describe(
           Effect.gen(function* () {
             return yield* ServerCertificate("ServerCertificate", {
               certificateBody: testCertificateBody,
-              privateKey: testPrivateKey,
+              privateKey: Redacted.make(testPrivateKey),
               tags: { env: "test" },
             });
           }),
@@ -38,7 +39,7 @@ describe(
           Effect.gen(function* () {
             return yield* ServerCertificate("ServerCertificate", {
               certificateBody: testCertificateBody,
-              privateKey: testPrivateKey,
+              privateKey: Redacted.make(testPrivateKey),
               tags: { env: "prod" },
             });
           }),
@@ -68,7 +69,7 @@ describe(
           Effect.gen(function* () {
             return yield* ServerCertificate("ListServerCertificate", {
               certificateBody: testCertificateBody,
-              privateKey: testPrivateKey,
+              privateKey: Redacted.make(testPrivateKey),
               tags: { env: "test" },
             });
           }),

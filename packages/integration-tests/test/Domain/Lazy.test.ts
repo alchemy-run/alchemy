@@ -72,17 +72,15 @@ const platform = () => {
   };
 };
 
-const deposit = (id: string, amount: number) =>
-  Effect.gen(function* () {
-    const accounts = yield* Account;
-    yield* accounts.send(new Deposit({ id: Account.ref(id).id, amount }));
-  });
+const deposit = Effect.fn(function* (id: string, amount: number) {
+  const accounts = yield* Account;
+  yield* accounts.send(new Deposit({ id: Account.ref(id).id, amount }));
+});
 
-const amounts = (id: string) =>
-  Effect.gen(function* () {
-    const view = yield* Deposits;
-    return Option.getOrUndefined(yield* view.get(Account.ref(id)))?.amounts;
-  });
+const amounts = Effect.fn(function* (id: string) {
+  const view = yield* Deposits;
+  return Option.getOrUndefined(yield* view.get(Account.ref(id)))?.amounts;
+});
 
 const history = [deposit("a-1", 1), deposit("a-1", 2), deposit("a-2", 5)];
 

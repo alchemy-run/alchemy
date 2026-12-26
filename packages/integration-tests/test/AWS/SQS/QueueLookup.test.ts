@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as sqs from "@distilled.cloud/aws/sqs";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -61,7 +62,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-queue", {
-            value: AWS.SQS.Queue.lookup({ queueName }).queueArn,
+            value: Redacted.make(AWS.SQS.Queue.lookup({ queueName }).queueArn),
           }),
         ),
         ["LookupNotFoundError", queueName],
@@ -83,7 +84,7 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-queue-consumer", {
-              value: AWS.SQS.Queue.lookup({ queueName }).queueArn,
+              value: Redacted.make(AWS.SQS.Queue.lookup({ queueName }).queueArn),
             });
           }),
         ),

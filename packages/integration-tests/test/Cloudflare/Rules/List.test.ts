@@ -46,7 +46,7 @@ const getItems = (accountId: string, listId: string) =>
 // entrypoint, available on every plan. An entrypoint that never materialized
 // reads as empty.
 const getEntrypoint = (accountId: string) =>
-  rulesets.getPhasForAccount({ accountId, rulesetPhase: "http_request_redirect" }).pipe(
+  rulesets.getEntrypointForAccount({ accountId, rulesetPhase: "http_request_redirect" }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),

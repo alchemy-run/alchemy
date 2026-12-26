@@ -1,13 +1,6 @@
 import * as grafana from "@distilled.cloud/aws/grafana";
 import { diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
-
-/** Unwrap a possibly-redacted string field returned by the Grafana API. */
-export const unredact = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
 
 /**
  * Coerce a Grafana wire tag map (values are `string | undefined`) into a

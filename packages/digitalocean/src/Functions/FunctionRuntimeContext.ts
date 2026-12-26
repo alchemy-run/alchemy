@@ -2,7 +2,7 @@ import type { HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import {
   packEnvValueKeepRedacted,
-  unpackEnvValue,
+  readEnvValue,
   type BaseRuntimeContext,
 } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
@@ -24,8 +24,7 @@ export const makeFunctionRuntimeContext = (id: string): FunctionRuntimeContext =
     Type: "DigitalOcean.Functions.Function",
     id,
     env,
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- runtime ctx.get must read raw env, never Config (see unpackEnvValue)
-    get: <T>(key: string) => Effect.sync(() => unpackEnvValue<T>(process.env[key])),
+    get: <T>(key: string) => readEnvValue<T>(key),
     set: (key, value) =>
       Effect.sync(() => {
         env[key] = value.pipe(Output.map(packEnvValueKeepRedacted));

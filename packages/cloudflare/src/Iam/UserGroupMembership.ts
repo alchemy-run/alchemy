@@ -189,7 +189,7 @@ export const UserGroupMembershipProvider = () =>
         const created = yield* iam.createUserGroupMember({
           accountId,
           userGroupId,
-          members: [{ id: memberId }],
+          body: [{ id: memberId }],
         });
         const member = created.result.find((m) => m.id === memberId);
         if (member) {

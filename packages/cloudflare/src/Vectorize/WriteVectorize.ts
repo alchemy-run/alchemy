@@ -32,11 +32,15 @@ export interface WriteVectorizeClient extends ReadVectorizeClient {
   createIndex(
     name: string,
     options: CreateIndexOptions,
-  ): Effect.Effect<VectorizeIndexInfo, vectorize.CreateIndexError | SecretError, RuntimeContext>;
+  ): Effect.Effect<
+    VectorizeIndexInfo,
+    vectorize.CreateVectorizeError | SecretError,
+    RuntimeContext
+  >;
   /** Delete an index and its vectors. Deleting a missing index succeeds. */
   deleteIndex(
     name: string,
-  ): Effect.Effect<void, vectorize.DeleteIndexError | SecretError, RuntimeContext>;
+  ): Effect.Effect<void, vectorize.DeleteVectorizeError | SecretError, RuntimeContext>;
 }
 
 /**

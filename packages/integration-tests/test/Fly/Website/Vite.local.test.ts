@@ -52,5 +52,67 @@ describe(
         }),
       { timeout: 120_000 },
     );
+
+    test.provider(
+      "forwards assets.notFoundHandling and assets.htmlHandling to Website.Server",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const plan404 = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Website.Vite("Docs", {
+                rootDir: fixtureDir,
+                assets: {
+                  notFoundHandling: "404-page",
+                  htmlHandling: "drop-trailing-slash",
+                },
+              });
+            }),
+          );
+          const node404 = plan404.resources["Docs/Build"];
+          expect(node404?.action).toBe("create");
+          const options404 =
+            node404 !== undefined && "props" in node404
+              ? (
+                  node404.props as {
+                    options?: { notFoundHandling?: string; htmlHandling?: string };
+                  }
+                ).options
+              : undefined;
+          expect(options404?.notFoundHandling).toBe("404-page");
+          expect(options404?.htmlHandling).toBe("drop-trailing-slash");
+
+          const planNone = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Website.Vite("Plain", {
+                rootDir: fixtureDir,
+                assets: { notFoundHandling: "none" },
+              });
+            }),
+          );
+          const nodeNone = planNone.resources["Plain/Build"];
+          expect(nodeNone?.action).toBe("create");
+          const optionsNone =
+            nodeNone !== undefined && "props" in nodeNone
+              ? (nodeNone.props as { options?: { notFoundHandling?: string } }).options
+              : undefined;
+          expect(optionsNone?.notFoundHandling).toBe("none");
+
+          const planDefault = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Website.Vite("Spa", { rootDir: fixtureDir });
+            }),
+          );
+          const nodeDefault = planDefault.resources["Spa/Build"];
+          expect(nodeDefault?.action).toBe("create");
+          const optionsDefault =
+            nodeDefault !== undefined && "props" in nodeDefault
+              ? (nodeDefault.props as { options?: { notFoundHandling?: string } }).options
+              : undefined;
+          expect(optionsDefault?.notFoundHandling).toBe("spa");
+        }),
+      { timeout: 60_000 },
+    );
   },
 );

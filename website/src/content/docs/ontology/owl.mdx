@@ -1,0 +1,84 @@
+---
+title: Exporting OWL
+description: An ontology's expressions are OWL 2's. Print a term as the sentence it is, and export the whole ontology as functional syntax or Turtle for the tools that read OWL.
+---
+
+The expressions are those of OWL 2, the W3C's language for ontologies, node for node: `and` is `ObjectIntersectionOf`, `some` is `ObjectSomeValuesFrom`, `min` is `ObjectMinCardinality`. So a definition prints in OWL's notations, and an ontology exports to the editors, reasoners and catalogs that read them.
+
+## Print a term
+
+`Ontology.describe` writes one term in Manchester syntax, the notation meant for reading:
+
+```typescript title="src/describe.ts"
+Ontology.describe(Overdrawn);
+// Class: Overdrawn
+//     EquivalentTo: Account and (Balance some integer[< 0])
+```
+
+`Ontology.toManchester` writes a single expression:
+
+```typescript title="src/describe.ts"
+Ontology.toManchester(Ontology.and(Account, Ontology.some(Balance, Negative)));
+// Account and (Balance some integer[< 0])
+```
+
+## Give the terms addresses
+
+An export names every term by its IRI. Set the ontology's `namespace`, or the addresses are `urn:Bank#…`:
+
+```typescript title="src/BankOntology.ts"
+export class BankOntology extends Ontology.Graph("Bank", {
+  namespace: "https://acme.example/bank#",
+  classes: [Overdrawn, PremiumCustomer],
+  properties: [HeldBy, Balance],
+}) {}
+```
+
+## Export functional syntax
+
+```typescript title="src/export.ts"
+Ontology.toFunctional(BankOntology);
+```
+
+```text
+Prefix(:=<https://acme.example/bank#>)
+Ontology(<https://acme.example/bank>
+Declaration(DataProperty(:Balance))
+FunctionalObjectProperty(:HeldBy)
+ObjectPropertyRange(:HeldBy :Customer)
+EquivalentClasses(:Overdrawn ObjectIntersectionOf(:Account DataSomeValuesFrom(:Balance
+  DatatypeRestriction(xsd:integer xsd:maxExclusive "0"^^xsd:integer))))
+EquivalentClasses(:PremiumCustomer ObjectIntersectionOf(:Customer
+  ObjectMinCardinality(3 ObjectInverseOf(:HeldBy) :Account)))
+```
+
+## Export Turtle
+
+```typescript title="src/export.ts"
+Ontology.toTurtle(BankOntology);
+```
+
+```turtle
+@prefix : <https://acme.example/bank#> .
+
+:HeldBy a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:domain :Account ;
+    rdfs:range :Customer .
+```
+
+A term's `description` is exported as its `rdfs:comment`.
+
+## Find what an export leaves out
+
+OWL describes data with a fixed set of facets: comparisons, lengths, listed values. A Schema check outside them has no OWL form and is left out of an export. `Ontology.unstated` lists them, so you know what a reader of the file won't see:
+
+```typescript title="src/export.ts"
+const Rounded = Ontology.Property("Rounded", Account, Cents.check(Schema.isMultipleOf(5)));
+
+Ontology.unstated(Ontology.Graph("Small", { properties: [Rounded] }));
+// [{ property: "Rounded", checks: [ … ] }]
+```
+
+## Know how facts are read
+
+OWL reasoners assume an open world: what isn't stated might still be true. This package's stores evaluate over the facts there are, as a database does, so `not`, `only` and `max` have answers. An exported ontology read by a reasoner may conclude less. See [What isn't stated isn't so](/ontology/what-is-an-ontology#what-isnt-stated-isnt-so).

@@ -23,6 +23,21 @@ export const unredact = (
 ): string | undefined =>
   value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
+/** Wrap a plain string as the `SensitiveString` AgentCore's requests take. */
+export function redact(value: string | Redacted.Redacted<string>): Redacted.Redacted<string>;
+export function redact(
+  value: string | Redacted.Redacted<string> | undefined,
+): Redacted.Redacted<string> | undefined;
+export function redact(
+  value: string | Redacted.Redacted<string> | undefined,
+): Redacted.Redacted<string> | undefined {
+  return value === undefined
+    ? undefined
+    : Redacted.isRedacted(value)
+      ? value
+      : Redacted.make(value);
+}
+
 /**
  * AgentCore Memory / Runtime / CodeInterpreter / Browser names must match
  * `[a-zA-Z][a-zA-Z0-9_]{0,47}` — underscores, no hyphens. Derive a
@@ -106,6 +121,19 @@ export const retryWhileConflict = <A, E extends { readonly _tag: string }, R>(
   });
 
 /**
+ * Bounded retry through `AccessDeniedException` where the service acts as
+ * a role the same deploy just granted: a role's new policy takes a moment
+ * to reach it (IAM eventual consistency).
+ */
+export const retryWhileRoleDenied = <A, E extends { readonly _tag: string }, R>(
+  self: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.retry(self, {
+    while: (e) => e._tag === "AccessDeniedException",
+    schedule: Schedule.max([Schedule.fixed("4 seconds"), Schedule.recurs(10)]),
+  });
+
+/**
  * Bounded retry through `ValidationException` during create — a freshly
  * created IAM role referenced by `roleArn` is not instantly assumable by the
  * AgentCore service principal (IAM eventual consistency).
@@ -117,3 +145,33 @@ export const retryWhileValidation = <A, E extends { readonly _tag: string }, R>(
     while: (e) => e._tag === "ValidationException",
     schedule: Schedule.max([Schedule.fixed("3 seconds"), Schedule.recurs(8)]),
   });
+
+/**
+ * Whether `observed` holds everything `desired` says. The service fills in
+ * defaults beside what it was given (a model's `apiFormat`, a mount's
+ * owner), so what was declared is compared, and what was left out is the
+ * service's to choose.
+ */
+export const holds = (observed: unknown, desired: unknown): boolean => {
+  if (desired === undefined) return true;
+  if (Redacted.isRedacted(observed) || Redacted.isRedacted(desired)) {
+    return unredact(observed as string) === unredact(desired as string);
+  }
+  if (Array.isArray(desired)) {
+    return (
+      Array.isArray(observed) &&
+      observed.length === desired.length &&
+      desired.every((each, index) => holds(observed[index], each))
+    );
+  }
+  if (desired !== null && typeof desired === "object") {
+    return (
+      observed !== null &&
+      typeof observed === "object" &&
+      Object.entries(desired).every(([key, value]) =>
+        holds((observed as Readonly<Record<string, unknown>>)[key], value),
+      )
+    );
+  }
+  return observed === desired;
+};

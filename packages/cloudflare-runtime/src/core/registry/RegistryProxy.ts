@@ -182,15 +182,22 @@ export const RegistryProxyLive = Layer.effect(
                     data: new TextEncoder().encode(updateSecret),
                   },
                   { name: "REGISTRY_OWNER_ID", text: ownerId },
+                  {
+                    name: "STORAGE_CONNECTION",
+                    durableObjectNamespace: { className: "StorageConnection" },
+                  },
                 ],
                 durableObjectStorage: { inMemory: WorkerdConfig.kVoid },
-                durableObjectNamespaces: durableObjects.map((subscriber) => ({
-                  className: externalDurableObjectClassName(
-                    subscriber.scriptName,
-                    subscriber.className,
-                  ),
-                  uniqueKey: subscriber.uniqueKey,
-                })),
+                durableObjectNamespaces: [
+                  { className: "StorageConnection", uniqueKey: "alchemy-storage-connection" },
+                  ...durableObjects.map((subscriber) => ({
+                    className: externalDurableObjectClassName(
+                      subscriber.scriptName,
+                      subscriber.className,
+                    ),
+                    uniqueKey: subscriber.uniqueKey,
+                  })),
+                ],
               },
             };
             const socket: WorkerdConfig.Socket = {
@@ -356,7 +363,7 @@ const buildWorkerModules = async (
   const worker = await RegistryProxyWorker.worker();
   const main = [
     `import { makeExternalDurableObject, Target } from "./${worker.main}";`,
-    `export { default, ExternalService, ExternalStorage, ExternalWorkflow, ExternalQueueConsumer } from "./${worker.main}";`,
+    `export { default, ExternalService, ExternalStorage, ExternalWorkflow, ExternalQueueConsumer, StorageConnection } from "./${worker.main}";`,
     `Target.set(${JSON.stringify(targets)});`,
     ...durableObjects.map(
       (subscriber) =>

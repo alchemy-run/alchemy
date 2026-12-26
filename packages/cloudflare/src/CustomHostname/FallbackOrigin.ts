@@ -149,7 +149,7 @@ export const FallbackOriginProvider = () =>
       ) {
         return { zoneId, origin: observed.origin, status: observed.status };
       }
-      const updated = yield* customHostnames.putFallbackOrigin({
+      const updated = yield* customHostnames.updateFallbackOrigin({
         zoneId,
         origin,
       });

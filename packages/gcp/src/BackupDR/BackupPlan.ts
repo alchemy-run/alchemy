@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   backupVaultOf,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -136,7 +136,7 @@ export type BackupPlanProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the plan. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -400,7 +400,8 @@ export const BackupPlanProvider = () =>
             previousVault !== news.backupVault &&
             !previousVault.endsWith(`/${news.backupVault}`)) ||
           // Backup plan labels are immutable ("labels can not be updated").
-          (olds !== undefined && fingerprint(olds.labels ?? {}) !== fingerprint(news.labels ?? {})),
+          (olds !== undefined &&
+            stablePrunedJson(olds.labels ?? {}) !== stablePrunedJson(news.labels ?? {})),
       });
     }),
 
@@ -493,8 +494,8 @@ export const BackupPlanProvider = () =>
 
       const mask = fieldMask([
         !sameText(current.description, news.description) && "description",
-        fingerprint(toRules(current.backupRules)) !== fingerprint(toRules(news.backupRules)) &&
-          "backupRules",
+        stablePrunedJson(toRules(current.backupRules)) !==
+          stablePrunedJson(toRules(news.backupRules)) && "backupRules",
         news.logRetentionDays !== undefined &&
           !sameText(current.logRetentionDays, news.logRetentionDays) &&
           "logRetentionDays",
@@ -502,12 +503,12 @@ export const BackupPlanProvider = () =>
           current.maxCustomOnDemandRetentionDays !== news.maxCustomOnDemandRetentionDays &&
           "maxCustomOnDemandRetentionDays",
         news.diskBackupPlanProperties !== undefined &&
-          fingerprint(current.diskBackupPlanProperties) !==
-            fingerprint(news.diskBackupPlanProperties) &&
+          stablePrunedJson(current.diskBackupPlanProperties) !==
+            stablePrunedJson(news.diskBackupPlanProperties) &&
           "diskBackupPlanProperties",
         news.computeInstanceBackupPlanProperties !== undefined &&
-          fingerprint(current.computeInstanceBackupPlanProperties) !==
-            fingerprint(news.computeInstanceBackupPlanProperties) &&
+          stablePrunedJson(current.computeInstanceBackupPlanProperties) !==
+            stablePrunedJson(news.computeInstanceBackupPlanProperties) &&
           "computeInstanceBackupPlanProperties",
       ]);
 

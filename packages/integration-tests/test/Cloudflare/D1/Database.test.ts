@@ -45,7 +45,7 @@ test.provider(
       expect(database.databaseName).toBeDefined();
       expect(database.databaseId).toBeDefined();
 
-      const actualDatabase = yield* d1.getDatabase({ accountId, databaseId: database.databaseId });
+      const actualDatabase = yield* d1.getD1({ accountId, databaseId: database.databaseId });
       expect(actualDatabase.uuid).toEqual(database.databaseId);
 
       // Cloudflare reports `{ mode: "disabled" }` for an omitted
@@ -56,7 +56,7 @@ test.provider(
       expect(unchanged.resources.DefaultDatabase?.action).toBe("unchanged");
 
       // Enabling replication outside Alchemy is still real drift.
-      yield* d1.patchDatabase({
+      yield* d1.editD1({
         accountId,
         databaseId: database.databaseId,
         readReplication: { mode: "auto" },
@@ -88,7 +88,7 @@ test.provider(
         }),
       );
 
-      const actualDatabase = yield* d1.getDatabase({ accountId, databaseId: database.databaseId });
+      const actualDatabase = yield* d1.getD1({ accountId, databaseId: database.databaseId });
       expect(actualDatabase.uuid).toEqual(database.databaseId);
 
       const updatedDatabase = yield* stack.deploy(
@@ -101,7 +101,7 @@ test.provider(
 
       expect(updatedDatabase.databaseId).toEqual(database.databaseId);
 
-      const actualUpdatedDatabase = yield* d1.getDatabase({
+      const actualUpdatedDatabase = yield* d1.getD1({
         accountId,
         databaseId: updatedDatabase.databaseId,
       });
@@ -160,14 +160,14 @@ test.provider(
       expect(replaced.databaseName).toEqual(initial.databaseName);
       expect(replaced.databaseId).not.toEqual(initial.databaseId);
       yield* waitForDatabaseToBeDeleted(initial.databaseId, accountId);
-      const actualDatabase = yield* d1.getDatabase({
+      const actualDatabase = yield* d1.getD1({
         accountId,
         databaseId: replaced.databaseId,
       });
       expect(actualDatabase.name).toEqual(initial.databaseName);
 
       // The deployed Worker's D1 binding now points at the replacement.
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: replaced.workerName,
       });
@@ -1464,7 +1464,7 @@ test.provider(
 );
 
 const queryAll = Effect.fn(function* <T>(accountId: string, databaseId: string, sql: string) {
-  const queryDb = yield* d1.queryDatabase;
+  const queryDb = yield* d1.queryD1;
   const result = yield* queryDb({ accountId, databaseId, sql });
   return (result.result[0]?.results ?? []) as T[];
 });
@@ -1589,7 +1589,7 @@ const readEntries = (url: string) =>
   );
 
 const waitForDatabaseToBeDeleted = Effect.fn(function* (databaseId: string, accountId: string) {
-  yield* d1.getDatabase({ accountId, databaseId }).pipe(
+  yield* d1.getD1({ accountId, databaseId }).pipe(
     Effect.flatMap(() => Effect.fail(new DatabaseStillExists())),
     Effect.retry({
       while: (e): e is DatabaseStillExists => e instanceof DatabaseStillExists,

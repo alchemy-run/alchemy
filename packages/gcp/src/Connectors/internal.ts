@@ -1,4 +1,5 @@
 import * as connectors from "@distilled.cloud/gcp/connectors_v2";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
@@ -35,21 +36,7 @@ export const parseEntityName = (name: string) => {
 export const entityNameOf = (parent: string, entityId: string) =>
   `${parent.replace(/\/+$/, "")}/entities/${entityId}`;
 
-const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return null;
-  if (Array.isArray(value)) return value.map(canonical);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, canonical(item)]),
-    );
-  }
-  return value;
-};
-
-export const sameJson = (left: unknown, right: unknown) =>
-  JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
+export const sameJson = (left: unknown, right: unknown) => stableJson(left) === stableJson(right);
 
 export const retryTransient = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,

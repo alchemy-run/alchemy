@@ -37,7 +37,7 @@ const isTokenPropagationError = (e: { _tag: string }) =>
  * setting does not exist (typed `VariantsNotConfigured`).
  */
 const getVariants = (zoneId: string) =>
-  cache.getVariant({ zoneId }).pipe(
+  cache.getSettingsVariant({ zoneId }).pipe(
     Effect.catchTag("VariantsNotConfigured", () => Effect.succeed(undefined)),
     Effect.retry({
       while: isTokenPropagationError,
@@ -48,7 +48,7 @@ const getVariants = (zoneId: string) =>
 
 // Normalize to a known baseline: the setting deleted (zone default).
 const resetBaseline = (zoneId: string) =>
-  cache.deleteVariant({ zoneId }).pipe(
+  cache.deleteSettingsVariant({ zoneId }).pipe(
     Effect.catchTag("VariantsNotConfigured", () => Effect.succeed(undefined)),
     Effect.retry({
       while: isTokenPropagationError,
@@ -150,7 +150,7 @@ describe.sequential(
         // Drift the setting out-of-band. The next reconcile (triggered by a
         // prop change) observes the live cloud state and replaces the full
         // value — the drifted `gif` entry must not survive.
-        yield* cache.patchVariant({ zoneId, value: { gif: ["image/webp"] } }).pipe(
+        yield* cache.editSettingsVariant({ zoneId, value: { gif: ["image/webp"] } }).pipe(
           Effect.retry({
             while: isTokenPropagationError,
             schedule: tokenPropagationRetrySchedule,

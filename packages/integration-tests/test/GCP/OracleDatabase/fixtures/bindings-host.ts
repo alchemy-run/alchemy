@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { serveProbes } from "../../bindingHost.ts";
 
 export const location = "us-central1";
@@ -39,7 +40,7 @@ export const AppDb = GCP.OracleDatabase.AutonomousDatabase("AppDb", {
   location,
   network: "default",
   cidr: "10.10.0.0/24",
-  adminPassword: "AlchemyTest1!",
+  adminPassword: Redacted.make("AlchemyTest1!"),
   displayName: "alchemy-bind-adb",
   labels: { env: "test" },
   licenseType: "LICENSE_INCLUDED",
@@ -139,7 +140,7 @@ export const Replicat = Effect.gen(function* () {
     oggData: {
       adminUsername: "oggadmin",
       deployment: "oggdeploy",
-      adminPassword: "AlchemyTest1!",
+      adminPassword: Redacted.make("AlchemyTest1!"),
     },
     labels: { env: "test" },
   });
@@ -193,7 +194,10 @@ export default class OracleBindingsHost extends GCP.Function<OracleBindingsHost>
         getOdbNetwork: getNetwork(),
         getOdbNetworksOdbSubnet: getSubnet(),
         getAutonomousDatabase: getDb(),
-        generateWallet: generateWallet({ password: WALLET_PASSWORD, type: "SINGLE" }),
+        generateWallet: generateWallet({
+          password: Redacted.make(WALLET_PASSWORD),
+          type: "SINGLE",
+        }),
         stopAutonomousDatabase: stop(),
         startAutonomousDatabase: start(),
         restartAutonomousDatabase: restart(),

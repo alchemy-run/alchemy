@@ -1,13 +1,13 @@
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Command from "alchemy/Command";
 import * as Namespace from "alchemy/Namespace";
-import type * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
 import { loadFrontendCore } from "alchemy/Website/FrontendCore";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { CustomDomain } from "../CustomDomain.ts";
 import { Project } from "../Project.ts";
 import { Service } from "../Service.ts";
@@ -65,20 +65,6 @@ export interface StaticSiteProps
    */
   errorPage?: string;
 }
-
-const envRecord = (
-  env:
-    | Record<string, string | Redacted.Redacted<string> | Output.Output<string | undefined>>
-    | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined => {
-  if (env === undefined) return undefined;
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
-};
 
 /**
  * A Railway Service that serves static assets built by a shell command.
@@ -217,9 +203,9 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       name: props.name,
       main: servePath,
       port: WEBSITE_PORT,
-      healthcheck: "/health",
+      healthcheck: WEBSITE_HEALTH_PATH,
       isExternal: true,
-      env: envRecord(props.env),
+      env: props.env,
       extraFiles: [{ source: clientAbs, dest: path.basename(clientAbs) }],
     });
 

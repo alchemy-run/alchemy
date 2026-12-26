@@ -24,7 +24,7 @@ import { logChildOutput } from "../core/ChildOutput.ts";
  *
  * - **`build`** runs the project's `next build` in a disposable child
  *   (cwd = project root), then writes the shared Node serve entry
- *   (`GET /health`, listens on `PORT`, default 3000) around
+ *   (`GET /__alchemy/health`, listens on `PORT`, default 3000) around
  *   {@link NEXT_PRODUCTION_APP_SOURCE}: `next({ dev: false }).prepare()`
  *   over the resolved build config + `getRequestHandler()`.
  * - **`dev`** runs the real `next dev` CLI (plain Node), scoped.
@@ -106,13 +106,13 @@ const resolveNextCli = (root: string) =>
 const runNextBuild = (options: { readonly root: string; readonly cli: string }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const env = yield* Effect.sync(() => ({ ...process.env, NODE_ENV: "production" }));
       const child = yield* ChildProcess.make("node", [options.cli, "build"], {
         cwd: options.root,
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        env,
+        env: { NODE_ENV: "production" },
+        extendEnv: true,
       }).pipe(
         Effect.mapError(failFramework("Failed to spawn the next build CLI (is `node` on PATH?)")),
       );

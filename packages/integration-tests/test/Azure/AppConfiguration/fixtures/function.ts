@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { distilledFromSource } from "../../Functions/fixtures/distilled-source.ts";
 
 // Resources the fixture binds. Module-scope so the test stack yields the
@@ -28,7 +29,7 @@ const setting = (id: string, key: string, value: string, label?: string) =>
       configurationStore: store.configurationStoreName,
       key,
       label,
-      value,
+      value: Redacted.make(value),
       contentType: "text/plain",
     });
   });
@@ -262,7 +263,7 @@ export default class AppConfigFunction extends Azure.Functions.Function<AppConfi
                 const missing = yield* read.get("Missing:Key");
                 const listed = yield* read.list({ key: "Read:*" });
                 return {
-                  value: found?.value,
+                  value: Redacted.make(found?.value),
                   missing: missing === undefined,
                   listed: listed.map((s) => `${s.key}@${s.label}`),
                 };
@@ -291,7 +292,7 @@ export default class AppConfigFunction extends Azure.Functions.Function<AppConfi
                 yield* readWrite.delete("Level:ReadWrite");
                 const after = yield* readWrite.get("Level:ReadWrite");
                 return {
-                  value: back?.value,
+                  value: Redacted.make(back?.value),
                   listed: listed.map((s) => s.value),
                   deleted: after === undefined,
                 };

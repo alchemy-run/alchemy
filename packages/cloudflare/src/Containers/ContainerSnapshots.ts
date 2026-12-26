@@ -27,7 +27,7 @@ const deploymentIdAnnotation = "io.cloudflare.cloudchamber.deployment_id";
 /** A registry client authenticated with short-lived push credentials. */
 const makeRegistry = Effect.fn(function* (accountId: string) {
   const http = yield* HttpClient.HttpClient;
-  const credentials = yield* Containers.createContainerRegistryCredentials({
+  const credentials = yield* Containers.generateRegistryCredentials({
     accountId,
     domain: registryHost,
     permissions: ["pull", "push"],
@@ -146,7 +146,7 @@ export const listSnapshotImages = Effect.fn("listSnapshotImages")(function* (
 
 /** The ids of the Durable Objects a container application has assigned. */
 export const listApplicationDurableObjects = (accountId: string, applicationId: string) =>
-  Containers.listContainerApplicationInstances.items({ accountId, applicationId }).pipe(
+  Containers.listApplicationInstances.items({ accountId, applicationId }).pipe(
     Stream.map((object) => object.id),
     Stream.runCollect,
   );

@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -28,7 +30,7 @@ export interface BrowserCustomProps {
    * A description of the browser. Changing it triggers a replacement (the
    * API has no update operation).
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role browser sessions assume (required for session
    * recording to S3). Changing it triggers a replacement.
@@ -204,7 +206,7 @@ export const BrowserCustomProvider = () =>
           const newName = yield* createName(id, newProps);
           if (
             oldName !== newName ||
-            (oldProps.description ?? undefined) !== (newProps.description ?? undefined) ||
+            !sameValue(oldProps.description, newProps.description) ||
             (oldProps.executionRoleArn ?? undefined) !== (newProps.executionRoleArn ?? undefined) ||
             JSON.stringify(oldProps.networkConfiguration ?? { networkMode: "PUBLIC" }) !==
               JSON.stringify(newProps.networkConfiguration ?? { networkMode: "PUBLIC" }) ||

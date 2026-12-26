@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { expect } from "@alchemy.run/test";
+import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -8,6 +8,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Schedule from "effect/Schedule";
 import SnapshotApi from "./fixtures/sandboxes/Snapshot.ts";
 import WorkspaceApi from "./fixtures/sandboxes/Workspace.ts";
+import { conformance } from "./workspaces/conformance.ts";
 
 const providers = Cloudflare.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
@@ -300,3 +301,24 @@ test(
   }),
   { tags, timeout: 180_000 },
 );
+
+// Every pairing passes the cases every platform's workspaces pass.
+describe.sequential("AICloudflare.Sandboxes with AICloudflare.SnapshotWorkspaces", () => {
+  conformance({
+    test,
+    url: Effect.map(stack, ({ snapshot }) => snapshot),
+    lasting: true,
+    tags,
+    timeout: 180_000,
+  });
+});
+
+describe.sequential("AICloudflare.Sandboxes with AICloudflare.DurableObjectWorkspaces", () => {
+  conformance({
+    test,
+    url: Effect.map(stack, ({ workspace }) => workspace),
+    lasting: true,
+    tags,
+    timeout: 180_000,
+  });
+});

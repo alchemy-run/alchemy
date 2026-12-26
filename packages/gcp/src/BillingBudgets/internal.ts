@@ -2,6 +2,7 @@ import * as billingbudgets from "@distilled.cloud/gcp/billingbudgets_v1";
 import * as cloudbilling from "@distilled.cloud/gcp/cloudbilling_v1";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -80,21 +81,7 @@ export const resolveBillingAccountId = (
     return resolved;
   });
 
-export const jsonEqual = (left: unknown, right: unknown) =>
-  JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
-
-const canonicalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, item]) => item !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, canonicalize(item)]),
-    );
-  }
-  return value;
-};
+export const jsonEqual = (left: unknown, right: unknown) => stableJson(left) === stableJson(right);
 
 export const sortedStrings = (values: readonly string[] | undefined) =>
   [...(values ?? [])].slice().sort();

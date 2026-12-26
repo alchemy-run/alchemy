@@ -1,5 +1,5 @@
 import type * as runtime from "@cloudflare/workers-types";
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -55,7 +55,7 @@ const run = <A, E>(
 
 // ── response mappers (distilled camelCase -> runtime snake_case) ─────────────
 
-type ChunkIn = aisearch.SearchNamespaceInstanceResponse["chunks"][number];
+type ChunkIn = aiSearch.SearchNamespaceInstanceResponseChunk;
 
 const mapChunk = (c: ChunkIn): runtime.AiSearchSearchResponse["chunks"][number] => ({
   id: c.id,
@@ -80,14 +80,14 @@ const mapChunk = (c: ChunkIn): runtime.AiSearchSearchResponse["chunks"][number] 
 });
 
 const mapSearch = (
-  r: aisearch.SearchNamespaceInstanceResponse,
+  r: aiSearch.SearchNamespaceInstanceResponse,
 ): runtime.AiSearchSearchResponse => ({
   search_query: r.searchQuery ?? "",
   chunks: r.chunks.map(mapChunk),
 });
 
 const mapChat = (
-  r: aisearch.ChatCompletionsNamespaceInstanceResponse,
+  r: aiSearch.CreateNamespaceInstanceChatCompletionsResponse,
 ): runtime.AiSearchChatCompletionsResponse => ({
   id: u(r.id),
   object: u(r.object),
@@ -107,7 +107,9 @@ const mapChat = (
   chunks: r.chunks.map(mapChunk),
 });
 
-const mapStats = (r: aisearch.StatsNamespaceInstanceResponse): runtime.AiSearchStatsResponse => ({
+const mapStats = (
+  r: aiSearch.GetNamespaceInstanceStatsResponse,
+): runtime.AiSearchStatsResponse => ({
   queued: u(r.queued),
   running: u(r.running),
   completed: u(r.completed),
@@ -134,7 +136,7 @@ const mapStats = (r: aisearch.StatsNamespaceInstanceResponse): runtime.AiSearchS
     : undefined,
 });
 
-const mapInfo = (r: aisearch.ReadNamespaceInstanceResponse): runtime.AiSearchInstanceInfo => ({
+const mapInfo = (r: aiSearch.GetNamespaceInstanceResponse): runtime.AiSearchInstanceInfo => ({
   id: r.id,
   type: u(r.type) as runtime.AiSearchInstanceInfo["type"],
   source: u(r.source),
@@ -189,12 +191,14 @@ const mapInfo = (r: aisearch.ReadNamespaceInstanceResponse): runtime.AiSearchIns
 });
 
 const mapList = (
-  result: aisearch.ReadNamespaceInstanceResponse[],
+  result: aiSearch.GetNamespaceInstanceResponse[],
 ): runtime.AiSearchListResponse => ({
   result: result.map(mapInfo),
 });
 
-const mapMulti = (r: aisearch.SearchNamespaceResponse): runtime.AiSearchMultiSearchResponse => ({
+const mapMulti = (
+  r: aiSearch.SearchAiSearchMultiResponse,
+): runtime.AiSearchMultiSearchResponse => ({
   search_query: r.searchQuery ?? "",
   chunks: r.chunks.map((c) => ({ ...mapChunk(c), instance_id: c.instanceId })),
   errors: u(r.errors)?.map((e) => ({
@@ -290,7 +294,7 @@ export const makeLocalSearchClient = (auth: SearchAuth, ref: InstanceRef): Query
     raw: dieRaw("instance"),
     search: (params) =>
       withRef((r) =>
-        aisearch.searchNamespaceInstance({
+        aiSearch.searchNamespaceInstance({
           accountId: auth.accountId,
           namespace: r.name,
           id: r.id,
@@ -298,21 +302,21 @@ export const makeLocalSearchClient = (auth: SearchAuth, ref: InstanceRef): Query
             ? { query: params.query }
             : { messages: mapMessages(params.messages ?? []) }),
           aiSearchOptions: mapOptions(params.ai_search_options),
-        } as aisearch.SearchNamespaceInstanceRequest),
+        } as aiSearch.SearchNamespaceInstanceRequest),
       ).pipe(Effect.map(mapSearch)),
     chatCompletions: (params) =>
       withRef((r) =>
-        aisearch.chatCompletionsNamespaceInstance({
+        aiSearch.createNamespaceInstanceChatCompletions({
           accountId: auth.accountId,
           namespace: r.name,
           id: r.id,
           messages: mapMessages(params.messages),
           aiSearchOptions: mapOptions(params.ai_search_options),
-        } as aisearch.ChatCompletionsNamespaceInstanceRequest),
+        } as aiSearch.CreateNamespaceInstanceChatCompletionsRequest),
       ).pipe(Effect.map(mapChat)),
     info: () =>
       withRef((r) =>
-        aisearch.readNamespaceInstance({
+        aiSearch.getNamespaceInstance({
           accountId: auth.accountId,
           namespace: r.name,
           id: r.id,
@@ -320,7 +324,7 @@ export const makeLocalSearchClient = (auth: SearchAuth, ref: InstanceRef): Query
       ).pipe(Effect.map(mapInfo)),
     stats: () =>
       withRef((r) =>
-        aisearch.statsNamespaceInstance({
+        aiSearch.getNamespaceInstanceStats({
           accountId: auth.accountId,
           namespace: r.name,
           id: r.id,
@@ -349,7 +353,7 @@ export const makeLocalSearchNamespaceClient = (
       run(
         auth,
         Stream.runCollect(
-          aisearch.listNamespaceInstances.pages({
+          aiSearch.listNamespaceInstances.pages({
             accountId: auth.accountId,
             namespace: name,
             perPage: params?.per_page,
@@ -363,7 +367,7 @@ export const makeLocalSearchNamespaceClient = (
       Effect.map((chunk) =>
         mapList(
           Array.from(chunk).flatMap(
-            (page) => (page.result ?? []) as unknown as aisearch.ReadNamespaceInstanceResponse[],
+            (page) => (page.result ?? []) as unknown as aiSearch.GetNamespaceInstanceResponse[],
           ),
         ),
       ),
@@ -372,7 +376,7 @@ export const makeLocalSearchNamespaceClient = (
     Effect.flatMap(ref, (name) =>
       run(
         auth,
-        aisearch.searchNamespace({
+        aiSearch.searchAiSearchMulti({
           accountId: auth.accountId,
           name,
           aiSearchOptions: {
@@ -382,7 +386,7 @@ export const makeLocalSearchNamespaceClient = (
           ...("query" in params && params.query !== undefined
             ? { query: params.query }
             : { messages: mapMessages(params.messages ?? []) }),
-        } as aisearch.SearchNamespaceRequest),
+        } as aiSearch.SearchAiSearchMultiRequest),
       ),
     ).pipe(Effect.map(mapMulti)),
 });

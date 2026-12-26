@@ -3,6 +3,8 @@ import * as s3 from "@distilled.cloud/aws/s3";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { initialCwd } from "alchemy/Util/Node";
+import * as Arr from "effect/Array";
+import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -64,7 +66,9 @@ export interface AssetDeploymentProps {
    */
   prefix?: string;
   /**
-   * Remove old files under the prefix that are not part of the current deploy.
+   * Remove old files under the prefix that are not part of the current deploy,
+   * and every key under it on destroy. Keys S3 refuses to delete fail the
+   * deploy or destroy with `AssetObjectsNotDeleted`.
    * @default false
    */
   purge?: boolean;
@@ -187,6 +191,25 @@ export interface AssetDeployment extends Resource<
  * @resource
  */
 export const AssetDeployment = Resource<AssetDeployment>("AWS.Website.AssetDeployment");
+
+/**
+ * S3 refused to delete some keys of the batch `DeleteObjects` requests
+ * `AWS.Website.AssetDeployment` sent while it pruned stale assets or emptied
+ * its prefix.
+ */
+export class AssetObjectsNotDeleted extends Data.TaggedError("AssetObjectsNotDeleted")<{
+  bucketName: string;
+  refused: s3.Error[];
+}> {
+  override get message() {
+    return `S3 refused to delete ${this.refused.length} object(s) in bucket ${this.bucketName}: ${this.refused
+      .map(
+        ({ Key, Code, Message }) =>
+          `${JSON.stringify(Key ?? "")} ${Code ?? "UnknownError"}${Message ? `: ${Message}` : ""}`,
+      )
+      .join(", ")}`;
+  }
+}
 
 const defaultHtmlCacheControl = "max-age=0,no-cache,no-store,must-revalidate";
 const defaultAssetCacheControl = "max-age=31536000,public,immutable";
@@ -500,21 +523,25 @@ const listObjects = (bucketName: string, prefix: string) =>
     ),
   );
 
-const deleteKeys = Effect.fn(function* (bucketName: string, keys: string[]) {
-  for (let i = 0; i < keys.length; i += 1000) {
-    const batch = keys.slice(i, i + 1000);
-    if (batch.length === 0) {
-      continue;
-    }
-    yield* s3.deleteObjects({
-      Bucket: bucketName,
-      Delete: {
-        Objects: batch.map((Key) => ({ Key })),
-        Quiet: true,
-      },
-    });
-  }
-});
+const deleteKeys = (bucketName: string, keys: string[]) =>
+  Effect.forEach(Arr.chunksOf(keys, 1000), (batch) =>
+    s3
+      .deleteObjects({
+        Bucket: bucketName,
+        Delete: {
+          Objects: batch.map((Key) => ({ Key })),
+          Quiet: true,
+        },
+      })
+      .pipe(Effect.map(({ Errors = [] }) => Errors)),
+  ).pipe(
+    Effect.map((errors) => errors.flat()),
+    Effect.flatMap((refused) =>
+      refused.length === 0
+        ? Effect.void
+        : Effect.fail(new AssetObjectsNotDeleted({ bucketName, refused })),
+    ),
+  );
 
 const isMissingBucket = (error: unknown) => (error as { _tag?: string })._tag === "NoSuchBucket";
 

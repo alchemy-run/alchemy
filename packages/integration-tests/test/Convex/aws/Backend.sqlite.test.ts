@@ -47,7 +47,7 @@ const app = (
       domain: {
         cloud: `cloud.${place.domain}`,
         site: `site.${place.domain}`,
-        hostedZoneId: zone.id,
+        hostedZoneId: zone.hostedZoneId,
       },
       db: { engine: "sqlite" },
       deletionProtection: false,

@@ -191,7 +191,16 @@ export const RegistryLive = Layer.effect(
               suffix: ".tmp",
             });
             yield* fs.writeFileString(temporaryPath, serialized);
-            yield* fs.rename(temporaryPath, entryPath);
+            // On Windows the rename fails with EPERM while another process
+            // has the entry open (a registry reading it) or is removing it.
+            // Those hold it for a moment, so try again.
+            yield* fs.rename(temporaryPath, entryPath).pipe(
+              Effect.retry({
+                while: (error) => error.reason._tag === "PermissionDenied",
+                schedule: Schedule.spaced("20 millis"),
+                times: 50,
+              }),
+            );
           }),
         ).pipe(
           Effect.andThen(

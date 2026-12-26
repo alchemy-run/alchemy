@@ -1,4 +1,4 @@
-import * as resourceTagging from "@distilled.cloud/cloudflare/resource-tagging";
+import * as tagsUnstable from "@distilled.cloud/cloudflare/unstable/tags";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
@@ -168,7 +168,7 @@ export const ZoneResourceTagsProvider = () =>
       // zone-scoped variants (the ones this resource manages) are exactly
       // those that carry a `zoneId` in the response union; account-level
       // variants (worker, kv_namespace, …) lack it and are filtered out.
-      return yield* resourceTagging.listResourceTaggings.pages({ accountId }).pipe(
+      return yield* tagsUnstable.listResources.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -225,8 +225,8 @@ export const ZoneResourceTagsProvider = () =>
       if (!zoneId || !resourceId || !resourceType) return undefined;
 
       const observed = yield* (
-        resourceTagging
-          .getZoneTag({
+        tagsUnstable
+          .getTagsForZone({
             zoneId,
             resourceId,
             resourceType,
@@ -269,8 +269,8 @@ export const ZoneResourceTagsProvider = () =>
       // (`ZoneTagResourceNotFound`) when the target resource itself isn't
       // visible yet — a freshly-created DNS record propagates eventually-
       // consistently to the tag index — so bounded-retry until it appears.
-      const observed = yield* resourceTagging
-        .getZoneTag({
+      const observed = yield* tagsUnstable
+        .getTagsForZone({
           zoneId,
           resourceId,
           resourceType: news.resourceType,
@@ -291,8 +291,8 @@ export const ZoneResourceTagsProvider = () =>
         } satisfies ZoneResourceTagsAttributes;
       }
 
-      const updated = yield* resourceTagging
-        .putZoneTag({
+      const updated = yield* tagsUnstable
+        .updateTagsForZone({
           zoneId,
           resourceId,
           resourceType: news.resourceType,
@@ -313,7 +313,7 @@ export const ZoneResourceTagsProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       // The DELETE endpoint is idempotent — Cloudflare returns 204 even
       // for resources that were never tagged.
-      yield* resourceTagging.deleteZoneTag({
+      yield* tagsUnstable.deleteTagsForZone({
         zoneId: output.zoneId,
         resourceId: output.resourceId,
         resourceType: output.resourceType,
@@ -329,10 +329,7 @@ export const ZoneResourceTagsProvider = () =>
  * api_gateway_operation, zone). These are exactly the resources this provider
  * manages tags for.
  */
-type ZoneScopedTagging = Extract<
-  resourceTagging.ListResourceTaggingsResponse["result"][number],
-  { zoneId: string }
->;
+type ZoneScopedTagging = Extract<tagsUnstable.TaggedResourceObject, { zoneId: string }>;
 
 /** Narrow distilled's `Record<string, unknown>` tag values to strings. */
 const narrowTags = (tags: Record<string, unknown>): Record<string, string> =>

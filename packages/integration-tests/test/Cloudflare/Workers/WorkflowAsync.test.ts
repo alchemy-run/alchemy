@@ -184,7 +184,7 @@ const runWorkflowOnce = (url: string, expectedWorkflowName?: string) =>
 const readWorkflowBinding = (scriptName: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const settings = yield* workers.getScriptScriptAndVersionSetting({
+    const settings = yield* workers.getLegacyScriptAndVersionSettings({
       accountId,
       scriptName,
     });
@@ -194,7 +194,7 @@ const readWorkflowBinding = (scriptName: string) =>
   });
 
 const expectWorkerGone = (accountId: string, scriptName: string) =>
-  workers.getScriptScriptAndVersionSetting({ accountId, scriptName }).pipe(
+  workers.getLegacyScriptAndVersionSettings({ accountId, scriptName }).pipe(
     Effect.as(false),
     Effect.catchTag("WorkerNotFound", () => Effect.succeed(true)),
     Effect.catchTag("WorkerHasNoVersions", () => Effect.succeed(false)),
@@ -1140,7 +1140,7 @@ test.provider(
                       accountId,
                       queueId: deployed.queue.queueId,
                     }),
-                    metrics: yield* queues.getMetricsQueue({
+                    metrics: yield* queues.getMetrics({
                       accountId,
                       queueId: deployed.queue.queueId,
                     }),
@@ -1229,7 +1229,7 @@ test.provider(
                     originalPresent: hasOriginal(probeStorage),
                     probePresent: hasProbe(probeStorage),
                     storage: probeStorage,
-                    metrics: yield* queues.getMetricsQueue({
+                    metrics: yield* queues.getMetrics({
                       accountId,
                       queueId: deployed.queue.queueId,
                     }),
@@ -1295,7 +1295,7 @@ test.provider(
       });
       const deployed = yield* scratch.deploy(host);
       yield* expectWorkflowGone(accountId, workflowName);
-      const foreign = yield* workflows.putWorkflow({
+      const foreign = yield* workflows.updateWorkflow({
         accountId,
         workflowName,
         scriptName: deployed.workerName,
@@ -1650,7 +1650,7 @@ for (const api of ["async", "Effect"]) {
         });
         const seededHost = yield* scratch.deploy(source);
         yield* expectWorkflowGone(accountId, workflowName);
-        const existing = yield* workflows.putWorkflow({
+        const existing = yield* workflows.updateWorkflow({
           accountId,
           workflowName,
           scriptName: seededHost.workerName,

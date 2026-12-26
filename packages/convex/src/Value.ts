@@ -1,8 +1,10 @@
 import type { GenericId, GenericValidator, VAny, VObject } from "convex/values";
 import { v } from "convex/values";
 import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
+import * as SchemaGetter from "effect/SchemaGetter";
 
 /** The annotation that names the Convex validator a schema stands for. */
 const VALIDATOR = "@alchemy.run/convex/validator";
@@ -15,10 +17,13 @@ export class UnsupportedSchema extends Data.TaggedError("UnsupportedSchema")<{
 type Leaf = ReadonlyArray<unknown> | ArrayBuffer | GenericId<string>;
 type Depth = [unknown, unknown, unknown, unknown];
 
-/** The dotted paths into `T`'s nested objects, which Convex indexes and filters by. */
+/**
+ * The dotted paths into `T`'s nested objects, which Convex indexes and filters
+ * by. A union of objects has the paths of every member.
+ */
 export type FieldPathsOf<T, D extends ReadonlyArray<unknown> = Depth> = [T] extends [Leaf]
   ? never
-  : [T] extends [Record<string, unknown>]
+  : T extends Record<string, unknown>
     ? {
         [K in keyof T & string]:
           | K
@@ -29,14 +34,26 @@ export type FieldPathsOf<T, D extends ReadonlyArray<unknown> = Depth> = [T] exte
     : never;
 
 /**
+ * `T` as Convex types a stored value: its arrays and objects can be changed.
+ * An Effect schema has them read-only, which Convex's `Value` does not accept.
+ */
+export type Stored<T> = T extends ArrayBuffer
+  ? T
+  : T extends ReadonlyArray<infer Element>
+    ? Array<Stored<Element>>
+    : T extends object
+      ? { -readonly [K in keyof T]: Stored<T[K]> }
+      : T;
+
+/**
  * The Convex validator type for a value of type `T`: an object keeps its
  * field paths, so Convex can type indexes over them.
  */
 export type ValidatorOf<T> = [T] extends [Leaf]
-  ? VAny<T, "required", never>
+  ? VAny<Stored<T>, "required", never>
   : [T] extends [Record<string, unknown>]
-    ? VObject<T, Record<string, GenericValidator>, "required", FieldPathsOf<T>>
-    : VAny<T, "required", never>;
+    ? VObject<Stored<T>, Record<string, GenericValidator>, "required", FieldPathsOf<T>>
+    : VAny<Stored<T>, "required", never>;
 
 /**
  * A document ID in `table`, the Effect Schema form of `v.id(table)`.
@@ -161,6 +178,36 @@ const fromAST = (ast: SchemaAST.AST): GenericValidator => {
  */
 export const validator = <S extends Schema.Top>(schema: S): ValidatorOf<S["Encoded"]> =>
   fromAST(SchemaAST.toEncoded(schema.ast)) as ValidatorOf<S["Encoded"]>;
+
+const EXACT = { onExcessProperty: "error" } as const;
+
+/**
+ * `schema` with exact objects, as Convex has them, whatever options the
+ * caller parses with: a value matches one member of a union with no field
+ * left over. Effect alone takes the first member that fits and drops the
+ * other fields.
+ *
+ * @internal
+ */
+export const exact = <T, E>(
+  schema: Schema.Codec<T, E, never, never>,
+): Schema.Codec<T, E, never, never> => {
+  const issue = Effect.mapError(({ issue }: Schema.SchemaError) => issue);
+  const stored = Schema.declare((_): _ is E => true, { [VALIDATOR]: () => validator(schema) });
+  return stored.pipe(
+    Schema.decodeTo(
+      Schema.declare((_): _ is T => true),
+      {
+        decode: SchemaGetter.transformEffect((value) =>
+          issue(Schema.decodeUnknownEffect(schema, EXACT)(value)),
+        ),
+        encode: SchemaGetter.transformEffect((value) =>
+          issue(Schema.encodeUnknownEffect(schema, EXACT)(value)),
+        ),
+      },
+    ),
+  );
+};
 
 /** The fields of an object schema as Convex validators, as Convex's `args` takes them. */
 export const fields = (schema: Schema.Top): Record<string, GenericValidator> => {

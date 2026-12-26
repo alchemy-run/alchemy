@@ -10,7 +10,6 @@ import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
 import { pollUntil, type PollBudget } from "../internal/poll.ts";
-import { toRedactedOrUndefined } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionSlug } from "../Slugs.ts";
 import { waitUntilOnline } from "./Cluster.ts";
@@ -115,8 +114,8 @@ const toAttrs = (clusterId: string, replica: DatabaseReplicaRead) => ({
   region: replica.region,
   status: replica.status,
   host: replica.connection?.host,
-  uri: toRedactedOrUndefined(replica.connection?.uri),
-  privateUri: toRedactedOrUndefined(replica.private_connection?.uri),
+  uri: replica.connection?.uri,
+  privateUri: replica.private_connection?.uri,
 });
 
 export const ReplicaProvider = () =>
@@ -126,7 +125,10 @@ export const ReplicaProvider = () =>
       const name = output?.name ?? olds.name ?? (yield* physicalName(id));
       const clusterId = output?.clusterId ?? olds.clusterId;
       const observed = yield* observe(clusterId, name);
-      return Option.getOrUndefined(Option.map(observed, (r) => toAttrs(clusterId, r)));
+      return observed.pipe(
+        Option.map((r) => toAttrs(clusterId, r)),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

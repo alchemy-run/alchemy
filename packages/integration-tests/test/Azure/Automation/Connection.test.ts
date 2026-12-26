@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as automation from "@distilled.cloud/azure/automation";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   account,
   logLevel,
@@ -26,7 +27,7 @@ const program = (props: { name?: string; endpoint: string; description?: string 
       ...where,
       name: props.name,
       connectionType: type.connectionTypeName,
-      fieldDefinitionValues: { Endpoint: props.endpoint },
+      fieldDefinitionValues: { Endpoint: Redacted.make(props.endpoint) },
       description: props.description,
     });
     return { where, type, connection };

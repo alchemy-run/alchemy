@@ -1,0 +1,43 @@
+---
+title: Cloud Spanner
+description: Keep an ontology's facts in Google Cloud Spanner. The store keeps the same tables, columns and views, and makes them in one schema change.
+---
+
+Cloud Spanner is a relational database that stays consistent across regions. An ontology is kept in it as in any [relational database](/ontology/relational-database): a table per kind of thing, a column per single-valued property, a view per defined class.
+
+## Declare the database
+
+```typescript title="alchemy.run.ts"
+const instance = yield* GCP.Spanner.Instance("Bank", { processingUnits: 100 });
+export const Facts = yield* GCP.Spanner.Database("BankFacts", { instance: instance.name });
+```
+
+## Provide the store
+
+Spanner is spoken to through three bindings, so it has a Layer of its own in place of `OntologySql.Store`:
+
+```typescript title="src/BankStore.ts"
+import * as OntologyGCP from "@alchemy.run/ontology/GCP";
+
+export const BankStore = OntologyGCP.SpannerStore(BankOntology, Facts).pipe(
+  Layer.provide([
+    GCP.Spanner.ExecuteSqlHttp,
+    GCP.Spanner.ExecuteDmlHttp,
+    GCP.Spanner.UpdateDdlHttp,
+  ]),
+);
+```
+
+A query, a write in a transaction, and a schema change are three different calls to Spanner, and each Layer is one of them. The Function is granted `roles/spanner.databaseUser` for the first two and `roles/spanner.databaseAdmin` for the third.
+
+## Know when the schema is made
+
+On first use the store makes every table, index and view in one schema change, which takes Spanner some seconds. The request that comes first waits for it, and the ones after do not.
+
+## Know what differs in Spanner
+
+No name of Spanner starts with an underscore, so the store's own column `_declared` is `declared_` there.
+
+Spanner has no recursive query. An ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) fails the Layer with `NotCompilable`, which names the property.
+
+A [data lake](/ontology/data-lake)'s views are not kept in Spanner: they read views of views, which pass what Spanner joins in one query.

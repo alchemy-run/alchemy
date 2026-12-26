@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as GCP from "@alchemy.run/gcp";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -32,7 +33,8 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 300_000 });
 
 type Body = { ok: boolean; result?: any; error?: string };
 
-// A fresh workers.dev URL, the minted key and the account's new role grants
+// A fresh workers.dev URL, the new workload identity grant and the account's
+// new role grants
 // take a while to propagate: retry until the route answers `ok`, then report
 // the last answer so a real failure shows its GCP error.
 const call = (route: string) =>
@@ -80,6 +82,25 @@ describe(
         expectOk(body);
         expect(body.result.messageId).toBeTruthy();
       }),
+      { timeout: 240_000 },
+    );
+
+    test.provider(
+      "federates the Worker's OIDC tokens instead of creating a key",
+      (_stack) =>
+        Effect.gen(function* () {
+          const body = yield* call("/identity");
+          expectOk(body);
+          expect(body.result.hasKey).toBe(false);
+          expect(body.result.audience).toMatch(
+            /^\/\/iam\.googleapis\.com\/projects\/\d+\/locations\/global\/workloadIdentityPools\/[^/]+\/providers\/alchemy-oidc$/,
+          );
+          const keys = yield* iam.listProjectsServiceAccountsKeys({
+            name: `projects/-/serviceAccounts/${body.result.email}`,
+            keyTypes: ["USER_MANAGED"],
+          });
+          expect(keys.keys ?? []).toEqual([]);
+        }),
       { timeout: 240_000 },
     );
   },

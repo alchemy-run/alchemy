@@ -3,7 +3,7 @@ import type { ContainerRuntime } from "@alchemy.run/docker/ContainerRuntime";
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -43,8 +43,12 @@ export type BoundContainer = {
 export type ContainerProps = PlatformProps &
   Omit<ContainerSpec, "image" | "env" | "ports"> & {
     /**
-     * Container image. Required unless `main` is set, in which case
-     * Alchemy builds and pushes the image.
+     * Container image. Required unless `main` is set. Beside `main`, the
+     * base the bundled program is built on, in place of the
+     * {@link runtime}'s own (`node:26-slim`, `oven/bun:1`): use it for
+     * system packages or native modules the bundle can't carry (ffmpeg,
+     * sharp); it needs the runtime's binary (`node` or `bun`) on its `PATH`.
+     * @default the runtime's base image with `main`
      */
     image?: string;
     /**
@@ -234,6 +238,7 @@ const withPort = (probe: Probe | undefined, port: number | undefined): Probe | u
 const sourceOf = (news: ContainerProps, main: string) => ({
   main,
   runtime: news.runtime,
+  image: news.image,
   handler: news.handler ?? "default",
   build: news.build,
   extraFiles: news.extraFiles,
@@ -292,7 +297,8 @@ export const ContainerProvider = () =>
       return {
         stables: ["name", "project", "location", "repository"],
 
-        diff: Effect.fn(function* ({ news, output }) {
+        diff: Effect.fn(function* ({ news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
           // A code-only change leaves the props untouched; hash the bundle.
           if (output !== undefined && news.main !== undefined) {

@@ -19,7 +19,7 @@ type TypeId = typeof TypeId;
  * like `crowdstrike_s2s` (which requires a posture integration's
  * `connectionId` in {@link DevicePostureRuleProps.input}).
  */
-export type DevicePostureRuleType = zeroTrust.CreateDevicePostureRequest["type"];
+export type DevicePostureRuleType = zeroTrust.TeamsDevicesType | (string & {});
 
 /**
  * The per-type check definition for a posture rule. The accepted shape
@@ -28,12 +28,12 @@ export type DevicePostureRuleType = zeroTrust.CreateDevicePostureRequest["type"]
  * `{ enabled, operatingSystem }`, `disk_encryption` takes
  * `{ checkDisks?, requireAll? }`.
  */
-export type DevicePostureRuleInput = zeroTrust.CreateDevicePostureRequest["input"];
+export type DevicePostureRuleInput = zeroTrust.TeamsDevicesInput | undefined;
 
 /**
  * Platform conditions that scope which devices run the rule.
  */
-export type DevicePostureRuleMatch = zeroTrust.CreateDevicePostureRequest["match"];
+export type DevicePostureRuleMatch = zeroTrust.TeamsDevicesMatch | undefined;
 
 export interface DevicePostureRuleProps {
   /**
@@ -204,7 +204,7 @@ export const DevicePostureRuleProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       // Account-scoped collection: exhaustively paginate the device
       // posture rules list and hydrate each into the `read` shape.
-      return yield* zeroTrust.listDevicePostures.pages({ accountId }).pipe(
+      return yield* zeroTrust.listDevicePostureRules.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -268,7 +268,7 @@ export const DevicePostureRuleProvider = () =>
       // 2. Ensure — create when missing. Names are not unique on
       //    Cloudflare's side, so there is no AlreadyExists race.
       if (!observed) {
-        const created = yield* zeroTrust.createDevicePosture({
+        const created = yield* zeroTrust.createDevicePostureRule({
           accountId,
           name,
           type: news.type,
@@ -294,7 +294,7 @@ export const DevicePostureRuleProvider = () =>
       if (!dirty) {
         return toAttributes(observed, accountId);
       }
-      const updated = yield* zeroTrust.updateDevicePosture({
+      const updated = yield* zeroTrust.updateDevicePostureRule({
         accountId,
         ruleId: observed.id!,
         name,
@@ -312,7 +312,7 @@ export const DevicePostureRuleProvider = () =>
       // Cloudflare's delete is already idempotent (200 on a missing
       // rule); the typed catch covers the documented 404 path too.
       yield* zeroTrust
-        .deleteDevicePosture({
+        .deleteDevicePostureRule({
           accountId: output.accountId,
           ruleId: output.postureRuleId,
         })
@@ -321,10 +321,10 @@ export const DevicePostureRuleProvider = () =>
   });
 
 type ObservedRule =
-  | zeroTrust.GetDevicePostureResponse
-  | zeroTrust.CreateDevicePostureResponse
-  | zeroTrust.UpdateDevicePostureResponse
-  | zeroTrust.ListDevicePosturesResponse["result"][number];
+  | zeroTrust.GetDevicePostureRuleResponse
+  | zeroTrust.CreateDevicePostureRuleResponse
+  | zeroTrust.UpdateDevicePostureRuleResponse
+  | zeroTrust.DevicePostureRules;
 
 /**
  * Read a posture rule by id, mapping "gone" (`PostureRuleNotFound`,
@@ -332,7 +332,7 @@ type ObservedRule =
  */
 const observeRule = (accountId: string, ruleId: string) =>
   zeroTrust
-    .getDevicePosture({ accountId, ruleId })
+    .getDevicePostureRule({ accountId, ruleId })
     .pipe(Effect.catchTag("PostureRuleNotFound", () => Effect.undefined));
 
 /**
@@ -340,7 +340,7 @@ const observeRule = (accountId: string, ruleId: string) =>
  * names collide).
  */
 const findByName = (accountId: string, name: string) =>
-  zeroTrust.listDevicePostures.items({ accountId }).pipe(
+  zeroTrust.listDevicePostureRules.items({ accountId }).pipe(
     Stream.filter((r) => r.name === name && r.id != null),
     Stream.runCollect,
     Effect.map((chunk) =>

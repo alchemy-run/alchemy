@@ -8,6 +8,7 @@ import type { ResourceBinding } from "alchemy/Resource";
 import { unwrapRedacted } from "alchemy/Util/data";
 import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
+import { stableValue } from "alchemy/Util/stable";
 /**
  * Internal helpers shared by the Kubernetes workload platforms
  * (`Kubernetes.Deployment`, `Kubernetes.Job`): image-source dispatch
@@ -79,17 +80,6 @@ export const tryConnectionOf = (cluster: ClusterLike | undefined): Connection | 
   return undefined;
 };
 
-const sortKeysDeep = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(sortKeysDeep);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, entry]) => [key, sortKeysDeep(entry)]),
-  );
-};
-
 /**
  * A stable identity string for a connection's *target cluster* — the auth
  * descriptor (which names the cluster for managed clouds and the
@@ -98,7 +88,7 @@ const sortKeysDeep = (value: unknown): unknown => {
  * CA: managed clusters can rotate those in place.
  */
 export const connectionIdentity = (connection: Connection | undefined): string | undefined =>
-  connection === undefined ? undefined : JSON.stringify(sortKeysDeep(connection.auth));
+  connection === undefined ? undefined : JSON.stringify(stableValue(connection.auth));
 
 /**
  * The persisted connection of a workload's attributes, tolerating legacy

@@ -14,12 +14,9 @@ import { displayRedacted } from "alchemy/Auth/Credentials";
 import { getEnvRedactedRequired, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
 import { refreshAndSave } from "alchemy/Auth/Refresh";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -306,7 +303,7 @@ export const PlanetscaleAuth = AuthProviderLayer<
               method: "stored" as const,
               tokenId: Redacted.value(storedSecret(values.tokenId) ?? Redacted.make("")),
               token: Redacted.value(storedSecret(values.token) ?? Redacted.make("")),
-              organization: storedValueText(values.organization) ?? "",
+              organization: reveal(values.organization) ?? "",
             })),
             Effect.tap(() => Interaction.success("Planetscale: credentials saved.")),
           )

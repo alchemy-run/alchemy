@@ -1,6 +1,6 @@
 ---
 name: pr-queue
-description: Run a pull-request (or issue) queue for an area of alchemy — search GitHub for open PRs/issues matching a criteria (e.g. "cloudflare", "docker", "aws/rds", an author, a label), shortlist the top 10 ordered by ease of fixing, then launch each one as its own detached top-level T3 thread (`t3_thread_launch` in its own worktree) — each thread checks out, merges main, resolves conflicts, audits tests and JSDoc, runs the suites, rewrites the PR description as DX snippets, and asks the user directly to merge or close it, while this thread keeps the status table. Use for "start working on a pull request queue for cloudflare", "PR queue for docker", "triage open PRs for X", "work through the open fix(aws) PRs", "next PR" while a queue is running.
+description: Run a pull-request (or issue) queue for an area of alchemy — search GitHub for open PRs/issues matching criteria (e.g. "cloudflare", "docker", "aws/rds", an author, a label), shortlist the top 10 ordered by ease of fixing, then launch each one as its own detached top-level T3 thread in its own worktree, grouped with the coordinator — each thread checks out, merges main, resolves conflicts, audits tests and JSDoc, runs the suites, rewrites the PR description as DX snippets, and asks the user directly to merge or close it, while this thread keeps the status table. Use for "start working on a pull request queue for cloudflare", "PR queue for docker", "triage open PRs for X", "work through the open fix(aws) PRs", "next PR" while a queue is running.
 metadata:
   internal: true
 ---
@@ -55,27 +55,41 @@ PRs waiting on the author, and forks we can't push to
 (`maintainerCanModify: false`). PRs needing a test rewrite go on a separate
 **rework list**. If fewer than 10 match, say it's the whole list.
 
-Keep the shortlist as a status table with a thread link per row
-(`[title](t3-thread://v1/<threadId>)`) and a status (`todo` / `ready → merge?` /
-`close?` / `merged` / `closed` / `parked`), and re-print it whenever it changes.
+Keep the shortlist as a status table with the exact thread `link` returned by
+T3 and a status (`todo` / `ready → merge?` / `close?` / `merged` / `closed` /
+`parked`). Re-print it whenever it changes.
 
-## 2. Launch one thread per item
+## 2. Group the coordinator and launch one detached thread per item
 
-Start each item with `t3_thread_launch`:
+By default, keep the whole queue in one T3 group. Use `t3_thread_list` to
+find the coordinator by `currentThreadId` and reuse its `group`. If it has
+none, generate one UUID for the queue, choose a short name such as
+`Cloudflare PRs`, and group the coordinator once.
 
 ```ts
-t3_thread_launch({
-  title: "#<N> <short title>",
-  workspaceStrategy: { type: "worktree", baseRef: "origin/main" }, // its own checkout
-  message: "<contents of /tmp/pr-queue/brief-<N>.md>",
-})
+const group = coordinator.group ?? { id: queueUuid, name: "Cloudflare PRs" }
+if (!coordinator.group) {
+  t3_thread_group({ action: "group", group })
+}
 ```
 
-Keep each returned thread `link` in the status table. Launch the whole
-shortlist; there is no cap on running threads. Send the launches in batches
-of about 3: each one cuts a worktree, and cutting many at once in the same
-repo contends for git's locks. The brief checks out the PR branch (or a new
-`fix/…` branch for an issue) itself.
+For each item, launch a top-level thread and explicitly add it to that group.
+Use the same group ID for every batch, replacement and later addition.
+
+```ts
+const item = t3_thread_launch({
+  title: "#<N> <short title>",
+  workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
+  message: "<contents of /tmp/pr-queue/brief-<N>.md>",
+})
+t3_thread_group({ action: "group", threadId: item.threadId, group })
+t3_thread_read({ threadId: item.threadId })
+```
+
+Record each returned `link` even if grouping fails. Retry grouping on the
+existing thread and report any remaining ungrouped items. Launch the whole
+shortlist in batches of about three to limit contention for Git locks.
+The brief checks out the PR branch (or a new `fix/…` branch for an issue).
 
 A PR's brief starts with `/audit <N>`; an issue's says to fix it per
 [audit/procedure.md](../audit/procedure.md) and open a PR ending in

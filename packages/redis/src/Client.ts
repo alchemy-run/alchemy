@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { CommandError, UrlMissing } from "./Errors.ts";
 import { command, commandPipeline } from "./Protocol.ts";
 import type { Arg, Reply } from "./Resp.ts";
@@ -8,7 +9,7 @@ import type { RuntimeContext } from "./RuntimeContext.ts";
  * A Redis URL that resolves from the Function/Service environment at
  * runtime (`REDIS_URL`).
  */
-export type Url = Effect.Effect<string, UrlMissing, RuntimeContext>;
+export type Url = Effect.Effect<Redacted.Redacted<string>, UrlMissing, RuntimeContext>;
 
 export type RuntimeError = CommandError | UrlMissing;
 

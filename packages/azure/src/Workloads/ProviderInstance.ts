@@ -14,6 +14,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -108,7 +109,7 @@ export interface SapHanaProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: string;
+  dbPasswordUri?: Redacted.Redacted<string>;
   /**
    * Host name in the server's TLS certificate.
    * @default not set
@@ -156,7 +157,7 @@ export interface SapNetWeaverProviderSettings extends ProviderTls {
    * Key Vault secret URI of the SAP password.
    * @default not set
    */
-  sapPasswordUri?: string;
+  sapPasswordUri?: Redacted.Redacted<string>;
   /**
    * SAP client ID.
    * @default not set
@@ -194,7 +195,7 @@ export interface MsSqlServerProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: string;
+  dbPasswordUri?: Redacted.Redacted<string>;
   /**
    * SID of the SAP system.
    * @default not set
@@ -232,7 +233,7 @@ export interface Db2ProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: string;
+  dbPasswordUri?: Redacted.Redacted<string>;
   /**
    * SID of the SAP system.
    * @default not set
@@ -373,9 +374,22 @@ const secretsOf = (settings: ProviderInstanceSettings) => ({
       : undefined,
 });
 
-/** Wire form of the settings; the SDK unwraps the `Redacted` secrets. */
-const toWire = (settings: ProviderInstanceSettings): workloads.ProviderSpecificProperties =>
-  settings;
+/**
+ * Wire form of the settings. The SDK takes the passwords and the Key Vault
+ * URIs of the passwords `Redacted`.
+ */
+const toWire = (settings: ProviderInstanceSettings): workloads.ProviderSpecificProperties => {
+  switch (settings.providerType) {
+    case "SapNetWeaver":
+      return { ...settings, sapPasswordUri: settings.sapPasswordUri };
+    case "SapHana":
+    case "MsSqlServer":
+    case "Db2":
+      return { ...settings, dbPasswordUri: settings.dbPasswordUri };
+    default:
+      return settings;
+  }
+};
 
 /**
  * Canonical non-secret settings, for comparing desired with observed or
@@ -462,7 +476,8 @@ export const ProviderInstanceProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.monitor) !== lower(output.monitor) ||

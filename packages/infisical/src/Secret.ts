@@ -5,6 +5,7 @@ import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -131,7 +132,6 @@ export const SecretProvider = () =>
     }),
     reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
       const key = keyOf(news);
-      const value = valueOf(news);
       const comment = news.comment ?? "";
       const live = yield* getSecret(key);
       if (live) yield* refuseReplacedRow(id, live, output);
@@ -140,7 +140,7 @@ export const SecretProvider = () =>
       if (!live) {
         const created = yield* infisical.createSecretV4({
           ...request(key),
-          secretValue: value,
+          secretValue: news.value,
           secretComment: comment,
           secretMetadata,
         });
@@ -149,7 +149,7 @@ export const SecretProvider = () =>
       if (yield* current(id, instanceId, live, news)) return attributes(key, live);
       const updated = yield* infisical.updateSecretV4({
         ...request(key),
-        secretValue: value,
+        secretValue: news.value,
         secretComment: comment,
         // Keep metadata others set on the row; replace only this stack's tags.
         secretMetadata: [
@@ -199,10 +199,6 @@ const keyOf = (props: SecretProps): Key => ({
 
 const valueOf = (props: SecretProps) => Redacted.value(props.value);
 
-/** Distilled returns the stored value as a `Redacted`. */
-const plain = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const request = (key: Key) => ({
   projectId: key.project,
   environment: key.environment,
@@ -250,7 +246,7 @@ const current = Effect.fnUntraced(function* (
 ) {
   return (
     !live.secretValueHidden &&
-    plain(live.secretValue) === valueOf(props) &&
+    reveal(live.secretValue) === valueOf(props) &&
     live.secretComment === (props.comment ?? "") &&
     metadataOf(live)[instanceTag] === instanceId &&
     (yield* hasAlchemyTags(id, metadataOf(live)))

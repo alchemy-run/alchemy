@@ -31,6 +31,7 @@ import {
 declare const __ALCHEMY_ASTRO_AWS_STREAMING__: boolean | undefined;
 
 // astro:env `getSecret` reads process.env on the Lambda Node.js runtime.
+// oxlint-disable-next-line node/no-process-env -- the framework's server entry, outside Effect: Astro reads env through this getter
 setGetEnv((key) => process.env[key]);
 
 const app = createApp();

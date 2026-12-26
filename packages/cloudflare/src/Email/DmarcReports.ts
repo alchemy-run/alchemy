@@ -153,7 +153,7 @@ export const DmarcReportsProvider = () =>
 
       // Sync — enabling also makes Cloudflare upsert the RUA address into
       // the `_dmarc` record; that DNS side effect is expected.
-      const result = yield* emailAuth.patchDmarcReport({
+      const result = yield* emailAuth.editDmarcReport({
         zoneId,
         enabled: desired,
       });
@@ -165,7 +165,7 @@ export const DmarcReportsProvider = () =>
         zoneId: output.zoneId,
       });
       if (!observed.enabled) return;
-      yield* emailAuth.patchDmarcReport({
+      yield* emailAuth.editDmarcReport({
         zoneId: output.zoneId,
         enabled: false,
       });

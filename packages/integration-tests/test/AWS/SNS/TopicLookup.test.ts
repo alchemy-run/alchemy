@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as sns from "@distilled.cloud/aws/sns";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -62,7 +63,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-topic", {
-            value: AWS.SNS.Topic.lookup({ topicName: name }).topicArn,
+            value: Redacted.make(AWS.SNS.Topic.lookup({ topicName: name }).topicArn),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -84,7 +85,7 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-topic-consumer", {
-              value: AWS.SNS.Topic.lookup({ topicName: attrs.topicName }).topicArn,
+              value: Redacted.make(AWS.SNS.Topic.lookup({ topicName: attrs.topicName }).topicArn),
             });
           }),
         ),

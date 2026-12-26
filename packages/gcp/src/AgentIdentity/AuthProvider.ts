@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -13,7 +14,6 @@ import {
   AuthProviderNotResolved,
   clipDescription,
   fieldMask,
-  fingerprint,
   getByName,
   hasSecretUpdate,
   listOwned,
@@ -47,7 +47,7 @@ export type AuthProviderProps = {
   /**
    * Location of the auth provider. Immutable — changing it replaces the
    * auth provider.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -369,7 +369,7 @@ export const AuthProviderProvider = () =>
       const desiredTypeParams = publicTypeParams(news.authProviderTypeParams);
       const typeParamsChanged =
         (observedTypeParams !== undefined &&
-          fingerprint(observedTypeParams) !== fingerprint(desiredTypeParams)) ||
+          stablePrunedJson(observedTypeParams) !== stablePrunedJson(desiredTypeParams)) ||
         hasSecretUpdate(news.authProviderTypeParams, olds?.authProviderTypeParams);
       const workloadChanged =
         workloadIds !== undefined &&

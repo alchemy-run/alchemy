@@ -1,12 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
+import { messageOf } from "alchemy/Util/error";
 import * as Effect from "effect/Effect";
 import { PiError } from "../Errors.ts";
-
-/** Pi's error text, whatever was thrown. */
-export const messageOf = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String((cause as { message: unknown }).message)
-    : String(cause);
 
 /**
  * Run a Pi call that takes a Chord `Context`. Interrupting the fiber aborts

@@ -8033,7 +8033,7 @@ describe.concurrent("BlueGreen", () => {
             const app = yield* stack.deploy(Fly.App("Site"));
             const firstSecret = yield* machines.updateSecrets({
               app_name: app.appName,
-              values: { ACCEPTANCE_SECRET: "fixture-token-one" },
+              values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-one") },
             });
             const firstFloor = firstSecret.version ?? firstSecret.Version;
             expect(firstFloor).toBeGreaterThan(0);
@@ -8047,7 +8047,7 @@ describe.concurrent("BlueGreen", () => {
             });
             const rotated = yield* machines.updateSecrets({
               app_name: app.appName,
-              values: { ACCEPTANCE_SECRET: "fixture-token-two" },
+              values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-two") },
             });
             const floor = rotated.version ?? rotated.Version;
             expect(floor).toBeGreaterThan(firstFloor!);
@@ -8063,7 +8063,7 @@ describe.concurrent("BlueGreen", () => {
             // A later writer advances the shared vault; the requested version is a floor, not a snapshot.
             const later = yield* machines.updateSecrets({
               app_name: app.appName,
-              values: { ACCEPTANCE_SECRET: "fixture-token-three" },
+              values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-three") },
             });
             expect(later.version ?? later.Version).toBeGreaterThan(floor!);
             const next = yield* deployWorker(stack, "same-image", {
@@ -8242,7 +8242,7 @@ describe.concurrent("BlueGreen", () => {
             // A separate vault fence returns a floor that includes the completed Secret reconcile.
             const fence = yield* machines.updateSecrets({
               app_name: staged.app.appName,
-              values: { ACCEPTANCE_FENCE: "two" },
+              values: { ACCEPTANCE_FENCE: Redacted.make("two") },
             });
             const floor = fence.version ?? fence.Version;
             expect(floor).toBeGreaterThan(0);
@@ -8268,7 +8268,7 @@ describe.concurrent("BlueGreen", () => {
             const app = yield* stack.deploy(Fly.App("Site"));
             const firstSecret = yield* machines.updateSecrets({
               app_name: app.appName,
-              values: { ACCEPTANCE_SECRET: "fixture-token-one" },
+              values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-one") },
             });
             const initial = yield* deployWorker(stack, "same-image", {
               init,
@@ -8276,7 +8276,7 @@ describe.concurrent("BlueGreen", () => {
             });
             const rotated = yield* machines.updateSecrets({
               app_name: app.appName,
-              values: { ACCEPTANCE_SECRET: "fixture-token-two" },
+              values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-two") },
             });
             const floor = rotated.version ?? rotated.Version;
             expect(floor).toBeGreaterThan(0);
@@ -8306,7 +8306,7 @@ describe.concurrent("BlueGreen", () => {
               const writer = yield* machines
                 .updateSecrets({
                   app_name: app.appName,
-                  values: { ACCEPTANCE_SECRET: "fixture-token-three" },
+                  values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-three") },
                 })
                 .pipe(Effect.forkScoped);
               const later = yield* Fiber.join(writer);
@@ -8354,7 +8354,7 @@ describe.concurrent("BlueGreen", () => {
             const app = yield* stack.deploy(Fly.App("Site"));
             const firstSecret = yield* machines.updateSecrets({
               app_name: app.appName,
-              values: { ACCEPTANCE_SECRET: "fixture-token-one" },
+              values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-one") },
             });
             yield* deployWorker(stack, "one", {
               init,
@@ -8362,7 +8362,7 @@ describe.concurrent("BlueGreen", () => {
             });
             const rotated = yield* machines.updateSecrets({
               app_name: app.appName,
-              values: { ACCEPTANCE_SECRET: "fixture-token-two" },
+              values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-two") },
             });
             const floor = rotated.version ?? rotated.Version;
             const proxy = yield* transportProxy();
@@ -8400,7 +8400,7 @@ describe.concurrent("BlueGreen", () => {
               ).toBe(true);
               const later = yield* machines.updateSecrets({
                 app_name: app.appName,
-                values: { ACCEPTANCE_SECRET: "fixture-token-three" },
+                values: { ACCEPTANCE_SECRET: Redacted.make("fixture-token-three") },
               });
               const nextFloor = later.version ?? later.Version;
               expect(nextFloor).toBeGreaterThan(floor!);

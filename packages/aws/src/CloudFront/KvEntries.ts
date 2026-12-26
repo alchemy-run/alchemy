@@ -3,9 +3,9 @@ import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import {
-  extractValue,
   getKvsEtag,
   isKvsPreconditionFailed,
   cappedKvsRetrySchedule,
@@ -49,7 +49,10 @@ export interface KvEntries extends Resource<
  *
  * Entries are stored with a `{namespace}:{key}` prefix to allow multiple
  * logical groups within a single store. Updates use batched optimistic
- * concurrency with automatic ETag retry.
+ * concurrency with automatic ETag retry. With `purge`, reconciliation uses
+ * the same listing to find changed and stale keys, batching puts and deletes
+ * together. Keys outside the namespace are left alone.
+ *
  * ### Managing Entries
  * **Example:** Basic Entries
  * ```typescript
@@ -78,6 +81,7 @@ export interface KvEntries extends Resource<
 export const KvEntries = Resource<KvEntries>("AWS.CloudFront.KvEntries");
 
 const BATCH_SIZE = 50;
+const LIST_PAGE_SIZE = 50;
 type ResolvedEntries = {
   [key: string]: Input.Resolve<KvEntriesProps["entries"][string]>;
 };
@@ -99,11 +103,12 @@ export const KvEntriesProvider = () =>
           const resp = yield* kvs.listKeys({
             KvsARN: store,
             NextToken: nextToken,
+            MaxResults: LIST_PAGE_SIZE,
           });
           for (const item of resp.Items ?? []) {
             keys.push({
               Key: item.Key,
-              Value: extractValue(item.Value),
+              Value: Redacted.value(item.Value),
             });
           }
           nextToken = resp.NextToken;
@@ -164,53 +169,45 @@ export const KvEntriesProvider = () =>
         }
       });
 
-      const upload = Effect.fn(function* (
+      const sync = Effect.fn(function* (
         store: string,
         namespace: string,
         entries: ResolvedEntries,
-        oldEntries: ResolvedEntries | undefined,
+        purgeStale: boolean,
       ) {
+        const prefix = `${namespace}:`;
+        const live = new Map<string, string>();
+        for (const item of yield* collectAllKeys(store)) {
+          if (item.Key.startsWith(prefix)) live.set(item.Key.slice(prefix.length), item.Value);
+        }
         const puts: kvs.PutKeyRequestListItem[] = [];
         for (const [key, value] of Object.entries(entries)) {
-          if (oldEntries === undefined || oldEntries[key] !== value) {
-            puts.push({ Key: `${namespace}:${key}`, Value: value as any });
+          if (live.get(key) !== value) {
+            puts.push({ Key: `${prefix}${key}`, Value: value as any });
           }
         }
-        if (puts.length > 0) {
-          yield* batchUpdateKeys(store, undefined, puts, []);
-        }
-      });
-
-      const purge = Effect.fn(function* (
-        store: string,
-        namespace: string,
-        keepEntries: ResolvedEntries | undefined,
-      ) {
-        const allKeys = yield* collectAllKeys(store);
-        const prefix = `${namespace}:`;
         const deletes: kvs.DeleteKeyRequestListItem[] = [];
-        for (const item of allKeys) {
-          if (!item.Key.startsWith(prefix)) continue;
-          const unprefixed = item.Key.slice(prefix.length);
-          if (keepEntries && unprefixed in keepEntries) continue;
-          deletes.push({ Key: item.Key });
+        if (purgeStale) {
+          for (const key of live.keys()) {
+            if (!(key in entries)) deletes.push({ Key: `${prefix}${key}` });
+          }
         }
-        if (deletes.length > 0) {
-          yield* batchUpdateKeys(store, undefined, [], deletes);
+        if (puts.length > 0 || deletes.length > 0) {
+          yield* batchUpdateKeys(store, undefined, puts, deletes);
         }
       });
 
       const remove = Effect.fn(function* (
         store: string,
         namespace: string,
-        entries: ResolvedEntries,
+        entries: ResolvedEntries | undefined,
       ) {
         const allKeys = yield* collectAllKeys(store);
         const prefix = `${namespace}:`;
         const deletes: kvs.DeleteKeyRequestListItem[] = [];
         for (const item of allKeys) {
           if (!item.Key.startsWith(prefix)) continue;
-          if (!(item.Key.slice(prefix.length) in entries)) continue;
+          if (entries && !(item.Key.slice(prefix.length) in entries)) continue;
           deletes.push({ Key: item.Key });
         }
         if (deletes.length > 0) {
@@ -262,24 +259,7 @@ export const KvEntriesProvider = () =>
               Effect.gen(function* () {
                 const entries = resolveEntries(news.entries);
 
-                // Observe — diff against the live entries so we only `Put`
-                // keys whose values actually differ.
-                const priorEntries = yield* observeEntries(
-                  news.store,
-                  news.namespace,
-                  entries,
-                  false,
-                );
-
-                // Sync entries — push the changed keys.
-                yield* upload(news.store, news.namespace, entries, priorEntries);
-
-                // Sync stale keys — when `purge` is set, list every key
-                // under the namespace and delete anything not in the
-                // desired set. This converges adopted/drifted state.
-                if (news.purge) {
-                  yield* purge(news.store, news.namespace, entries);
-                }
+                yield* sync(news.store, news.namespace, entries, news.purge ?? false);
 
                 return {
                   store: news.store,
@@ -297,9 +277,11 @@ export const KvEntriesProvider = () =>
             // doesn't own (e.g. a Router's `routes` table), so only remove
             // the entries it wrote.
             yield* retryForKvsReadiness(
-              olds.purge
-                ? purge(output.store, output.namespace, undefined)
-                : remove(output.store, output.namespace, resolveEntries(output.entries)),
+              remove(
+                output.store,
+                output.namespace,
+                olds.purge ? undefined : resolveEntries(output.entries),
+              ),
             ).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
           }),
         ),

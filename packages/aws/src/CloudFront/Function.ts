@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
 
@@ -228,7 +229,7 @@ export const FunctionProvider = () =>
                   Runtime: news.runtime ?? "cloudfront-js-2.0",
                   KeyValueStoreAssociations: toKvAssociations(news.keyValueStoreArns),
                 },
-                FunctionCode: new TextEncoder().encode(news.code),
+                FunctionCode: Redacted.make(new TextEncoder().encode(news.code)),
               })
               .pipe(
                 Effect.catchTag("FunctionAlreadyExists", () =>
@@ -271,7 +272,7 @@ export const FunctionProvider = () =>
                     "cloudfront-js-2.0",
                   KeyValueStoreAssociations: toKvAssociations(news.keyValueStoreArns),
                 },
-                FunctionCode: new TextEncoder().encode(news.code),
+                FunctionCode: Redacted.make(new TextEncoder().encode(news.code)),
               })
               .pipe(
                 Effect.retry({

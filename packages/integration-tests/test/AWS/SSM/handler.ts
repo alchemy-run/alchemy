@@ -12,9 +12,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 export class SSMTestFunction extends Lambda.Function<Lambda.Function>()("SSMTestFunction") {}
 
 export default SSMTestFunction.make(
@@ -25,7 +22,7 @@ export default SSMTestFunction.make(
   },
   Effect.gen(function* () {
     const stringParameter = yield* SSM.Parameter("TestStringParameter", {
-      value: "plain-config-value",
+      value: Redacted.make("plain-config-value"),
       tags: { Environment: "test" },
     });
     const secureParameter = yield* SSM.Parameter("TestSecureParameter", {
@@ -36,17 +33,17 @@ export default SSMTestFunction.make(
     // unlabel, history). Runtime writes drift the value; the next deploy
     // converges it back to "v1".
     const mutableParameter = yield* SSM.Parameter("TestMutableParameter", {
-      value: "v1",
+      value: Redacted.make("v1"),
     });
     // A hierarchical subtree for GetParametersByPath: the root parameter is
     // the bound subtree marker, the child lives under the root's name.
     const pathRoot = yield* SSM.Parameter("TestPathRoot", {
       name: "/alchemy-test/ssm-bindings/root",
-      value: "root-value",
+      value: Redacted.make("root-value"),
     });
     yield* SSM.Parameter("TestPathChild", {
       name: "/alchemy-test/ssm-bindings/root/child",
-      value: "child-value",
+      value: Redacted.make("child-value"),
     });
 
     // Event source: subscribe the host to Parameter Store change events. The
@@ -82,7 +79,7 @@ export default SSMTestFunction.make(
           return yield* HttpServerResponse.json({
             name: result.Parameter?.Name,
             type: result.Parameter?.Type,
-            value: plain(result.Parameter?.Value),
+            value: result.Parameter?.Value?.pipe(Redacted.value),
           });
         }
 
@@ -91,7 +88,7 @@ export default SSMTestFunction.make(
           return yield* HttpServerResponse.json({
             name: result.Parameter?.Name,
             type: result.Parameter?.Type,
-            value: plain(result.Parameter?.Value),
+            value: result.Parameter?.Value?.pipe(Redacted.value),
           });
         }
 
@@ -101,7 +98,7 @@ export default SSMTestFunction.make(
             parameters: (result.Parameters ?? []).map((parameter) => ({
               name: parameter.Name,
               type: parameter.Type,
-              value: plain(parameter.Value),
+              value: parameter.Value?.pipe(Redacted.value),
             })),
             invalidParameters: result.InvalidParameters ?? [],
           });
@@ -110,13 +107,13 @@ export default SSMTestFunction.make(
         // Write a new version of the mutable parameter, then read it back.
         if (request.method === "POST" && pathname === "/put") {
           const put = yield* putParameter({
-            Value: "v2-runtime",
+            Value: Redacted.make("v2-runtime"),
             Overwrite: true,
           });
           const history = yield* getHistory();
           return yield* HttpServerResponse.json({
             version: put.Version,
-            latest: plain(history.Parameters?.at(-1)?.Value),
+            latest: history.Parameters?.at(-1)?.Value?.pipe(Redacted.value),
           });
         }
 
@@ -125,7 +122,7 @@ export default SSMTestFunction.make(
           const result = yield* getHistory();
           return yield* HttpServerResponse.json({
             count: (result.Parameters ?? []).length,
-            values: (result.Parameters ?? []).map((version) => plain(version.Value)),
+            values: (result.Parameters ?? []).map((version) => version.Value?.pipe(Redacted.value)),
           });
         }
 
@@ -157,7 +154,7 @@ export default SSMTestFunction.make(
           return yield* HttpServerResponse.json({
             parameters: (result.Parameters ?? []).map((parameter) => ({
               name: parameter.Name,
-              value: plain(parameter.Value),
+              value: parameter.Value?.pipe(Redacted.value),
             })),
           });
         }

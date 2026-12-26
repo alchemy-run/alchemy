@@ -6,6 +6,7 @@ import * as bedrock from "@distilled.cloud/aws/bedrock-agent";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -55,7 +56,7 @@ test.provider(
         Effect.gen(function* () {
           const agent = yield* Agent("TestAgent", {
             foundationModel: MODEL,
-            instruction: INSTRUCTION,
+            instruction: Redacted.make(INSTRUCTION),
             description: "alchemy bedrock agent test",
             tags: { Environment: "test" },
           });
@@ -105,7 +106,7 @@ test.provider(
         Effect.gen(function* () {
           const agent = yield* Agent("TestAgent", {
             foundationModel: MODEL,
-            instruction: `${INSTRUCTION} Always cite your reasoning.`,
+            instruction: Redacted.make(`${INSTRUCTION} Always cite your reasoning.`),
             description: "alchemy bedrock agent test (updated)",
             tags: { Environment: "test" },
           });

@@ -1,6 +1,7 @@
 import * as FraudDetector from "@alchemy.run/aws/FraudDetector";
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -73,7 +74,7 @@ export default FraudDetectorTestFunction.make(
     const blockedIps = yield* FraudDetector.List("BlockedIps", {
       variableType: "IP_ADDRESS",
       description: "known-fraud source addresses",
-      elements: [SEED_BLOCKED_IP],
+      elements: [Redacted.make(SEED_BLOCKED_IP)],
     });
 
     // Runtime needs the resolved names to build the prediction request. The
@@ -91,7 +92,9 @@ export default FraudDetectorTestFunction.make(
       rules: [
         {
           ruleId: "high_risk",
-          expression: Output.map(email.name, (name) => `$${name} == "${FRAUD_EMAIL}"`),
+          expression: Redacted.make(
+            Output.map(email.name, (name) => `$${name} == "${FRAUD_EMAIL}"`),
+          ),
           outcomes: [review.name],
           description: "flag a known-fraud email for review",
         },
@@ -143,8 +146,8 @@ export default FraudDetectorTestFunction.make(
               },
             ],
             eventVariables: {
-              [emailVarName]: body.email,
-              [ipVarName]: body.ip ?? "1.2.3.4",
+              [emailVarName]: Redacted.make(body.email),
+              [ipVarName]: Redacted.make(body.ip ?? "1.2.3.4"),
             },
           });
           const outcomes = (result.ruleResults ?? []).flatMap((r) => r.outcomes ?? []);
@@ -173,8 +176,8 @@ export default FraudDetectorTestFunction.make(
               },
             ],
             eventVariables: {
-              [emailVarName]: body.email,
-              [ipVarName]: body.ip ?? "1.2.3.4",
+              [emailVarName]: Redacted.make(body.email),
+              [ipVarName]: Redacted.make(body.ip ?? "1.2.3.4"),
             },
           });
           return yield* HttpServerResponse.json({ ok: true });
@@ -214,14 +217,14 @@ export default FraudDetectorTestFunction.make(
         if (request.method === "GET" && pathname === "/list") {
           const { elements } = yield* getListElements({});
           return yield* HttpServerResponse.json({
-            elements: (elements ?? []).map((e) => (typeof e === "string" ? e : Redacted.value(e))),
+            elements: (elements ?? []).map((e) => reveal(e)),
           });
         }
 
         if (request.method === "POST" && pathname === "/list/append") {
           const body = (yield* request.json) as { element: string };
           yield* updateList({
-            elements: [body.element],
+            elements: [Redacted.make(body.element)],
             updateMode: "APPEND",
           });
           return yield* HttpServerResponse.json({ ok: true });

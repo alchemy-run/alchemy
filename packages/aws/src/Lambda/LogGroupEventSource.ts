@@ -78,8 +78,8 @@ export const decodeCloudWatchLogsEvent = (
 export const LogGroupEventSource = Layer.effect(
   LogsLogGroupEventSource,
   // The impl resolves plan-time services (SubscriptionFilter, Permission)
-  // whereas LogGroupEventSourceService erases the requirement channel to
-  // `never`.
+  // whereas LogGroupEventSourceService only carries the handler's
+  // requirements.
   // @effect-diagnostics-next-line missingEffectContext:off
   Effect.gen(function* () {
     const host = yield* Lambda.eventSourceHost("AWS.Lambda.LogGroupEventSource");

@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   conversionWorkspaceOf,
   encodeOwnershipLine,
-  fingerprint,
   hasOwnershipMarker,
   listConversionWorkspaces,
   normalizeLocation,
@@ -52,7 +52,7 @@ export type ConversionWorkspacesMappingRuleProps = {
   conversionWorkspace: string;
   /**
    * Region used when `conversionWorkspace` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -296,7 +296,7 @@ const ruleBody = (item: {
   singleColumnChange?: SingleColumnChange;
   conditionalColumnSetValue?: ConditionalColumnSetValue;
 }) =>
-  fingerprint({
+  stablePrunedJson({
     ruleScope: item.ruleScope,
     filter: item.filter ?? {},
     ruleOrder: item.ruleOrder ?? DEFAULT_ORDER,

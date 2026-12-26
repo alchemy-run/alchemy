@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as originTls from "@distilled.cloud/cloudflare/origin-tls-client-auth";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Provider from "alchemy/Provider";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
@@ -46,7 +46,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getCertificate = (zoneId: string, certificateId: string) =>
-  originTls.getHostnameCertificate({ zoneId, certificateId }).pipe(
+  ssl.getOriginTlsClientAuthHostnameCertificate({ zoneId, certificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -93,7 +93,7 @@ const waitForGone = (zoneId: string, certificateId: string) =>
 // scoped to this file — other suites in the directory own other fixtures.
 const purgeCertificates = (zoneId: string, pems: string[]) =>
   Effect.gen(function* () {
-    const list = yield* originTls.listHostnameCertificates({ zoneId }).pipe(
+    const list = yield* ssl.listOriginTlsClientAuthHostnameCertificates({ zoneId }).pipe(
       Effect.retry({
         while: (e) => e._tag === "Forbidden",
         schedule: forbiddenRetrySchedule,
@@ -110,7 +110,7 @@ const purgeCertificates = (zoneId: string, pems: string[]) =>
           targets.includes((c.certificate ?? "").trim()),
       ),
       (c) =>
-        originTls.deleteHostnameCertificate({ zoneId, certificateId: c.id! }).pipe(
+        ssl.deleteOriginTlsClientAuthHostnameCertificate({ zoneId, certificateId: c.id! }).pipe(
           Effect.retry({
             while: (e) => e._tag === "CertificatePendingDeployment",
             schedule: Schedule.spaced("5 seconds"),

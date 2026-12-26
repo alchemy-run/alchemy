@@ -97,18 +97,17 @@ const make = (
  *
  * @example
  * ```ts
- * Effect.provide(Convex.fromToken({ accessToken: "..." }))
+ * Effect.provide(Convex.fromToken({ accessToken: Redacted.make("...") }))
  * ```
  */
 export const fromToken = (input: {
-  accessToken: string | Redacted.Redacted<string>;
+  accessToken: Redacted.Redacted<string>;
   teamId?: string;
   apiBaseUrl?: string;
 }) =>
   Effect.succeed<ConvexResolvedCredentials>({
     type: "accessToken",
-    accessToken:
-      typeof input.accessToken === "string" ? Redacted.make(input.accessToken) : input.accessToken,
+    accessToken: input.accessToken,
     apiBaseUrl: input.apiBaseUrl ?? DEFAULT_API_BASE_URL,
     teamId: input.teamId,
     source: { type: "stored" },

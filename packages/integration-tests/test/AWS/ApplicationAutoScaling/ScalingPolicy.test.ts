@@ -227,6 +227,65 @@ test.provider(
   },
 );
 
+// Predictive scaling exists only for ECS services (its lifecycle is covered
+// in EcsServiceScaling.test.ts). On any other target PutScalingPolicy
+// answers AccessDeniedException "Account is not authorized": the namespace
+// check runs before validation, and it is not an IAM denial.
+test.provider(
+  "predictive scaling is refused on a dynamodb target",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const failure = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const table = yield* Table("AasPredictiveTable", {
+              partitionKey: "id",
+              attributes: { id: "S" },
+              billingMode: "PROVISIONED",
+              provisionedThroughput: {
+                ReadCapacityUnits: 1,
+                WriteCapacityUnits: 1,
+              },
+            });
+            const target = yield* ScalableTarget("AasPredictiveTarget", {
+              serviceNamespace: "dynamodb",
+              resourceId: Output.interpolate`table/${table.tableName}`,
+              scalableDimension: "dynamodb:table:ReadCapacityUnits",
+              minCapacity: 1,
+              maxCapacity: 3,
+            });
+            yield* ScalingPolicy("AasPredictivePolicy", {
+              serviceNamespace: target.serviceNamespace,
+              resourceId: target.resourceId,
+              scalableDimension: target.scalableDimension,
+              predictiveScaling: {
+                MetricSpecifications: [
+                  {
+                    TargetValue: 70,
+                    PredefinedMetricPairSpecification: {
+                      PredefinedMetricType: "DynamoDBReadCapacityUtilization",
+                    },
+                  },
+                ],
+              },
+            });
+            return { resourceId: target.resourceId.as<string>() };
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(failure._tag).toBe("AccessDeniedException");
+      expect(failure.message).toContain("Account is not authorized");
+
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:applicationautoscaling", "provider:aws:dynamodb", "live"],
+    timeout: 240_000,
+  },
+);
+
 const getState = Effect.fn(function* (fqn: string) {
   const state = yield* yield* State;
   const stk = yield* Stack;

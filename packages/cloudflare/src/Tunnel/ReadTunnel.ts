@@ -1,15 +1,4 @@
-import type {
-  GetTunnelCloudflaredConfigurationError,
-  GetTunnelCloudflaredConfigurationResponse,
-  GetTunnelCloudflaredError,
-  GetTunnelCloudflaredResponse,
-  GetTunnelCloudflaredTokenError,
-  GetTunnelCloudflaredTokenResponse,
-  ListTunnelCloudflaredsError,
-  ListTunnelCloudflaredsRequest,
-  ListTunnelCloudflaredsResponse,
-} from "@distilled.cloud/cloudflare/zero-trust";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as tunnels from "@distilled.cloud/cloudflare/tunnels";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -72,7 +61,7 @@ export interface ReadTunnel extends Binding.Service<
 export const ReadTunnel = Binding.Service<ReadTunnel>("Cloudflare.Tunnel.ReadTunnel");
 
 /** List-tunnels request, minus the account id (supplied by the binding). */
-export type ListTunnelsRequest = Omit<ListTunnelCloudflaredsRequest, "accountId">;
+export type ListTunnelsRequest = Omit<tunnels.ListTunnelsRequest, "accountId">;
 
 /**
  * Read-only tunnel operations. Backed by the `Cloudflare Tunnel Read`
@@ -82,27 +71,19 @@ export interface ReadTunnelClient {
   /** Fetch a single tunnel by id. */
   get(
     tunnelId: string,
-  ): Effect.Effect<GetTunnelCloudflaredResponse, GetTunnelCloudflaredError, RuntimeContext>;
+  ): Effect.Effect<tunnels.GetTunnelResponse, tunnels.GetTunnelError, RuntimeContext>;
   /** List tunnels in the account. */
   list(
     request?: ListTunnelsRequest,
-  ): Effect.Effect<ListTunnelCloudflaredsResponse, ListTunnelCloudflaredsError, RuntimeContext>;
+  ): Effect.Effect<tunnels.ListTunnelsResponse, tunnels.ListTunnelsError, RuntimeContext>;
   /** Fetch the connector token used to run the tunnel. */
   getToken(
     tunnelId: string,
-  ): Effect.Effect<
-    GetTunnelCloudflaredTokenResponse,
-    GetTunnelCloudflaredTokenError,
-    RuntimeContext
-  >;
+  ): Effect.Effect<tunnels.GetTokenResponse, tunnels.GetTokenError, RuntimeContext>;
   /** Read the remotely-managed configuration (ingress rules) for a tunnel. */
   getConfiguration(
     tunnelId: string,
-  ): Effect.Effect<
-    GetTunnelCloudflaredConfigurationResponse,
-    GetTunnelCloudflaredConfigurationError,
-    RuntimeContext
-  >;
+  ): Effect.Effect<tunnels.GetConfigResponse, tunnels.GetConfigError, RuntimeContext>;
 }
 
 /** Build the read-only client over an injectable {@link TunnelAuth}. */
@@ -111,19 +92,19 @@ export const readClient = (auth: TunnelAuth): ReadTunnelClient => {
   return {
     get: Effect.fn("Cloudflare.Tunnel.get")(function* (tunnelId) {
       const accountId = yield* auth.accountId;
-      return yield* authorize(zeroTrust.getTunnelCloudflared({ accountId, tunnelId }));
+      return yield* authorize(tunnels.getTunnel({ accountId, tunnelId }));
     }),
     list: Effect.fn("Cloudflare.Tunnel.list")(function* (request) {
       const accountId = yield* auth.accountId;
-      return yield* authorize(zeroTrust.listTunnelCloudflareds({ accountId, ...request }));
+      return yield* authorize(tunnels.listTunnels({ accountId, ...request }));
     }),
     getToken: Effect.fn("Cloudflare.Tunnel.getToken")(function* (tunnelId) {
       const accountId = yield* auth.accountId;
-      return yield* authorize(zeroTrust.getTunnelCloudflaredToken({ accountId, tunnelId }));
+      return yield* authorize(tunnels.getToken({ accountId, tunnelId }));
     }),
     getConfiguration: Effect.fn("Cloudflare.Tunnel.getConfiguration")(function* (tunnelId) {
       const accountId = yield* auth.accountId;
-      return yield* authorize(zeroTrust.getTunnelCloudflaredConfiguration({ accountId, tunnelId }));
+      return yield* authorize(tunnels.getConfig({ accountId, tunnelId }));
     }),
   };
 };

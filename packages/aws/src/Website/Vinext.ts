@@ -1,12 +1,11 @@
-import { AlchemyContext } from "alchemy/AlchemyContext";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
-import { ProviderModePolicy } from "alchemy/ProviderMode";
 import * as Effect from "effect/Effect";
 import type { PolicyStatement } from "../IAM/Policy.ts";
 import { Bucket } from "../S3/Bucket.ts";
 import { makeFrameworkSite, type FrameworkSiteProps } from "./FrameworkSite.ts";
+import { frameworkSiteMode } from "./internal.ts";
 
 /**
  * The vinext-on-AWS framework module (it is its own deploy target — not
@@ -42,8 +41,16 @@ export type VinextProps = FrameworkSiteProps;
  * applications require a Node deployment target instead of Lambda.
  *
  * This is **not** `AWS.Website.Nextjs` (OpenNext) and **not**
- * `Cloudflare.Website.Vinext`. During `alchemy dev` the site is
- * `vinext dev` and no cloud resources are declared.
+ * `Cloudflare.Website.Vinext`. By default, `alchemy dev` runs
+ * `vinext dev` without creating cloud resources.
+ *
+ * ### Previewing the Production Build
+ * **Example:** Serve the built site in floci without HMR
+ * ```typescript
+ * const site = yield* AWS.Website.Vinext("Web", {
+ *   dev: { mode: "preview" },
+ * });
+ * ```
  *
  * ### Creating vinext Sites
  * **Example:** Basic vinext App
@@ -70,11 +77,9 @@ export type VinextProps = FrameworkSiteProps;
 export const Vinext = (id: string, propsIn: InputProps<VinextProps, "server"> = {}) =>
   Effect.gen(function* () {
     const props = propsIn as VinextProps;
-    const ctx = yield* AlchemyContext;
-    const remoted = yield* ProviderModePolicy;
-    const isLocal = ctx.dev && remoted !== true;
+    const mode = yield* frameworkSiteMode(props.dev);
 
-    if (isLocal) {
+    if (mode.useDevServer) {
       return {
         ...(yield* makeFrameworkSite(id, props, {
           name: "Vinext",

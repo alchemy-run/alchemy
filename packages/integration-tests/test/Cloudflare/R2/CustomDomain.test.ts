@@ -3,6 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as r2 from "@distilled.cloud/cloudflare/r2";
+import * as Drift from "alchemy/Drift";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -52,6 +53,20 @@ test.provider(
         jurisdiction: bucket.jurisdiction,
       });
       expect(actual.domain).toEqual(domain);
+
+      const target = { name: stack.name, stage: stack.stage };
+      const detect = Drift.detect(target).pipe(Effect.provide(stack.state));
+      expect((yield* detect).resources.DomainBucket?.action).toBe("unchanged");
+      const scope = { accountId, bucketName: bucket.bucketName, domain: domain! };
+      yield* r2.editBucketDomainCustom({ ...scope, enabled: false });
+      expect((yield* detect).resources.DomainBucket).toMatchObject({
+        action: "drifted",
+        attr: { domains: [{ domain, enabled: false }] },
+      });
+      const repaired = yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+      expect(repaired.resources.DomainBucket?.action).toBe("repaired");
+      expect((yield* r2.getBucketDomainCustom(scope)).enabled).toBe(true);
+      expect((yield* detect).resources.DomainBucket?.action).toBe("unchanged");
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {

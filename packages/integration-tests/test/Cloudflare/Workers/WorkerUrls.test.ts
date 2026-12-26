@@ -64,7 +64,7 @@ const expectRedirect = Effect.fn(function* (from: string, expectedLocation: stri
 /** Our redirect rules in the zone's dynamic-redirect phase entrypoint. */
 const listWorkerRedirectRules = Effect.fn(function* (zoneId: string, scriptName: string) {
   const entrypoint = yield* rulesets
-    .getPhasForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
+    .getEntrypointForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
     .pipe(Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)));
   return (entrypoint?.rules ?? []).flatMap((rule) =>
     (rule.description ?? "").startsWith(`alchemy:worker:${scriptName}:redirect:`)

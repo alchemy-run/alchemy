@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -158,12 +159,7 @@ export interface SecretLookup {
 }
 
 const plainEnv = (env: Record<string, string | Redacted.Redacted<string>>) =>
-  Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 
 /** A secret by name, or `undefined` when missing. */
 export const lookupSecret = Effect.fn(function* (

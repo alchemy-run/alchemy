@@ -9,6 +9,7 @@ import { zipFiles, type ZipFile } from "alchemy/Util/zip";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 
@@ -320,7 +321,7 @@ export const LayerVersionProvider = () =>
         }
         return {
           content: {
-            ZipFile: new Uint8Array(archive),
+            ZipFile: Redacted.make(new Uint8Array(archive)),
           } satisfies lambda.LayerVersionContentInput,
           // Hash the archive bytes rather than the source path so the same
           // content checked out at a different path does not republish.

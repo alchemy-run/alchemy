@@ -635,7 +635,7 @@ test.provider(
       // Out-of-band: the rows are visible through the cloud API — the
       // remote-proxied binding really hit the live database.
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const queryDb = yield* d1.queryDatabase;
+      const queryDb = yield* d1.queryD1;
       const result = yield* queryDb({
         accountId,
         databaseId: deployed.db.databaseId,
@@ -649,7 +649,7 @@ test.provider(
       yield* stack.destroy();
 
       // Destroy deleted the real database (stamped live mode).
-      const gone = yield* d1.getDatabase({ accountId, databaseId: deployed.db.databaseId }).pipe(
+      const gone = yield* d1.getD1({ accountId, databaseId: deployed.db.databaseId }).pipe(
         Effect.as(false),
         Effect.catchTag("DatabaseNotFound", () => Effect.succeed(true)),
       );

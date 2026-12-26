@@ -1,0 +1,100 @@
+---
+title: Garbage collection
+description: Reclaim storage on your Git host after a force-push or branch deletion, schedule follow-up runs, and check when bytes are actually deleted.
+---
+
+`git gc` cleans up the repository where you run it. Running it in a clone
+doesn't ask `origin` to clean up its copy. Git's wire protocol has no
+remote GC command. With `@alchemy.run/git`, **your host decides when to
+collect each repository**.
+
+## What becomes unreachable?
+
+Suppose you accidentally push a large file in commit `C`, then force-push
+`main` back to `B`:
+
+```text
+Before    A ── B ── C  ← main
+
+After     A ── B       ← main
+                ╲
+                 C     ← no branch or tag
+```
+
+The push moves the branch. It doesn't delete `C` or the file. If a tag
+still points to `C`, Git can reach it through that tag. If another commit
+on `main` uses the same file contents, the file stays even when `C` goes.
+The host also keeps the history of recorded pull request merge commits.
+
+## Request a run
+
+From a maintenance job with [Git.Engine](/git/blocks/engine), look up the
+repository and request one run:
+
+```typescript
+import * as Git from "@alchemy.run/git";
+
+const git = yield* Git.Engine;
+const repo = yield* git.repositories.get({ owner: "acme", repo: "web" });
+const status = yield* git.repositories.gc(repo);
+```
+
+The call returns the current status without waiting for collection to
+finish. If a run is already active, the request doesn't start a second one.
+The repository's alarm advances the run in batches.
+
+If you expose the [repository API](/git/repositories), restrict maintenance
+requests to operators in your [authorization middleware](/git/blocks/auth).
+The equivalent HTTP request uses an empty JSON object for the defaults:
+
+```sh
+url="$HOST/api/v1/repos/acme/web/gc"
+curl -H "Authorization: Bearer $TOKEN" --json '{}' "$url"
+```
+
+## Schedule the follow-up
+
+The default grace period is **14 days from the first time GC finds an
+object unreachable**. The commit date and the time of the force-push
+don't start that clock.
+
+1. **First run:** GC records `C` as unreachable and keeps it for now.
+2. **After the grace period:** request another run. If nothing has made
+   `C` reachable again, GC can remove it and any objects only it used.
+
+Your scheduler can use `status.last.nextAt` from the completed run to
+decide when to request another one. It's a Unix timestamp in milliseconds,
+or `null` if nothing was deferred. **It's a suggestion, not a scheduled
+run.** The host must make the next request.
+
+To change the grace period, pass `{ graceMs: ... }` as the second argument
+to `git.repositories.gc` or as the JSON body of the POST. With
+`graceMs: 0`, newly unreachable objects can be pruned on the first run.
+Use zero only when you don't need a recovery window.
+
+## Check progress and reclaimed space
+
+Read the status with `yield* git.repositories.gcStatus(repo)` or send a GET
+to the same URL:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" "$url"
+```
+
+| Field | What it tells you |
+| --- | --- |
+| `next` | A requested run is waiting for the alarm to start it. |
+| `running.phase` | The current phase, when `running` is not `null`. |
+| `last` | The most recent completed run. Compare `last.runId` before and after a request to detect completion. |
+| `last.stats` | How many objects GC deleted or deferred and how many packs it rewrote. |
+| `pendingDelete` | Blob keys and bytes still queued for deletion. |
+| `lastFlush` | When the last batch of queued blobs was deleted, and how many keys and bytes it removed. |
+
+Removing an object from SQLite doesn't necessarily free its bytes in the
+[blob store](/git/blocks/blob-store) right away. A pack can hold both live
+and unreachable objects. GC rewrites packs with enough dead space, then
+keeps the old copies for an hour so in-flight fetches can finish.
+
+Forks can still read their parent's packs. While the repository has forks,
+the host holds queued blob deletions. The alarm retries them without
+another GC request and checks for references again before deleting.

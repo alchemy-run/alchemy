@@ -51,7 +51,7 @@ export interface AppProps {
   /**
    * Build specification (amplify.yml contents) for the app.
    */
-  buildSpec?: string;
+  buildSpec?: Redacted.Redacted<string>;
   /**
    * URL redirect and rewrite rules.
    */
@@ -126,7 +126,7 @@ export interface AppLookup {
  *   customRules: [
  *     { source: "/<*>", target: "/index.html", status: "404-200" },
  *   ],
- *   buildSpec: "version: 1\nfrontend:\n  phases:\n    build:\n      commands: []\n",
+ *   buildSpec: Redacted.make("version: 1\nfrontend:\n  phases:\n    build:\n      commands: []\n"),
  * });
  * ```
  *

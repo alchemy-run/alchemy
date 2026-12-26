@@ -1,7 +1,7 @@
 /**
  * Removing a conversation from Pi Durable's storage. Pi's `Storage` only
  * appends, so each kind of storage removes the records itself, by the layout
- * Pi stores them in (Pi Durable 1.5: SQLite schema version 2).
+ * Pi stores them in (Pi Durable 1.10: SQLite schema version 3).
  *
  * A conversation is removed with the conversations its tasks own (its
  * subagents). One that another conversation was forked from is refused: the
@@ -10,9 +10,9 @@
  * @module
  */
 import type { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
+import { messageOf } from "alchemy/Util/error";
 import * as Effect from "effect/Effect";
 import { PiError } from "../Errors.ts";
-import { messageOf } from "./promise.ts";
 
 /** The SQL a removal runs, on a database or inside one of its transactions. */
 export interface SqlExecutor {

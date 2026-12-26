@@ -77,7 +77,7 @@ const registerContributedAuth = Effect.fn("registerContributedAuth")(function* (
     ...options,
     envFile: Option.getOrUndefined(options.envFile),
   });
-  yield* Layer.build(Layer.provide(yield* contributedAuth, shared));
+  yield* (yield* contributedAuth).pipe(Layer.provide(shared), Layer.build);
 });
 
 const isMissingProviderConfig = Schema.is(
@@ -206,9 +206,8 @@ const AuthRegistry = Context.Reference<CollectAuthProviders>("Alchemy/Alchemist/
  * never outlives the services its providers captured. Failures are not
  * cached.
  */
-export const authRegistryLayer = Layer.effect(
-  AuthRegistry,
-  Effect.map(Effect.scope, (scope) =>
+export const authRegistryLayer = Effect.scope.pipe(
+  Effect.map((scope) =>
     makeCachedFunction(
       (options: CollectAuthProvidersOptions) =>
         collectAuthProvidersUncached(options).pipe(Scope.provide(scope)),
@@ -218,6 +217,7 @@ export const authRegistryLayer = Layer.effect(
       },
     ),
   ),
+  Layer.effect(AuthRegistry),
 );
 
 export const collectAuthProviders = (options: CollectAuthProvidersOptions) =>

@@ -1,6 +1,5 @@
 /** @effect-diagnostics anyUnknownInErrorContext:off */
 
-import type { NodeServices } from "@effect/platform-node/NodeServices";
 import * as ConfigError from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -36,6 +35,7 @@ import type { Provider, ProviderCollectionLike } from "./Provider.ts";
 import { omitRenamePolicy } from "./Rename.ts";
 import { Resource, type ResourceLike } from "./Resource.ts";
 import type { Rpc } from "./Rpc.ts";
+import type { ProcessServices } from "./Runtime/Process.ts";
 import { ServerHost, type ProcessContext } from "./Runtime/ServerHost.ts";
 import {
   CurrentRuntimeContext,
@@ -126,8 +126,9 @@ const provideClassLayer =
   ): Effect.Effect<A, E | E2, RIn | Scope | Exclude<R, ROut>> =>
     (globalThis.__ALCHEMY_RUNTIME__
       ? Effect.flatMap(Effect.scope, (scope) =>
-          Effect.flatMap(Layer.buildWithScope(layer, scope), (context) =>
-            Effect.provideContext(self, context),
+          layer.pipe(
+            Layer.buildWithScope(scope),
+            Effect.flatMap((context) => Effect.provideContext(self, context)),
           ),
         )
       : Effect.provide(self, layer)) as Effect.Effect<A, E | E2, RIn | Scope | Exclude<R, ROut>>;
@@ -175,7 +176,7 @@ export type MakeShape<Shape, BaseShape> = [Exclude<Shape, void | undefined>] ext
 // a fresh per-event `Scope` from the bridge — note the explicit `| Scope` on
 // the handler positions in `Main` / `MainRpc` above.
 export type PlatformServices =
-  | NodeServices
+  | ProcessServices
   | HttpClient
   | SecureRandom.SecureRandom
   | Provider<any>
@@ -480,44 +481,51 @@ export const Platform = <
             //   }
             // }
             resource(id, externalProps())
-          : Effect.flatMap(
+          : cls.Self.pipe(
               // this is a tagged resource
-              Effect.serviceOption(cls.Self),
-              Option.match({
-                // we are likely running at runtime, so we create.
-                // A tagged class WITH props and no impl is the class form of
-                // the external resource above (e.g.
-                // `class Site extends Worker<Site>()("Site", { assets }) {}`)
-                // — same isExternal marking; without props, this is a bare
-                // tag whose props/impl arrive later via `.make`.
-                onNone: () =>
-                  // Without props this is a bare-tag FORWARD REFERENCE: its
-                  // `.make(props, impl)` Layer may build before or after
-                  // this yield (e.g. a worker tag bound in another worker's
-                  // `env` — the #874 circular-binding pattern — resolves
-                  // during that worker's async-binding pass, outside the
-                  // Layer's own context). Register with `undefined` props;
-                  // the Layer's build repairs them, and `Plan.make` fails
-                  // fast on any platform registration whose props are still
-                  // `undefined` after the whole program evaluated (see
-                  // `requiresImplementation` above).
-                  resource(
-                    id,
-                    props === undefined ? applyTransformProps(id, props) : externalProps(),
-                  ),
-                onSome: Effect.succeed,
-              }),
+              Effect.serviceOption,
+              Effect.flatMap(
+                Option.match({
+                  // we are likely running at runtime, so we create.
+                  // A tagged class WITH props and no impl is the class form of
+                  // the external resource above (e.g.
+                  // `class Site extends Worker<Site>()("Site", { assets }) {}`)
+                  // — same isExternal marking; without props, this is a bare
+                  // tag whose props/impl arrive later via `.make`.
+                  onNone: () =>
+                    // Without props this is a bare-tag FORWARD REFERENCE: its
+                    // `.make(props, impl)` Layer may build before or after
+                    // this yield (e.g. a worker tag bound in another worker's
+                    // `env` — the #874 circular-binding pattern — resolves
+                    // during that worker's async-binding pass, outside the
+                    // Layer's own context). Register with `undefined` props;
+                    // the Layer's build repairs them, and `Plan.make` fails
+                    // fast on any platform registration whose props are still
+                    // `undefined` after the whole program evaluated (see
+                    // `requiresImplementation` above).
+                    resource(
+                      id,
+                      props === undefined ? applyTransformProps(id, props) : externalProps(),
+                    ),
+                  onSome: Effect.succeed,
+                }),
+              ),
             );
       // Whether this `yield*` registers the resource. The stack holds one
       // resource per FQN and every later `yield*` returns it. Outside a
       // stack (at runtime) nothing registers, so the hook runs as before.
-      const isFirstRegistration = Effect.flatMap(
-        Effect.serviceOption(StackContext),
-        Option.match({
-          onNone: () => Effect.succeed(true),
-          onSome: (stack) =>
-            Effect.map(CurrentNamespace, (namespace) => !(toFqn(namespace, id) in stack.resources)),
-        }),
+      const isFirstRegistration = StackContext.pipe(
+        Effect.serviceOption,
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(true),
+            onSome: (stack) =>
+              Effect.map(
+                CurrentNamespace,
+                (namespace) => !(toFqn(namespace, id) in stack.resources),
+              ),
+          }),
+        ),
       );
       const evaluate = () =>
         Effect.flatMap(isFirstRegistration, (firstRegistration) =>
@@ -609,12 +617,15 @@ export const Platform = <
                     (transformed as Effect.Effect<any>)
                   : Effect.succeed(transformed ?? {});
               })(),
-              Effect.flatMap(Effect.service(Gateway.Identity), (oidcToken) =>
-                Effect.sync(() => {
-                  const ctx = hooks.createRuntimeContext(id);
-                  // In a gateway, bindings sign in as the gateway's host.
-                  return oidcToken === undefined ? ctx : Object.assign(ctx, { oidcToken });
-                }),
+              Gateway.Identity.pipe(
+                Effect.service,
+                Effect.flatMap((oidcToken) =>
+                  Effect.sync(() => {
+                    const ctx = hooks.createRuntimeContext(id);
+                    // In a gateway, bindings sign in as the gateway's host.
+                    return oidcToken === undefined ? ctx : Object.assign(ctx, { oidcToken });
+                  }),
+                ),
               ),
               Effect.context<never>(),
             ]),
@@ -652,6 +663,10 @@ export const Platform = <
                 runtimeContext,
               );
 
+              const alwaysServe = Effect.isEffect(runtimeContext.alwaysServe)
+                ? yield* runtimeContext.alwaysServe
+                : runtimeContext.alwaysServe === true;
+
               // Resources init declares are not the renamed resource (#2219).
               yield* impl.pipe(
                 recorded,
@@ -659,7 +674,7 @@ export const Platform = <
                 Effect.flatMap((impl) => {
                   // An `alwaysServe` runtime serves routes of its own, so it
                   // boots even when the program returns nothing.
-                  if (!impl && runtimeContext.alwaysServe !== true) return Effect.void;
+                  if (!impl && !alwaysServe) return Effect.void;
                   const shape = (impl ?? {}) as Record<string, unknown>;
                   // Serve when there's a `fetch` handler OR any RPC shape
                   // methods. A pure-RPC impl (methods, no `fetch`) still needs
@@ -674,7 +689,7 @@ export const Platform = <
                   // of their own — boot the server even for an impl with no
                   // fetch handler and no RPC methods (e.g. a worker that only
                   // hosts Durable Objects).
-                  if (!fetch && !hasRpcMethods && runtimeContext.alwaysServe !== true) {
+                  if (!fetch && !hasRpcMethods && !alwaysServe) {
                     return Effect.void;
                   }
                   // Hand the full impl to `serve` so the runtime can expose any

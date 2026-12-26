@@ -119,7 +119,11 @@ const addPrerenderedPages = (output: BuildOutput) =>
 
 /** Kit's SSR served by an Azure Functions Fetch handler; prerendered pages come from Blob Storage. */
 export const makeSvelteKitAzureTarget = (config?: SvelteKitNodeTargetConfig): SvelteKitTarget => {
-  const node = makeNodeTarget(config);
+  // `Azure.Functions.Function` bundles this output again, and follows each
+  // module's `//# sourceMappingURL` comment to chain its own maps, so the
+  // intermediate maps keep the comment; the Function's bundle decides
+  // whether the deployed maps are hidden.
+  const node = makeNodeTarget(config?.sourcemap ? { ...config, sourcemap: true } : config);
   return makeAzureTarget({
     ...node,
     build: (context) => node.build!(context).pipe(Effect.flatMap(addPrerenderedPages)),

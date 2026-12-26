@@ -1,6 +1,5 @@
-import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
-import { layerOtlp, type OtlpSignalOptions } from "alchemy/Telemetry";
+import { layerOtlp, type OtlpOptions, type OtlpSignalOptions } from "alchemy/Telemetry";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -35,7 +34,7 @@ export interface AxiomTelemetryProps {
    * The exported `service.name`.
    * @default the deployed Function/Worker's physical name
    */
-  serviceName?: Input<string> | undefined;
+  serviceName?: OtlpOptions["serviceName"];
 }
 
 /**

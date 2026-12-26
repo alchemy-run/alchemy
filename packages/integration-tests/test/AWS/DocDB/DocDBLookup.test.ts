@@ -4,7 +4,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as docdb from "@distilled.cloud/aws/docdb";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -83,9 +85,14 @@ test.provider(
         "missing-cluster": AWS.DocDB.DBCluster.lookup({ dbClusterIdentifier: name }).dbClusterArn,
       };
       for (const [id, value] of Object.entries(lookups)) {
-        yield* expectDeployFails(stack.deploy(AWS.SSM.Parameter(id, { value })), [
-          "LookupNotFoundError",
-        ]);
+        yield* expectDeployFails(
+          stack.deploy(
+            AWS.SSM.Parameter(id, {
+              value: Output.interpolate`${value}`.pipe(Output.map(Redacted.make)),
+            }),
+          ),
+          ["LookupNotFoundError"],
+        );
       }
       yield* stack.destroy();
     }),

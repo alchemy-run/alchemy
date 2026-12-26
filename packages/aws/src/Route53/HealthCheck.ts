@@ -163,7 +163,7 @@ export interface HealthCheckLookup {
  * // Route 53 answers with the PRIMARY record only while the check passes;
  * // see `Record` for the matching SECONDARY record.
  * const primary = yield* Record("Primary", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   name: "app.example.com",
  *   type: "A",
  *   ttl: "60 seconds",

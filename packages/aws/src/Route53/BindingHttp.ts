@@ -51,7 +51,7 @@ export const makeRoute53ZoneHttpBinding = <I, A, E, R>(options: {
     const requestKey = options.requestKey ?? "HostedZoneId";
 
     return Effect.fn(function* (zone: HostedZone) {
-      const zoneId = yield* zone.id;
+      const zoneId = yield* zone.hostedZoneId;
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const { partition } = yield* AWSEnvironment.current as unknown as Effect.Effect<{
           partition: Partition;
@@ -63,7 +63,7 @@ export const makeRoute53ZoneHttpBinding = <I, A, E, R>(options: {
               Action: [...options.actions],
               Resource: options.wildcardIam
                 ? ["*"]
-                : [Output.interpolate`arn:${partition}:route53:::hostedzone/${zone.id}`],
+                : [Output.interpolate`arn:${partition}:route53:::hostedzone/${zone.hostedZoneId}`],
             },
           ],
         });

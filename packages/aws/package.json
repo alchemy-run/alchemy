@@ -1354,7 +1354,9 @@
     "@alchemy.run/docker": "workspace:*",
     "@alchemy.run/kubernetes": "workspace:*",
     "@alchemy.run/sql": "workspace:*",
+    "@distilled.cloud/anthropic": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",
+    "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/s3": "workspace:*",
     "@types/aws-lambda": "catalog:",
     "rolldown": "catalog:"

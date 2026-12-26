@@ -2,8 +2,8 @@ import * as Azure from "@alchemy.run/azure";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as vmware from "@distilled.cloud/azure/vmware";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
 import { AVS_TIMEOUT, logLevel, privateCloud, subscription, tags, waitGone } from "./util.ts";
 
@@ -43,9 +43,7 @@ test.provider.skip(
       const observed = yield* get(authorization.authorizationName);
       expect(observed.properties?.provisioningState).toEqual("Succeeded");
       const key = authorization.expressRouteAuthorizationKey;
-      expect(Redacted.isRedacted(key) ? Redacted.value(key) : "missing").toEqual(
-        observed.properties?.expressRouteAuthorizationKey,
-      );
+      expect(reveal(key) ?? "missing").toEqual(observed.properties?.expressRouteAuthorizationKey);
 
       // Replacement: a new logical ID yields a new authorization.
       const replaced = yield* stack.deploy(program({ logicalId: "Gateway2" }));

@@ -234,17 +234,30 @@ it.effect("an account keeps its rules", () =>
 it.effect(
   "the bank keeps its promises",
   () =>
-    Verify.model(Bank, { apis: [CustomerApi, SupportApi], story }).pipe(
+    Verify.model(Bank, {
+      apis: [CustomerApi, SupportApi],
+      externals: [FraudCheck, Payments],
+      contexts: [CurrentActor],
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "the bank does what was read of it",
+  () =>
+    Verify.replay(Bank, { apis: [CustomerApi, SupportApi], story }).pipe(
       Effect.provide(NodeServices.layer),
     ),
   120_000,
 );
 ```
 
+`Verify.model` proves each rule for every state and input, then searches for a sequence of commands that breaks what it could not prove. Name no ids and no amounts: it makes the values it sends from the schemas and the handlers. Pass every external system the model calls in `externals` and every request context its handlers read in `contexts`. `Verify.replay` finds sequences with a second search and runs each on the real model with `story`.
+
 Rules of thumb:
 
-- Pass `story`, made with the model's real Layer. `Verify` reads each policy, saga and projection from the `toLayer` call that Layer holds, wherever its file is, and runs what it finds on the real model. Without one it only looks in the files the model's file imports.
-- A failure prints the shortest sequence that breaks the rule, and a `Story` to paste in as a regression test. Fix the model, or fix the rule when the business agrees it was wrong.
+- Pass `Verify.replay` a `story`, made with the model's real Layer. It reads each policy, saga and projection from the `toLayer` call that Layer holds, wherever its file is, and runs what it finds on the real model. Without one it only looks in the files the model's file imports.
+- A failure prints the shortest sequence that breaks the rule. A replay's also prints a `Story` to paste in as a regression test. Fix the model, or fix the rule when the business agrees it was wrong.
 - `Proved` holds for every state and input. `Checked` holds in the sequences run (2 commands deep by default, each event delivered twice, each saga step run twice, reactions reordered, schedules late, every answer an external system's schema allows). `Sampled` is 200 seeded random walks of up to 12 commands, for rules that take longer to break. Raise `depth` with `faults` off, or `walks`, when you need more.
 - Keep numbers that are added or multiplied whole (`Schema.Int`, `Schema.BigInt`, money in cents) or in a `BigDecimal`, which is exact and read as written. Arithmetic JavaScript rounds is reported as not supported. A division is read through `Math.floor`, `Math.ceil` or `Math.trunc`.
 - A `Domain.Decision` states rules about its step in `transitions`: `({ before, after, command, events })`, with each state under its name in `reads`. `Verify.model` proves them, and proves the decision keeps the rules of every aggregate it records on; `Prove.decision(Transfer, { source })` does it for one decision. Two names of the same aggregate are tried as two instances and as one. An aggregate a decision records on is verified through its model, not alone.
@@ -253,13 +266,13 @@ Rules of thumb:
 - A helper the prover cannot read (a hash, a parser, a regular expression) goes in an exported function: the prover takes it to be pure and does not look inside, and rules that do not read its result are still proved. One that reads a global (`Date`, `Math.random`) or calls a package function with no model is not taken to be pure: name it in `opaque: [DateTime.formatIso]` only when it is. Shared rules in another package are read like your own files.
 - Pin the rules that must stay proved with `require: { proved: ["Account.NeverOverdrawn"] }`: one that slips to `Checked` then fails the test.
 - Keep rules from being weakened with `lock: "./Bank.lock.json"`: the first run writes the file, commit it. A rule removed, or changed to allow more, then fails. Never set `UPDATE_VERIFY_LOCK=1` or edit the file to make a test pass: relocking a rule that says less is the user's call.
-- Where a proof fails from a state no sequence reaches, the report may print the invariant to add (`Add it to the invariants:`). Add it as written.
+- A rule that is not plainly proved says what would change that, in the text and as data (`rule.inferred`, `rule.why`). Work through them with the loop in [verifying.md](verifying.md): declare the inferred rule, rule out the state a proof failed from, bound the number, rewrite the line.
 - Never widen `allow` to get a pass. It names what the check may skip, and each entry is something no longer verified.
 - A rule that is true but not proved needs a second invariant that rules out the state the prover started from.
 - The model's rewrites and compactions are verified with it. A compaction is proved to lose nothing, a rewrite to keep every invariant. With `story`, each is also put into every sequence: `View.Compaction` breaks when a view's roll-up handler says less than the events did, `Rewrite.Compaction` when the rewrite has no matching handler for the roll-up. Fix the handler; name a view that keeps less on purpose in `allow: { lossy: ["Statement.ArchiveBook"] }`. `Prove.compaction(C, { source })` and `Prove.rewrite(R, { source, compactions })` do one alone.
 - An external call listed under "called again" must be safe to repeat: give the vendor an idempotency key made from the event.
 
-More: [Verifying a model](https://alchemy.run/domain/verifying-models), [Verifying a model: Rewrites and compactions are verified too](https://alchemy.run/domain/verifying-models#rewrites-and-compactions-are-verified-too).
+More: [Verifying a model](https://alchemy.run/domain/verifying-models), [Verifying a model: Rewrites and compactions are verified too](https://alchemy.run/domain/verifying-models#rewrites-and-compactions).
 
 ### Reading a report that fails
 

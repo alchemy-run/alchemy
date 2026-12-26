@@ -616,7 +616,7 @@ export const SubscriptionProvider = () =>
         !sameEvents(observed.events, desired.events);
 
       const final = dirty
-        ? yield* queues.patchSubscription({
+        ? yield* queues.editSubscription({
             accountId: acct,
             subscriptionId: observed.id,
             name: desired.name,
@@ -655,7 +655,7 @@ export const SubscriptionProvider = () =>
 type ObservedSubscription =
   | queues.GetSubscriptionResponse
   | queues.CreateSubscriptionResponse
-  | queues.PatchSubscriptionResponse;
+  | queues.EditSubscriptionResponse;
 
 /**
  * Read a subscription by ID, mapping "gone" (`SubscriptionNotFound`,

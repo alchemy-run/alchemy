@@ -1,4 +1,4 @@
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -63,7 +63,11 @@ export const makeReadSubscriptionClient = (
       target.pipe(
         Effect.flatMap((t) =>
           auth.authorize(
-            k2.consume({ ...t, workerId, maxRecords: maxRecords ?? DEFAULT_MAX_RECORDS }),
+            k2.consumeDataRecords({
+              ...t,
+              workerId,
+              maxRecords: maxRecords ?? DEFAULT_MAX_RECORDS,
+            }),
           ),
         ),
         Effect.map((response) =>
@@ -79,17 +83,17 @@ export const makeReadSubscriptionClient = (
       ),
     ack: (batch) =>
       onBatch(batch).pipe(
-        Effect.flatMap((request) => auth.authorize(k2.ackBatch(request))),
+        Effect.flatMap((request) => auth.authorize(k2.ackDataConsumeBatch(request))),
         Effect.asVoid,
       ),
     nack: (batch) =>
       onBatch(batch).pipe(
-        Effect.flatMap((request) => auth.authorize(k2.nackBatch(request))),
+        Effect.flatMap((request) => auth.authorize(k2.nackDataConsumeBatch(request))),
         Effect.asVoid,
       ),
     extend: (batch) =>
       onBatch(batch).pipe(
-        Effect.flatMap((request) => auth.authorize(k2.extendLease(request))),
+        Effect.flatMap((request) => auth.authorize(k2.extendDataConsumeBatch(request))),
         Effect.map((response): Batch => ({
           ...batch,
           leasedUntil: new Date(response.leasedUntilMs),

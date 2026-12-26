@@ -1,7 +1,6 @@
 import * as digitaltwins from "@distilled.cloud/azure/digitaltwins";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
 /** Observe a Digital Twins instance; `undefined` when it does not exist. */
@@ -57,10 +56,6 @@ export const createChildName = Effect.fn(function* (id: string) {
   const name = yield* createPhysicalName({ id, maxLength: 49 });
   return name.replace(/[^a-zA-Z0-9-]/g, "-").replace(/^-+|-+$/g, "");
 });
-
-/** Unwrap a secret prop that may be given as plain text or `Redacted`. */
-export const secretValue = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** Managed identity a child resource uses to reach its target. */
 export interface ManagedIdentityReference {

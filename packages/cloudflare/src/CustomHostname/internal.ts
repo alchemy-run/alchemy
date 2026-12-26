@@ -58,7 +58,7 @@ const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefi
 export type RawHostname =
   | customHostnames.GetCustomHostnameResponse
   | customHostnames.CreateCustomHostnameResponse
-  | customHostnames.PatchCustomHostnameResponse
+  | customHostnames.EditCustomHostnameResponse
   | customHostnames.ListCustomHostnamesResponse["result"][number];
 
 export const narrowHostname = (raw: RawHostname): ObservedHostname => ({

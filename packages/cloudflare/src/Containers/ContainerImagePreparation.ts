@@ -16,7 +16,7 @@ export const waitForContainerImage = <E, R>(options: {
   image: string;
   name: string;
   timeout?: Duration.Input;
-  prepare: Effect.Effect<Containers.PrepareContainerImageResponse, E, R>;
+  prepare: Effect.Effect<Containers.PrepareImageResponse, E, R>;
   session: Pick<ScopedPlanStatusSession, "note">;
 }) =>
   Effect.gen(function* () {

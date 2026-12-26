@@ -208,7 +208,7 @@ export const LiveContainerProvider = () =>
       const findApplicationByName = Effect.fn(function* (name: string) {
         const { accountId } = yield* yield* CloudflareEnvironment;
 
-        return yield* Containers.listContainerApplications({ accountId }).pipe(
+        return yield* Containers.listApplications({ accountId }).pipe(
           Effect.map((apps) => apps.find((app) => app.name === name)),
         );
       });
@@ -216,7 +216,7 @@ export const LiveContainerProvider = () =>
       const findApplicationByNamespace = Effect.fn(function* (namespaceId: string) {
         const { accountId } = yield* yield* CloudflareEnvironment;
 
-        return yield* Containers.listContainerApplications({ accountId }).pipe(
+        return yield* Containers.listApplications({ accountId }).pipe(
           Effect.map((apps) => apps.find((app) => app.durableObjects?.namespaceId === namespaceId)),
         );
       });
@@ -325,7 +325,7 @@ export const LiveContainerProvider = () =>
       ) {
         const { accountId } = yield* yield* CloudflareEnvironment;
         const registryId = props.registryId ?? "registry.cloudflare.com";
-        const credentials = yield* Containers.createContainerRegistryCredentials({
+        const credentials = yield* Containers.generateRegistryCredentials({
           accountId,
           domain: registryId,
           permissions,
@@ -341,9 +341,7 @@ export const LiveContainerProvider = () =>
         return {
           server: registryId,
           username,
-          password: Redacted.isRedacted(credentials.password)
-            ? credentials.password
-            : Redacted.make(credentials.password),
+          password: credentials.password,
         };
       });
 
@@ -352,7 +350,7 @@ export const LiveContainerProvider = () =>
         credentials: {
           server: string;
           username: string;
-          password: string | Redacted.Redacted<string>;
+          password: Redacted.Redacted<string>;
         },
       ) {
         const embeddedDigest = digestFromImageRef(imageRef);
@@ -884,7 +882,7 @@ export const LiveContainerProvider = () =>
           name,
           timeout,
           session,
-          prepare: Containers.prepareContainerImage({ accountId, image }),
+          prepare: Containers.prepareImage({ accountId, image }),
         });
         preparedImages.add(image);
       });
@@ -928,7 +926,7 @@ export const LiveContainerProvider = () =>
           yield* session.note(
             `Deleting fleet container application ${output.applicationName}; Durable Object scheduling replaces it...`,
           );
-          yield* Containers.deleteContainerApplication({
+          yield* Containers.deleteApplication({
             accountId: output.accountId,
             applicationId: output.applicationId,
           }).pipe(Effect.catchTag("ContainerApplicationNotFound", () => Effect.void));
@@ -1027,7 +1025,7 @@ export const LiveContainerProvider = () =>
         yield* retryForContainerApplicationReadiness(
           "rollout",
           applicationId,
-          Containers.createContainerApplicationRollout({
+          Containers.createApplicationRollout({
             accountId,
             applicationId,
             description: strategy === "immediate" ? "Immediate update" : "Progressive update",
@@ -1120,7 +1118,7 @@ export const LiveContainerProvider = () =>
         });
 
         const application = yield* retryNamespacePropagation(
-          Containers.createContainerApplication({
+          Containers.createApplication({
             accountId,
             name,
             ...scalingDefaults(news),
@@ -1235,7 +1233,7 @@ export const LiveContainerProvider = () =>
         const application = yield* retryForContainerApplicationReadiness(
           "update",
           existing.applicationId,
-          Containers.updateContainerApplication({
+          Containers.editApplication({
             accountId,
             applicationId: existing.applicationId,
             maxInstances: scaling.maxInstances,
@@ -1263,7 +1261,7 @@ export const LiveContainerProvider = () =>
                 `Cloudflare Container update: ${existing.applicationName} no longer exists, creating fresh`,
               );
               return yield* retryNamespacePropagation(
-                Containers.createContainerApplication({
+                Containers.createApplication({
                   accountId,
                   name: existing.applicationName,
                   ...scaling,
@@ -1299,7 +1297,7 @@ export const LiveContainerProvider = () =>
         const observed = yield* retryForContainerApplicationReadiness(
           "read",
           updated.applicationId,
-          Containers.getContainerApplication({ accountId, applicationId: updated.applicationId }),
+          Containers.getApplication({ accountId, applicationId: updated.applicationId }),
         ).pipe(
           Effect.repeat({
             schedule: Schedule.spaced("2 seconds"),
@@ -1413,7 +1411,7 @@ export const LiveContainerProvider = () =>
             return { action: "update", stables: ["accountId"] } as const;
           }
 
-          const application = yield* Containers.getContainerApplication({
+          const application = yield* Containers.getApplication({
             accountId: output.accountId,
             applicationId: output.applicationId,
           }).pipe(Effect.catchTag("ContainerApplicationNotFound", () => Effect.undefined));
@@ -1575,7 +1573,7 @@ export const LiveContainerProvider = () =>
           // cached-id fetch and fall through to the name lookup / create path
           // so we promote the local resource to a real application.
           if (output?.applicationId && isLiveId(output.applicationId)) {
-            existing = yield* Containers.getContainerApplication({
+            existing = yield* Containers.getApplication({
               accountId: output.accountId,
               applicationId: output.applicationId,
             }).pipe(
@@ -1691,7 +1689,7 @@ export const LiveContainerProvider = () =>
             yield* session.note(
               `Recreating container application ${name} with durable object binding...`,
             );
-            yield* Containers.deleteContainerApplication({
+            yield* Containers.deleteApplication({
               accountId: existing.accountId,
               applicationId: existing.applicationId,
             }).pipe(Effect.catchTag("ContainerApplicationNotFound", () => Effect.void));
@@ -1782,14 +1780,14 @@ export const LiveContainerProvider = () =>
           if (!isLiveId(applicationId)) {
             const generated = yield* createPhysicalName({ id, instanceId, lowercase: true });
             if (output.applicationName !== generated) return;
-            const found = yield* Containers.listContainerApplications({
+            const found = yield* Containers.listApplications({
               accountId: output.accountId,
             }).pipe(Effect.map((apps) => apps.find((app) => app.name === generated)));
             if (found === undefined) return;
             applicationId = found.id;
           }
           yield* Effect.logInfo(`Cloudflare Container delete: deleting ${output.applicationName}`);
-          yield* Containers.deleteContainerApplication({
+          yield* Containers.deleteApplication({
             accountId: output.accountId,
             applicationId,
           }).pipe(Effect.catchTag("ContainerApplicationNotFound", () => Effect.void));
@@ -1830,7 +1828,7 @@ export const LiveContainerProvider = () =>
           }
           if (output?.applicationId) {
             yield* Effect.logInfo(`Cloudflare Container read: checking ${output.applicationName}`);
-            attrs = yield* Containers.getContainerApplication({
+            attrs = yield* Containers.getApplication({
               accountId: output.accountId,
               applicationId: output.applicationId,
             }).pipe(
@@ -1860,7 +1858,7 @@ export const LiveContainerProvider = () =>
             // the full application objects in one (non-paginated) response, so
             // each item already carries the complete `read` attributes shape —
             // no per-item hydration is required.
-            return yield* Containers.listContainerApplications({
+            return yield* Containers.listApplications({
               accountId,
             }).pipe(
               Effect.map((apps) => apps.map((app) => toAttributes(app))),
@@ -1974,11 +1972,11 @@ const isOwnedApplication = (
 ) => explicitName === undefined || observed.applicationId === previous?.applicationId;
 
 // Durable Object applications have no rollouts.
-const hasActiveRollout = (application: Containers.GetContainerApplicationResponse) =>
+const hasActiveRollout = (application: Containers.GetApplicationResponse) =>
   "activeRolloutId" in application && !!application.activeRolloutId;
 
 const toAttributes = (
-  application: Containers.CreateContainerApplicationResponse,
+  application: Containers.CreateApplicationResponse,
 ): ContainerApplication["Attributes"] => {
   // Durable Object applications have no scaling, affinities or versions.
   const scheduled = "instances" in application ? application : undefined;

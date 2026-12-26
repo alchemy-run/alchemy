@@ -61,7 +61,7 @@ export type ApiHubInstanceProps = {
   /**
    * Location (`us-central1`, …). Only one ApiHub instance is allowed per
    * project. Immutable — changing it replaces the instance.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

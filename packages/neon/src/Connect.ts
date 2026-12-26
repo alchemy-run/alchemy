@@ -3,6 +3,7 @@ import * as Output from "alchemy/Output";
 import { defaultProviderMode } from "alchemy/ProviderMode";
 import type { ResourceLike } from "alchemy/Resource";
 import { CurrentRuntimeContext, type RuntimeContext } from "alchemy/RuntimeContext";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -84,8 +85,8 @@ export const connectEnvKeys = (database: Pick<Branch | Project, "FQN">) => {
 export const connectEnv = (database: Branch | Project) => {
   const keys = connectEnvKeys(database);
   return {
-    [keys.pooledConnectionString]: database.pooledConnectionUri.pipe(Output.map(Redacted.make)),
-    [keys.directConnectionString]: database.connectionUri.pipe(Output.map(Redacted.make)),
+    [keys.pooledConnectionString]: database.pooledConnectionUri,
+    [keys.directConnectionString]: database.connectionUri,
   };
 };
 
@@ -144,13 +145,13 @@ export const ConnectHttp = Layer.effect(
         yield* context.set(
           keys.pooledConnectionString,
           Output.all(injected, database.pooledConnectionUri).pipe(
-            Output.map(([sameBranch, uri]) => (sameBranch ? "" : Redacted.make(uri))),
+            Output.map(([sameBranch, uri]) => (sameBranch ? "" : uri)),
           ),
         );
         yield* context.set(
           keys.directConnectionString,
           Output.all(injected, database.connectionUri).pipe(
-            Output.map(([sameBranch, uri]) => (sameBranch ? "" : Redacted.make(uri))),
+            Output.map(([sameBranch, uri]) => (sameBranch ? "" : uri)),
           ),
         );
       }
@@ -165,7 +166,7 @@ export const ConnectHttp = Layer.effect(
               new Error(`Missing Neon database environment value: ${injected ? injectedKey : key}`),
             );
           }
-          return Redacted.isRedacted(value) ? value : Redacted.make(value);
+          return toRedacted(value);
         });
       const pooledConnectionString = connection(keys.pooledConnectionString, "DATABASE_URL");
       return {

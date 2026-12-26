@@ -4,6 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import { toSeconds } from "alchemy/Util/Duration";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256, sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -2177,12 +2178,7 @@ const formatPublishedPort = ({ external, internal, protocol, hostIp }: Container
 const normalizeEnvironment = (
   environment: Record<string, string | Redacted.Redacted<string>> | undefined,
 ): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(environment ?? {}).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  Object.fromEntries(Object.entries(environment ?? {}).map(([key, value]) => [key, reveal(value)]));
 
 const normalizeDuration = (input: Duration.Input | undefined): string | undefined => {
   if (!input) return undefined;

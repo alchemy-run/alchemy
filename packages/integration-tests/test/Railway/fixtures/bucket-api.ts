@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Stream from "effect/Stream";
+import { presignRoutes } from "../../S3Presign.ts";
 import { Partition, Site } from "./suite-env.ts";
 
 export { Site };
@@ -42,6 +43,8 @@ export default class BucketApi extends Railway.Service<BucketApi>()(
   Effect.gen(function* () {
     const putObject = yield* Railway.PutObject(Data);
     const getObject = yield* Railway.GetObject(Data);
+    const presignPutObject = yield* Railway.PresignPutObject(Data);
+    const presignGetObject = yield* Railway.PresignGetObject(Data);
 
     return {
       fetch: Effect.gen(function* () {
@@ -71,6 +74,9 @@ export default class BucketApi extends Railway.Service<BucketApi>()(
           });
         }
 
+        const presigned = presignRoutes(path, presignPutObject, presignGetObject);
+        if (presigned) return yield* presigned;
+
         return yield* HttpServerResponse.json({ ok: false }, { status: 404 });
       }).pipe(
         Effect.catch((error) =>
@@ -78,5 +84,12 @@ export default class BucketApi extends Railway.Service<BucketApi>()(
         ),
       ),
     };
-  }).pipe(Effect.provide([Railway.PutObjectHttp, Railway.GetObjectHttp])),
+  }).pipe(
+    Effect.provide([
+      Railway.PutObjectHttp,
+      Railway.GetObjectHttp,
+      Railway.PresignPutObjectHttp,
+      Railway.PresignGetObjectHttp,
+    ]),
+  ),
 ) {}

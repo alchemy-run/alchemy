@@ -225,13 +225,7 @@ export interface WirelessDevice extends Resource<
  */
 export const WirelessDevice = Resource<WirelessDevice>("AWS.IoTWireless.WirelessDevice");
 
-const unwrap = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
-
-/**
- * Convert the Redacted-keyed LoRaWAN prop shape to the plain wire shape the
- * IoT Wireless API expects.
- */
+/** Convert the LoRaWAN prop shape to the IoT Wireless wire shape; keys stay `Redacted`. */
 const toWireLoRaWAN = (loRaWAN: LoRaWANDeviceProps | undefined): iotw.LoRaWANDevice | undefined =>
   loRaWAN === undefined
     ? undefined
@@ -243,18 +237,18 @@ const toWireLoRaWAN = (loRaWAN: LoRaWANDeviceProps | undefined): iotw.LoRaWANDev
           loRaWAN.OtaaV1_1 === undefined
             ? undefined
             : {
-                AppKey: unwrap(loRaWAN.OtaaV1_1.AppKey),
-                NwkKey: unwrap(loRaWAN.OtaaV1_1.NwkKey),
+                AppKey: loRaWAN.OtaaV1_1.AppKey,
+                NwkKey: loRaWAN.OtaaV1_1.NwkKey,
                 JoinEui: loRaWAN.OtaaV1_1.JoinEui,
               },
         OtaaV1_0_x:
           loRaWAN.OtaaV1_0_x === undefined
             ? undefined
             : {
-                AppKey: unwrap(loRaWAN.OtaaV1_0_x.AppKey),
+                AppKey: loRaWAN.OtaaV1_0_x.AppKey,
                 AppEui: loRaWAN.OtaaV1_0_x.AppEui,
                 JoinEui: loRaWAN.OtaaV1_0_x.JoinEui,
-                GenAppKey: unwrap(loRaWAN.OtaaV1_0_x.GenAppKey),
+                GenAppKey: loRaWAN.OtaaV1_0_x.GenAppKey,
               },
         AbpV1_1:
           loRaWAN.AbpV1_1 === undefined
@@ -266,10 +260,10 @@ const toWireLoRaWAN = (loRaWAN: LoRaWANDeviceProps | undefined): iotw.LoRaWANDev
                   loRaWAN.AbpV1_1.SessionKeys === undefined
                     ? undefined
                     : {
-                        FNwkSIntKey: unwrap(loRaWAN.AbpV1_1.SessionKeys.FNwkSIntKey),
-                        SNwkSIntKey: unwrap(loRaWAN.AbpV1_1.SessionKeys.SNwkSIntKey),
-                        NwkSEncKey: unwrap(loRaWAN.AbpV1_1.SessionKeys.NwkSEncKey),
-                        AppSKey: unwrap(loRaWAN.AbpV1_1.SessionKeys.AppSKey),
+                        FNwkSIntKey: loRaWAN.AbpV1_1.SessionKeys.FNwkSIntKey,
+                        SNwkSIntKey: loRaWAN.AbpV1_1.SessionKeys.SNwkSIntKey,
+                        NwkSEncKey: loRaWAN.AbpV1_1.SessionKeys.NwkSEncKey,
+                        AppSKey: loRaWAN.AbpV1_1.SessionKeys.AppSKey,
                       },
               },
         AbpV1_0_x:
@@ -282,8 +276,8 @@ const toWireLoRaWAN = (loRaWAN: LoRaWANDeviceProps | undefined): iotw.LoRaWANDev
                   loRaWAN.AbpV1_0_x.SessionKeys === undefined
                     ? undefined
                     : {
-                        NwkSKey: unwrap(loRaWAN.AbpV1_0_x.SessionKeys.NwkSKey),
-                        AppSKey: unwrap(loRaWAN.AbpV1_0_x.SessionKeys.AppSKey),
+                        NwkSKey: loRaWAN.AbpV1_0_x.SessionKeys.NwkSKey,
+                        AppSKey: loRaWAN.AbpV1_0_x.SessionKeys.AppSKey,
                       },
               },
         FPorts: loRaWAN.FPorts,

@@ -1,7 +1,7 @@
 import * as NodePath from "node:path";
 /**
  * AWS Lambda adapter for waku, forked from waku's own aws-lambda adapter
- * (upstream `packages/waku/src/adapters/aws-lambda.ts` @ waku 1.0.0-beta.7).
+ * (upstream `packages/waku/src/adapters/aws-lambda.ts` @ waku 1.0.0-rc.7).
  *
  * Functional changes from upstream:
  *
@@ -12,9 +12,10 @@ import * as NodePath from "node:path";
  *   instead of `hono/aws-lambda`'s `streamHandle`/`handle`. The wrapper is
  *   published on `globalThis.__ALCHEMY_WAKU_AWS_LAMBDA_HANDLE__` at
  *   server-entry module scope, mirroring upstream's
- *   `__WAKU_AWS_LAMBDA_HANDLE__` global trick — the serve entry that reads
- *   it stays free of bare imports, so the shipped `dist/server` directory
- *   needs no `node_modules`.
+ *   `__WAKU_AWS_LAMBDA_HANDLE__` global trick (rc.5+ moved upstream's to the
+ *   server entry's `INTERNAL_handle`; ours stays a global, which works on
+ *   every waku version) — the serve entry that reads it stays free of bare
+ *   imports, so the shipped `dist/server` directory needs no `node_modules`.
  * - `buildEnhancers` is empty: upstream's enhancer writes the
  *   `serve-aws-lambda.js` entry via a `waku/adapters/*` module resolved from
  *   the project, which is not guaranteed to exist for the pinned waku
@@ -134,59 +135,51 @@ export interface AwsLambdaAdapterOptions {
  */
 const awsLambdaAdapter: ReturnType<
   typeof createServerEntryAdapter<AwsLambdaAdapterOptions | undefined>
-> = createServerEntryAdapter(
-  (
-    { processRequest, processBuild, config, isBuild, notFoundHtml },
-    options?: AwsLambdaAdapterOptions,
-  ) => {
-    const {
-      bodyLimit: bodyLimitOptions,
-      middlewareFns = [],
-      middlewareModules = {},
-    } = options || {};
-    const app = new Hono();
-    app.notFound((c) => {
-      if (notFoundHtml) {
-        return c.html(notFoundHtml, 404);
-      }
-      return c.text("404 Not Found", 404);
-    });
-    if (isBuild) {
-      // SSG pass only (runs in Node during `waku build`): serve the already
-      // emitted static files so prerender requests resolve assets. Never on
-      // Lambda — there the CDN serves `dist/public`.
-      app.use(makeBuildStaticMiddleware(NodePath.join(config.distDir, DIST_PUBLIC)));
-    }
-    if (bodyLimitOptions !== false) {
-      app.use(bodyLimit(bodyLimitOptions ?? { maxSize: DEFAULT_BODY_LIMIT_MAX_SIZE }));
-    }
-    for (const middlewareFn of middlewareFns) {
-      app.use(middlewareFn({ app }));
-    }
-    app.use(middlewareRunner(middlewareModules as never, { app }));
-    app.use(rscMiddleware({ processRequest }));
+> = createServerEntryAdapter((args, options?: AwsLambdaAdapterOptions) => {
+  const { processRequest, processBuild, config, isBuild } = args;
+  // waku <= rc.4 renders `public/404.html` for unhandled requests; rc.5+
+  // dropped it and leaves the 404 to Hono's default handler.
+  const { notFoundHtml } = args as { notFoundHtml?: string };
+  const { bodyLimit: bodyLimitOptions, middlewareFns = [], middlewareModules = {} } = options || {};
+  const app = new Hono();
+  if (notFoundHtml) {
+    app.notFound((c) => c.html(notFoundHtml, 404));
+  }
+  if (isBuild) {
+    // SSG pass only (runs in Node during `waku build`): serve the already
+    // emitted static files so prerender requests resolve assets. Never on
+    // Lambda — there the CDN serves `dist/public`.
+    app.use(makeBuildStaticMiddleware(NodePath.join(config.distDir, DIST_PUBLIC)));
+  }
+  if (bodyLimitOptions !== false) {
+    app.use(bodyLimit(bodyLimitOptions ?? { maxSize: DEFAULT_BODY_LIMIT_MAX_SIZE }));
+  }
+  for (const middlewareFn of middlewareFns) {
+    app.use(middlewareFn({ app }));
+  }
+  app.use(middlewareRunner(middlewareModules as never, { app }));
+  app.use(rscMiddleware({ processRequest }));
 
-    // The serve entry (written by the AWS target's finishing pass) passes its
-    // own `{ streaming }` choice — the target config's knob — with the
-    // adapter option as fallback.
-    (globalThis as Record<string, unknown>)[AWS_LAMBDA_HANDLE_GLOBAL] = (
-      fetchHandler: FetchHandler,
-      serveOptions?: { streaming?: boolean },
-    ) =>
-      (serveOptions?.streaming ?? options?.streaming ?? true)
-        ? toLambdaHandler(fetchHandler)
-        : toBufferedLambdaHandler(fetchHandler);
+  // The serve entry (written by the AWS target's finishing pass) passes its
+  // own `{ streaming }` choice — the target config's knob — with the
+  // adapter option as fallback.
+  (globalThis as Record<string, unknown>)[AWS_LAMBDA_HANDLE_GLOBAL] = (
+    fetchHandler: FetchHandler,
+    serveOptions?: { streaming?: boolean },
+  ) =>
+    (serveOptions?.streaming ?? options?.streaming ?? true)
+      ? toLambdaHandler(fetchHandler)
+      : toBufferedLambdaHandler(fetchHandler);
 
-    return {
-      fetch: app.fetch,
-      build: processBuild,
-      buildOptions: { distDir: config.distDir },
-      // Upstream lists `waku/adapters/aws-lambda-build-enhancer` here (the
-      // serve-entry writer). Dropped: the AWS deploy target's finishing pass
-      // owns the serve entry.
-      buildEnhancers: [],
-    };
-  },
-);
+  return {
+    fetch: app.fetch,
+    build: processBuild,
+    buildOptions: { distDir: config.distDir },
+    // Upstream lists `waku/adapters/aws-lambda-build-enhancer` here (the
+    // serve-entry writer). Dropped: the AWS deploy target's finishing pass
+    // owns the serve entry.
+    buildEnhancers: [],
+  };
+});
 
 export default awsLambdaAdapter;

@@ -89,7 +89,7 @@ export const stackConfigLayer = (
           // gets a pinned view of the final result.
           const profile =
             overrides.profile ??
-            // oxlint-disable-next-line effecttsgo/process-env-in-effect -- ALCHEMY_PROFILE must come from the real shell while the ConfigProvider is being built
+            // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- bootstrap: ALCHEMY_PROFILE must come from the real shell while the ConfigProvider is being built
             (yield* Effect.sync(() => process.env.ALCHEMY_PROFILE || undefined));
           const pinned = ConfigProvider.fromEnv({
             env: profile === undefined ? {} : { ALCHEMY_PROFILE: profile },
@@ -106,7 +106,9 @@ export const stackConfigLayer = (
                 // not return the result memoized at its first position.
                 Layer.fresh,
                 Layer.provide(
-                  ConfigProvider.layer(Effect.map(ConfigProvider.ConfigProvider, pin)).pipe(
+                  ConfigProvider.ConfigProvider.pipe(
+                    Effect.map(pin),
+                    ConfigProvider.layer,
                     Layer.provide(below),
                   ),
                 ),
@@ -114,7 +116,7 @@ export const stackConfigLayer = (
             ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
           );
           const context = yield* Layer.build(chain).pipe(Effect.mapError(toConfigError));
-          return pin(Context.get(context, ConfigProvider.ConfigProvider));
+          return context.pipe(Context.get(ConfigProvider.ConfigProvider), pin);
         }),
       );
 

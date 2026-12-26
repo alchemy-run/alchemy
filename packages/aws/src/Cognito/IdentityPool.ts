@@ -4,6 +4,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -184,17 +185,6 @@ const desiredConfig = (name: string, news: IdentityPoolProps) => ({
   SamlProviderARNs: news.samlProviderArns,
 });
 
-const canonical = (value: unknown) =>
-  JSON.stringify(value, (_, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>)
-            .filter(([, x]) => x !== undefined)
-            .sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  );
-
 const hasDrift = (name: string, news: IdentityPoolProps, observed: ci.IdentityPool) => {
   const desired = desiredConfig(name, news);
   const observedSubset = {
@@ -237,7 +227,7 @@ const hasDrift = (name: string, news: IdentityPoolProps, observed: ci.IdentityPo
       ServerSideTokenCheck: p.ServerSideTokenCheck ?? false,
     })),
   };
-  return canonical(normalizedDesired) !== canonical(normalizedObserved);
+  return stableJson(normalizedDesired) !== stableJson(normalizedObserved);
 };
 
 export const IdentityPoolProvider = () =>

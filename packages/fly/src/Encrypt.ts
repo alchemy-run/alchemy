@@ -2,11 +2,12 @@ import type { EncryptSecretKeyError } from "@distilled.cloud/fly-io/machines";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { SecretKey } from "./SecretKey.ts";
 
 export interface EncryptRequest {
   /** Bytes to encrypt. */
-  plaintext: Uint8Array | ArrayLike<number>;
+  plaintext: Redacted.Redacted<Uint8Array>;
   /** Optional AEAD associated data. */
   associatedData?: Uint8Array | ArrayLike<number>;
 }
@@ -28,7 +29,7 @@ export interface EncryptResult {
  * ```typescript
  * const encrypt = yield* Fly.Encrypt(Box);
  * const { ciphertext } = yield* encrypt({
- *   plaintext: new TextEncoder().encode("attack at dawn"),
+ *   plaintext: Redacted.make(new TextEncoder().encode("attack at dawn")),
  * });
  * ```
  *

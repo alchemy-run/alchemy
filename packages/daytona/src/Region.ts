@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -74,13 +74,6 @@ export type Region = Resource<"Daytona.Region", RegionProps, RegionAttributes, n
  * @product Region
  */
 export const Region = Resource<Region>("Daytona.Region");
-
-const redact = (value: string | Redacted.Redacted<string> | null | undefined) =>
-  value === null || value === undefined
-    ? undefined
-    : Redacted.isRedacted(value)
-      ? value
-      : Redacted.make(value);
 
 const getById = (id: string) =>
   organizations.getRegion({ id }).pipe(Effect.catchTag("RegionNotFound", () => Effect.undefined));
@@ -155,10 +148,10 @@ export const RegionProvider = () =>
           attrs = {
             regionId: created.id,
             name,
-            proxyApiKey: redact(created.proxyApiKey),
-            sshGatewayApiKey: redact(created.sshGatewayApiKey),
+            proxyApiKey: created.proxyApiKey ?? undefined,
+            sshGatewayApiKey: created.sshGatewayApiKey ?? undefined,
             snapshotManagerUsername: created.snapshotManagerUsername ?? undefined,
-            snapshotManagerPassword: redact(created.snapshotManagerPassword),
+            snapshotManagerPassword: created.snapshotManagerPassword ?? undefined,
             rotated: {
               proxyApiKey: news.rotate?.proxyApiKey ?? 0,
               sshGatewayApiKey: news.rotate?.sshGatewayApiKey ?? 0,
@@ -187,7 +180,7 @@ export const RegionProvider = () =>
           const { apiKey } = yield* organizations.regenerateProxyApiKey({ id: attrs.regionId });
           attrs = {
             ...attrs,
-            proxyApiKey: redact(apiKey),
+            proxyApiKey: apiKey,
             rotated: { ...attrs.rotated, proxyApiKey: want.proxyApiKey ?? 0 },
           };
         }
@@ -197,7 +190,7 @@ export const RegionProvider = () =>
           });
           attrs = {
             ...attrs,
-            sshGatewayApiKey: redact(apiKey),
+            sshGatewayApiKey: apiKey,
             rotated: { ...attrs.rotated, sshGatewayApiKey: want.sshGatewayApiKey ?? 0 },
           };
         }
@@ -208,7 +201,7 @@ export const RegionProvider = () =>
           attrs = {
             ...attrs,
             snapshotManagerUsername: creds.username,
-            snapshotManagerPassword: redact(creds.password),
+            snapshotManagerPassword: creds.password,
             rotated: {
               ...attrs.rotated,
               snapshotManagerCredentials: want.snapshotManagerCredentials ?? 0,

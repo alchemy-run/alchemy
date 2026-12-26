@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as ddos from "@distilled.cloud/cloudflare/ddos-protection";
+import * as magicTransitSdk from "@distilled.cloud/cloudflare/magic-transit";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -46,7 +46,7 @@ test.provider.skipIf(!magicTransit)(
       expect(rule.mode).toEqual("monitoring");
 
       // Out-of-band verification via the distilled API.
-      const live = yield* ddos.getAdvancedTcpProtectionSynProtectionRuleItem({
+      const live = yield* magicTransitSdk.getAdvancedTcpProtectionConfigSynProtectionRule({
         accountId: acct,
         ruleId: rule.ruleId,
       });
@@ -72,8 +72,8 @@ test.provider.skipIf(!magicTransit)(
       yield* stack.destroy();
 
       // Gone — the typed SynProtectionRuleNotFound error proves deletion.
-      const error = yield* ddos
-        .getAdvancedTcpProtectionSynProtectionRuleItem({
+      const error = yield* magicTransitSdk
+        .getAdvancedTcpProtectionConfigSynProtectionRule({
           accountId: acct,
           ruleId: rule.ruleId,
         })

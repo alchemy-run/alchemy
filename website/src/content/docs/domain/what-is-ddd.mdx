@@ -425,7 +425,13 @@ Nothing runs an invariant when a command arrives. It says what `decide` and `evo
 ```typescript title="test/Bank.verify.test.ts"
 it.effect(
   "the bank keeps its promises",
-  () => Verify.model(Bank, { apis: [CustomerApi, SupportApi] }).pipe(Effect.provide(NodeServices.layer)),
+  () =>
+    Verify.model(Bank, {
+      apis: [CustomerApi, SupportApi],
+      externals: [FraudCheck, Payments],
+      contexts: [CurrentActor],
+      rewrites: false,
+    }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
 ```
@@ -433,15 +439,13 @@ it.effect(
 The test runs no examples. Because an aggregate's behaviour is a function of its state and a command, `decide`, `evolve` and each rule can be read as logic, and a solver asked whether any state and any input lead to a state that breaks one. This is **formal verification**. Run on the example bank, which also has customers, usernames and transfers, the test prints what it found:
 
 ```text
-Bank: 46 outcomes, 1 decision, 5 policies, 1 saga, 1 view, 1 projection, 1 external system
+Bank: 16 rules
 
-Proved: for every state and every input, after any number of commands
-  ✓ UsernameClaim.AClaimedNameStaysWithItsHolder
-  ✓ Account.NeverOverdrawn
-  ✓ Account.WithinDailyLimit
-  ✓ Account.AClosedAccountStaysClosed
-  ✓ Account.MoneyLeavesOnlyByWithdrawalOrTransfer
-  ✓ Account.OnlyAnAgentChangesTheOwner
+  ✓ Bank.TransfersLoseNoMoney: proved, of every state and every input
+  ✓ Bank.NoTransferLeftPending: proved, of every state and every input
+  ✓ Account.NeverOverdrawn: proved, of every state and every input
+  ✓ Account.WithinDailyLimit: proved, of every state and every input
+  ✓ Account.AClosedAccountStaysClosed: proved, of every state and every input
 ```
 
 **Proved** means no account can be overdrawn, whatever commands it is sent and however many. Now take the balance check out of the withdrawal:
@@ -459,15 +463,15 @@ WithdrawMoney: (account, cmd) =>
 The same test fails, with the shortest sequence of commands that overdraws an account:
 
 ```text
-✗ Account.NeverOverdrawn breaks
-    1. RegisterCustomer { customerId: "A", name: "B", username: "C" } as { _tag: "Customer", customerId: "A" }  → CustomerRegistered, UsernameClaimed
-       ↳ MainAccountProvisioning: Account "A-main" OpenAccount { accountId: "A-main", customerId: "A", owner: "B" }  → AccountOpened
-    2. Account "A-main" WithdrawMoney { accountId: "A-main", amount: 50000 } as { _tag: "Customer", customerId: "A" }  → MoneyWithdrawn
+  ✗ Account.NeverOverdrawn: broken by
+      RegisterCustomer {"_tag":"RegisterCustomer","customerId":"customer-1","name":"name-1","username":"usernameclaim-1"} as {"_tag":"Customer","customerId":"customer-1"}
+        ↳ MainAccountProvisioning
+      WithdrawMoney {"_tag":"WithdrawMoney","accountId":"customer-1-main","amount":1} as {"_tag":"Customer","customerId":"customer-1"}
 ```
 
-A customer registers, a policy opens their main account, and they withdraw 50000 from a balance of 0. Under it the report prints the same sequence as a [story](/domain/story), ready to keep as a test.
+A customer registers, a policy opens their main account, and they withdraw 1 from a balance of 0. Nobody told the test which ids or amounts to try: it made them from the schemas and the handlers.
 
-Some rules span several aggregates, or depend on what policies and sagas do over time, such as "a transfer loses no money". Those are checked by trying every sequence of commands up to a length, with events delivered twice and reactions arriving late.
+Some rules span several aggregates, or depend on what policies and sagas do over time, such as "a transfer loses no money". Those are proved too where the policies and sagas can be followed. For the rest, the test searches for a sequence of commands that breaks one, with events delivered twice and reactions arriving late.
 
 See [Verifying a model](/domain/verifying-models).
 

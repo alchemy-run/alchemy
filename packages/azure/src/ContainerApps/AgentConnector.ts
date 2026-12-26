@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -12,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -38,7 +40,7 @@ export interface AgentConnectorProps {
    * Data source connection string or endpoint. A Kusto data source is the
    * cluster URL plus the database, e.g. `https://c.kusto.windows.net/db`.
    */
-  dataSource?: string;
+  dataSource?: Redacted.Redacted<string>;
   /** Endpoint of the connector. */
   endpoint?: string;
   /** Identity used to access the data source (`system` or a user identity ARM ID). */
@@ -149,7 +151,8 @@ export const AgentConnectorProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         news.agent !== output.agent ||

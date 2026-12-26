@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as emailSecurity from "@distilled.cloud/cloudflare/email-security";
+import * as emailSecurity from "@distilled.cloud/cloudflare/unstable/email_security";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -34,7 +34,7 @@ const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 const pattern = "alchemy-allow-policy@alchemy-test-2.us";
 
 const findByPattern = (accountId: string) =>
-  emailSecurity.listSettingAllowPolicies.items({ accountId, pattern }).pipe(
+  emailSecurity.listAllowPolicies.items({ accountId, pattern }).pipe(
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk).find((p) => p.pattern === pattern)),
     Effect.retry({
@@ -67,7 +67,7 @@ test.provider.skipIf(entitled || !reachable)(
 
       // The testing account lacks the Email Security entitlement — the
       // distilled list call must fail with the typed entitlement tag.
-      const error = yield* emailSecurity.listSettingAllowPolicies.items({ accountId }).pipe(
+      const error = yield* emailSecurity.listAllowPolicies.items({ accountId }).pipe(
         Stream.runCollect,
         Effect.retry({
           while: (e) => e._tag === "Forbidden",

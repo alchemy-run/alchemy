@@ -1,4 +1,4 @@
-import type * as kv from "@distilled.cloud/cloudflare/kv";
+import * as kv from "@distilled.cloud/cloudflare/kv";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";

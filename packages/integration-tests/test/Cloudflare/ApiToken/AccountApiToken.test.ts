@@ -197,7 +197,7 @@ describe(
           // to is readable, the other one is not.
           const asToken = Effect.provide(Credentials.fromApiToken({ apiToken: token.value }));
           const settings = yield* workers
-            .getScriptSetting({ accountId, scriptName: allowed.workerName })
+            .getLegacyScriptSettings({ accountId, scriptName: allowed.workerName })
             .pipe(
               asToken,
               // a freshly minted token takes a few seconds to propagate
@@ -205,7 +205,7 @@ describe(
             );
           expect(settings).toBeDefined();
           const error = yield* workers
-            .getScriptSetting({ accountId, scriptName: denied.workerName })
+            .getLegacyScriptSettings({ accountId, scriptName: denied.workerName })
             .pipe(asToken, Effect.flip);
           expect(error._tag).toEqual("Forbidden");
 

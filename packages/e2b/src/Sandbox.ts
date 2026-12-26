@@ -4,9 +4,10 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { E2BUnexpectedResponse } from "./Errors.ts";
 import { declarable } from "./internal/Declared.ts";
@@ -27,7 +28,7 @@ export interface SandboxEgressProxy {
   /** SOCKS5 username. */
   username?: string;
   /** SOCKS5 password. E2B never returns it. */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * Connect to the proxy over TLS, so the username and password aren't
    * sent in the clear.
@@ -306,13 +307,6 @@ const secondsOf = (timeout: Duration.Input | undefined) =>
     ? DEFAULT_TIMEOUT_SECONDS
     : Math.max(1, Math.round(Duration.toMillis(Duration.fromInputUnsafe(timeout)) / 1000));
 
-const redact = (token: string | Redacted.Redacted<string> | null | undefined) =>
-  token === undefined || token === null
-    ? undefined
-    : Redacted.isRedacted(token)
-      ? token
-      : Redacted.make(token);
-
 /** The E2B domain the credentials address; sandboxes on it report no domain of their own. */
 const configuredDomain = Effect.gen(function* () {
   const credentials = yield* Credentials;
@@ -360,8 +354,11 @@ const mutableNetwork = (network: SandboxNetwork | sandboxes.SandboxNetworkConfig
   };
 };
 
-const plain = (value: string | Redacted.Redacted<string> | undefined) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
+/** Egress rules as E2B takes them on create. */
+const networkConfig = (network: SandboxNetwork): sandboxes.SandboxNetworkConfig => {
+  const { egressProxy, ...rest } = denyUnlisted(network);
+  return egressProxy === undefined ? rest : { ...rest, egressProxy };
+};
 
 /** An egress proxy without its password, which E2B never returns. */
 const proxyIdentity = (
@@ -460,7 +457,7 @@ export const SandboxProvider = () =>
               autoResume: { enabled: autoResume },
               metadata: { ...news.metadata, ...(yield* ownershipMetadata(id)) },
               ...(news.env === undefined ? {} : { envVars: news.env }),
-              ...(news.network === undefined ? {} : { network: denyUnlisted(news.network) }),
+              ...(news.network === undefined ? {} : { network: networkConfig(news.network) }),
               ...(mounts.length === 0
                 ? {}
                 : {
@@ -470,7 +467,7 @@ export const SandboxProvider = () =>
                     })),
                   }),
             });
-            trafficAccessToken = redact(created.trafficAccessToken);
+            trafficAccessToken = created.trafficAccessToken ?? undefined;
             detail = yield* observeSandbox(created.sandboxID);
             if (detail === undefined) {
               return yield* new E2BUnexpectedResponse({
@@ -498,8 +495,10 @@ export const SandboxProvider = () =>
             // The proxy's password can't be observed, so `olds` is the only
             // signal it changed.
             (olds !== undefined &&
-              plain(olds.network?.egressProxy?.password) !==
-                plain(news.network?.egressProxy?.password)) ||
+              !sameValue(
+                olds.network?.egressProxy?.password,
+                news.network?.egressProxy?.password,
+              )) ||
             !dnsMatches
           ) {
             yield* session.note(`Updating sandbox ${detail.sandboxID} network...`);
@@ -528,7 +527,7 @@ export const SandboxProvider = () =>
                 sandboxID: detail.sandboxID,
                 timeout,
               });
-              trafficAccessToken = redact(resumed.trafficAccessToken) ?? trafficAccessToken;
+              trafficAccessToken = resumed.trafficAccessToken ?? trafficAccessToken;
             } else {
               yield* sandboxes.setSandboxTimeout({ sandboxID: detail.sandboxID, timeout });
             }

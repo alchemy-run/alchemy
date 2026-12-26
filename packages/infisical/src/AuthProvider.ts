@@ -11,11 +11,11 @@ import { getEnv, getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env"
 import { detectOidcToken, SUPPORTED_OIDC_PLATFORMS } from "alchemy/Auth/OidcToken";
 import {
   collectFieldValues,
-  storedValueText,
   validateFieldValues,
   type StoredValues,
 } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -101,16 +101,14 @@ const accessTokenFields: ReadonlyArray<ConfigureField> = [
 
 const toCredentials = Effect.fnUntraced(function* (
   response: {
-    readonly accessToken: string | Redacted.Redacted<string>;
+    readonly accessToken: Redacted.Redacted<string>;
     readonly expiresIn: number;
   },
   apiBaseUrl: string | undefined,
 ) {
   const now = yield* Clock.currentTimeMillis;
   return {
-    token: Redacted.isRedacted(response.accessToken)
-      ? response.accessToken
-      : Redacted.make(response.accessToken),
+    token: response.accessToken,
     apiBaseUrl: apiBaseUrl ?? DEFAULT_API_BASE_URL,
     expires: now + response.expiresIn * 1000,
   } satisfies InfisicalResolvedCredentials;
@@ -187,13 +185,13 @@ const toConfig = (
   method: InfisicalAuthConfig["method"],
   values: StoredValues,
 ): InfisicalAuthConfig => {
-  const apiBaseUrl = storedValueText(values.apiBaseUrl);
+  const apiBaseUrl = reveal(values.apiBaseUrl);
   return method === "access-token"
-    ? { method, token: storedValueText(values.token)!, apiBaseUrl }
+    ? { method, token: reveal(values.token)!, apiBaseUrl }
     : {
         method,
-        clientId: storedValueText(values.clientId)!,
-        clientSecret: storedValueText(values.clientSecret)!,
+        clientId: reveal(values.clientId)!,
+        clientSecret: reveal(values.clientSecret)!,
         apiBaseUrl,
       };
 };

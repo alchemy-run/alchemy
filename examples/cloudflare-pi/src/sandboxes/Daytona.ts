@@ -1,5 +1,7 @@
+import * as AI from "@alchemy.run/ai";
 import * as AIDaytona from "@alchemy.run/ai/Daytona";
 import * as Daytona from "@alchemy.run/daytona";
+import * as Layer from "effect/Layer";
 
 /**
  * Daytona finds a sandbox by its name and stops it on `suspend`, keeping
@@ -8,4 +10,4 @@ import * as Daytona from "@alchemy.run/daytona";
  */
 export const DaytonaSandbox = AIDaytona.Sandboxes(
   Daytona.Snapshot("DaytonaBase", { image: "node:22-bookworm", cpu: 1, memory: 1, disk: 3 }),
-);
+).pipe(Layer.provide(AI.EphemeralWorkspaces));

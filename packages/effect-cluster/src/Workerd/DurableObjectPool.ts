@@ -8,13 +8,13 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import type { Entity } from "../Entity.ts";
 import { registerRouteBinder, routeType } from "../internal/Gateway.ts";
-import type { HostedClass } from "../internal/HostedRuntime.ts";
+import type { HostedClass, HostedEnvironment } from "../internal/HostedRuntime.ts";
 import { HOSTED_TYPES, stackDnsLabel } from "../internal/Naming.ts";
 import { writePoolEntry } from "../internal/ObjectPoolEntry.ts";
 import { PoolHost } from "../internal/PoolHostService.ts";
+import { secretEnvironment } from "../internal/SecretEnv.ts";
 import { Pool as PoolResource, type PoolEntity } from "../Pool.ts";
 import type { Providers } from "../Providers.ts";
 import { ENTITY_OBJECT_CLASS } from "./internal/Objects.ts";
@@ -121,7 +121,7 @@ export const DurableObjectPool = (
       /** Put `hosted` on the pool, and bind the gateway onto `resource`. */
       const deploy = Effect.fn(function* (
         hosted: PoolEntity,
-        env: Record<string, unknown>,
+        env: HostedEnvironment,
         resource: Entity,
       ) {
         const pool = yield* PoolResource(id, { name });
@@ -144,9 +144,7 @@ export const DurableObjectPool = (
             env: {
               // The classes' own environment, which only the deploy knows
               // the keys of: one secret, unpacked when the Worker starts.
-              CLUSTER_ENV: pool.env.pipe(
-                Output.map((values) => Redacted.make(JSON.stringify(values))),
-              ),
+              CLUSTER_ENV: pool.env.pipe(Output.map(secretEnvironment)),
               CLUSTER_POOL: name,
               CLUSTER_GATEWAY_TOKEN: token.text,
             } as unknown as Record<string, string>,

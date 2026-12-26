@@ -43,13 +43,17 @@ export const instrumentCommand =
     handler: (args: Args) => Effect.Effect<A, E, R>,
   ): ((args: Args) => Effect.Effect<A, E, R>) =>
   (args) =>
-    Effect.andThen(Effect.flatten(VersionCheck), handler(args)).pipe(
-      Effect.withSpan(`cli.${command}`, {
-        attributes: attrs ? attrs(args) : {},
-      }),
-      recordCli(command),
-      logCommandFailure,
-      isGlobalCommand(command) ? globalLogs : identity,
-      // Auth registries are memoized for the command's duration.
-      Effect.provide(authRegistryLayer),
+    // Auth registries are memoized for the command's duration.
+    Effect.provide(authRegistryLayer)(
+      (isGlobalCommand(command) ? globalLogs : identity)(
+        VersionCheck.pipe(
+          Effect.flatten,
+          Effect.andThen(handler(args)),
+          Effect.withSpan(`cli.${command}`, {
+            attributes: attrs ? attrs(args) : {},
+          }),
+          recordCli(command),
+          logCommandFailure,
+        ),
+      ),
     );

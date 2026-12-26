@@ -10,9 +10,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "trigger-handler.ts");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const PASSWORD = "Alchemy-Trigger-Passw0rd!";
 
 export class CognitoTriggerFunction extends Lambda.Function<Lambda.Function>()(
@@ -78,33 +75,32 @@ export default CognitoTriggerFunction.make(
         if (request.method === "POST" && pathname === "/sign-up-flow") {
           // rerun tolerance: an earlier partial run may have left the user
           yield* admin
-            .adminDeleteUser({ Username: username })
+            .adminDeleteUser({ Username: Redacted.make(username) })
             .pipe(Effect.catchTag("UserNotFoundException", () => Effect.void));
 
           const signedUp = yield* auth.signUp({
-            Username: username,
-            Password: PASSWORD,
-            UserAttributes: [{ Name: "email", Value: `${username}@example.com` }],
+            Username: Redacted.make(username),
+            Password: Redacted.make(PASSWORD),
+            UserAttributes: [{ Name: "email", Value: Redacted.make(`${username}@example.com`) }],
           });
 
-          const user = yield* admin.adminGetUser({ Username: username });
-          const emailVerified = plain(
-            (user.UserAttributes ?? []).find((attribute) => attribute.Name === "email_verified")
-              ?.Value,
-          );
+          const user = yield* admin.adminGetUser({ Username: Redacted.make(username) });
+          const emailVerified = (user.UserAttributes ?? [])
+            .find((attribute) => attribute.Name === "email_verified")
+            ?.Value?.pipe(Redacted.value);
 
           const signIn = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
             AuthParameters: { USERNAME: username, PASSWORD },
           });
 
-          yield* admin.adminDeleteUser({ Username: username });
+          yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
 
           return yield* HttpServerResponse.json({
             userConfirmed: signedUp.UserConfirmed,
             userStatus: user.UserStatus,
             emailVerified,
-            idToken: plain(signIn.AuthenticationResult?.IdToken),
+            idToken: signIn.AuthenticationResult?.IdToken?.pipe(Redacted.value),
           });
         }
 

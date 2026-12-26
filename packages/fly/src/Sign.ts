@@ -2,11 +2,12 @@ import type { SignSecretKeyError } from "@distilled.cloud/fly-io/machines";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { SecretKey } from "./SecretKey.ts";
 
 export interface SignRequest {
   /** Bytes to sign. */
-  plaintext: Uint8Array | ArrayLike<number>;
+  plaintext: Redacted.Redacted<Uint8Array>;
 }
 
 export interface SignResult {
@@ -26,7 +27,7 @@ export interface SignResult {
  * ```typescript
  * const sign = yield* Fly.Sign(Signing);
  * const { signature } = yield* sign({
- *   plaintext: new TextEncoder().encode("release-manifest-v1"),
+ *   plaintext: Redacted.make(new TextEncoder().encode("release-manifest-v1")),
  * });
  * ```
  *

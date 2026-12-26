@@ -2,8 +2,10 @@ import * as Fly from "@alchemy.run/fly";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -15,8 +17,12 @@ const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 // Deterministic HMAC material. Never logged.
-const HMAC_A: ReadonlyArray<number> = Array.from({ length: 32 }, (_, i) => (i * 7 + 3) % 256);
-const HMAC_B: ReadonlyArray<number> = Array.from({ length: 32 }, (_, i) => (i * 11 + 5) % 256);
+const HMAC_A = Redacted.make<ReadonlyArray<number>>(
+  Array.from({ length: 32 }, (_, i) => (i * 7 + 3) % 256),
+);
+const HMAC_B = Redacted.make<ReadonlyArray<number>>(
+  Array.from({ length: 32 }, (_, i) => (i * 11 + 5) % 256),
+);
 
 const waitUntilGone = (appName: string, secretName: string) =>
   machines
@@ -99,6 +105,8 @@ describe.concurrent("SecretKey", () => {
         expect(created.key.name).toEqual(expect.any(String));
         expect(created.key.name.length).toBeGreaterThan(0);
         expect(created.key.type).toEqual("hs256");
+        // Initial create writes once via setSecretKey rather than double-POSTing.
+        expect(created.key.updatedAt).toEqual(created.key.createdAt);
 
         const fetched = yield* machines.getSecretKey({
           app_name: created.key.appName,
@@ -292,6 +300,90 @@ describe.concurrent("SecretKey", () => {
         "provider:fly:secretkey",
         "live",
       ],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "replaces an explicit-name key on type change without adopt and refuses foreign keys",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const keyName = "explicit_type_replace_key";
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("TypeReplaceSite");
+            const key = yield* Fly.SecretKey("ExplicitKey", {
+              app,
+              name: keyName,
+              type: "hs256",
+              value: HMAC_A,
+            });
+            return { app, key };
+          }),
+        );
+        expect(created.key.name).toEqual(keyName);
+        expect(created.key.type).toEqual("hs256");
+
+        const replaceProgram = Effect.gen(function* () {
+          const app = yield* Fly.App("TypeReplaceSite");
+          const key = yield* Fly.SecretKey("ExplicitKey", {
+            app,
+            name: keyName,
+            type: "nacl_sign",
+          });
+          return { app, key };
+        });
+
+        const plan = yield* stack.plan(replaceProgram);
+        const replaceNode = plan.resources.ExplicitKey;
+        expect(replaceNode?.action).toEqual("replace");
+        if (replaceNode?.action === "replace") {
+          expect(replaceNode.deleteFirst).toBe(true);
+        }
+
+        const replaced = yield* stack.deploy(replaceProgram);
+        expect(replaced.key.name).toEqual(keyName);
+        expect(replaced.key.type).toEqual("nacl_sign");
+        expect(replaced.key.publicKey).toEqual(expect.any(String));
+
+        // A foreign explicit-name key on the same App must still be refused.
+        const foreignName = "foreign_existing_key";
+        yield* machines.generateSecretKey({
+          app_name: created.app.appName,
+          secret_name: foreignName,
+          type: "nacl_sign",
+        });
+
+        const refused = yield* Effect.result(
+          stack.deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("TypeReplaceSite");
+              const key = yield* Fly.SecretKey("ExplicitKey", {
+                app,
+                name: keyName,
+                type: "nacl_sign",
+              });
+              const foreign = yield* Fly.SecretKey("ForeignKey", {
+                app,
+                name: foreignName,
+                type: "nacl_sign",
+              });
+              return { app, key, foreign };
+            }),
+          ),
+        );
+        expect(Result.isFailure(refused)).toBe(true);
+        if (Result.isFailure(refused)) {
+          expect(refused.failure).toBeInstanceOf(OwnedBySomeoneElse);
+        }
+
+        yield* stack.destroy();
+        expect(yield* waitAppGone(created.app.appName)).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:secretkey", "live"],
       timeout: 120_000,
     },
   );

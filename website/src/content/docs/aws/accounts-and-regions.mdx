@@ -114,6 +114,19 @@ In CI, the region comes from the environment instead:
 export AWS_REGION=eu-west-1
 ```
 
+To pin a Stack to a region whatever the profile or environment says, provide `AWS.region(...)`:
+
+```typescript title="alchemy.run.ts"
+export default Alchemy.Stack(
+  "App",
+  {
+    providers: AWS.providers().pipe(Layer.provideMerge(AWS.region("eu-west-1"))),
+    state: AWS.state(),
+  },
+  program,
+);
+```
+
 Read the current region inside your Stack when another resource needs it:
 
 ```typescript title="alchemy.run.ts"

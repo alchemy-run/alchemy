@@ -215,11 +215,7 @@ export default EfsBindingsFunction.make(
               port: endpoint.Port,
               issuedAt: endpoint.IssuedAt?.toISOString(),
               mountTokenLength:
-                endpoint.MountToken === undefined
-                  ? 0
-                  : Redacted.isRedacted(endpoint.MountToken)
-                    ? Redacted.value(endpoint.MountToken).length
-                    : endpoint.MountToken.length,
+                endpoint.MountToken === undefined ? 0 : Redacted.value(endpoint.MountToken).length,
             })),
           });
         }

@@ -8,7 +8,6 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Turnstile.Widget" as const;
@@ -76,6 +75,28 @@ export type WidgetProps = {
    * @default false
    */
   offlabel?: boolean;
+  /**
+   * A version number identifying the current secret. Raising it rotates the
+   * secret: Cloudflare issues a new secret for the same sitekey, updated in
+   * place. Lowering it does nothing, and the widget keeps the highest version
+   * it has been rotated to.
+   *
+   * While a previous secret is still valid (two hours after a rotation
+   * without `invalidatePreviousSecret`), Cloudflare refuses another rotation
+   * and the deploy fails.
+   *
+   * @default 1
+   */
+  secretVersion?: number;
+  /**
+   * Whether a rotation invalidates the previous secret immediately. By
+   * default the previous secret keeps working for two hours, so verifiers
+   * can roll over to the new one. Set it when the old secret leaked. It
+   * applies only to a rotation; changing it alone rotates nothing.
+   *
+   * @default false
+   */
+  invalidatePreviousSecret?: boolean;
 };
 
 export type WidgetAttributes = {
@@ -132,6 +153,11 @@ export type WidgetAttributes = {
    * When the widget was last modified.
    */
   modifiedOn: string;
+  /**
+   * The highest secret version this widget has been rotated to. A widget
+   * Alchemy didn't create or rotate reports `1`.
+   */
+  secretVersion: number;
 };
 
 export type Widget = Resource<
@@ -197,6 +223,32 @@ export type WidgetLookup =
  * const secret = widget.secret; // Redacted<string>
  * ```
  *
+ * ### Rotating the secret
+ * Raising `secretVersion` issues a new `secret` for the same sitekey. The
+ * previous secret keeps working for two hours, so verifiers that read
+ * `widget.secret` roll over without rejecting tokens. Cloudflare refuses
+ * another rotation until those two hours pass, unless the previous rotation
+ * set `invalidatePreviousSecret`.
+ *
+ * **Example:** Raise secretVersion to rotate
+ * ```typescript
+ * const widget = yield* Cloudflare.Turnstile.Widget("signup-form", {
+ *   domains: ["example.com"],
+ *   mode: "managed",
+ *   secretVersion: 2, // was 1
+ * });
+ * ```
+ *
+ * **Example:** Rotate a leaked secret and reject the old one now
+ * ```typescript
+ * const widget = yield* Cloudflare.Turnstile.Widget("signup-form", {
+ *   domains: ["example.com"],
+ *   mode: "managed",
+ *   secretVersion: 3,
+ *   invalidatePreviousSecret: true,
+ * });
+ * ```
+ *
  * ### Looking up an existing widget
  * `Widget.lookup` references a widget Alchemy doesn't manage (created in the
  * dashboard or by another stack), found by `sitekey` or `name`. It is read
@@ -240,6 +292,7 @@ export const WidgetProvider = () =>
       if ((news.region ?? "world") !== oldRegion) {
         return { action: "replace" } as const;
       }
+      // Everything else converges in place; raising secretVersion rotates.
       return undefined;
     }),
     lookup: Effect.fn(function* (props) {
@@ -248,15 +301,16 @@ export const WidgetProvider = () =>
         "sitekey" in props ? props.sitekey : (yield* findByName(accountId, props.name))?.sitekey;
       if (sitekey === undefined) return undefined;
       const observed = yield* getWidget(accountId, sitekey);
-      return observed ? toAttributes(observed, accountId) : undefined;
+      return observed ? toAttributes(observed, accountId, 1) : undefined;
     }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
+      const secretVersion = output?.secretVersion ?? 1;
 
       if (output?.sitekey) {
         const observed = yield* getWidget(acct, output.sitekey);
-        return observed ? toAttributes(observed, acct) : undefined;
+        return observed ? toAttributes(observed, acct, secretVersion) : undefined;
       }
       // Cold read — recover from lost state by matching the deterministic
       // physical name. Names are not unique on Cloudflare's side; an exact
@@ -265,13 +319,14 @@ export const WidgetProvider = () =>
       const match = yield* findByName(acct, name);
       if (match) {
         const observed = yield* getWidget(acct, match.sitekey);
-        return observed ? toAttributes(observed, acct) : undefined;
+        return observed ? toAttributes(observed, acct, secretVersion) : undefined;
       }
       return undefined;
     }),
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = yield* createWidgetName(id, news.name);
+      const desiredVersion = news.secretVersion ?? 1;
 
       // Observe — the sitekey cached on `output` is a hint, not a
       // guarantee: a 404 falls through to "missing" and we recreate.
@@ -294,7 +349,7 @@ export const WidgetProvider = () =>
           ephemeralId: news.ephemeralId,
           offlabel: news.offlabel,
         });
-        return toAttributes(created, accountId);
+        return toAttributes(created, accountId, desiredVersion);
       }
 
       // Sync — diff observed cloud state against desired; the update API
@@ -318,16 +373,28 @@ export const WidgetProvider = () =>
         (news.ephemeralId !== undefined && observed.ephemeralId !== news.ephemeralId) ||
         (news.offlabel !== undefined && observed.offlabel !== news.offlabel);
 
-      if (!dirty) {
-        return toAttributes(observed, observed.accountId);
-      }
+      const synced = dirty
+        ? yield* turnstile.updateWidget({
+            accountId: observed.accountId,
+            sitekey: observed.sitekey,
+            ...desired,
+          })
+        : observed;
 
-      const updated = yield* turnstile.updateWidget({
-        accountId: observed.accountId,
-        sitekey: observed.sitekey,
-        ...desired,
-      });
-      return toAttributes(updated, observed.accountId);
+      // Rotate — when the declared secret version moved past the version we
+      // last rotated to, mint a new secret for the same sitekey. Unless
+      // `invalidatePreviousSecret` is set, the previous secret stays valid
+      // for two hours.
+      const priorVersion = output?.secretVersion ?? olds?.secretVersion ?? 1;
+      const rotated =
+        desiredVersion > priorVersion
+          ? yield* turnstile.rotateWidgetSecret({
+              accountId: observed.accountId,
+              sitekey: observed.sitekey,
+              invalidateImmediately: news.invalidatePreviousSecret ?? false,
+            })
+          : synced;
+      return toAttributes(rotated, observed.accountId, Math.max(desiredVersion, priorVersion));
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* turnstile
@@ -352,7 +419,7 @@ export const WidgetProvider = () =>
         sitekeys,
         (sitekey) =>
           getWidget(accountId, sitekey).pipe(
-            Effect.map((w) => (w ? toAttributes(w, accountId) : undefined)),
+            Effect.map((w) => (w ? toAttributes(w, accountId, 1) : undefined)),
           ),
         { concurrency: 10 },
       );
@@ -403,11 +470,13 @@ const toAttributes = (
   widget:
     | turnstile.GetWidgetResponse
     | turnstile.CreateWidgetResponse
-    | turnstile.UpdateWidgetResponse,
+    | turnstile.UpdateWidgetResponse
+    | turnstile.RotateWidgetSecretResponse,
   accountId: string,
+  secretVersion: number,
 ): WidgetAttributes => ({
   sitekey: widget.sitekey,
-  secret: toRedacted(widget.secret),
+  secret: widget.secret,
   accountId,
   name: widget.name,
   // Distilled widens generated string enums to open unions (`string & {}`).
@@ -420,4 +489,5 @@ const toAttributes = (
   offlabel: widget.offlabel,
   createdOn: widget.createdOn,
   modifiedOn: widget.modifiedOn,
+  secretVersion,
 });

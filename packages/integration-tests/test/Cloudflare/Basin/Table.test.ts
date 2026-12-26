@@ -257,7 +257,7 @@ test.provider(
         namespace: table.namespace,
         tableName: table.tableName,
       };
-      const live1 = yield* basin.getNamespacesTablesMaintenanceConfig(key);
+      const live1 = yield* basin.getNamespaceTableMaintenanceConfig(key);
       expect(live1.maintenanceConfig.compaction?.state).toEqual("enabled");
       expect(live1.maintenanceConfig.compaction?.targetSizeMb).toEqual("256");
       expect(live1.maintenanceConfig.snapshotExpiration?.state).toEqual("enabled");
@@ -278,7 +278,7 @@ test.provider(
           catalogMaintenance,
         ),
       );
-      const live2 = yield* basin.getNamespacesTablesMaintenanceConfig(key);
+      const live2 = yield* basin.getNamespaceTableMaintenanceConfig(key);
       expect(live2.maintenanceConfig.compaction?.state).toEqual("disabled");
       expect(live2.maintenanceConfig.snapshotExpiration?.maxSnapshotAge).toEqual("36h");
       expect(live2.maintenanceConfig.snapshotExpiration?.minSnapshotsToKeep).toEqual(7);

@@ -68,11 +68,11 @@ export const FetchServerHttp = Layer.effect(
       const headers = Effect.gen(function* () {
         if (runtime === undefined) return {};
         const key = yield* runtime.get<string>(PROXY_ENV.key);
-        const secret = yield* runtime.get<string | Redacted.Redacted<string>>(PROXY_ENV.secret);
+        const secret = yield* runtime.get<Redacted.Redacted<string>>(PROXY_ENV.secret);
         if (key === undefined || secret === undefined) return {};
         return {
           "Modal-Key": key,
-          "Modal-Secret": Redacted.isRedacted(secret) ? Redacted.value(secret) : secret,
+          "Modal-Secret": Redacted.value(secret),
         };
       });
       const client = {

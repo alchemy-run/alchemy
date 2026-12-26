@@ -1,5 +1,5 @@
 import { Unowned } from "alchemy/AdoptPolicy";
-import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
@@ -8,6 +8,7 @@ import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -711,15 +712,7 @@ export const ServiceProvider = () =>
           return owned ? attrs : Unowned(attrs);
         }),
         diff: Effect.fn(function* ({ id, instanceId, news: desired, olds, output }) {
-          // A bundled program's runtime exports stay unevaluated while
-          // planning. The content hash below stands for them, so they must
-          // not stop a code change from reaching it.
-          const news =
-            typeof desired === "object" && desired !== null && "exports" in desired
-              ? (Object.assign({}, desired, {
-                  exports: stripEffects(desired.exports),
-                }) as typeof desired)
-              : desired;
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
 
           const oldDesired = yield* normalizeDesired(id, olds, instanceId);
@@ -1160,12 +1153,7 @@ const normalizeImageId = (image: Service.Image): string | undefined =>
 const normalizeEnvironment = (
   environment: Record<string, string | Redacted.Redacted<string>> | undefined,
 ) =>
-  Object.fromEntries(
-    Object.entries(environment ?? {}).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  Object.fromEntries(Object.entries(environment ?? {}).map(([key, value]) => [key, reveal(value)]));
 
 /** Platform-injected env (`props.env`) after Output resolution. */
 const normalizeBoundEnv = (env: Record<string, any> | undefined): Record<string, string> =>

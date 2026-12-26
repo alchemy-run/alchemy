@@ -134,8 +134,8 @@ export interface UserPoolClient extends Resource<
   "AWS.Cognito.UserPoolClient",
   UserPoolClientProps,
   {
-    /** The generated app client ID. */
-    clientId: string;
+    /** The generated app client ID (Cognito marks it sensitive). */
+    clientId: Redacted.Redacted<string>;
     /** The client secret; defined only when `generateSecret` is true. */
     clientSecret: Redacted.Redacted<string> | undefined;
     /** The name of the app client. */
@@ -157,7 +157,7 @@ export type UserPoolClientLookup =
       /** The user pool the client belongs to. */
       userPoolId: string;
       /** The client's id. */
-      clientId: string;
+      clientId: Redacted.Redacted<string>;
     }
   | {
       /** The user pool the client belongs to. */
@@ -234,9 +234,6 @@ export type UserPoolClientLookup =
  * @resource
  */
 export const UserPoolClient = Resource<UserPoolClient>("AWS.Cognito.UserPoolClient");
-
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
 
 /** The mutable desired state, in wire shape — used both as the update body
  * and (against the observed client) for drift detection. */
@@ -322,7 +319,10 @@ export const UserPoolClientProvider = () =>
         return props.clientName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
       });
 
-      const describeClient = Effect.fn(function* (userPoolId: string, clientId: string) {
+      const describeClient = Effect.fn(function* (
+        userPoolId: string,
+        clientId: Redacted.Redacted<string>,
+      ) {
         return yield* cip
           .describeUserPoolClient({
             UserPoolId: userPoolId,
@@ -349,18 +349,15 @@ export const UserPoolClientProvider = () =>
           .flatMap((page) => page.UserPoolClients ?? [])
           .find((client) => client.ClientName === clientName);
         if (match?.ClientId === undefined) return undefined;
-        return yield* describeClient(userPoolId, plain(match.ClientId)!);
+        return yield* describeClient(userPoolId, match.ClientId);
       });
 
-      const attributesOf = (client: cip.UserPoolClientType) => {
-        const secret = plain(client.ClientSecret);
-        return {
-          clientId: plain(client.ClientId)!,
-          clientSecret: secret === undefined ? undefined : Redacted.make(secret),
-          clientName: client.ClientName!,
-          userPoolId: client.UserPoolId!,
-        };
-      };
+      const attributesOf = (client: cip.UserPoolClientType) => ({
+        clientId: client.ClientId!,
+        clientSecret: client.ClientSecret,
+        clientName: client.ClientName!,
+        userPoolId: client.UserPoolId!,
+      });
 
       return UserPoolClient.Provider.of({
         stables: ["clientId", "userPoolId"],
@@ -436,7 +433,7 @@ export const UserPoolClientProvider = () =>
             observed = yield* cip
               .updateUserPoolClient({
                 UserPoolId: userPoolId,
-                ClientId: plain(observed.ClientId)!,
+                ClientId: observed.ClientId!,
                 ClientName: clientName,
                 ...desiredConfig(news),
               })
@@ -444,7 +441,7 @@ export const UserPoolClientProvider = () =>
           }
 
           const attrs = attributesOf(observed);
-          yield* session.note(attrs.clientId);
+          yield* session.note(attrs.clientName);
           return attrs;
         }),
 

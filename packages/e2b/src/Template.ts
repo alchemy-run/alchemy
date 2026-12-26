@@ -8,7 +8,7 @@ import type { DockerfileBuild } from "@alchemy.run/docker/ImageSource";
 import * as templates from "@distilled.cloud/e2b/templates";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import {
   checkMountSupport,
   collectMountCapabilities,
@@ -507,7 +507,8 @@ export const TemplateProvider = () =>
     Effect.gen(function* () {
       return {
         stables: ["templateId", "name"],
-        diff: Effect.fn(function* ({ id, olds, news, output }) {
+        diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
           const name = output?.name ?? (yield* e2bName(id, olds?.name));
           if (news.name !== undefined && news.name !== name) return { action: "replace" } as const;

@@ -93,7 +93,10 @@ export const makeReadVectorizeClient = ({
   getIndex: (name) =>
     authorize(
       Effect.gen(function* () {
-        const index = yield* vectorize.getIndex({ accountId: yield* accountId, indexName: name });
+        const index = yield* vectorize.getVectorize({
+          accountId: yield* accountId,
+          indexName: name,
+        });
         return toVectorizeIndexInfo(index);
       }).pipe(Effect.catchTag(["NotFound", "Gone"], () => Effect.succeed(undefined))),
     ),
@@ -101,7 +104,7 @@ export const makeReadVectorizeClient = ({
     authorize(
       Effect.gen(function* () {
         const all = yield* Stream.runCollect(
-          vectorize.listIndexes.items({ accountId: yield* accountId }),
+          vectorize.listVectorize.items({ accountId: yield* accountId }),
         );
         return Array.from(all).map(toVectorizeIndexInfo);
       }),

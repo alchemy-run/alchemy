@@ -148,7 +148,7 @@ test.provider(
       // Out-of-band: the config exists on real Cloudflare and fronts the
       // Neon origin.
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const config = yield* hyperdrive.getConfig({
+      const config = yield* hyperdrive.getHyperdrive({
         accountId,
         hyperdriveId: deployed.connection.hyperdriveId,
       });
@@ -166,7 +166,7 @@ test.provider(
 
       // Destroy deleted the real config (stamped live mode).
       const gone = yield* hyperdrive
-        .getConfig({
+        .getHyperdrive({
           accountId,
           hyperdriveId: deployed.connection.hyperdriveId,
         })
@@ -237,7 +237,7 @@ test.provider(
 
           yield* stack.destroy();
 
-          const survived = yield* hyperdrive.getConfig({ accountId, hyperdriveId: created.id });
+          const survived = yield* hyperdrive.getHyperdrive({ accountId, hyperdriveId: created.id });
           expect(survived.id).toBe(created.id);
         }),
       );

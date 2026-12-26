@@ -109,7 +109,10 @@ export const SandboxProvider = () =>
     nuke: { skip: true },
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
-      return Option.getOrUndefined(Option.map(yield* observeMicrovm(output.sandboxId), toAttrs));
+      return (yield* observeMicrovm(output.sandboxId)).pipe(
+        Option.map(toAttrs),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

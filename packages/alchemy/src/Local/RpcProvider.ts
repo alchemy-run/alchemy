@@ -174,6 +174,7 @@ export const effect = <
   LogsReq = never,
   ListReq = never,
   LookupReq = never,
+  PrepareReq = never,
 >(
   cls: ResourceClassLike<R> | Platform<R, any, any, any, any, any>,
   providersUrl: string,
@@ -193,6 +194,7 @@ export const effect = <
     never,
     Req
   >,
+  options?: RpcProviderOptions<R, PrepareReq>,
 ) =>
   Provider.effect(
     cls,
@@ -281,23 +283,89 @@ export const effect = <
           if (!Predicate.isFunction(value)) return value;
           return (...args: any[]) =>
             prop === "tail"
-              ? Stream.unwrap(
-                  Effect.map(callingProvider, (provider) => (provider as any)[prop](...args)),
+              ? callingProvider.pipe(
+                  Effect.map((provider) => (provider as any)[prop](...args)),
+                  Stream.unwrap,
                 )
               : // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- forwards any provider lifecycle method by name
                 Effect.flatMap(callingProvider, (provider) => (provider as any)[prop](...args));
         },
       });
-    }),
+    }).pipe(
+      // Applies the Prepare hooks in the calling process, before the
+      // lifecycle calls they wrap.
+      Effect.flatMap((provider) =>
+        options?.prepare === undefined
+          ? Effect.succeed(provider)
+          : Effect.map(options.prepare, (hooks): typeof provider => ({
+              ...provider,
+              diff:
+                provider.diff &&
+                ((input) =>
+                  Effect.flatMap(hooks.props(input), (news) => provider.diff!({ ...input, news }))),
+              reconcile: (input) =>
+                Effect.flatMap(hooks.props(input), (news) =>
+                  provider.reconcile({ ...input, news }),
+                ),
+              delete: (input) => Effect.andThen(hooks.release(input), provider.delete(input)),
+            })),
+      ),
+    ),
   );
+
+/**
+ * Hooks that run in the process calling an RPC provider, around the
+ * lifecycle calls that cross to it.
+ *
+ * Props reach an RPC provider as plain data: the sidecar boundary turns
+ * functions into `null`, and the provider's `stripEffects` drops them (and
+ * every other non-plain value) even in-process. A provider whose props can
+ * carry such values (a Worker's rolldown plugins) lowers them in `props`,
+ * where they are still intact, into plain data the provider can use.
+ */
+export interface Prepare<R extends ResourceLike> {
+  /**
+   * Rewrites the props `diff` and `reconcile` receive. Return them unchanged
+   * when there is nothing to lower; unresolved props are passed in too (plan
+   * time), and must come back unchanged. It runs on every plan, so unlike a
+   * provider's `diff` it may do work with effects (start a bundler) when a
+   * noop plan would otherwise never reach `reconcile`.
+   */
+  readonly props: (input: {
+    readonly id: string;
+    readonly fqn: string;
+    readonly instanceId: string;
+    readonly news: R["Props"];
+  }) => Effect.Effect<R["Props"], Provider.ProviderError>;
+  /**
+   * Runs before `delete`: stops what `props` started for this instance
+   * (a watcher), so nothing writes for a resource being deleted.
+   */
+  readonly release: (input: {
+    readonly id: string;
+    readonly fqn: string;
+    readonly instanceId: string;
+  }) => Effect.Effect<void>;
+}
+
+export interface RpcProviderOptions<R extends ResourceLike, PrepareReq = never> {
+  /**
+   * Builds the {@link Prepare} hooks, in the provider layer's scope, so
+   * fibers they fork live as long as the provider does. Every process that
+   * builds the provider builds them; the sidecar's run on props already
+   * lowered by the calling process.
+   */
+  readonly prepare?: Effect.Effect<Prepare<R>, never, PrepareReq>;
+}
 
 const stackKey = (stack: { readonly name: string; readonly stage: string }) =>
   `${stack.name}\u0000${stack.stage}`;
 
 const layerFallback = <I, S>(service: Context.Key<I, S>, defaultValue: NoInfer<S>) =>
-  Layer.effect(
-    service,
-    Effect.serviceOption(service).pipe(Effect.map(Option.getOrElse(() => defaultValue))),
+  service.pipe(
+    Effect.serviceOption,
+    Effect.map(Option.getOrElse(() => defaultValue)),
+    Layer.effect(service),
   );
 
 /**

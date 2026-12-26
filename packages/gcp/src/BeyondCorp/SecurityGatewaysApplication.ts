@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -16,7 +17,6 @@ import {
   encodeOwnershipLine,
   expandName,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   listAtLocation,
   normalizeLocation,
@@ -444,10 +444,11 @@ export const SecurityGatewaysApplicationProvider = () =>
 
       const mask = fieldMask([
         (current.displayName ?? "") !== desiredDisplayName && "display_name",
-        fingerprint(toMatchers(current.endpointMatchers)) !== fingerprint(endpointMatchers) &&
-          "endpoint_matchers",
+        stablePrunedJson(toMatchers(current.endpointMatchers)) !==
+          stablePrunedJson(endpointMatchers) && "endpoint_matchers",
         (current.schema ?? "") !== (news.schema ?? "") && "schema",
-        fingerprint(toUpstreams(current.upstreams)) !== fingerprint(upstreams) && "upstreams",
+        stablePrunedJson(toUpstreams(current.upstreams)) !== stablePrunedJson(upstreams) &&
+          "upstreams",
       ]);
 
       if (mask.length > 0) {

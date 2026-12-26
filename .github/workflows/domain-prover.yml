@@ -1,19 +1,24 @@
 name: Domain prover
 
 # The prover's own tests, with the gate that every function and branch of it is
-# run. Only a change to the Domain package, or to the example it is checked
+# run. Only a change to symbolic, to the Domain package that reads
+# aggregates and decisions on top of it, or to the example they are checked
 # against, starts them.
 
 on:
   push:
     branches: [main]
     paths:
+      - "crates/**"
+      - "packages/symbolic/**"
       - "packages/domain/**"
       - "examples/cloudflare-domain/packages/domain/**"
       - ".github/workflows/domain-prover.yml"
   pull_request:
     types: [opened, reopened, synchronize]
     paths:
+      - "crates/**"
+      - "packages/symbolic/**"
       - "packages/domain/**"
       - "examples/cloudflare-domain/packages/domain/**"
       - ".github/workflows/domain-prover.yml"
@@ -27,9 +32,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The Domain prover's conformance, misuse and model tests, in four parts side
-  # by side. Each part keeps its coverage; `prover-coverage` merges them and
-  # holds the gate of every function and branch.
+  # symbolic's conformance, misuse and model tests, in four parts side by
+  # side. Each part keeps its coverage; `prover-coverage` merges them and holds
+  # the gate of every function and branch. The Domain prover's own tests, and
+  # the bank example's, run in `engine-coverage-part`.
   prover:
     name: Part ${{ matrix.part }}/4
     runs-on: blacksmith-8vcpu-ubuntu-2404
@@ -56,24 +62,127 @@ jobs:
       - name: Build
         run: pnpm typecheck
 
-      - name: Run Domain prover tests
-        working-directory: packages/domain
+      - name: Run symbolic tests
+        working-directory: packages/symbolic
         run: pnpm exec vitest run --coverage --shard=${{ matrix.part }}/4 --reporter=default --reporter=blob
         env:
           MISUSE: "1"
           PROVER_PART: "1"
 
-      - name: Run the bank example's domain tests
-        if: matrix.part == 1
-        working-directory: examples/cloudflare-domain/packages/domain
-        run: pnpm exec vitest run
-
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: prover-${{ matrix.part }}
-          path: packages/domain/.vitest/blob
+          path: packages/symbolic/.vitest/blob
           include-hidden-files: true
           retention-days: 1
+
+  # How much of the native engine the Domain tests and the bank example run, held to a
+  # least: `crates/symbolic/coverage.sh` builds an engine that counts what it runs. The engine
+  # is built once, the tests run in parts side by side on it, and what each part counted is
+  # merged and held to the least at the end.
+  engine-coverage-build:
+    name: Engine coverage build
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout distilled
+        run: git submodule update --init --depth=1 --checkout -- submodules/distilled
+
+      # The engine is built with the installed `effect`'s code, read from node_modules.
+      - name: Setup pnpm, Node.js, Bun and install dependencies
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
+        with:
+          cache: true
+          install: true
+          require-lockfile: true
+
+      - name: Build the engine that counts what it runs
+        run: crates/symbolic/coverage.sh build
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: engine-coverage-engine
+          path: crates/target/coverage/release/symbolic
+          retention-days: 1
+
+  engine-coverage-part:
+    name: Engine coverage ${{ matrix.part.name }}
+    needs: engine-coverage-build
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # The engine that counts what it runs is several times slower than a release build.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: "domain 1/4", run: "domain 1/4" }
+          - { name: "domain 2/4", run: "domain 2/4" }
+          - { name: "domain 3/4", run: "domain 3/4" }
+          - { name: "domain 4/4", run: "domain 4/4" }
+          - { name: "bank", run: "bank" }
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout distilled
+        run: git submodule update --init --depth=1 --checkout -- submodules/distilled
+
+      - name: Setup pnpm, Node.js, Bun and install dependencies
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
+        with:
+          cache: true
+          install: true
+          require-lockfile: true
+
+      # Emits distilled's `lib/`, which the packages the tests import resolve under Node.
+      - name: Build
+        run: pnpm typecheck
+
+      # The engine's proofs ask a solver: without one it proves nothing.
+      - name: Install z3
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: engine-coverage-engine
+          path: crates/target/coverage/release
+
+      - name: Run the tests on the engine that counts
+        run: |
+          chmod +x crates/target/coverage/release/symbolic
+          crates/symbolic/coverage.sh run ${{ matrix.part.run }}
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: engine-coverage-${{ strategy.job-index }}
+          path: crates/target/coverage/counted
+          retention-days: 1
+
+  engine-coverage:
+    name: Engine coverage
+    needs: engine-coverage-part
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: engine-coverage-engine
+          path: crates/target/coverage/release
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: engine-coverage-[0-9]*
+          path: crates/target/coverage/counted
+          merge-multiple: true
+
+      - name: The tests run the least of the engine they are held to
+        run: crates/symbolic/coverage.sh report crates/target/coverage/counted
 
   prover-coverage:
     name: Coverage
@@ -97,9 +206,9 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: prover-*
-          path: packages/domain/.vitest/blob
+          path: packages/symbolic/.vitest/blob
           merge-multiple: true
 
       - name: Every function and branch of the prover is run
-        working-directory: packages/domain
+        working-directory: packages/symbolic
         run: pnpm exec vitest --merge-reports --coverage

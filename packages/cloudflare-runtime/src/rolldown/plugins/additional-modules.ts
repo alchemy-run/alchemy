@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import MagicString from "magic-string";
 import type {
@@ -34,22 +35,21 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
   // Built-in rules see the same imports as without user rules. User rules
   // only claim plain imported files: entries, externals, virtual ids and
   // query imports (`?init`, `?raw`, ...) belong to other plugins.
-  const matchType = (
-    source: string,
-    resolved: { id: string; external?: boolean | string },
+  const userType = (
+    id: string,
+    resolved: { external?: boolean | string },
     importer: string | undefined,
   ) => {
     const userRule =
-      importer && !resolved.external && isPlainFile(resolved.id)
-        ? userRules.find((rule) => rule.test(sanitizePath(resolved.id)))
+      importer && !resolved.external && isPlainFile(id)
+        ? userRules.find((rule) => rule.test(sanitizePath(id)))
         : undefined;
-    if (userRule) {
-      return userRule.type ?? uploadedType(resolved.id) ?? "Data";
-    }
-    return builtinFilter.some((pattern) => pattern.test(source))
-      ? MODULE_RULES.find((rule) => rule.pattern.test(resolved.id))?.type
-      : undefined;
+    return userRule && (userRule.type ?? uploadedType(id) ?? "Data");
   };
+  const builtinType = (source: string, id: string) =>
+    builtinFilter.some((pattern) => pattern.test(source))
+      ? MODULE_RULES.find((rule) => rule.pattern.test(id))?.type
+      : undefined;
   return {
     vite: {
       enforce: "pre",
@@ -62,7 +62,7 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
     },
     shared: {
       resolveId: {
-        // User rules match the resolved path, so they can't narrow the filter.
+        // User rules match the file's path, not the source, so they can't narrow the filter.
         filter: userRules.length ? { id: { exclude: /^\0/ } } : { id: builtinFilter },
         async handler(source, importer, options) {
           const resolved = await this.resolve(source, importer, options);
@@ -70,13 +70,28 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
             return;
           }
 
-          const type = matchType(source, resolved, importer);
+          // Rules see the path as imported (`types.txt` → `types.d.ts` is
+          // Text). User rules also see the real path, so a glob over a
+          // symlinked directory's real location still wins over the built-ins.
+          const imported = await importedPath(source, resolved.id, importer);
+          const userImported = userType(imported, resolved, importer);
+          const userReal =
+            userImported || imported === resolved.id
+              ? undefined
+              : userType(resolved.id, resolved, importer);
+          const id = userReal ? resolved.id : imported;
+          const type = userImported ?? userReal ?? builtinType(source, imported);
           if (!type) {
             return resolved;
           }
 
-          const filePath = sanitizePath(resolved.id);
-          additionalModulePaths.add(filePath);
+          const filePath = sanitizePath(id);
+          // In dev, Vite resolves each environment's `input`, which defaults to
+          // the client's `index.html`; recording an entry would restart the
+          // server whenever `index.html` changes.
+          if (!options.isEntry) {
+            additionalModulePaths.add(filePath);
+          }
 
           return {
             id: moduleReferenceId(type, filePath),
@@ -153,6 +168,29 @@ function uniqueFileName(name: string, type: ModuleType, content: string) {
 
 function isPlainFile(id: string) {
   return path.isAbsolute(id) && !/[?#]/.test(id.replace(/\?module$/, ""));
+}
+
+/**
+ * The path a relative import names when it reaches the resolved file
+ * through a symlink, and the resolved id otherwise. Resolution follows
+ * symlinks, but rules match a file by the path it is imported as
+ * (`types.txt` → `types.d.ts` is Text), as in Wrangler.
+ */
+async function importedPath(source: string, id: string, importer: string | undefined) {
+  if (!importer || !/^\.\.?\//.test(source)) return id;
+  // Compare without a query (`?module`) and with `/` separators: Vite ids
+  // use `/` on Windows, where `realpath` returns `\`.
+  const file = sanitizePath(id);
+  const imported = path.resolve(path.dirname(sanitizePath(importer)), sanitizePath(source));
+  if (toPosixPath(imported) === toPosixPath(file)) return id;
+  return realpath(imported).then(
+    (real) => {
+      if (toPosixPath(real) !== toPosixPath(file)) return id;
+      const styled = path.sep === "\\" && !file.includes("\\") ? toPosixPath(imported) : imported;
+      return `${styled}${id.slice(file.length)}`;
+    },
+    () => id,
+  );
 }
 
 function moduleReferenceId(type: ModuleType, id: string) {

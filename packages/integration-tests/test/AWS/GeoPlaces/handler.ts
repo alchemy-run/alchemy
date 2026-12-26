@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -42,7 +43,7 @@ export default GeoPlacesTestFunction.make(
 
         if (request.method === "GET" && pathname === "/autocomplete") {
           const result = yield* autocomplete({
-            QueryText: "1600 Pennsylvania",
+            QueryText: Redacted.make("1600 Pennsylvania"),
             MaxResults: 5,
           });
           const items = result.ResultItems ?? [];
@@ -54,7 +55,7 @@ export default GeoPlacesTestFunction.make(
 
         if (request.method === "GET" && pathname === "/geocode") {
           const result = yield* geocode({
-            QueryText: "1600 Pennsylvania Ave NW, Washington, DC",
+            QueryText: Redacted.make("1600 Pennsylvania Ave NW, Washington, DC"),
             MaxResults: 1,
           });
           const items = result.ResultItems ?? [];
@@ -67,7 +68,7 @@ export default GeoPlacesTestFunction.make(
         if (request.method === "GET" && pathname === "/get-place") {
           // GetPlace needs a PlaceId — resolve one via Geocode first.
           const geocoded = yield* geocode({
-            QueryText: "Space Needle, Seattle, WA",
+            QueryText: Redacted.make("Space Needle, Seattle, WA"),
             MaxResults: 1,
           });
           const placeId = geocoded.ResultItems?.[0]?.PlaceId;
@@ -115,7 +116,7 @@ export default GeoPlacesTestFunction.make(
 
         if (request.method === "GET" && pathname === "/search-text") {
           const result = yield* searchText({
-            QueryText: "Space Needle, Seattle, WA",
+            QueryText: Redacted.make("Space Needle, Seattle, WA"),
             MaxResults: 5,
             // SearchText requires exactly one of BiasPosition,
             // Filter.BoundingBox, or Filter.Circle. [longitude, latitude]
@@ -130,7 +131,7 @@ export default GeoPlacesTestFunction.make(
 
         if (request.method === "GET" && pathname === "/suggest") {
           const result = yield* suggest({
-            QueryText: "coffee",
+            QueryText: Redacted.make("coffee"),
             // [longitude, latitude] — downtown Seattle.
             BiasPosition: [-122.3493, 47.6205],
             MaxResults: 5,

@@ -1,5 +1,5 @@
 import * as LocalFlagship from "@alchemy.run/cloudflare-runtime/core/bindings/flagship";
-import * as flagship from "@distilled.cloud/cloudflare/flagship";
+import * as flagship from "@distilled.cloud/cloudflare/unstable/flagship";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";

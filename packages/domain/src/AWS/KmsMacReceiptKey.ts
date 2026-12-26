@@ -5,6 +5,7 @@ import { VerifyMac } from "@alchemy.run/aws/KMS/VerifyMac";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import { ReceiptKey, ReceiptKeyError, signedBytes } from "../ReceiptKey.ts";
 
@@ -55,7 +56,7 @@ export const KmsMacReceiptKey = <E = never, R = never>(
       return ReceiptKey.of({
         sign: Effect.fn(function* (write) {
           const made = yield* generate({
-            Message: signedBytes(write),
+            Message: Redacted.make(signedBytes(write)),
             MacAlgorithm: "HMAC_SHA_256",
           }).pipe(Effect.mapError(failed));
           if (made.Mac === undefined) {
@@ -68,7 +69,7 @@ export const KmsMacReceiptKey = <E = never, R = never>(
           // A signature that is not base64url is not this key's.
           if (Result.isFailure(mac)) return false;
           const checked = yield* verify({
-            Message: signedBytes(write),
+            Message: Redacted.make(signedBytes(write)),
             Mac: mac.success,
             MacAlgorithm: "HMAC_SHA_256",
           }).pipe(

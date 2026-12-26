@@ -7,9 +7,6 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { ServerlessResources, ServerlessResourcesLive } from "./serverless-resources.ts";
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const PASSWORD = "Alchemy-Smoke-Passw0rd!";
 
 /**
@@ -97,11 +94,11 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
           const username = url.searchParams.get("username") ?? "smoke-user";
           yield* admin
             .adminCreateUser({
-              Username: username,
+              Username: Redacted.make(username),
               MessageAction: "SUPPRESS",
               UserAttributes: [
-                { Name: "email", Value: `${username}@example.com` },
-                { Name: "email_verified", Value: "true" },
+                { Name: "email", Value: Redacted.make(`${username}@example.com`) },
+                { Name: "email_verified", Value: Redacted.make("true") },
               ],
             })
             .pipe(
@@ -109,8 +106,8 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
               Effect.catchTag("UsernameExistsException", () => Effect.void),
             );
           yield* admin.adminSetUserPassword({
-            Username: username,
-            Password: PASSWORD,
+            Username: Redacted.make(username),
+            Password: Redacted.make(PASSWORD),
             Permanent: true,
           });
           const signIn = yield* auth.initiateAuth({
@@ -118,8 +115,8 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
             AuthParameters: { USERNAME: username, PASSWORD },
           });
           return yield* HttpServerResponse.json({
-            idToken: plain(signIn.AuthenticationResult?.IdToken),
-            accessToken: plain(signIn.AuthenticationResult?.AccessToken),
+            idToken: signIn.AuthenticationResult?.IdToken?.pipe(Redacted.value),
+            accessToken: signIn.AuthenticationResult?.AccessToken?.pipe(Redacted.value),
             tokenType: signIn.AuthenticationResult?.TokenType,
           });
         }
@@ -161,12 +158,12 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
             return HttpServerResponse.text("Missing key", { status: 400 });
           }
           const contentType = url.searchParams.get("contentType");
-          const presignedUrl = yield* presignPutObject({
-            key,
+          const presigned = yield* presignPutObject({
+            Key: key,
             expiresIn: 300,
-            contentType: contentType ?? undefined,
+            ContentType: contentType ?? undefined,
           });
-          return yield* HttpServerResponse.json({ url: presignedUrl });
+          return yield* HttpServerResponse.json({ url: presigned.url });
         }
 
         if (request.method === "POST" && pathname === "/enqueue") {
@@ -182,12 +179,12 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
         if (request.method === "POST" && pathname === "/compute") {
           const body = (yield* request.json) as unknown;
           const result = yield* startSyncExecution({
-            input: JSON.stringify(body),
+            input: Redacted.make(JSON.stringify(body)),
           });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
-            error: plain(result.error),
+            output: result.output?.pipe(Redacted.value),
+            error: result.error?.pipe(Redacted.value),
           });
         }
 

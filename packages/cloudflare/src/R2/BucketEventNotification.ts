@@ -287,7 +287,7 @@ export const BucketEventNotificationProvider = () =>
             );
         }
         yield* r2
-          .putBucketEventNotification({
+          .createBucketEventNotification({
             accountId: acct,
             bucketName,
             queueId,

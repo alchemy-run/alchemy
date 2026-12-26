@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -155,7 +156,7 @@ export default AuditManagerTestFunction.make(
 
         if (request.method === "GET" && pathname === "/upload-url") {
           const result = yield* getEvidenceFileUploadUrl({
-            fileName: "alchemy-evidence.txt",
+            fileName: Redacted.make("alchemy-evidence.txt"),
           }).pipe(
             Effect.map((r) => ({
               ok: true as const,

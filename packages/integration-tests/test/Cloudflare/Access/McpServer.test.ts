@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as mcp from "@distilled.cloud/cloudflare/unstable/mcp";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
@@ -176,8 +177,8 @@ test.provider(
 
 // Read a server out-of-band, mapping "gone" to undefined.
 const getLiveServer = (accountId: string, id: string) =>
-  zeroTrust
-    .readAccessAiControlMcpServer({ accountId, id })
+  mcp
+    .readServer({ accountId, id })
     .pipe(Effect.catchTag("McpServerNotFound", () => Effect.succeed(undefined)));
 
 test.provider(
@@ -186,8 +187,8 @@ test.provider(
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
       yield* stack.destroy();
-      const error = yield* zeroTrust
-        .readAccessAiControlMcpServer({
+      const error = yield* mcp
+        .readServer({
           accountId,
           id: "alchemy-test-mcp-server-id-is-too-long",
         })
@@ -521,7 +522,7 @@ test.provider(
       const { accountId } = yield* yield* CloudflareEnvironment;
       yield* stack.destroy();
       const serverId = testName("alchemy-test-mcp-adoption");
-      const external = yield* zeroTrust.createAccessAiControlMcpServer({
+      const external = yield* mcp.createServer({
         accountId,
         id: serverId,
         hostname: HOSTNAME,
@@ -563,7 +564,7 @@ test.provider(
         Effect.ensuring(
           // This test creates its fixture outside the stack. Reclaim that
           // exact fixture even if the adoption assertion fails.
-          zeroTrust.deleteAccessAiControlMcpServer({ accountId, id: serverId }).pipe(
+          mcp.deleteServer({ accountId, id: serverId }).pipe(
             Effect.catchTag("McpServerNotFound", () => Effect.void),
             Effect.orDie,
           ),
@@ -667,7 +668,7 @@ test.provider(
           sync: false,
         });
       const initial = yield* stack.deploy(resource("Before deletion"));
-      yield* zeroTrust.deleteAccessAiControlMcpServer({
+      yield* mcp.deleteServer({
         accountId,
         id: initial.serverId,
       });
@@ -723,10 +724,10 @@ test.provider(
       const ready =
         initial.status === "ready"
           ? initial
-          : yield* zeroTrust.syncAccessAiControlMcpServer({ accountId, id: initial.serverId }).pipe(
+          : yield* mcp.syncServer({ accountId, id: initial.serverId }).pipe(
               Effect.catchTag("McpServerSyncFailure", () => Effect.void),
               Effect.andThen(
-                zeroTrust.readAccessAiControlMcpServer({
+                mcp.readServer({
                   accountId,
                   id: initial.serverId,
                 }),
@@ -741,13 +742,13 @@ test.provider(
       expect(ready.status).toEqual("ready");
       expect(ready.tools.map((tool) => tool.name)).toContain("authenticated_v1");
       // A rejected upstream credential must retain the complete failure body.
-      yield* zeroTrust.updateAccessAiControlMcpServer({
+      yield* mcp.updateServer({
         accountId,
         id: initial.serverId,
-        authCredentials: "invalid-credential",
+        authCredentials: Redacted.make("invalid-credential"),
       });
-      const failure = yield* zeroTrust
-        .syncAccessAiControlMcpServer({
+      const failure = yield* mcp
+        .syncServer({
           accountId,
           id: initial.serverId,
         })

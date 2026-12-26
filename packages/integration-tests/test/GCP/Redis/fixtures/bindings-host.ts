@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { serveProbes } from "../../bindingHost.ts";
 
 /**
@@ -34,7 +35,11 @@ const instanceProbes = Effect.gen(function* () {
   const readWrite = yield* GCP.Redis.ReadWriteRedis(Cache);
   return {
     getInstance: getInstance(),
-    getAuthString: getAuthString(),
+    getAuthString: getAuthString().pipe(
+      Effect.map(({ authString }) => ({
+        authString: authString === undefined ? undefined : Redacted.value(authString),
+      })),
+    ),
     writeRedis: Effect.gen(function* () {
       yield* write.set(WRITTEN_KEY, WRITTEN_VALUE);
       return { incremented: yield* write.incr("bindings:counter") };

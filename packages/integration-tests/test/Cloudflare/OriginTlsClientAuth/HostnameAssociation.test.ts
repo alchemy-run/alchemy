@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as originTls from "@distilled.cloud/cloudflare/origin-tls-client-auth";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -43,7 +43,7 @@ const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 // Read a hostname's association out-of-band; "never configured" (404 / code
 // 1553) and "voided" (`enabled: null`) both read as undefined.
 const getAssociation = (zoneId: string, hostname: string) =>
-  originTls.getHostname({ zoneId, hostname }).pipe(
+  ssl.getOriginTlsClientAuthHostname({ zoneId, hostname }).pipe(
     Effect.map((assoc) =>
       assoc.enabled === null || assoc.enabled === undefined ? undefined : assoc,
     ),
@@ -61,8 +61,11 @@ const voidAssociation = (zoneId: string, hostname: string) =>
   Effect.gen(function* () {
     const observed = yield* getAssociation(zoneId, hostname);
     if (!observed?.certId) return;
-    yield* originTls
-      .putHostname({ zoneId, config: [{ hostname, certId: observed.certId, enabled: null }] })
+    yield* ssl
+      .updateOriginTlsClientAuthHostname({
+        zoneId,
+        config: [{ hostname, certId: observed.certId, enabled: null }],
+      })
       .pipe(
         // The pinned certificate may already be gone (code 1415); the
         // association is inert without it.
@@ -75,7 +78,7 @@ const voidAssociation = (zoneId: string, hostname: string) =>
 // scoped to this file — other suites in the directory own other fixtures.
 const purgeCertificates = (zoneId: string, pems: string[]) =>
   Effect.gen(function* () {
-    const list = yield* originTls.listHostnameCertificates({ zoneId }).pipe(
+    const list = yield* ssl.listOriginTlsClientAuthHostnameCertificates({ zoneId }).pipe(
       Effect.retry({
         while: (e) => e._tag === "Forbidden",
         schedule: forbiddenRetrySchedule,
@@ -92,7 +95,7 @@ const purgeCertificates = (zoneId: string, pems: string[]) =>
           targets.includes((c.certificate ?? "").trim()),
       ),
       (c) =>
-        originTls.deleteHostnameCertificate({ zoneId, certificateId: c.id! }).pipe(
+        ssl.deleteOriginTlsClientAuthHostnameCertificate({ zoneId, certificateId: c.id! }).pipe(
           Effect.retry({
             while: (e) =>
               e._tag === "CertificatePendingDeployment" || e._tag === "HostnameCertificateInUse",

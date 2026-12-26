@@ -4,8 +4,8 @@ import {
 } from "@alchemy.run/cloudflare/Workers/Assets";
 import { expect, layer } from "@alchemy.run/test";
 import {
-  putDispatchNamespaceScript,
-  type PutDispatchNamespaceScriptRequest,
+  updateDispatchNamespaceScript,
+  type UpdateDispatchNamespaceScriptRequest,
 } from "@distilled.cloud/cloudflare/workers-for-platforms";
 import { buildRequest } from "@distilled.cloud/core/protocol-http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -22,7 +22,7 @@ layer(NodeServices.layer)("dispatch asset configuration serialization", (it) => 
         Effect.gen(function* () {
           const files = yield* readAssetsConfigFiles(directory);
           const config = mergeAssetsConfigFiles(undefined, files);
-          const input: PutDispatchNamespaceScriptRequest = {
+          const input: UpdateDispatchNamespaceScriptRequest = {
             accountId: "account",
             dispatchNamespace: "namespace",
             scriptName: "script",
@@ -38,7 +38,7 @@ layer(NodeServices.layer)("dispatch asset configuration serialization", (it) => 
           const request = Effect.runSync(
             buildRequest({
               input,
-              inputAst: putDispatchNamespaceScript.input.ast,
+              inputAst: updateDispatchNamespaceScript.input.ast,
               baseUrl: "https://api.cloudflare.com/client/v4",
             }),
           );

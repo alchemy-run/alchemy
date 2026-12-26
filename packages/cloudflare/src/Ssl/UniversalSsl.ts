@@ -107,7 +107,7 @@ export const isUniversalSsl = (value: unknown): value is UniversalSsl =>
  * recent patch on the same zone's singleton doesn't fail the operation.
  */
 const patchUniversal = (input: { zoneId: string; enabled: boolean }) =>
-  ssl.patchUniversalSetting(input).pipe(
+  ssl.editUniversalSettings(input).pipe(
     Effect.retry({
       while: (e) => e._tag === "TooManyRequests",
       schedule: Schedule.spaced("20 seconds"),
@@ -128,7 +128,7 @@ export const UniversalSslProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          ssl.getUniversalSetting({ zoneId }).pipe(
+          ssl.getUniversalSettings({ zoneId }).pipe(
             Effect.map((observed) => {
               const enabled = observedEnabled(observed);
               // Observed value is the pre-management value at adoption.
@@ -158,7 +158,7 @@ export const UniversalSslProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* ssl.getUniversalSetting({ zoneId }).pipe(
+      const observed = yield* ssl.getUniversalSettings({ zoneId }).pipe(
         // Zone deleted out-of-band — the setting is gone with it.
         Effect.catchTag("InvalidRoute", () => Effect.undefined),
       );
@@ -177,7 +177,7 @@ export const UniversalSslProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the setting always exists; read its live value.
-      const observed = yield* ssl.getUniversalSetting({ zoneId });
+      const observed = yield* ssl.getUniversalSettings({ zoneId });
       const enabled = observedEnabled(observed);
 
       // 2. Capture — the pre-management value, restored on destroy.
@@ -201,7 +201,7 @@ export const UniversalSslProvider = () =>
       const { zoneId, initialEnabled } = output;
       // Observe — if the zone itself is gone, so is the setting.
       const observed = yield* ssl
-        .getUniversalSetting({ zoneId })
+        .getUniversalSettings({ zoneId })
         .pipe(Effect.catchTag("InvalidRoute", () => Effect.undefined));
       if (observed === undefined) return;
       // Restore the pre-management value; skip the call when it already
@@ -218,5 +218,5 @@ export const UniversalSslProvider = () =>
  * concrete boolean — Cloudflare's default for Universal SSL is enabled.
  */
 const observedEnabled = (
-  setting: ssl.GetUniversalSettingResponse | ssl.PatchUniversalSettingResponse,
+  setting: ssl.GetUniversalSettingsResponse | ssl.EditUniversalSettingsResponse,
 ): boolean => setting.enabled ?? true;

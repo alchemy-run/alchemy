@@ -1,7 +1,9 @@
+import * as AI from "@alchemy.run/ai";
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { Repo } from "./Repo.ts";
 
 /**
@@ -15,4 +17,4 @@ export const Sandbox = AIBoat.Sandboxes(
       run: [Output.interpolate`git clone ${repo.cloneUrl} ~/repo`],
     });
   }),
-);
+).pipe(Layer.provide(AI.EphemeralWorkspaces));

@@ -55,7 +55,10 @@ team.test.provider(
       expect(created?.passAgentsCredentials).toBe(false);
       expect(created?.proxyAiCredentials).toBe(false);
       expect(created?.credentialProfileId).toBeNull();
-      expect(created?.secretFiles.map((file) => file.path)).toEqual([".alchemy-test"]);
+      const secretFiles = created?.secretFiles;
+      expect(
+        Array.isArray(secretFiles) ? secretFiles.map((file) => file.path) : secretFiles,
+      ).toEqual([".alchemy-test"]);
       expect(box.environment).toBe(environment.name);
       const vars = yield* boat.executeSandboxCommand({
         sandboxId: box.sandboxId,

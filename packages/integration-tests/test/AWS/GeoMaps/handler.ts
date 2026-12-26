@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -51,7 +52,7 @@ export default GeoMapsTestFunction.make(
         if (request.method === "GET" && pathname === "/static-map") {
           const result = yield* getStaticMap({
             FileName: "map",
-            Center: "-122.3493,47.6205",
+            Center: Redacted.make("-122.3493,47.6205"),
             Zoom: 12,
             Width: 400,
             Height: 300,
@@ -66,9 +67,9 @@ export default GeoMapsTestFunction.make(
         if (request.method === "GET" && pathname === "/tile") {
           const result = yield* getTile({
             Tileset: "vector.basemap",
-            Z: "0",
-            X: "0",
-            Y: "0",
+            Z: Redacted.make("0"),
+            X: Redacted.make("0"),
+            Y: Redacted.make("0"),
           });
           return yield* HttpServerResponse.json({
             bytes: result.Blob?.length ?? 0,

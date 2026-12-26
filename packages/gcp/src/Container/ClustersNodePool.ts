@@ -21,7 +21,7 @@ import { waitForOperation as waitForGcpOperation } from "../Operation.ts";
 import { matchesDesired } from "../Proto.ts";
 import type { Providers } from "../Providers.ts";
 
-// A zone, not a region: `GCP.Region` has no zone and a regional default would triple node count.
+// A zone, not a region: `GCP.region` has no zone and a regional default would triple node count.
 const DEFAULT_ZONE = "us-central1-a";
 const DEFAULT_MACHINE_TYPE = "e2-medium";
 const DEFAULT_DISK_TYPE = "pd-standard";
@@ -170,6 +170,15 @@ export type ClustersNodePoolProps = {
    */
   advancedMachineFeatures?: container.AdvancedMachineFeatures;
   /**
+   * GKE Sandbox settings for each node. `{ type: "GVISOR" }` runs pods that
+   * request the `gvisor` RuntimeClass inside gVisor. GKE needs the
+   * `COS_CONTAINERD` image and another pool without GKE Sandbox in the
+   * cluster. Omitting it leaves the pool's current setting alone;
+   * `{ type: "UNSPECIFIED" }` asks for a pool without GKE Sandbox. Changing
+   * it replaces the pool (GKE cannot update it in place).
+   */
+  sandboxConfig?: container.SandboxConfig;
+  /**
    * Network tags applied to each node.
    */
   tags?: string[];
@@ -260,6 +269,8 @@ export type ClustersNodePool = Resource<
     shieldedInstanceConfig: container.ShieldedInstanceConfig | undefined;
     /** Advanced Compute Engine VM features. */
     advancedMachineFeatures: container.AdvancedMachineFeatures | undefined;
+    /** GKE Sandbox settings, if GKE Sandbox is enabled. */
+    sandboxConfig: container.SandboxConfig | undefined;
     /** Network tags. */
     tags: string[];
     /** Node locations. */
@@ -317,9 +328,10 @@ export interface ClustersNodePoolLookup {
  * you specifically need the zonal endpoints. Changing `cluster`, `zone`,
  * `nodePoolId`, `spot`, `preemptible`, `serviceAccount`, `oauthScopes`,
  * `localSsdCount`, `bootDiskKmsKey`, `maxPodsPerNode`, `metadata`,
- * `shieldedInstanceConfig`, or `advancedMachineFeatures` replaces the pool.
- * Size, labels, machine type, disk, image, version, workload metadata,
- * management, autoscaling, and upgrade settings update in place.
+ * `shieldedInstanceConfig`, `advancedMachineFeatures`, or `sandboxConfig`
+ * replaces the pool. Size, labels, machine type, disk, image, version,
+ * workload metadata, management, autoscaling, and upgrade settings update in
+ * place.
  *
  * Provisioning typically takes several minutes.
  *
@@ -355,6 +367,18 @@ export interface ClustersNodePoolLookup {
  *   cluster: cluster.clusterId,
  *   zone: "us-central1-a",
  *   autoscaling: { enabled: true, minNodeCount: 1, maxNodeCount: 3 },
+ * });
+ * ```
+ *
+ * ### GKE Sandbox
+ * **Example:** A gVisor pool for untrusted workloads
+ * ```typescript
+ * const sandbox = yield* GCP.Container.ClustersNodePool("Sandbox", {
+ *   cluster: cluster.clusterId,
+ *   zone: "us-central1-a",
+ *   machineType: "e2-standard-4",
+ *   imageType: "COS_CONTAINERD",
+ *   sandboxConfig: { type: "GVISOR" },
  * });
  * ```
  *
@@ -543,6 +567,12 @@ const upgradeKey = (value: ClustersNodePoolUpgradeSettings | undefined) =>
     strategy: (value?.strategy ?? "").toUpperCase(),
   });
 
+// GKE omits `sandboxConfig` on pools without GKE Sandbox.
+const sandboxType = (value: container.SandboxConfig | undefined) => {
+  const type = (value?.type ?? "").toUpperCase();
+  return type === "" ? "UNSPECIFIED" : type;
+};
+
 const toId = (id: string, nodePoolId: string | undefined, existing?: string) =>
   Effect.gen(function* () {
     return (
@@ -591,6 +621,7 @@ const toAttrs = (pool: container.NodePool, project: string, zone: string, cluste
     workloadMetadataConfig: config?.workloadMetadataConfig,
     shieldedInstanceConfig: config?.shieldedInstanceConfig,
     advancedMachineFeatures: config?.advancedMachineFeatures,
+    sandboxConfig: config?.sandboxConfig,
     tags: [...(config?.tags ?? [])],
     nodeLocations: [...(pool.locations ?? [])],
     autoscaling: pool.autoscaling,
@@ -773,6 +804,8 @@ const toCreatePool = (
       news.workloadMetadataConfig ?? (workloadIdentity ? { mode: "GKE_METADATA" } : undefined),
     shieldedInstanceConfig: news.shieldedInstanceConfig,
     advancedMachineFeatures: news.advancedMachineFeatures,
+    sandboxConfig:
+      sandboxType(news.sandboxConfig) === "UNSPECIFIED" ? undefined : news.sandboxConfig,
   },
   autoscaling: news.autoscaling,
   management: news.management,
@@ -856,6 +889,9 @@ export const ClustersNodePoolProvider = () =>
       const previousMetadata = output?.metadata ?? olds?.metadata ?? {};
       const previousShielded = output?.shieldedInstanceConfig ?? olds?.shieldedInstanceConfig;
       const previousAdvanced = output?.advancedMachineFeatures ?? olds?.advancedMachineFeatures;
+      // GKE omits the field on a pool without GKE Sandbox, so an observed
+      // `undefined` must not fall back to the previous props.
+      const previousSandbox = output !== undefined ? output.sandboxConfig : olds?.sandboxConfig;
 
       const replace =
         (previousId !== undefined && nextId !== undefined && nextId !== previousId) ||
@@ -872,7 +908,9 @@ export const ClustersNodePoolProvider = () =>
         (news.shieldedInstanceConfig !== undefined &&
           !matchesDesired(previousShielded, news.shieldedInstanceConfig)) ||
         (news.advancedMachineFeatures !== undefined &&
-          !matchesDesired(previousAdvanced, news.advancedMachineFeatures));
+          !matchesDesired(previousAdvanced, news.advancedMachineFeatures)) ||
+        (news.sandboxConfig !== undefined &&
+          sandboxType(previousSandbox) !== sandboxType(news.sandboxConfig));
 
       if (!replace) return undefined;
       return {

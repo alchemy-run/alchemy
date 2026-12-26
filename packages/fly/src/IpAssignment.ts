@@ -1,6 +1,9 @@
 import type { IPAssignment as FlyIPAssignment } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import * as Retry from "@distilled.cloud/fly-io/Retry";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
@@ -17,19 +20,37 @@ import type { Providers } from "./Providers.ts";
 type Ref<T> = T | Effect.Effect<T, never, Providers>;
 
 /**
- * Fly IP family allocated onto an App. Dedicated `v4` is billed and may
- * be rejected when the org has no IPv4 quota. Prefer `v6` (free) or
+ * Fly address family that receives traffic. Dedicated `v4` is billed and
+ * may be rejected when the org has no IPv4 quota. Prefer `v6` (free) or
  * `shared_v4` (free) in tests. `private_v6` is a Flycast address: it is
  * reachable only from the organization's private network.
  */
-export type IpAssignmentType = "v4" | "v6" | "shared_v4" | "private_v6";
+export type IngressIpAssignmentType = "v4" | "v6" | "shared_v4" | "private_v6";
 
-export interface IpAssignmentProps {
+/**
+ * Static outbound address of the App's Machines in one region. It
+ * receives no traffic. `egress_v4` is billed.
+ */
+export type EgressIpAssignmentType = "egress_v4" | "egress_v6";
+
+/** Fly IP family allocated onto an App. */
+export type IpAssignmentType = IngressIpAssignmentType | EgressIpAssignmentType;
+
+interface IpAssignmentBaseProps {
   /**
    * Parent Fly App. Accepts a `Fly.App` resource or an Effect that
    * produces one. Changing the App replaces the assignment.
    */
   app: Ref<App>;
+  /**
+   * Organization slug. Defaults to the current token's org. Not a
+   * replacement key.
+   */
+  orgSlug?: string;
+}
+
+/** Props for an address that receives traffic. */
+export interface IngressIpAssignmentProps extends IpAssignmentBaseProps {
   /**
    * Address family to allocate. `v6` is a dedicated IPv6 (free).
    * `shared_v4` is a shared Anycast IPv4 (free). `v4` is a dedicated
@@ -37,7 +58,7 @@ export interface IpAssignmentProps {
    * a Flycast IPv6 (free) that Fly's proxy serves only inside the
    * private network. Changing type replaces the assignment.
    */
-  type: IpAssignmentType;
+  type: IngressIpAssignmentType;
   /**
    * Region for a dedicated address. Changing it replaces the assignment.
    */
@@ -48,16 +69,31 @@ export interface IpAssignmentProps {
    */
   network?: string;
   /**
-   * Organization slug. Defaults to the current token's org. Not a
-   * replacement key.
-   */
-  orgSlug?: string;
-  /**
    * Fly proxy service this address is bound to. Changing it replaces
    * the assignment.
    */
   serviceName?: string;
 }
+
+/** Props for a static outbound address. */
+export interface EgressIpAssignmentProps extends IpAssignmentBaseProps {
+  /**
+   * Static outbound address family. `egress_v4` is billed. Changing
+   * type replaces the assignment.
+   */
+  type: EgressIpAssignmentType;
+  /**
+   * Region whose Machines send their traffic from this address.
+   * Changing it replaces the assignment.
+   */
+  region: string;
+  /** Egress addresses belong to no private network. */
+  network?: never;
+  /** Egress addresses are not bound to a proxy service. */
+  serviceName?: never;
+}
+
+export type IpAssignmentProps = IngressIpAssignmentProps | EgressIpAssignmentProps;
 
 export type IpAssignment = Resource<
   "Fly.IpAssignment",
@@ -178,6 +214,27 @@ const IpAssignmentResource = Resource<IpAssignment>("Fly.IpAssignment");
  * });
  * ```
  *
+ * ### Static egress
+ * `egress_v4` and `egress_v6` are static outbound addresses. The App's
+ * Machines in `region` send their traffic from them, across deploys and
+ * Machine replacement. They receive no traffic. `region` is required and
+ * `egress_v4` is billed. Fly applies a new address to running Machines
+ * within 5 to 10 minutes.
+ *
+ * **Example:** Static egress in iad
+ * ```typescript
+ * export const EgressV4 = Fly.IpAssignment("EgressV4", {
+ *   app: Site,
+ *   type: "egress_v4",
+ *   region: "iad",
+ * });
+ * export const EgressV6 = Fly.IpAssignment("EgressV6", {
+ *   app: Site,
+ *   type: "egress_v6",
+ *   region: "iad",
+ * });
+ * ```
+ *
  * ### Region
  * `region` pins a dedicated address. Shared Anycast ignores it. See
  * [Regions](/fly/compute/regions) for the list of codes.
@@ -272,6 +329,23 @@ const IpAssignmentResource = Resource<IpAssignment>("Fly.IpAssignment");
  * });
  * ```
  *
+ * ### Taking over an existing address
+ * Fly addresses carry no ownership tags, so an address already on the App
+ * that matches `type`, `region`, `serviceName` and `network` is refused with
+ * `OwnedBySomeoneElse`. Pipe through `adopt(true)` (or deploy with `--adopt`)
+ * to manage it. Only an `egress_v4` or `egress_v6` assignment matches,
+ * adopts or releases an egress address.
+ *
+ * **Example:** Adopt an existing Flycast address
+ * ```typescript
+ * import { adopt } from "alchemy/AdoptPolicy";
+ *
+ * export const Flycast = Fly.IpAssignment("Flycast", {
+ *   app: Site,
+ *   type: "private_v6",
+ * }).pipe(adopt(true));
+ * ```
+ *
  * @resource
  * @product App
  */
@@ -292,6 +366,7 @@ export class IpAssignmentAppMissing extends Data.TaggedError("Fly.IpAssignmentAp
 
 const appNameOf = (value: unknown): string | undefined => {
   if (value === null || typeof value !== "object") return undefined;
+  if (Output.isExpr(value) || Effect.isEffect(value)) return undefined;
   const rec = value as { appName?: unknown; name?: unknown };
   if (typeof rec.appName === "string" && rec.appName.length > 0) {
     return rec.appName;
@@ -302,8 +377,40 @@ const appNameOf = (value: unknown): string | undefined => {
   return undefined;
 };
 
+const isEgress = (assignment: FlyIPAssignment): boolean =>
+  assignment.egress === true ||
+  assignment.type === "egress_v4" ||
+  assignment.type === "egress_v6" ||
+  assignment.type === "egress_pair";
+
+const normalizeOptional = (value: string | null | undefined): string | undefined =>
+  value !== undefined && value !== null && value.length > 0 ? value : undefined;
+
+const isDefaultRegion = (region: string | null | undefined): boolean => {
+  const normalized = normalizeOptional(region);
+  return normalized === undefined || normalized === "global";
+};
+
+const sameRegion = (desired: string | undefined, observed: string | null | undefined): boolean =>
+  isDefaultRegion(desired)
+    ? isDefaultRegion(observed)
+    : normalizeOptional(desired) === normalizeOptional(observed);
+
+const sameServiceName = (
+  desired: string | undefined,
+  observed: string | null | undefined,
+): boolean => normalizeOptional(desired) === normalizeOptional(observed);
+
+const isEgressType = (type: IpAssignmentType | undefined): type is EgressIpAssignmentType =>
+  type === "egress_v4" || type === "egress_v6";
+
 const asType = (value: string | undefined): IpAssignmentType | undefined =>
-  value === "v4" || value === "v6" || value === "shared_v4" || value === "private_v6"
+  value === "v4" ||
+  value === "v6" ||
+  value === "shared_v4" ||
+  value === "private_v6" ||
+  value === "egress_v4" ||
+  value === "egress_v6"
     ? value
     : undefined;
 
@@ -319,6 +426,7 @@ const networkOf = (assignment: FlyIPAssignment) => assignment.network?.name || u
 const inferType = (assignment: FlyIPAssignment, fallback?: IpAssignmentType): IpAssignmentType => {
   const wire = asType(assignment.type);
   if (wire !== undefined) return wire;
+  if (isEgress(assignment)) return (assignment.ip ?? "").includes(":") ? "egress_v6" : "egress_v4";
   if (assignment.shared === true) return "shared_v4";
   if (isFlycast(assignment)) return "private_v6";
   const ip = assignment.ip ?? "";
@@ -337,11 +445,11 @@ const toAttrs = (
     appName,
     ip: assignment.ip ?? "",
     type,
-    region: assignment.region,
-    serviceName: assignment.service_name,
+    region: normalizeOptional(assignment.region),
+    serviceName: normalizeOptional(assignment.service_name),
     shared: type === "shared_v4" || assignment.shared === true,
     network: networkOf(assignment),
-    createdAt: assignment.created_at,
+    createdAt: normalizeOptional(assignment.created_at),
   };
 };
 
@@ -349,12 +457,15 @@ const matchesDesired = (
   assignment: FlyIPAssignment,
   news: Pick<IpAssignmentProps, "type" | "region" | "serviceName" | "network">,
 ): boolean => {
+  if (isEgress(assignment) !== isEgressType(news.type)) return false;
   if (inferType(assignment, news.type) !== news.type) return false;
-  if (news.type === "private_v6" && networkOf(assignment) !== news.network) return false;
-  if (news.region !== undefined && assignment.region !== news.region) {
+  if (news.type === "private_v6" && networkOf(assignment) !== normalizeOptional(news.network)) {
     return false;
   }
-  if (news.serviceName !== undefined && assignment.service_name !== news.serviceName) {
+  if (!sameRegion(news.region, assignment.region)) {
+    return false;
+  }
+  if (!sameServiceName(news.serviceName, assignment.service_name)) {
     return false;
   }
   return true;
@@ -366,26 +477,49 @@ const listAssignments = (appName: string) =>
     Effect.catchTag(["NotFound", "Forbidden"], () => Effect.succeed([] as FlyIPAssignment[])),
   );
 
-const findByIp = (appName: string, ip: string) =>
+/**
+ * Addresses of one kind: egress addresses for an egress `type`, every other
+ * address otherwise. An IpAssignment never sees the other kind.
+ */
+const listAssignmentsOfKind = (appName: string, type: IpAssignmentType | undefined) =>
+  listAssignments(appName).pipe(
+    Effect.map((ips) => ips.filter((item) => isEgress(item) === isEgressType(type))),
+  );
+
+const listIngressAssignments = (appName: string) => listAssignmentsOfKind(appName, undefined);
+
+const findAnyByIp = (appName: string, ip: string) =>
   listAssignments(appName).pipe(Effect.map((ips) => ips.find((item) => item.ip === ip)));
+
+const findByIp = (appName: string, ip: string, type: IpAssignmentType | undefined) =>
+  listAssignmentsOfKind(appName, type).pipe(
+    Effect.map((ips) => ips.find((item) => item.ip === ip)),
+  );
 
 const findMatching = (
   appName: string,
   news: Pick<IpAssignmentProps, "type" | "region" | "serviceName" | "network">,
+  excludeIps?: ReadonlySet<string>,
 ) =>
-  listAssignments(appName).pipe(
-    Effect.map((ips) => ips.find((item) => matchesDesired(item, news))),
+  listAssignmentsOfKind(appName, news.type).pipe(
+    Effect.map((ips) =>
+      ips.find(
+        (item) =>
+          (excludeIps === undefined || item.ip === undefined || !excludeIps.has(item.ip)) &&
+          matchesDesired(item, news),
+      ),
+    ),
   );
 
 const waitUntilGone = (appName: string, ip: string) =>
-  findByIp(appName, ip).pipe(
+  findAnyByIp(appName, ip).pipe(
     Effect.map((found) => found === undefined),
     Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (gone) => gone, times: 8 }),
   );
 
 /** Whether the App has any address reachable from the internet. */
 export const hasPublicAddress = (appName: string) =>
-  listAssignments(appName).pipe(
+  listIngressAssignments(appName).pipe(
     Effect.map((ips) => ips.some((item) => inferType(item) !== "private_v6")),
   );
 
@@ -401,12 +535,13 @@ export const syncOwnedAppAddresses = Effect.fn(function* (
   isPublic: boolean,
   network?: string,
 ) {
-  const observed = yield* listAssignments(appName);
+  const desiredNetwork = normalizeOptional(network);
+  const observed = yield* listIngressAssignments(appName);
   const isDesiredFlycast = (item: FlyIPAssignment) =>
-    inferType(item) === "private_v6" && networkOf(item) === network;
+    inferType(item) === "private_v6" && networkOf(item) === desiredNetwork;
   if (!observed.some(isDesiredFlycast)) {
     yield* machines
-      .createAppIPAssignment({ app_name: appName, type: "private_v6", network })
+      .createAppIPAssignment({ app_name: appName, type: "private_v6", network: desiredNetwork })
       .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
   }
   if (isPublic) {
@@ -435,11 +570,14 @@ export const syncOwnedAppAddresses = Effect.fn(function* (
  * with the App.
  */
 export const ensureFlycastAddress = Effect.fn(function* (appName: string, network?: string) {
-  const observed = yield* listAssignments(appName);
-  if (observed.some((item) => inferType(item) === "private_v6" && networkOf(item) === network))
+  const desiredNetwork = normalizeOptional(network);
+  const observed = yield* listIngressAssignments(appName);
+  if (
+    observed.some((item) => inferType(item) === "private_v6" && networkOf(item) === desiredNetwork)
+  )
     return;
   yield* machines
-    .createAppIPAssignment({ app_name: appName, type: "private_v6", network })
+    .createAppIPAssignment({ app_name: appName, type: "private_v6", network: desiredNetwork })
     .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
 });
 
@@ -449,15 +587,32 @@ export const IpAssignmentProvider = () =>
     nuke: { dependsOn: ["Fly.App"] },
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
+      if (
+        news === undefined ||
+        output === undefined ||
+        Output.isExpr(news) ||
+        Effect.isEffect(news) ||
+        !("type" in news)
+      ) {
+        return undefined;
+      }
+      if (
+        !isResolved(news.app) ||
+        !isResolved(news.type) ||
+        !isResolved(news.region) ||
+        !isResolved(news.serviceName) ||
+        !isResolved(news.network)
+      ) {
+        return { action: "replace" as const };
+      }
       const appName = appNameOf(news.app);
       const appChanged = appName !== undefined && appName !== output.appName;
       const typeChanged = news.type !== output.type;
-      const regionChanged = news.region !== undefined && news.region !== output.region;
-      const serviceChanged =
-        news.serviceName !== undefined && news.serviceName !== output.serviceName;
-      const networkChanged = news.network !== (olds !== undefined ? olds.network : output.network);
+      const regionChanged = !sameRegion(news.region, output.region);
+      const serviceChanged = !sameServiceName(news.serviceName, output.serviceName);
+      const networkChanged =
+        normalizeOptional(news.network) !==
+        normalizeOptional(olds !== undefined ? olds.network : output.network);
       if (appChanged || typeChanged || regionChanged || serviceChanged || networkChanged) {
         return { action: "replace" as const };
       }
@@ -465,21 +620,25 @@ export const IpAssignmentProvider = () =>
     }),
 
     lookup: Effect.fn(function* ({ appName, ip }) {
-      const found = yield* findByIp(appName, ip);
+      const found = yield* findAnyByIp(appName, ip);
       return found?.ip === undefined ? undefined : toAttrs(appName, found);
     }),
 
-    read: Effect.fn(function* ({ olds, output }) {
+    read: Effect.fn(function* ({ olds, output, previous }) {
       const appName = output?.appName ?? appNameOf(olds?.app);
       if (appName === undefined) return undefined;
       const found =
         output?.ip !== undefined && output.ip.length > 0
-          ? yield* findByIp(appName, output.ip)
+          ? yield* findByIp(appName, output.ip, output.type)
           : olds !== undefined
             ? yield* findMatching(appName, olds)
             : undefined;
       if (found === undefined || found.ip === undefined) return undefined;
-      return toAttrs(appName, found, output?.type ?? olds?.type);
+      const attrs = toAttrs(appName, found, output?.type ?? olds?.type);
+      if (output !== undefined) return attrs;
+      const isPrevious =
+        previous !== undefined && previous.appName === attrs.appName && previous.ip === attrs.ip;
+      return isPrevious ? attrs : Unowned(attrs);
     }),
 
     list: Effect.fn(function* () {
@@ -499,24 +658,32 @@ export const IpAssignmentProvider = () =>
       return rows.flat();
     }),
 
-    reconcile: Effect.fn(function* ({ news, output }) {
+    reconcile: Effect.fn(function* ({ id, news, output }) {
       const props = news ?? ({} as IpAssignmentProps);
       const appName = appNameOf(props.app) ?? output?.appName;
       if (appName === undefined) {
         return yield* new IpAssignmentAppMissing({ type: props.type });
       }
 
-      // Observe by cached ip, then by desired type/region/service.
+      // Observe by cached ip.
       let current =
         output?.ip !== undefined && output.ip.length > 0
-          ? yield* findByIp(appName, output.ip)
+          ? yield* findByIp(appName, output.ip, props.type)
           : undefined;
-      if (current === undefined) {
-        current = yield* findMatching(appName, props);
-      }
 
       if (current === undefined) {
-        const created = yield* machines
+        const existingAssignments = yield* listAssignmentsOfKind(appName, props.type);
+        const existingIps = new Set(
+          existingAssignments
+            .map((item) => item.ip)
+            .filter((ip): ip is string => ip !== undefined && ip.length > 0),
+        );
+        // Fly can allocate the address and still answer 500, so blindly retrying the create
+        // allocates a second one. Retry by hand instead, looking the address up after each 500:
+        // only a matching address that was absent before the first attempt is ours.
+        let sawInternalError = false;
+        const findCreated = () => findMatching(appName, props, existingIps);
+        current = yield* machines
           .createAppIPAssignment({
             app_name: appName,
             type: props.type,
@@ -525,12 +692,46 @@ export const IpAssignmentProvider = () =>
             org_slug: props.orgSlug,
             service_name: props.serviceName,
           })
-          .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
-        if (created !== undefined && created.ip !== undefined) {
-          current = created;
-        } else {
-          current = yield* findMatching(appName, props);
-        }
+          .pipe(
+            Retry.none,
+            Effect.catchTag("Conflict", (error) =>
+              Effect.gen(function* () {
+                if (sawInternalError) {
+                  const created = yield* findCreated();
+                  if (created !== undefined) return created;
+                }
+                const existing = yield* findMatching(appName, props);
+                if (existing !== undefined) {
+                  // Refuse silent takeover on a create conflict; re-run with `--adopt` or `adopt(true)`.
+                  return yield* new OwnedBySomeoneElse({
+                    message: `An existing ${props.type} IP assignment (${existing.ip}) on app '${appName}' is not owned by this resource. Re-run with \`--adopt\` (or \`adopt(true)\`) to take it over.`,
+                    resourceType: "Fly.IpAssignment",
+                    logicalId: id,
+                    physicalName: existing.ip,
+                  });
+                }
+                return yield* error;
+              }),
+            ),
+            Effect.catchTag("InternalServerError", (error) => {
+              sawInternalError = true;
+              return findCreated().pipe(
+                Effect.flatMap((found) =>
+                  found === undefined ? Effect.fail(error) : Effect.succeed(found),
+                ),
+              );
+            }),
+            Effect.retry({
+              while: (error) => error._tag === "InternalServerError",
+              schedule: Schedule.exponential("500 millis"),
+              times: 5,
+            }),
+            Effect.flatMap((created) =>
+              created !== undefined && created.ip !== undefined
+                ? Effect.succeed(created)
+                : findCreated(),
+            ),
+          );
       }
 
       if (current === undefined || current.ip === undefined) {
@@ -544,6 +745,10 @@ export const IpAssignmentProvider = () =>
       const appName = output.appName;
       const ip = output.ip;
       if (appName.length === 0 || ip.length === 0) return;
+      // State written before egress types existed may hold an egress address
+      // adopted as an ingress match; never release an address of the other kind.
+      const observed = yield* findAnyByIp(appName, ip);
+      if (observed !== undefined && isEgress(observed) !== isEgressType(output.type)) return;
       yield* machines
         .deleteAppIPAssignment({ app_name: appName, ip })
         .pipe(Effect.catchTag("NotFound", () => Effect.void));

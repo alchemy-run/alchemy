@@ -21,6 +21,7 @@ import {
   waitForProvisioned,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface ResourceGroupProps {
@@ -114,7 +115,9 @@ export interface ResourceGroup extends Resource<
  * Alchemy creates a new group and deletes the old one with every resource
  * still in it. A resource's ARM ID contains its resource group, so moving a
  * resource to another group, or switching the stack from the default group
- * to a named one, replaces that resource too.
+ * to a named one, replaces that resource too. Moving a group with a fixed
+ * `name` to another location deletes the old group first, since two groups
+ * can't share a name, and replaces every resource in it.
  * :::
  *
  * :::caution[The deploying identity needs permission to create resource groups]
@@ -350,7 +353,8 @@ export const ResourceGroupProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news = {}, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["location"]);
       if (
         news.name !== undefined &&
         news.name.toLowerCase() !== output.resourceGroupName.toLowerCase()
@@ -361,7 +365,9 @@ export const ResourceGroupProvider = () =>
         news.location !== undefined &&
         news.location.toLowerCase() !== output.location.toLowerCase()
       ) {
-        return { action: "replace" } as const;
+        // A pinned name can't be held by two groups at once, so the old
+        // group (and everything in it) goes first.
+        return { action: "replace", deleteFirst: news.name !== undefined } as const;
       }
       return undefined;
     }),

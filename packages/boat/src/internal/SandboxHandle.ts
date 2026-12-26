@@ -5,8 +5,11 @@
 import * as boat from "@distilled.cloud/boat-dev/boat";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
+import { base64ToBytes } from "alchemy/Util/base64";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -32,18 +35,6 @@ import type {
 import { awaitSaved, whileSaving } from "./SavedSnapshot.ts";
 
 const encoder = new TextEncoder();
-
-const toBase64 = (data: string | Uint8Array) => {
-  const bytes = typeof data === "string" ? encoder.encode(data) : data;
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
-
-const fromBase64 = (data: string) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
-
-/** POSIX single quotes: the value verbatim. */
-const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /** Boat's `ttlSeconds` for an auto-stop: `null` never stops. */
 export const ttlOf = (autoStop: Duration.Input | false) =>
@@ -72,14 +63,14 @@ const scriptOf = (
     readonly stdin?: string | Uint8Array;
   },
 ) => {
-  const line = typeof command === "string" ? command : command.map(quote).join(" ");
+  const line = typeof command === "string" ? command : command.map(shellQuote).join(" ");
   const exports = Object.entries(options?.env ?? {})
-    .map(([key, value]) => `export ${key}=${quote(value)}; `)
+    .map(([key, value]) => `export ${key}=${shellQuote(value)}; `)
     .join("");
   const body = exports === "" ? line : `${exports}${line}`;
   return options?.stdin === undefined
     ? body
-    : `printf %s ${quote(toBase64(options.stdin))} | base64 -d | { ${body}\n}`;
+    : `printf %s ${shellQuote(Base64.encode(options.stdin))} | base64 -d | { ${body}\n}`;
 };
 
 const entryOf = (entry: {
@@ -172,7 +163,7 @@ const makeOperations = (
   const files: SandboxOperations["files"] = {
     read: (path) =>
       onSandbox((sandboxId) => boat.readSandboxFile({ sandboxId, path, encoding: "base64" })).pipe(
-        Effect.map((file) => fromBase64(file.content)),
+        Effect.map((file) => base64ToBytes(file.content)),
       ),
     readText: (path) =>
       onSandbox((sandboxId) => boat.readSandboxFile({ sandboxId, path, encoding: "utf8" })).pipe(
@@ -182,7 +173,12 @@ const makeOperations = (
       onSandbox((sandboxId) =>
         typeof data === "string"
           ? boat.writeSandboxFile({ sandboxId, path, content: data, encoding: "utf8" })
-          : boat.writeSandboxFile({ sandboxId, path, content: toBase64(data), encoding: "base64" }),
+          : boat.writeSandboxFile({
+              sandboxId,
+              path,
+              content: Base64.encode(data),
+              encoding: "base64",
+            }),
       ).pipe(Effect.asVoid),
     list: (path) =>
       onSandbox((sandboxId) => boat.listFiles({ sandboxId, path })).pipe(
