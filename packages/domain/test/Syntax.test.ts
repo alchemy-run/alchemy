@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Basket } from "./fixtures/Basket.aggregate.ts";
+import { Colander } from "./fixtures/Colander.aggregate.ts";
 import { Label } from "./fixtures/Label.aggregate.ts";
 import { Locker } from "./fixtures/Locker.aggregate.ts";
 import { Quota } from "./fixtures/Quota.aggregate.ts";
@@ -233,6 +234,21 @@ it.effect(
       expect(Object.values(sealed).every((verdict) => verdict._tag === "Proved")).toBe(true);
       // Every command that can run was read: none stopped at code the prover has no model for.
       expect(report.commands.every((command) => command.schema._tag === "Proved")).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a write past an array's end is reported, not read as an item the array's methods visit",
+  () =>
+    Effect.gen(function* () {
+      expect(Colander.definition.invariants?.NotSeven({ count: 7 })).toBe(false);
+      const report = yield* Prove.report(Colander, source("Colander"));
+      expect(Prove.proved(report)).toBe(false);
+      expect(verdictsOf(report, "NotSeven").Strain).toMatchObject({
+        _tag: "NotTranslated",
+        reason: expect.stringContaining("writes an array past its end"),
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
