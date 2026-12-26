@@ -338,9 +338,18 @@ const toWireMethodSettings = (
  * if that field was actually set upstream.
  */
 const buildMethodSettingPatches = (
-  prev: { [key: string]: ag.MethodSetting | undefined } | undefined,
-  next: { [key: string]: ag.MethodSetting | undefined } | undefined,
+  observed: ag.Stage["methodSettings"],
+  next: ag.Stage["methodSettings"],
 ): ag.PatchOperation[] => {
+  // getStage escapes resource paths (e.g. "~1api~1status/GET"). Compare
+  // against the raw keys from props and escape once when building patch paths.
+  const prev =
+    observed &&
+    Object.fromEntries(
+      Object.entries(observed).map(
+        ([key, value]) => [key.replaceAll("~1", "/").replaceAll("~0", "~"), value] as const,
+      ),
+    );
   const keys = new Set([...Object.keys(prev ?? {}), ...Object.keys(next ?? {})]);
   const patches: ag.PatchOperation[] = [];
   for (const key of keys) {
