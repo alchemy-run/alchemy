@@ -23,7 +23,7 @@ const getPipeline = (accountId: string, pipelineId: string) =>
  */
 const lakehouse = (
   sql: (stream: string, sink: string) => string,
-  options: { sinkRollingInterval?: number } = {},
+  options: { sinkRollingInterval?: number; sinkFormat?: Cloudflare.Basin.SinkFormat } = {},
 ) =>
   Effect.gen(function* () {
     const token = yield* apiToken;
@@ -37,6 +37,7 @@ const lakehouse = (
       catalog,
       table: { namespace: "web", name: "page_views" },
       token,
+      format: options.sinkFormat,
       ...(options.sinkRollingInterval !== undefined
         ? { rollingPolicy: { intervalSeconds: options.sinkRollingInterval } }
         : {}),
@@ -85,12 +86,12 @@ test.provider(
       );
       expect(filtered.resources.Etl!.action).toEqual("replace");
 
-      // A catalog sink creates and owns its Iceberg table. Once that
+      // A catalog sink's first write creates its Iceberg table. Once that
       // table exists, Cloudflare refuses to recreate a sink for it.
       // An immutable change must fail in plan rather than deleting the
       // working sink and then discovering that create cannot succeed.
       const rejectedSink = yield* stack
-        .plan(lakehouse(passthrough, { sinkRollingInterval: 600 }))
+        .plan(lakehouse(passthrough, { sinkFormat: { type: "parquet", compression: "gzip" } }))
         .pipe(Effect.exit);
       expect(Exit.isFailure(rejectedSink)).toBe(true);
       expect(String(Exit.isFailure(rejectedSink) ? rejectedSink.cause : "")).toContain(
@@ -102,8 +103,15 @@ test.provider(
       });
       expect(liveSink.id).toEqual(deployed.sink.sinkId);
 
+      // The rolling policy is updated in place, keeping the table and pipeline.
+      const rolled = yield* stack.deploy(lakehouse(passthrough, { sinkRollingInterval: 600 }));
+      expect(rolled.sink.sinkId).toEqual(deployed.sink.sinkId);
+      const rolledSink = yield* pipelines.getSink({ accountId, sinkId: deployed.sink.sinkId });
+      expect(rolledSink.config?.rollingPolicy?.intervalSeconds).toEqual(600);
+
       const live = yield* getPipeline(accountId, deployed.pipeline.pipelineId);
       expect(live.id).toEqual(deployed.pipeline.pipelineId);
+      expect(live.outdated).toBe(false);
 
       yield* stack.destroy();
     }).pipe(logLevel),

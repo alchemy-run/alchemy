@@ -59,7 +59,7 @@ Arrays become `list` fields, nested structs become `struct` fields, and
 representation, such as a union, fails when the program is built.
 
 A stream's schema can't change after it is created. Changing it replaces the
-stream, which drops events it hasn't processed yet and deletes the pipelines
+stream, which drops events it hasn't processed yet, and recreates the pipelines
 that read from it. Writing the same schema as an Effect Schema or as an
 explicit `{ fields }` list is the same stream and causes no change.
 
@@ -67,8 +67,9 @@ With the default generated name, Alchemy creates the replacement before
 deleting the previous stream. If you set a stable `name`, for example
 `Cloudflare.Pipelines.Stream("PageViews", { name: "page_views", schema: PageView })`,
 the two generations cannot coexist under that name. Alchemy deletes the
-old stream first, then creates the replacement. Plan for a brief ingest
-interruption and for any downstream pipelines to be removed by Cloudflare.
+old stream first, which Cloudflare refuses while a pipeline reads from it, so
+the deploy fails and the old stream keeps running. Change the `name` along with
+the schema instead.
 Changing only `http` or Worker-binding settings does not require a replacement.
 
 ## Send events from a Worker
@@ -186,15 +187,16 @@ export default Alchemy.Stack(
 ```
 
 The sink creates the namespace and table on its first write. The `token` is a
-Cloudflare API token with access to R2 and the catalog. Its value is
-write-only: changing the declared token does not update an existing sink.
+Cloudflare API token with access to R2 and the catalog. Changing the `token` or
+the `rollingPolicy` updates the sink in place and restarts its pipelines from
+their last checkpoint.
 
 :::caution
 A catalog sink can't be created for a table that already exists. Immutable
 changes (including a name change) that would recreate a sink against the
 same Iceberg table fail **during plan**, without deleting the active sink.
-Moving to a new table is a separate migration; choose the table, format
-and token before the first deploy.
+Moving to a new table is a separate migration; choose the table and format
+before the first deploy.
 :::
 
 ## Connect the stream and sink with SQL
@@ -245,11 +247,13 @@ const archive = yield* Cloudflare.Pipelines.Sink("EventArchive", {
 `rollingPolicy` decides when the sink closes a file and starts the next one:
 after `intervalSeconds`, after `inactivitySeconds` without new events, or when
 the file reaches `fileSizeBytes`. Point a pipeline at it the same way, with `${archive.name}` in
-the SQL. Unlike a catalog sink, an `r2` sink can be recreated against the
-same bucket. With an unchanged explicit `name`, changing its immutable
-settings (including format or rolling policy) deletes the old sink first;
-with a generated name, Alchemy can create the new sink first. Prefer
-generated names unless a stable physical name is required.
+the SQL.
+
+Changing `rollingPolicy` or `credentials` updates the sink in place. Changing
+anything else, such as `path` or `format`, replaces it. With a generated name,
+Alchemy creates the new sink first. With an unchanged explicit `name` it has to
+delete the old sink first, which Cloudflare refuses while a pipeline writes to
+it, so change the `name` too.
 
 ## React to new files
 

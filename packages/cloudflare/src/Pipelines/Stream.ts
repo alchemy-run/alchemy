@@ -83,7 +83,7 @@ export interface StreamProps {
    * sent through `WriteStream` / `StreamSink`.
    *
    * Immutable — changing the (derived) field list triggers a replacement,
-   * which drops buffered events and dependent pipelines. Equivalent
+   * which drops buffered events and recreates dependent pipelines. Equivalent
    * spellings (a field list ⇄ the matching Effect Schema) are a no-op.
    * When omitted, the stream accepts unstructured JSON events.
    */
@@ -255,13 +255,14 @@ const constructStream = (id: string, props: unknown) =>
  * transformed by a SQL {@link Pipeline}, and written to a {@link Sink}.
  *
  * The stream's `schema` and `format` are fixed at creation (changing them
- * triggers a replacement, which drops buffered events and dependent
- * pipelines); the HTTP endpoint and Worker-binding toggles are mutable in
+ * triggers a replacement, which drops buffered events and recreates
+ * dependent pipelines); the HTTP endpoint and Worker-binding toggles are mutable in
  * place.
  * With an unchanged, explicitly declared `name`, Cloudflare cannot hold
  * both generations at once: Alchemy deletes the previous stream before
- * creating its replacement. This interrupts ingestion and can remove
- * dependent pipelines. Generated names allow create-before-delete instead.
+ * creating its replacement, which Cloudflare refuses while a pipeline
+ * reads from it. Change the name too, or use a generated name, to create
+ * the replacement first.
  *
  * Pipelines is ingest-only — there is no event source on a stream. To
  * process data after it lands, subscribe to the sink's bucket with

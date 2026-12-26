@@ -244,14 +244,17 @@ test.provider(
 );
 
 test.provider(
-  "sink: replacing a rolling policy keeps an explicitly named R2 sink alive",
+  "sink: a rolling policy change updates in place; a path change keeps a named R2 sink alive",
   (stack) =>
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const creds = yield* r2Credentials;
       const name = yield* namedTestResource("named_sink", stack);
 
-      const desired = (intervalSeconds: number) =>
+      const desired = (
+        rollingPolicy: Cloudflare.Pipelines.SinkRollingPolicy,
+        path = "named-sink",
+      ) =>
         Effect.gen(function* () {
           const bucket = yield* Cloudflare.R2.Bucket("NamedSinkBucket", {
             forceDestroy: true,
@@ -262,30 +265,44 @@ test.provider(
             config: {
               bucket,
               credentials: creds,
-              path: "named-sink",
-              rollingPolicy: { intervalSeconds },
+              path,
+              rollingPolicy,
             },
           });
         });
 
       yield* stack.destroy();
 
-      const initial = yield* retryAuthBlip(stack.deploy(desired(10)));
-      const planned = yield* retryAuthBlip(stack.plan(desired(20)));
+      const initial = yield* retryAuthBlip(
+        stack.deploy(desired({ intervalSeconds: 10, inactivitySeconds: 15 })),
+      );
+
+      // Dropping `inactivitySeconds` clears it, rather than leaving the old value.
+      const rolled = desired({ intervalSeconds: 20 });
+      const rolledPlan = yield* retryAuthBlip(stack.plan(rolled));
+      expect(rolledPlan.resources.NamedSink!.action).toEqual("update");
+      const updated = yield* retryAuthBlip(stack.deploy(rolled));
+      expect(updated.sinkId).toEqual(initial.sinkId);
+      const liveUpdated = yield* getSink(accountId, initial.sinkId);
+      expect(liveUpdated.config?.rollingPolicy?.intervalSeconds).toEqual(20);
+      expect(liveUpdated.config?.rollingPolicy?.inactivitySeconds ?? undefined).toBeUndefined();
+
+      const moved = desired({ intervalSeconds: 20 }, "moved");
+      const planned = yield* retryAuthBlip(stack.plan(moved));
       expect(planned.resources.NamedSink).toMatchObject({
         action: "replace",
         deleteFirst: true,
       });
-      const replaced = yield* retryAuthBlip(stack.deploy(desired(20)));
+      const replaced = yield* retryAuthBlip(stack.deploy(moved));
 
       expect(replaced.name).toEqual(name);
       expect(replaced.sinkId).not.toEqual(initial.sinkId);
       const live = yield* getSink(accountId, replaced.sinkId);
       expect(live.name).toEqual(name);
-      expect(live.config?.rollingPolicy?.intervalSeconds).toEqual(20);
+      expect(replaced.path).toEqual("moved");
       yield* expectSinkGone(accountId, initial.sinkId);
 
-      const noop = yield* retryAuthBlip(stack.deploy(desired(20)));
+      const noop = yield* retryAuthBlip(stack.deploy(moved));
       expect(noop.sinkId).toEqual(replaced.sinkId);
 
       yield* stack.destroy();
@@ -306,6 +323,7 @@ interface EtlOpts {
   path?: string;
   where?: string;
   pipelineName?: string;
+  intervalSeconds?: number;
 }
 
 // One program deploying the whole Pipelines topology: an R2 destination
@@ -331,7 +349,7 @@ const etl = (
         bucket: bucket.bucketName,
         credentials: creds,
         path: opts.path,
-        rollingPolicy: { intervalSeconds: 10 },
+        rollingPolicy: { intervalSeconds: opts.intervalSeconds ?? 10 },
       },
     });
     const pipeline = yield* Cloudflare.Pipelines.Pipeline("Etl", {
@@ -387,6 +405,44 @@ test.provider(
 );
 
 test.provider(
+  "a sink is updated in place beneath a running pipeline",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const creds = yield* r2Credentials;
+
+      yield* stack.destroy();
+
+      const initial = yield* retryAuthBlip(stack.deploy(etl(creds, { intervalSeconds: 10 })));
+      const updated = yield* retryAuthBlip(stack.deploy(etl(creds, { intervalSeconds: 20 })));
+      expect(updated.sink.sinkId).toEqual(initial.sink.sinkId);
+      expect(updated.pipeline.pipelineId).toEqual(initial.pipeline.pipelineId);
+
+      const sink = yield* getSink(accountId, initial.sink.sinkId);
+      expect(sink.config?.rollingPolicy?.intervalSeconds).toEqual(20);
+      expect(sink.version).toBeGreaterThan(1);
+
+      // The pipeline runs the new version instead of the one it started with.
+      const live = yield* getPipeline(accountId, initial.pipeline.pipelineId);
+      expect(live.outdated).toBe(false);
+      expect(live.tables.find((table) => table.id === sink.id)?.version).toEqual(sink.version);
+
+      yield* stack.destroy();
+      yield* expectPipelineGone(accountId, initial.pipeline.pipelineId);
+      yield* expectSinkGone(accountId, initial.sink.sinkId);
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:pipelines",
+      "provider:cloudflare:r2",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
   "end-to-end: stream → sql pipeline → r2 sink, replacement on sink change",
   (stack) =>
     Effect.gen(function* () {
@@ -420,7 +476,7 @@ test.provider(
       expect(noop.pipeline.pipelineId).toEqual(initial.pipeline.pipelineId);
       expect(noop.stream.streamId).toEqual(initial.stream.streamId);
 
-      // Sinks have no update API — changing the path replaces the sink,
+      // A sink's path can't be updated — changing it replaces the sink,
       // and the pipeline's SQL change replaces the pipeline with it. The
       // stream is untouched.
       const replaced = yield* retryAuthBlip(
