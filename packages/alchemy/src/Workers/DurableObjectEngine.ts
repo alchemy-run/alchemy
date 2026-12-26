@@ -10,7 +10,8 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { Workflow, WorkflowEngine } from "effect/workflow";
+import * as Workflow from "effect/workflow/Workflow";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 import { type Callbacks, makeCallback } from "../Callback.ts";
 import type { RuntimeContext } from "../RuntimeContext.ts";
 import {
