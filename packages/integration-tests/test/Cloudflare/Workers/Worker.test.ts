@@ -7,6 +7,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as wfp from "@distilled.cloud/cloudflare/workers_for_platforms";
+import { TelemetryDebug } from "@distilled.cloud/core/telemetry-debug";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Command from "alchemy/Command";
@@ -2308,8 +2309,8 @@ export default { fetch() { return new Response("${version}"); } };
       { tags: ["live"], timeout: 240_000 },
     );
 
-    // The SDK logs each call's input at debug level. Secrets went into the
-    // upload in plain text, so `--log-level debug` printed them.
+    // With `TelemetryDebug`, the SDK logs each call's input. Secrets went into
+    // the upload in plain text, so those lines printed them.
     test.provider(
       "debug logs of a Worker and a Preview upload hold no secret",
       (stack) =>
@@ -2359,11 +2360,14 @@ export default { async fetch(_request, env) { return Response.json({ API_KEY: en
             )
             .pipe(
               Effect.provideService(MinimumLogLevel, "Debug"),
-              Effect.provide(Logger.layer([logger])),
+              Effect.provide(Layer.mergeAll(TelemetryDebug.layer, Logger.layer([logger]))),
             );
 
           // Both uploads were logged with their bindings, and neither value.
-          expect(logged.filter((line) => line.includes("API_KEY")).length).toBeGreaterThan(1);
+          for (const upload of ["UpdateLegacyScript", "CreatePreviewDeployment"]) {
+            const call = logged.find((line) => line.includes(`call Cloudflare.${upload}`));
+            expect(call).toContain("API_KEY");
+          }
           for (const value of [secret, key, jwkSecret]) {
             expect(logged.some((line) => line.includes(value))).toBe(false);
           }
