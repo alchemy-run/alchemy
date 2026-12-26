@@ -386,10 +386,12 @@ export const LaunchTemplateProvider = () =>
       const createVersion = Effect.fn(function* ({
         launchTemplateId,
         news,
+        tags,
         runtime,
       }: {
         launchTemplateId: LaunchTemplateId;
         news: LaunchTemplateProps;
+        tags: Record<string, string>;
         runtime: {
           userData?: string;
           instanceProfileName?: string;
@@ -410,7 +412,7 @@ export const LaunchTemplateProvider = () =>
               associatePublicIpAddress: news.associatePublicIpAddress,
               metadataOptions: news.metadataOptions,
               enclaveOptions: news.enclaveOptions,
-              tags: news.tags,
+              tags,
             },
             runtime,
           ),
@@ -596,6 +598,7 @@ export const LaunchTemplateProvider = () =>
           yield* createVersion({
             launchTemplateId: existing.LaunchTemplateId as LaunchTemplateId,
             news,
+            tags: desiredTags,
             runtime,
           });
 
