@@ -1,6 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Application } from "./Application.ts";
 import type { Environment } from "./Environment.ts";
 
@@ -88,17 +89,17 @@ type DeploymentEventsHandler<Req> = (
 export function consumeDeploymentEvents<Req = never>(
   target: Application | Environment,
   process: DeploymentEventsHandler<Req>,
-): Effect.Effect<void, never, DeploymentEventSource>;
+): Effect.Effect<void, never, DeploymentEventSource | HandlerRequirements<Req>>;
 export function consumeDeploymentEvents<Req = never>(
   target: Application | Environment,
   props: DeploymentEventSourceProps,
   process: DeploymentEventsHandler<Req>,
-): Effect.Effect<void, never, DeploymentEventSource>;
+): Effect.Effect<void, never, DeploymentEventSource | HandlerRequirements<Req>>;
 export function consumeDeploymentEvents<Req = never>(
   target: Application | Environment,
   propsOrProcess: DeploymentEventSourceProps | DeploymentEventsHandler<Req>,
   maybeProcess?: DeploymentEventsHandler<Req>,
-): Effect.Effect<void, never, DeploymentEventSource> {
+): Effect.Effect<void, never, DeploymentEventSource | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as DeploymentEventSourceProps, propsOrProcess]
@@ -150,4 +151,4 @@ export type DeploymentEventSourceService = <Req = never>(
   target: Application | Environment,
   props: DeploymentEventSourceProps,
   process: (events: Stream.Stream<DeploymentEventRecord>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;

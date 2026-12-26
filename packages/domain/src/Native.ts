@@ -151,6 +151,8 @@ export interface Options {
   /**
    * The most models to reach before giving up. Each one waiting to be gone on
    * from is held in memory, about two kilobytes of it on the example bank.
+   * Where it is met with a rule neither proved nor broken, longer sequences are
+   * then tried at random: the same ones every time.
    * @default 1000000
    */
   readonly limit?: number;
@@ -211,8 +213,8 @@ export interface Options {
   readonly reach?: boolean | { /** @default 2 */ readonly depth?: number };
   /**
    * The ways of proving to try, each by the engine's name for it: `own`,
-   * `relations`, `whole`, `each`, `across`, `tally`, `settled`, `kinds`,
-   * `decisions`. Left out, all of them are, which is what to check a model
+   * `relations`, `whole`, `each`, `across`, `tally`, `earned`, `settled`,
+   * `kinds`, `decisions`. Left out, all of them are, which is what to check a model
    * with. Naming some holds each to what it proves by itself: the engine's
    * own tests do, since a way that proves what another does too would
    * otherwise never be seen to fail.

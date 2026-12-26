@@ -480,7 +480,6 @@ export const make = (
 
     site: Site,
   ) => Eval<ReadonlyArray<V>> = Effect.fn(function* (name, items, test, site) {
-    void name;
     const out: Array<V> = [];
     for (const [index, item] of items.entries())
       if (yield* host.decide(yield* test(item, index), site)) out.push(item);

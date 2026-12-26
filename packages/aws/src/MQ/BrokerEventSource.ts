@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Broker } from "./Broker.ts";
 
 /**
@@ -136,7 +137,7 @@ export function consumeBrokerMessages<B extends Broker, Req = never>(
   broker: B,
   props: BrokerEventSourceProps,
   process: MessagesHandler<Req>,
-): Effect.Effect<void, never, BrokerEventSource> {
+): Effect.Effect<void, never, BrokerEventSource | HandlerRequirements<Req>> {
   return BrokerEventSource.use((source) => source(broker, props, process));
 }
 
@@ -166,4 +167,4 @@ export type BrokerEventSourceService = <Req = never>(
   broker: Broker,
   props: BrokerEventSourceProps,
   process: (stream: Stream.Stream<MQMessage>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;

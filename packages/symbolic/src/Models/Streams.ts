@@ -100,7 +100,14 @@ export const make = (
           if (chunk === undefined || !(yield* each(chunk))) return;
         }
         // What the stream opened is closed when the run ends, wherever it stops.
-      }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => void depth--)));
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(
+          Effect.sync(() => {
+            depth--;
+          }),
+        ),
+      );
     });
 
   /** A function of a stream, written with the stream first or last. */
@@ -133,7 +140,7 @@ export const make = (
 
   /** A stream made from another by changing what its pull gives. Each opening has its own state. */
   const through = (self: Stream, change: (pull: Pull) => Pull): Stream =>
-    stream(Effect.map(self.open, change));
+    self.open.pipe(Effect.map(change), stream);
 
   /** A step that works on a chunk at a time, and goes on to the next when nothing is left of one. */
   const chunked = (
@@ -1235,7 +1242,11 @@ export const make = (
                 if (depth++ === 0) pulls = 0;
                 return Effect.flatMap(self.open, (pull) => feed(pull, site)).pipe(
                   Effect.scoped,
-                  Effect.ensuring(Effect.sync(() => void depth--)),
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      depth--;
+                    }),
+                  ),
                 );
               }),
             ),
