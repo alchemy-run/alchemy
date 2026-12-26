@@ -79,6 +79,9 @@ export interface AssetsWithHash extends AssetsProps {
 
 export interface WorkerObservability extends workers.PutScriptMetadataObservability {}
 
+/** The Workers Observability settings Cloudflare reports for a deployed Worker. */
+export interface WorkerObservedObservability extends workers.WorkersObservability {}
+
 export interface WorkerLimits extends workers.PutScriptMetadataLimits {}
 
 export interface WorkerCache extends workers.PutScriptMetadataCache {}
@@ -1652,6 +1655,14 @@ export type Worker<Bindings = any> = Resource<
      * Alchemy are never listed, and never deleted.
      */
     secretNames?: string[] | undefined;
+    /**
+     * The Workers Observability settings (logs, traces, issues and their
+     * sampling rates) live on this Worker's script, read from Cloudflare, so a
+     * change made outside Alchemy shows as drift. `undefined` for version and
+     * preview Workers, in a dispatch namespace, and in state written before
+     * this attribute existed.
+     */
+    observability?: WorkerObservedObservability | undefined;
     /**
      * The shape of this Worker's last upload, for a Worker in a dispatch
      * namespace: its bindings (service-binding `props` included), Durable
