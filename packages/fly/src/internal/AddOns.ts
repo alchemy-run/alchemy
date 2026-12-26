@@ -1,7 +1,8 @@
 /**
  * Fly add-on calls (Tigris buckets, Upstash Redis) through the Fly GraphQL
- * Query SDK. One field selection serves every call, so Bucket and Redis
- * read the same row shape from lists, lookups, creates and updates.
+ * Query SDK. Lightweight ref selections serve list and delete-poll paths
+ * without resolving sibling credentials, while full selections serve lookups,
+ * creates, updates, and credential hydration.
  */
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import {
@@ -17,30 +18,73 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-const addOnFields = (addOn: Query<AddOn>) => ({
+/** The organization's id and slug, or `undefined` when Fly returns none. */
+export const getOrganization = (slug: string) =>
+  Query.fn(() =>
+    Fly.organization({ slug }).pipe(
+      Query.map((org) => ({ id: org.id, slug: org.slug, rawSlug: org.rawSlug })),
+    ),
+  )().pipe(
+    Effect.map((org) => org ?? undefined),
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
+  );
+
+const addOnRefFields = (addOn: Query<AddOn>) => ({
   id: addOn.id,
   name: addOn.name,
-  primaryRegion: addOn.primaryRegion,
-  readRegions: addOn.readRegions,
   status: addOn.status,
   errorMessage: addOn.errorMessage,
-  publicUrl: addOn.publicUrl,
+  primaryRegion: addOn.primaryRegion,
+  readRegions: addOn.readRegions,
   privateIp: addOn.privateIp,
-  password: addOn.password,
-  ssoLink: addOn.ssoLink,
-  environment: addOn.environment,
   options: addOn.options,
   metadata: addOn.metadata,
-  createdAt: addOn.createdAt,
-  updatedAt: addOn.updatedAt,
   addOnPlanName: addOn.addOnPlanName,
   addOnPlanId: addOn.addOnPlan.id,
   orgSlug: addOn.organization.slug,
   orgRawSlug: addOn.organization.rawSlug,
 });
 
+const addOnFields = (addOn: Query<AddOn>) => ({
+  ...addOnRefFields(addOn),
+  publicUrl: addOn.publicUrl,
+  password: addOn.password,
+  ssoLink: addOn.ssoLink,
+  environment: addOn.environment,
+  createdAt: addOn.createdAt,
+  updatedAt: addOn.updatedAt,
+});
+
 /** One add-on as Bucket and Redis read it. Secrets are `Redacted`. */
 export type AddOnRow = UnwrapPlan<ReturnType<typeof addOnFields>>;
+
+/** Lightweight add-on row without secret/detail fields (`publicUrl`, `password`, `ssoLink`, `environment`, `createdAt`, `updatedAt`). */
+export type AddOnRefRow = UnwrapPlan<ReturnType<typeof addOnRefFields>>;
+
+/** Merge refreshed ref fields onto a full add-on row while preserving secret/detail fields. */
+export const mergeAddOnRef = (row: AddOnRow, ref: AddOnRefRow): AddOnRow => ({
+  ...row,
+  ...ref,
+  status: ref.status ?? row.status,
+  options: ref.options ?? row.options,
+  metadata: ref.metadata ?? row.metadata,
+});
+
+/**
+ * Merge an updated or refreshed add-on row onto an earlier row, preserving
+ * `base`'s non-null secret/detail fields when `next` returns `null` or `undefined`.
+ */
+export const mergeAddOn = (base: AddOnRow, next: AddOnRow): AddOnRow => ({
+  ...base,
+  ...next,
+  publicUrl: next.publicUrl ?? base.publicUrl,
+  password: next.password ?? base.password,
+  ssoLink: next.ssoLink ?? base.ssoLink,
+  environment: next.environment ?? base.environment,
+  status: next.status ?? base.status,
+  options: next.options ?? base.options,
+  metadata: next.metadata ?? base.metadata,
+});
 
 const planFields = (plan: Query<AddOnPlan>) => ({
   id: plan.id,
@@ -54,9 +98,26 @@ const planFields = (plan: Query<AddOnPlan>) => ({
 /** One add-on plan. */
 export type AddOnPlanRow = UnwrapPlan<ReturnType<typeof planFields>>;
 
+const DELETED_ADDON_SUFFIX = /_deleted_[A-Za-z0-9]+$/;
+
+/** Whether Fly returned a soft-deleted add-on tombstone (`status: "deleted"` or `_deleted_` suffix). */
+export const isDeletedAddOn = (row: { name?: string | null; status?: string | null }): boolean =>
+  row.status?.toLowerCase() === "deleted" ||
+  (row.name != null && DELETED_ADDON_SUFFIX.test(row.name));
+
 /** Every add-on of `type` in the token's organizations, across all pages. */
 export const listAddOns = (type: AddOnType) =>
-  Query.items(Fly.addOns({ type, first: 50 }).pipe(Query.map(addOnFields))).pipe(Stream.runCollect);
+  Query.items(Fly.addOns({ type, first: 50 }).pipe(Query.map(addOnFields))).pipe(
+    Stream.runCollect,
+    Effect.map((rows) => rows.filter((row) => !isDeletedAddOn(row))),
+  );
+
+/** Lightweight add-on list without `publicUrl`, `password`, `ssoLink`, `environment`, `createdAt`, or `updatedAt`. */
+export const listAddOnRefs = (type: AddOnType) =>
+  Query.items(Fly.addOns({ type, first: 50 }).pipe(Query.map(addOnRefFields))).pipe(
+    Stream.runCollect,
+    Effect.map((rows) => rows.filter((row) => !isDeletedAddOn(row))),
+  );
 
 /** Every plan for add-ons of `type`, across all pages. */
 export const listAddOnPlans = (type: AddOnType) =>
@@ -64,21 +125,35 @@ export const listAddOnPlans = (type: AddOnType) =>
     Stream.runCollect,
   );
 
-/** One add-on by id or name, or `undefined` when Fly returns none. */
-export const getAddOn = (input: { id?: string; name?: string; provider?: string }) =>
-  Query.fn(() => Fly.addOn(input).pipe(Query.map(addOnFields)))().pipe(
-    Effect.map((row) => row ?? undefined),
+/** Lightweight add-on by id or name without secret fields, or `undefined` when missing or deleted. */
+export const getAddOnRef = (input: { id?: string; name?: string; provider?: string }) =>
+  Query.fn(() => Fly.addOn(input).pipe(Query.map(addOnRefFields)))().pipe(
+    Effect.map((row) => (row != null && !isDeletedAddOn(row) ? row : undefined)),
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
   );
 
-/** The organization's id and slug, or `undefined` when Fly returns none. */
-export const getOrganization = (slug: string) =>
-  Query.fn(() =>
-    Fly.organization({ slug }).pipe(
-      Query.map((org) => ({ id: org.id, slug: org.slug, rawSlug: org.rawSlug })),
-    ),
-  )().pipe(
-    Effect.map((org) => org ?? undefined),
-    Effect.catchTag("FlyNotFound", () => Effect.undefined),
+/** One add-on by id or name, or `undefined` when missing or deleted. */
+export const getAddOn = (input: { id?: string; name?: string; provider?: string }) =>
+  Query.fn(() => Fly.addOn(input).pipe(Query.map(addOnFields)))().pipe(
+    Effect.map((row) => (row != null && !isDeletedAddOn(row) ? row : undefined)),
+    Effect.catchTags({
+      FlyNotFound: () => Effect.undefined,
+      FlyUnprocessable: (error) =>
+        // Deleted Upstash Redis add-ons stay readable by id as tombstones whose
+        // secret resolvers fail with UNPROCESSABLE. Confirm via the ref query so
+        // unrelated UNPROCESSABLE errors still propagate.
+        input.id !== undefined &&
+        input.id.length > 0 &&
+        error.path?.[0] === "addOn" &&
+        (error.path?.[1] === "publicUrl" ||
+          error.path?.[1] === "password" ||
+          error.path?.[1] === "ssoLink" ||
+          error.path?.[1] === "environment")
+          ? getAddOnRef(input).pipe(
+              Effect.flatMap((ref) => (ref === undefined ? Effect.undefined : Effect.fail(error))),
+            )
+          : Effect.fail(error),
+    }),
   );
 
 /** Platform regions and the add-on provider's excluded region codes. */
@@ -92,14 +167,31 @@ export const getProviderRegions = (providerName: string) =>
     ),
   }))();
 
-/** Whether the organization agreed to the add-on provider's terms of service. */
-export const agreedToProviderTos = (slug: string, providerName: string) =>
+const agreedToProviderTos = (slug: string, providerName: string) =>
   Query.fn(() => Fly.organization({ slug }).agreedToProviderTos({ providerName }))();
 
-export const createExtensionTosAgreement = (input: CreateExtensionTosAgreementInput) =>
+const createExtensionTosAgreement = (input: CreateExtensionTosAgreementInput) =>
   Query.fn(() => ({
     clientMutationId: Fly.createExtensionTosAgreement({ input }).clientMutationId,
   }))();
+
+/**
+ * Ensure the organization has agreed to `providerName`'s terms of service.
+ * Tokens without org-admin cannot write the ToS row; create still succeeds
+ * when the org already agreed via flyctl.
+ */
+export const ensureTos = (orgSlug: string, organizationId: string, providerName: string) =>
+  Effect.gen(function* () {
+    const agreed = yield* agreedToProviderTos(orgSlug, providerName);
+    if (agreed === true) return;
+    yield* createExtensionTosAgreement({
+      addOnProviderName: providerName,
+      organizationId,
+    }).pipe(
+      Effect.asVoid,
+      Effect.catchTag("CreateExtensionTosAgreementNotAuthorized", () => Effect.void),
+    );
+  });
 
 /** Create an add-on; the row carries `environment`, which list and get omit after create. */
 export const createAddOn = (input: CreateAddOnInput) =>
