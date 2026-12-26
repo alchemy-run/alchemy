@@ -303,7 +303,7 @@ export const WidgetProvider = () =>
       const observed = yield* getWidget(accountId, sitekey);
       return observed ? toAttributes(observed, accountId, 1) : undefined;
     }),
-    read: Effect.fn(function* ({ id, output, olds }) {
+    read: Effect.fn(function* ({ id, output, olds, previous }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
       const secretVersion = output?.secretVersion ?? 1;
@@ -317,7 +317,9 @@ export const WidgetProvider = () =>
       // match on our generated/explicit name is the best identity we have.
       const name = yield* createWidgetName(id, olds?.name);
       const match = yield* findByName(acct, name);
-      if (match) {
+      // A create-first replacement reuses the name: the generation it is
+      // replacing is not the replacement, so report nothing there yet.
+      if (match && match.sitekey !== previous?.sitekey) {
         const observed = yield* getWidget(acct, match.sitekey);
         return observed ? toAttributes(observed, acct, secretVersion) : undefined;
       }
