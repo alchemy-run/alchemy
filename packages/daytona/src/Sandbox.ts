@@ -1231,7 +1231,44 @@ const syncRunState = Effect.fn(function* (current: SandboxInfo, want: SandboxRun
   return yield* waitForSandbox(id, "stopped");
 });
 
-const deleteSandboxById = Effect.fn(function* (sandboxId: string) {
+const deleteSandboxById = Effect.fn(function* (
+  sandboxId: string,
+  options?: { readonly stopFirst?: boolean },
+) {
+  if (options?.stopFirst) {
+    // Daytona can leave a mounted volume attached if a running or stopping
+    // persistent sandbox is deleted directly; wait for it to reach `stopped`
+    // first so its volumes detach cleanly.
+    const current = yield* sandboxes
+      .getSandbox({ sandbox_id: sandboxId })
+      .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+    if (
+      current !== undefined &&
+      (current.status === "running" || current.status === "stopping") &&
+      current.persistent
+    ) {
+      if (current.status === "running") {
+        yield* sandboxes.stopSandbox({ sandbox_id: sandboxId }).pipe(
+          Effect.catchTags({
+            Conflict: () => Effect.void,
+            NotFound: () => Effect.void,
+          }),
+        );
+      }
+      yield* waitForStatus({
+        kind: "sandbox",
+        id: sandboxId,
+        observe: sandboxes.getSandbox({
+          sandbox_id: sandboxId,
+          wait: "stopped",
+          timeout_ms: 30_000,
+        }),
+        want: ["stopped", "deleted", "lost", "failed"],
+        fail: [],
+        budget: "1 minute",
+      }).pipe(Effect.catchTag("NotFound", () => Effect.void));
+    }
+  }
   yield* sandboxes.deleteSandbox({ sandbox_id: sandboxId }).pipe(
     Effect.catchTag("NotFound", () => Effect.void),
     Effect.retry({
@@ -2275,7 +2312,9 @@ export const SandboxProvider = () =>
           });
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* deleteSandboxById(output.sandboxId);
+          yield* deleteSandboxById(output.sandboxId, {
+            stopFirst: (output.mounts?.length ?? 0) > 0,
+          });
           if (output.derivedImage !== undefined) {
             yield* deleteImageById(output.derivedImage);
           }

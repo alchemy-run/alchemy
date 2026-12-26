@@ -1,11 +1,11 @@
 ---
 title: Daytona
-description: Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each booted from a Daytona image, found by its key and stopped with its disk kept. AIDaytona.VolumeWorkspaces keeps their files on a volume.
+description: Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, booted from a Daytona image or snapshot, with stop or pause on suspend, per-sandbox VolumeWorkspaces, and full memory+disk SnapshotWorkspaces.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
 
-Run a harness's [sandboxes](/ai/sandboxes) on [Daytona](/daytona). Each sandbox boots from a Daytona image, and stopping one keeps its disk.
+Run a harness's [sandboxes](/ai/sandboxes) on [Daytona](/daytona). Each sandbox boots from a Daytona image or restores from a pre-baked Daytona snapshot, and stopping or pausing one keeps its state.
 
 ## Install
 
@@ -13,9 +13,9 @@ Run a harness's [sandboxes](/ai/sandboxes) on [Daytona](/daytona). Each sandbox 
 
 `@alchemy.run/daytona` is an optional peer of `@alchemy.run/ai`. Add `Daytona.providers()` to your Stack and sign in to Daytona with your profile, as [Sign in](/daytona#sign-in) shows.
 
-## Start sandboxes from an image
+## Start sandboxes from an image or snapshot
 
-`AIDaytona.Sandboxes` takes the image every sandbox boots from:
+`AIDaytona.Sandboxes` takes the `Daytona.Image` or pre-baked `Daytona.Snapshot` every sandbox starts from:
 
 ```typescript title="src/Sandbox.ts"
 import * as AI from "@alchemy.run/ai";
@@ -28,11 +28,15 @@ const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
 export const Sandbox = AIDaytona.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
-The deploy builds the image. See [Images and sandboxes](/daytona/sandboxes).
+Pass a `Daytona.Snapshot` instead to restore each new session from a warm checkpoint with its disk, memory, and running processes already started. Because Daytona forbids attaching volumes to a snapshot restore, a `Daytona.Snapshot` base pairs with `AI.EphemeralWorkspaces` or `AIDaytona.SnapshotWorkspaces`, and refuses `AIDaytona.VolumeWorkspaces` when it deploys.
 
-## Idle timeout and timeout
+The deploy builds the image or captures the snapshot. See [Images and sandboxes](/daytona/sandboxes).
 
-Daytona stops a sandbox that has been idle for `idleTimeout`, 15 minutes by default, and one that has run for `timeout` since it last started, 8 hours by default. Daytona can't turn the timeout off. Either way the sandbox stops and keeps its disk:
+## Idle timeout, timeout and pause
+
+Daytona suspends a sandbox that has been idle for `idleTimeout`, 15 minutes by default, and one that has run for `timeout` since it last started or resumed, 8 hours by default. Daytona can't turn the timeout off.
+
+By default `suspend` is `"stop"`, which stops the VM and keeps its disk (~0.7 s start). Set `suspend: "pause"` to keep memory and running processes across `suspend` and timeouts instead (~2.5 s resume). Daytona forbids pausing a sandbox with a volume mounted, so `suspend: "pause"` refuses `AIDaytona.VolumeWorkspaces` when it deploys:
 
 ```diff lang="typescript" title="src/Sandbox.ts"
 import * as AI from "@alchemy.run/ai";
@@ -46,10 +50,11 @@ const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
 +export const Sandbox = AIDaytona.Sandboxes(Base, {
 +  idleTimeout: "30 minutes",
 +  timeout: "24 hours",
++  suspend: "pause",
 +}).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
-## Keep a sandbox's files
+## Keep a sandbox's files on a volume
 
 A stopped sandbox keeps its disk, but a deleted one takes its files with it. `AIDaytona.VolumeWorkspaces` keeps each sandbox's files on a [Daytona volume](/daytona/storage#share-files-with-a-volume) instead, which lasts until you delete it:
 
@@ -69,17 +74,41 @@ const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
 +);
 ```
 
-Daytona mounts a volume when it creates a sandbox, so `AIDaytona.Sandboxes` creates each one with the volume at `/mnt/workspaces`, or the `path` you give. The sandbox `key` works in `/mnt/workspaces/<key>`, and `remove` deletes that directory.
+Daytona mounts a volume when it creates a sandbox, so `AIDaytona.Sandboxes` creates each one with the volume mounted at `/mnt/workspaces` (or the `path` you give), scoped by Daytona's native `subpath` to that sandbox's key (`<prefix>/<key>`, or `<key>` when `prefix` is omitted). Each sandbox works directly in `path` and sees only its own subpath, so sessions are isolated at the mount boundary, and `remove` empties that subpath. If two `AIDaytona.Sandboxes` Layers share one volume, give each a distinct `prefix`.
 
-The files outlive a stop, a deleted sandbox, a deploy and a new image. Every sandbox mounts the same volume, so a command can read another sandbox's directory: keep one tenant's sandboxes on one volume.
+The files outlive a stop, a deleted sandbox, a deploy and a new image.
 
-A `"bucket"` volume is object storage, so it isn't a POSIX file system: writing a whole file works, and appending to an existing one or renaming it doesn't, so git needs the sandbox's own disk. It mounts only in an image with CA certificates, which `-slim` images leave out. A `"disk"` volume needs your organization's disk volumes feature. Writes reach a volume [in the background](/daytona/storage#each-sandbox-works-on-its-own-copy), so a sandbox created right after another was deleted may not see the last ones yet.
+A `"bucket"` volume is object storage, so it isn't a POSIX file system: writing a whole file works, and appending to an existing one or renaming it doesn't, so git needs the sandbox's own disk (or `AIDaytona.SnapshotWorkspaces`). It mounts only in an image with CA certificates, which `-slim` images leave out. A `"disk"` volume needs your organization's `disk_volumes` feature. Writes reach a volume [in the background](/daytona/storage#each-sandbox-works-on-its-own-copy), so a sandbox created right after another was deleted may not see the last ones yet.
 
 Only `AIDaytona.Sandboxes` can create a sandbox with a Daytona volume. Any other `Sandboxes` Layer given these workspaces fails its deploy and says so.
 
-## Keys and suspending
+## Keep memory and disk in a snapshot
 
-Each sandbox carries its key as a `name` label, which is how it's found again. `open` creates the sandbox, or starts a stopped one. `suspend` stops it and keeps its disk, and so does Daytona after `idleTimeout` or `timeout`. A stopped sandbox stays in your project until `remove` deletes it, with its workspace, and the next `open` creates an empty one.
+`AIDaytona.SnapshotWorkspaces` keeps each sandbox's whole disk, memory, and running processes in a Daytona full snapshot. `suspend` captures a snapshot of the sandbox and deletes the sandbox, and the next `open` restores a new one from it:
+
+```typescript title="src/Sandbox.ts"
+import * as AIDaytona from "@alchemy.run/ai/Daytona";
+import * as Daytona from "@alchemy.run/daytona";
+import * as Layer from "effect/Layer";
+
+const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
+
+export const Sandbox = AIDaytona.Sandboxes(Base).pipe(
+  Layer.provide(AIDaytona.SnapshotWorkspaces()),
+);
+```
+
+Snapshots work in every Daytona organization without `disk_volumes`, give each sandbox a full POSIX file system (including `git` and package installs), and isolate every session to its own sandbox. Commands start in `/workspace` (or the `directory` you give), and `remove` deletes both the sandbox and its snapshots.
+
+A snapshot is captured by `suspend` (replacing the previous snapshot only after the new capture is ready and the old sandbox is deleted). Automatic `idleTimeout` and `timeout` still stop (or pause) the sandbox and leave it in your project until `open` wakes it or an explicit `suspend` captures and deletes it. A session that has a snapshot keeps the base it started from, so a new base image reaches new sessions only.
+
+Within a single host (such as a Durable Object), `open`, `suspend` and `remove` are serialized per key; across separate hosts, avoid calling `open` concurrently with `suspend` for the same key.
+
+Only `AIDaytona.Sandboxes` keeps these workspaces. Any other `Sandboxes` Layer given them fails its deploy and says so.
+
+## Keys, namespaces and suspending
+
+Each sandbox carries its stack-scoped key as a `name` label, which is how it's found again. When two Durable Object classes on the same Worker share one `base` resource and may use identical session keys, pass distinct `namespace` options to `AIDaytona.Sandboxes` so their sandboxes and snapshots stay separate. `open` creates the sandbox, or starts or resumes a suspended one. With `AI.EphemeralWorkspaces` or `AIDaytona.VolumeWorkspaces`, `suspend` stops (or pauses, with `suspend: "pause"`) the sandbox and leaves it in your project until `remove` deletes it and its workspace. With `AIDaytona.SnapshotWorkspaces`, `suspend` captures a full snapshot and deletes the sandbox so idle sessions do not hold sandbox capacity, and `remove` deletes both the sandbox and its snapshots.
 
 ## The image
 
