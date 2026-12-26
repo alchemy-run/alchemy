@@ -21,6 +21,11 @@ const TaskRef = ECS.Task as unknown as {
   ref: (id: string) => Effect.Effect<ECS.Task>;
 };
 
+// `ECS.Service` is a Platform too.
+const ServiceRef = ECS.Service as unknown as {
+  ref: (id: string) => Effect.Effect<ECS.Service>;
+};
+
 /**
  * Lambda fixture hosting the ECS task-control bindings:
  * `RunTask`, `StopTask`, `DescribeTasks`, `ListTasks` — one HTTP route per
@@ -45,6 +50,7 @@ export default EcsBindingsTestFunction.make(
     const cluster = yield* ECS.Cluster.ref("EcsBindingsCluster");
     const task = yield* TaskRef.ref("EcsBindingsOneShotTask");
     const subnet = yield* EC2.Subnet.ref("EcsBindingsSubnet");
+    const service = yield* ServiceRef.ref("EcsBindingsService");
 
     const runTask = yield* ECS.RunTask(cluster, task);
     const stopTask = yield* ECS.StopTask(cluster);
@@ -55,6 +61,8 @@ export default EcsBindingsTestFunction.make(
     const listContainerInstances = yield* ECS.ListContainerInstances(cluster);
     const getTaskProtection = yield* ECS.GetTaskProtection(cluster);
     const updateTaskProtection = yield* ECS.UpdateTaskProtection(cluster);
+    const updateService = yield* ECS.UpdateService(service);
+    const LatestTaskDefinitionArn = yield* service.latestTaskDefinitionArn;
 
     const SubnetId = yield* subnet.subnetId;
     const ContainerName = yield* task.containerName;
@@ -216,6 +224,20 @@ export default EcsBindingsTestFunction.make(
           return yield* HttpServerResponse.json(response);
         }
 
+        // The release step of a `rollout: "manual"` service: roll it onto
+        // the revision the last deploy registered.
+        if (request.method === "POST" && pathname === "/release") {
+          const response = yield* updateService({
+            taskDefinition: yield* LatestTaskDefinitionArn,
+            forceNewDeployment: true,
+          });
+          return yield* HttpServerResponse.json({
+            taskDefinition: response.service?.taskDefinition,
+            primaryDeploymentId: response.service?.deployments?.find((d) => d.status === "PRIMARY")
+              ?.id,
+          });
+        }
+
         return yield* HttpServerResponse.json({ error: "Not found" }, { status: 404 });
       }).pipe(Effect.orDie),
     };
@@ -231,6 +253,7 @@ export default EcsBindingsTestFunction.make(
         ECS.ListContainerInstancesHttp,
         ECS.GetTaskProtectionHttp,
         ECS.UpdateTaskProtectionHttp,
+        ECS.UpdateServiceHttp,
       ),
     ),
   ),
