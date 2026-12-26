@@ -156,7 +156,7 @@ function protectInput(value: unknown, ancestors?: WeakSet<object>): unknown;
 function protectInput(value: unknown, ancestors = new WeakSet<object>()): unknown {
   if (Output.isOutput(value)) return Output.map(value, toRedacted);
   if (Config.isConfig(value)) return value.pipe(Config.map(toRedacted));
-  if (isEffectOf(value)) return Output.fromEffect(Effect.map(value, toRedacted));
+  if (isEffectOf(value)) return value.pipe(Effect.map(toRedacted), Output.fromEffect);
   if (isPlainData(value) && !isResolved(value)) {
     return mapPlainData(value, ancestors, (member) => protectInput(member, ancestors));
   }
