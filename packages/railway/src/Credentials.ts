@@ -6,8 +6,9 @@ import { RAILWAY_AUTH_PROVIDER_NAME, type RailwayResolvedCredentials } from "./A
 
 export {
   Credentials,
+  CredentialsFromApiToken,
   CredentialsFromEnv,
-  CredentialsFromToken,
+  CredentialsFromProjectToken,
   DEFAULT_API_BASE_URL,
   type Config as CredentialsConfig,
   type TokenKind,
@@ -17,11 +18,10 @@ export {
  * Build a `Credentials` layer that resolves Railway credentials via the
  * current Alchemy profile, or directly from environment variables in CI.
  *
- * Maps onto `@distilled.cloud/railway`'s
- * `{ token, tokenKind: "account", apiBaseUrl }` shape. Alchemy itself only
- * reads `RAILWAY_API_TOKEN` (account Bearer). Distilled's own
- * `CredentialsFromEnv` also accepts `RAILWAY_TOKEN` / `RAILWAY_PROJECT_TOKEN`
- * as fallbacks.
+ * Maps onto `@distilled.cloud/railway`'s `{ token, tokenKind, apiBaseUrl }`
+ * shape. From the environment, it reads a project token in `RAILWAY_TOKEN` or
+ * an account or workspace token in `RAILWAY_API_TOKEN`; when both are set,
+ * `RAILWAY_TOKEN` wins as a project token, matching the Railway CLI.
  */
 export const fromAuthProvider = () =>
   Layer.effect(
