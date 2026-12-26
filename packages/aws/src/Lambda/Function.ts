@@ -54,6 +54,11 @@ import { Assets } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import * as IAM from "../IAM/index.ts";
 import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
+import {
+  decodeFunctionPolicy,
+  functionUrlGrants,
+  functionUrlPermissionChange,
+} from "../internal/FunctionUrlPermissions.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -86,6 +91,7 @@ import {
   toDurationMillis,
   withInvocationDeadline,
 } from "./InvocationDeadline.ts";
+import { InvalidLambdaResourcePolicy } from "./Permission.ts";
 import type { RuntimeAlias } from "./RuntimeAlias.ts";
 import {
   deleteSecretEnv,
@@ -3038,105 +3044,46 @@ export const FunctionProvider = () =>
         }
       });
 
-      const publicUrlAccessStatementId = "FunctionURLAllowPublicAccess";
-      const publicUrlInvokeStatementId = "FunctionURLAllowPublicInvoke";
-
-      interface ResourcePolicyStatement {
-        Sid?: string;
-        Effect?: string;
-        Principal?: unknown;
-        Action?: unknown;
-        Condition?: Record<string, Record<string, unknown>>;
-      }
-
-      /** The statements of the function's resource policy, keyed by statement ID. */
-      const observePolicyStatements = Effect.fn(function* (
-        functionName: string,
-        qualifier: string | undefined,
+      const syncFunctionUrlPermissions = Effect.fn(function* (
+        FunctionName: string,
+        Qualifier: string | undefined,
+        publicArn: string | undefined,
       ) {
-        const { Policy } = yield* Lambda.getPolicy({
-          FunctionName: functionName,
-          Qualifier: qualifier,
-        }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed({ Policy: "" })));
-        const statements = yield* Effect.try(
-          () =>
-            (JSON.parse(Policy || "{}") as { Statement?: ResourcePolicyStatement[] }).Statement ??
-            [],
-        ).pipe(Effect.orElseSucceed((): ResourcePolicyStatement[] => []));
-        return new Map(statements.map((statement) => [statement.Sid, statement]));
-      });
-
-      const publicUrlPermissions = (functionName: string, qualifier: string | undefined) => [
-        {
-          request: {
-            FunctionName: functionName,
-            Qualifier: qualifier,
-            StatementId: publicUrlAccessStatementId,
-            Action: "lambda:InvokeFunctionUrl",
-            Principal: "*",
-            FunctionUrlAuthType: "NONE",
-          } satisfies Lambda.AddPermissionRequest,
-          condition: ["StringEquals", "lambda:FunctionUrlAuthType", "NONE"] as const,
-        },
-        {
-          request: {
-            FunctionName: functionName,
-            Qualifier: qualifier,
-            StatementId: publicUrlInvokeStatementId,
-            Action: "lambda:InvokeFunction",
-            Principal: "*",
-            InvokedViaFunctionUrl: true,
-          } satisfies Lambda.AddPermissionRequest,
-          condition: ["Bool", "lambda:InvokedViaFunctionUrl", "true"] as const,
-        },
-      ];
-
-      const removePermission = (permission: Lambda.AddPermissionRequest) =>
-        Lambda.removePermission({
-          FunctionName: permission.FunctionName,
-          Qualifier: permission.Qualifier,
-          StatementId: permission.StatementId,
-        }).pipe(
-          retryFunctionMutation,
-          Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+        const target = { FunctionName, Qualifier };
+        const observe = Lambda.getPolicy(target).pipe(
+          Effect.flatMap(decodeFunctionPolicy),
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
 
-      // Lambda rejects concurrent writes to one function's policy, and a
-      // failed write must not leave the other statement removed, so the two
-      // statements are written one at a time and only when they differ.
-      const removePublicFunctionUrlPermissions = Effect.fn(function* (
-        functionName: string,
-        qualifier: string | undefined,
-      ) {
-        const observed = yield* observePolicyStatements(functionName, qualifier);
-        for (const { request } of publicUrlPermissions(functionName, qualifier)) {
-          if (observed.has(request.StatementId)) yield* removePermission(request);
-        }
-      });
-
-      const upsertPublicFunctionUrlPermissions = Effect.fn(function* (
-        functionName: string,
-        qualifier: string | undefined,
-      ) {
-        const observed = yield* observePolicyStatements(functionName, qualifier);
-        for (const { request, condition } of publicUrlPermissions(functionName, qualifier)) {
-          const statement = observed.get(request.StatementId);
-          const [operator, key, value] = condition;
-          if (
-            statement?.Effect === "Allow" &&
-            statement.Principal === request.Principal &&
-            statement.Action === request.Action &&
-            statement.Condition?.[operator]?.[key] === value
-          ) {
-            continue;
+        // A write changes the revision of the entire policy. Reuse a read only
+        // until the first mutation, and re-observe on conflicts before retrying.
+        yield* Effect.gen(function* () {
+          let policy = yield* observe;
+          for (const grant of functionUrlGrants) {
+            const change = functionUrlPermissionChange(grant, policy, publicArn);
+            if (!change) continue;
+            if (change.remove) {
+              if (!change.remove.RevisionId) {
+                return yield* new InvalidLambdaResourcePolicy({
+                  message: `Cannot remove ${change.remove.StatementId} without a policy revision`,
+                });
+              }
+              yield* Lambda.removePermission({ ...target, ...change.remove }).pipe(
+                Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+              );
+            }
+            if (change.add) yield* Lambda.addPermission({ ...target, ...change.add });
+            if (grant !== functionUrlGrants.at(-1)) policy = yield* observe;
           }
-          if (statement) yield* removePermission(request);
-          yield* Lambda.addPermission(request).pipe(
-            retryFunctionMutation,
-            // Added by a concurrent reconcile of the same function.
-            Effect.catchTag("ResourceConflictException", () => Effect.void),
-          );
-        }
+        }).pipe(
+          Effect.retry({
+            while: (error) =>
+              error._tag === "ResourceConflictException" ||
+              error._tag === "PreconditionFailedException" ||
+              error._tag === "TooManyRequestsException",
+            schedule: Schedule.max([Schedule.exponential(100), Schedule.recurs(6)]),
+          }),
+        );
       });
 
       const deleteFunctionUrl = Effect.fn(function* (
@@ -3151,10 +3098,8 @@ export const FunctionProvider = () =>
           retryFunctionMutation,
           Effect.catchTag("ResourceNotFoundException", () => Effect.void),
         );
-        yield* Effect.all([
-          deleteUrlConfig,
-          removePublicFunctionUrlPermissions(functionName, qualifier),
-        ]);
+        yield* deleteUrlConfig;
+        yield* syncFunctionUrlPermissions(functionName, qualifier, undefined);
         yield* Effect.logDebug(`deleted function url config ${functionName}`);
       });
 
@@ -3196,7 +3141,7 @@ export const FunctionProvider = () =>
             Cors: desired.cors ?? (shouldClearCors ? {} : undefined),
             InvokeMode: desired.invokeMode,
           } satisfies Lambda.CreateFunctionUrlConfigRequest | Lambda.UpdateFunctionUrlConfigRequest;
-          const { FunctionUrl } = yield* Lambda.createFunctionUrlConfig(config).pipe(
+          const { FunctionUrl, FunctionArn } = yield* Lambda.createFunctionUrlConfig(config).pipe(
             Effect.catchTag("ResourceConflictException", () =>
               // An omitted Cors leaves the URL's CORS as-is; clear it so CORS
               // added out-of-band is removed.
@@ -3205,11 +3150,11 @@ export const FunctionProvider = () =>
             retryFunctionMutation,
           );
 
-          if (desired.authType === "NONE") {
-            yield* upsertPublicFunctionUrlPermissions(functionName, qualifier);
-          } else {
-            yield* removePublicFunctionUrlPermissions(functionName, qualifier);
-          }
+          yield* syncFunctionUrlPermissions(
+            functionName,
+            qualifier,
+            desired.authType === "NONE" ? FunctionArn : undefined,
+          );
 
           yield* Effect.logDebug(`created function url config ${functionName}`);
           return FunctionUrl;

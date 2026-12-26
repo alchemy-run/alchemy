@@ -1333,6 +1333,24 @@ test.provider(
       const response = yield* HttpClient.get(initial.functionUrl!);
       expect(response.status).toBe(200);
 
+      // The URL condition alone still matches, but an extra source restriction
+      // prevents public callers from invoking the function.
+      const target = {
+        FunctionName: initial.functionName,
+        StatementId: "FunctionURLAllowPublicInvoke",
+      };
+      yield* Lambda.removePermission(target);
+      yield* Lambda.addPermission({
+        ...target,
+        Action: "lambda:InvokeFunction",
+        Principal: "*",
+        InvokedViaFunctionUrl: true,
+        SourceArn: initial.functionArn,
+      });
+      yield* deploy(7);
+      const repaired = yield* getPolicyStatement(initial.functionName, target.StatementId);
+      expect(repaired.Condition).toEqual({ Bool: { "lambda:InvokedViaFunctionUrl": "true" } });
+
       yield* stack.destroy();
       yield* assertFunctionDeleted(initial.functionName);
     }).pipe(
