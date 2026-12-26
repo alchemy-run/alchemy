@@ -235,7 +235,7 @@ describe.sequential("D1 account bindings", () => {
         yield* deleteNamed(url, name);
         const made = yield* ok("POST", `${url}/databases/${name}`);
         yield* ok("POST", `${url}/databases/${made.id}/clone?from=${seedId}`);
-        const queryDb = yield* d1.queryDatabase;
+        const queryDb = yield* d1.queryD1;
         const rows = (yield* queryDb({
           accountId,
           databaseId: made.id,

@@ -30,7 +30,7 @@ describe.sequential(
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
 
-          const before = yield* zeroTrust.getDevicePolicyDefault({ accountId });
+          const before = yield* zeroTrust.getDeviceProfileDefault({ accountId });
 
           const profile = yield* stack.deploy(
             Effect.gen(function* () {
@@ -42,13 +42,13 @@ describe.sequential(
           expect(["include", "exclude"]).toContain(profile.mode);
 
           // Nothing supplied => no PATCH, no PUTs => observed state matches before.
-          const after = yield* zeroTrust.getDevicePolicyDefault({ accountId });
+          const after = yield* zeroTrust.getDeviceProfileDefault({ accountId });
           expect(after.captivePortal ?? null).toEqual(before.captivePortal ?? null);
           expect(after.allowedToLeave ?? null).toEqual(before.allowedToLeave ?? null);
 
           // Singleton: delete is a no-op, so destroy must NOT remove the profile.
           yield* stack.destroy();
-          const stillThere = yield* zeroTrust.getDevicePolicyDefault({ accountId });
+          const stillThere = yield* zeroTrust.getDeviceProfileDefault({ accountId });
           expect(stillThere).toBeDefined();
         }).pipe(logLevel),
     );
@@ -57,7 +57,7 @@ describe.sequential(
       Effect.gen(function* () {
         const { accountId } = yield* yield* CloudflareEnvironment;
 
-        const original = yield* zeroTrust.getDevicePolicyDefault({ accountId });
+        const original = yield* zeroTrust.getDeviceProfileDefault({ accountId });
         const originalCaptive = original.captivePortal ?? 180;
 
         // Step 1 — set to 180 seconds.
@@ -69,7 +69,7 @@ describe.sequential(
           }),
         );
         expect(a.captivePortal).toEqual(180);
-        const live1 = yield* zeroTrust.getDevicePolicyDefault({ accountId });
+        const live1 = yield* zeroTrust.getDeviceProfileDefault({ accountId });
         expect(live1.captivePortal).toEqual(180);
 
         // Step 2 — flip to 360.
@@ -81,7 +81,7 @@ describe.sequential(
           }),
         );
         expect(b.captivePortal).toEqual(360);
-        const live2 = yield* zeroTrust.getDevicePolicyDefault({ accountId });
+        const live2 = yield* zeroTrust.getDeviceProfileDefault({ accountId });
         expect(live2.captivePortal).toEqual(360);
 
         // Restore via a final deploy so the account is not left mutated.

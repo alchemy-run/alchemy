@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -28,7 +29,6 @@ import {
   PRIVATE_CLOUD_BUDGET,
   sameName,
   sameSet,
-  unredact,
 } from "./common.ts";
 
 /** A vCenter Single Sign-On LDAP identity source. */
@@ -379,12 +379,6 @@ const toAttrs = (
   };
 };
 
-const toIdentitySources = (sources: PrivateCloudIdentitySource[]) =>
-  sources.map((source) => ({
-    ...source,
-    password: unredact(source.password),
-  }));
-
 /** Identity sources compared without the write-only password. */
 const identitySourcesDiffer = (
   observed: ReadonlyArray<vmware.IdentitySource> | undefined,
@@ -460,7 +454,8 @@ export const PrivateCloudProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         (news.name !== undefined && news.name !== output.privateCloudName) ||
@@ -525,16 +520,14 @@ export const PrivateCloudProvider = () =>
             networkBlock: news.networkBlock,
             managementCluster: { clusterSize: news.clusterSize ?? 3 },
             internet: news.internet,
-            identitySources: news.identitySources
-              ? toIdentitySources(news.identitySources)
-              : undefined,
+            identitySources: news.identitySources,
             availability: news.availability,
             encryption: news.encryption ? toEncryption(news.encryption) : undefined,
             extendedNetworkBlocks: news.extendedNetworkBlocks,
             dnsZoneType: news.dnsZoneType,
             virtualNetworkId: news.virtualNetworkId,
-            vcenterPassword: unredact(news.vcenterPassword),
-            nsxtPassword: unredact(news.nsxtPassword),
+            vcenterPassword: news.vcenterPassword,
+            nsxtPassword: news.nsxtPassword,
           },
         });
       }
@@ -554,7 +547,7 @@ export const PrivateCloudProvider = () =>
         news.identitySources !== undefined &&
         identitySourcesDiffer(props?.identitySources, news.identitySources)
       ) {
-        changed.identitySources = toIdentitySources(news.identitySources);
+        changed.identitySources = news.identitySources;
       }
       if (news.encryption !== undefined && encryptionDiffers(props?.encryption, news.encryption)) {
         changed.encryption = toEncryption(news.encryption);

@@ -1,0 +1,46 @@
+---
+title: Data warehouse
+description: Keep an ontology's facts in a data warehouse. Every statement is a row of one table in a data warehouse, and the same tables and class views are views the warehouse answers over it.
+---
+
+import Records from "../../../components/diagrams/Records.astro";
+
+A data warehouse is a database built to answer questions over a great many rows, and to be appended to more than updated. An ontology is kept in one the way it is kept in a [data lake](/ontology/data-lake): one table with a row per statement, and the tables and class views as views over it.
+
+<Records
+  title="facts"
+  columns={["term", "subject", "op", "integer", "text", "seq"]}
+  keys={2}
+  rows={[
+    ["Balance", "a-1", "assert", "-20", "", "3"],
+    ["Balance", "a-1", "assert", "30", "", "4"],
+    ["HeldBy", "a-1", "assert", "", "sam", "1"],
+  ]}
+  query={{ label: "SELECT id, balance, held_by FROM account", rows: [1, 2] }}
+  caption="The warehouse keeps every statement. The account view reads the latest of each."
+/>
+
+## Provide the store
+
+The store is `Lake.EngineStore`, over the engine of the warehouse you use. It makes the table and the views on first use.
+
+## Pick a warehouse
+
+Each has an engine, and a page of its own:
+
+- [BigQuery](/ontology/bigquery), which can also keep the table as Iceberg files.
+- [Amazon Redshift](/ontology/redshift), Serverless or provisioned.
+- [ClickHouse](/ontology/clickhouse), in ClickHouse Cloud or on a server you run.
+- [Snowflake](/ontology/snowflake), over its SQL API.
+
+## Query it with plain SQL
+
+The views are the tables a [relational database](/ontology/relational-database) keeps, by the same names, so a dashboard asks the warehouse directly:
+
+```sql
+SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
+```
+
+## What a warehouse cannot answer
+
+A warehouse takes a recursive query only at the top of a statement, never inside a view. An ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) is refused when its store is built, with a `NotCompilable` that names the property.

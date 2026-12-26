@@ -1,0 +1,15 @@
+{
+  // The library's tests and their fixtures.
+  "extends": "../../../tsconfig.base.json",
+  "include": ["**/*.ts", "../vitest.config.ts"],
+  "exclude": ["**/node_modules/**"],
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "..",
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "target": "ESNext",
+    "lib": ["DOM", "DOM.Iterable", "ES2023"]
+  },
+  "references": [{ "path": "../tsconfig.json" }]
+}

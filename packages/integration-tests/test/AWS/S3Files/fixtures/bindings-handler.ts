@@ -122,11 +122,7 @@ export default S3FilesBindingsFunction.make(
               port: endpoint.port,
               issuedAt: endpoint.issuedAt?.toISOString(),
               mountTokenLength:
-                endpoint.mountToken === undefined
-                  ? 0
-                  : Redacted.isRedacted(endpoint.mountToken)
-                    ? Redacted.value(endpoint.mountToken).length
-                    : endpoint.mountToken.length,
+                endpoint.mountToken === undefined ? 0 : Redacted.value(endpoint.mountToken).length,
             })),
           });
         }

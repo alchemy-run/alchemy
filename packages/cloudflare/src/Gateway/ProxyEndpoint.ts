@@ -193,7 +193,7 @@ export const ProxyEndpointProvider = () =>
         observed.name !== name ||
         (kind === "ip" && news.ips !== undefined && !arrayEqualsUnordered(observedIps, news.ips));
       if (dirty) {
-        observed = yield* zeroTrust.patchGatewayProxyEndpoint({
+        observed = yield* zeroTrust.editGatewayProxyEndpoint({
           accountId,
           proxyEndpointId: observed.id ?? "",
           name,

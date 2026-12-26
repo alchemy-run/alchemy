@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -59,7 +60,7 @@ const readTcpProxies = Query.fn((environmentId: string, serviceId: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -174,7 +175,7 @@ test.provider(
       const url = Railway.redisConnectionUrl({
         host: created.proxy.domain,
         port: created.proxy.proxyPort,
-        password: password!,
+        password: Redacted.make(password!),
       });
 
       yield* Effect.logDebug("Redis test: PING started");

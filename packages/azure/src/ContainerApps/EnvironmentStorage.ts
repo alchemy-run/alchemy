@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -21,7 +22,6 @@ import {
   isEnvironmentOwnedByStack,
   lower,
   matchesDesired,
-  reveal,
 } from "./common.ts";
 
 /** An SMB Azure Files share mounted with the storage account key. */
@@ -29,7 +29,7 @@ export interface EnvironmentStorageAzureFile {
   /** Storage account name. Changing it replaces the storage. */
   accountName: string;
   /** Storage account access key. Updated in place (e.g. key rotation). */
-  accountKey: string | Redacted.Redacted<string>;
+  accountKey: Redacted.Redacted<string>;
   /** File share name. Changing it replaces the storage. */
   shareName: string;
   /**
@@ -175,7 +175,7 @@ const toProperties = (props: EnvironmentStorageProps): app.ManagedEnvironmentSto
       ? undefined
       : {
           accountName: props.azureFile.accountName,
-          accountKey: reveal(props.azureFile.accountKey),
+          accountKey: props.azureFile.accountKey,
           shareName: props.azureFile.shareName,
           accessMode: props.azureFile.accessMode ?? "ReadWrite",
         },
@@ -198,7 +198,8 @@ export const EnvironmentStorageProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       // ARM rejects changes to the account/server, share name, and access
       // mode ("Only Azure File authentication settings can be updated").
       const smbChanged =

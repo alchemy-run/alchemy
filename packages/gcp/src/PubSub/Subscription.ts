@@ -775,7 +775,7 @@ const ensureBigQueryWriter = Effect.fn(function* (options: {
       project,
       hostType: SUBSCRIPTION_TYPE,
       resourceName: bigqueryWriterKey(options.subscription, options.instanceId),
-      actAs: false,
+      actAs: [],
     })).email;
   const desired: SubscriptionIamGrant[] = [
     {

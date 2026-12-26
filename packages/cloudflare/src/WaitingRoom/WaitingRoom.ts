@@ -472,8 +472,10 @@ const desiredBody = (news: Props) => ({
   suspended: news.suspended,
   jsonResponseEnabled: news.jsonResponseEnabled,
   customPageHtml: news.customPageHtml,
-  defaultTemplateLanguage:
-    news.defaultTemplateLanguage as waitingRooms.UpdateWaitingRoomRequest["defaultTemplateLanguage"],
+  defaultTemplateLanguage: news.defaultTemplateLanguage as
+    | waitingRooms.DefaultTemplateLanguage
+    | (string & {})
+    | undefined,
   cookieSuffix: news.cookieSuffix,
   cookieAttributes: news.cookieAttributes,
   additionalRoutes: news.additionalRoutes,
@@ -590,7 +592,7 @@ const toAttributes = (
     | waitingRooms.GetWaitingRoomResponse
     | waitingRooms.CreateWaitingRoomResponse
     | waitingRooms.UpdateWaitingRoomResponse
-    | waitingRooms.ListWaitingRoomsResponse["result"][number],
+    | waitingRooms.Waitingroom,
   zoneId: string,
 ): Attributes => ({
   // Cloudflare always echoes an id for a persisted room; distilled types it

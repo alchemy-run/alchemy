@@ -110,7 +110,7 @@ export class PayOut extends Domain.Command("PayOut", {
 
 /** Pays the same amount to each of several purses, when the first holds enough for all. */
 export class Payout extends Domain.Decision(PayOut, {
-  reads: { from: Purse, to: Purse },
+  reads: { from: Purse, to: Schema.Array(Purse) },
   keyOf: (cmd) => ({ from: cmd.from, to: cmd.to }),
   decide: ({ from, to }, cmd) =>
     cmd.amount * to.length > from.state.balance

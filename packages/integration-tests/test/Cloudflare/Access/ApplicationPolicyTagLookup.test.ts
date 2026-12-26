@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_trust";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -77,7 +78,7 @@ test.provider(
       const out = yield* stack.deploy(program);
       expect(out.byIdName).toBe(policyName);
 
-      const live = yield* zeroTrust.getAccessApplicationForAccount({
+      const live = yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: out.applicationId,
       });
@@ -132,7 +133,7 @@ test.provider(
       expect(plan.resources["application-lookup-caller"].action).toBe("noop");
 
       yield* stack.destroy();
-      const survivor = yield* zeroTrust.getAccessApplicationForAccount({
+      const survivor = yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: applicationId,
       });

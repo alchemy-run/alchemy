@@ -1,4 +1,4 @@
-import * as calls from "@distilled.cloud/cloudflare/calls";
+import * as calls from "@distilled.cloud/cloudflare/realtime";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -7,7 +7,6 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Calls.App" as const;
@@ -110,7 +109,7 @@ export const AppProvider = () =>
       // account, exhaustively paginating `result`. The create-only secret
       // is never returned by the list endpoint, so — matching `read` for a
       // resource without prior state — hydrate it as an empty Redacted.
-      return yield* calls.listSfus.pages({ accountId }).pipe(
+      return yield* calls.listSfuApps.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -147,8 +146,8 @@ export const AppProvider = () =>
         // Ensure — greenfield (or out-of-band delete): create and capture
         // the create-only secret. Names are not unique on Cloudflare's
         // side, so there is no AlreadyExists race to tolerate.
-        const created = yield* calls.createSfu({ accountId, name });
-        return toAttributes(created, accountId, toRedacted(created.secret ?? ""));
+        const created = yield* calls.createSfuApp({ accountId, name });
+        return toAttributes(created, accountId, created.secret ?? Redacted.make(""));
       }
 
       // Sync — the only mutable aspect is `name`; diff observed cloud
@@ -156,7 +155,7 @@ export const AppProvider = () =>
       if (observed.name === name) {
         return toAttributes(observed, output.accountId, output.secret);
       }
-      const updated = yield* calls.updateSfu({
+      const updated = yield* calls.updateSfuApp({
         accountId: output.accountId,
         appId: output.appId,
         name,
@@ -165,7 +164,7 @@ export const AppProvider = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* calls
-        .deleteSfu({ accountId: output.accountId, appId: output.appId })
+        .deleteSfuApp({ accountId: output.accountId, appId: output.appId })
         .pipe(Effect.catchTag("CallsAppNotFound", () => Effect.void));
     }),
   });
@@ -176,7 +175,7 @@ export const AppProvider = () =>
  */
 const getApp = (accountId: string, appId: string) =>
   calls
-    .getSfu({ accountId, appId })
+    .getSfuApp({ accountId, appId })
     .pipe(Effect.catchTag("CallsAppNotFound", () => Effect.undefined));
 
 const createAppName = (id: string, name: string | undefined) =>
@@ -185,7 +184,7 @@ const createAppName = (id: string, name: string | undefined) =>
   });
 
 const toAttributes = (
-  app: calls.GetSfuResponse | calls.CreateSfuResponse | calls.UpdateSfuResponse,
+  app: calls.GetSfuAppResponse | calls.CreateSfuAppResponse | calls.UpdateSfuAppResponse,
   accountId: string,
   secret: Redacted.Redacted<string>,
 ): AppAttributes => ({

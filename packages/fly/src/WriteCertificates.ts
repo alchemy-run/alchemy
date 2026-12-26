@@ -60,7 +60,7 @@ export interface UploadCertificateRequest {
   /** PEM chain, leaf first. */
   readonly fullchain: string;
   /** PEM private key. */
-  readonly privateKey: Redacted.Redacted<string> | string;
+  readonly privateKey: Redacted.Redacted<string>;
 }
 
 /** Certificate operations on one App. */

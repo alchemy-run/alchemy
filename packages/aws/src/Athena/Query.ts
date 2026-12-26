@@ -2,6 +2,7 @@ import type * as athena from "@distilled.cloud/aws/athena";
 import * as Binding from "alchemy/Binding";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
+import type * as Stream from "effect/Stream";
 import type { Bucket } from "../S3/Bucket.ts";
 import type { WorkGroup } from "./WorkGroup.ts";
 
@@ -16,16 +17,24 @@ export interface RunQueryRequest extends Omit<
 > {}
 
 /**
- * The fully-resolved result of a query: the terminal state plus the decoded
- * result set (column names + rows of string cells, exactly as Athena returns
- * them — the first row of a `SELECT` is the header).
+ * A query's result: its terminal state, its columns, and its rows as a
+ * stream. `runQuery` reads the first page before it returns; `rows` reads
+ * each later page (at most 1,000 rows) only as it is pulled, so a result of
+ * any size is read in constant memory.
  */
 export interface QueryResult {
   readonly queryExecutionId: string;
   readonly state: athena.QueryExecutionState;
   readonly stateChangeReason: string | undefined;
+  /** Each column's name. */
   readonly columns: string[];
-  readonly rows: string[][];
+  /** Each column's Athena type (`varchar`, `bigint`, `timestamp`, …). */
+  readonly types: string[];
+  /**
+   * The data rows, one string cell per column, `NULL` as `null`. A
+   * `SELECT`'s header row is not included.
+   */
+  readonly rows: Stream.Stream<Array<string | null>, athena.GetQueryResultsError>;
 }
 
 /**
@@ -41,15 +50,25 @@ export class AthenaQueryFailed extends Data.TaggedError("AthenaQueryFailed")<{
 /**
  * Run an Athena query end-to-end from a Lambda/Task: start the execution
  * against a bound workgroup, poll `GetQueryExecution` until it reaches a
- * terminal state (bounded), then read and decode the result set. Results are
+ * terminal state (bounded), then stream the result rows. Results are
  * written to the workgroup's enforced S3 output location in `resultsBucket`.
  *
  * ### Running Queries
  * **Example:** Query and read the result rows
  * ```typescript
  * const runQuery = yield* AWS.Athena.Query(workGroup, resultsBucket);
- * const result = yield* runQuery({ QueryString: "SELECT 1" });
- * // result.rows[0] === ["_col0"] (header), result.rows[1] === ["1"]
+ * const result = yield* runQuery({ QueryString: "SELECT 1 AS one" });
+ * // result.columns === ["one"], result.types === ["integer"]
+ * const rows = yield* Stream.runCollect(result.rows); // [["1"]]
+ * ```
+ *
+ * **Example:** Process a large result one row at a time
+ * ```typescript
+ * const result = yield* runQuery({ QueryString: "SELECT id, email FROM my_db.users" });
+ * // each page of up to 1,000 rows is fetched only as the stream is pulled
+ * yield* result.rows.pipe(
+ *   Stream.runForEach(([id, email]) => Effect.log(id, email)),
+ * );
  * ```
  *
  * **Example:** Bind a WorkGroup to a Lambda Function
@@ -82,7 +101,8 @@ export class AthenaQueryFailed extends Data.TaggedError("AthenaQueryFailed")<{
  *         const result = yield* runQuery({
  *           QueryString: "SELECT COUNT(*) AS c FROM my_db.people",
  *         });
- *         return yield* HttpServerResponse.json({ rows: result.rows });
+ *         const rows = yield* Stream.runCollect(result.rows);
+ *         return yield* HttpServerResponse.json({ count: rows[0]?.[0] });
  *       }).pipe(Effect.orDie),
  *     };
  *   }).pipe(Effect.provide(Athena.QueryHttp)),

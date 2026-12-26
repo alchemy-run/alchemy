@@ -5,10 +5,11 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -97,7 +98,7 @@ export interface AfdCustomDomain extends Resource<
     /** Domain validation state (`Pending`, `Approved`, ...). */
     domainValidationState: string | undefined;
     /** Value for the `_dnsauth.<hostName>` TXT record that proves ownership. */
-    validationToken: string | undefined;
+    validationToken: Redacted.Redacted<string> | undefined;
     /** When the validation token expires. */
     validationTokenExpiration: string | undefined;
     /** Edge deployment status. */
@@ -331,7 +332,7 @@ const toAttrs = (
   resourceGroup,
   hostName: domain.properties?.hostName ?? "",
   domainValidationState: domain.properties?.domainValidationState,
-  validationToken: reveal(domain.properties?.validationProperties?.validationToken),
+  validationToken: domain.properties?.validationProperties?.validationToken,
   validationTokenExpiration: domain.properties?.validationProperties?.expirationDate,
   deploymentStatus: domain.properties?.deploymentStatus,
 });
@@ -366,7 +367,8 @@ export const AfdCustomDomainProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.profile, output.profile) ||
@@ -428,8 +430,10 @@ export const AfdCustomDomainProvider = () =>
         const state = observed.properties?.domainValidationState;
         const lockedState =
           state !== undefined && VALIDATION_LOCKED_STATES.includes(state) ? state : undefined;
+        // The error tells the user the TXT record to publish, so it shows the token.
+        const validationToken = observed.properties?.validationProperties?.validationToken;
         const token =
-          reveal(observed.properties?.validationProperties?.validationToken) ?? "<validationToken>";
+          validationToken === undefined ? "<validationToken>" : Redacted.value(validationToken);
         yield* cdn.UpdateAFDCustomDomain({ ...where, properties: changed }).pipe(
           Effect.retry(
             lockedState !== undefined

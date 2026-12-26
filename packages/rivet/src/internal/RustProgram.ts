@@ -7,6 +7,7 @@
  * @internal
  */
 import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -63,9 +64,6 @@ const SKIPPED = new Set(["target", ".git", "node_modules", ".alchemy"]);
 const profileDirectory = (profile: string) =>
   profile === "dev" || profile === "test" ? "debug" : profile === "bench" ? "release" : profile;
 
-/** Quote a value for a POSIX shell. */
-const shell = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-
 /**
  * The node image. Dependencies compile in a layer of their own, keyed by
  * cargo-chef's recipe of the manifests, so a change to the crate's code
@@ -84,15 +82,15 @@ export const rustDockerfile = (options: {
   const { binary, workspacePackage, build } = options;
   const profile = build.profile ?? "release";
   const flags = [
-    `--profile ${shell(profile)}`,
-    ...(workspacePackage === undefined ? [] : [`-p ${shell(workspacePackage)}`]),
-    ...(build.features?.length ? [`--features ${shell(build.features.join(","))}`] : []),
+    `--profile ${shellQuote(profile)}`,
+    ...(workspacePackage === undefined ? [] : [`-p ${shellQuote(workspacePackage)}`]),
+    ...(build.features?.length ? [`--features ${shellQuote(build.features.join(","))}`] : []),
     ...(build.noDefaultFeatures ? ["--no-default-features"] : []),
-    `--bin ${shell(binary)}`,
+    `--bin ${shellQuote(binary)}`,
   ].join(" ");
-  const packages = (build.packages ?? []).map(shell).join(" ");
+  const packages = (build.packages ?? []).map(shellQuote).join(" ");
   const runtimePackages = ["ca-certificates", ...(build.runtimePackages ?? [])]
-    .map(shell)
+    .map(shellQuote)
     .join(" ");
   return `# syntax=docker/dockerfile:1
 FROM --platform=$BUILDPLATFORM rust:${build.toolchain ?? "1"}-bookworm AS chef

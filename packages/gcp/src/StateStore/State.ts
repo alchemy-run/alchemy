@@ -11,13 +11,19 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { GcpAuth } from "../AuthProvider.ts";
 import * as GcpCredentials from "../Credentials.ts";
-import { fromCredentials, GcpEnvironment } from "../Environment.ts";
+import { GcpEnvironment } from "../Environment.ts";
+import {
+  providedCredentialsOr,
+  providedEnvironmentOrFromCredentials,
+} from "../internal/ProvidedCredentials.ts";
 import { makeObjectMedia } from "../Storage/ObjectMedia.ts";
+import { StateKmsKey } from "./Key.ts";
 
 export interface GcsStateOptions {
   /**
@@ -133,6 +139,37 @@ export const stateBucketExists = (bucket: string) =>
  * );
  * ```
  *
+ * ### Encrypting Secrets
+ * Provide `GCP.stateEncryption()` to encrypt the secrets in state (`Redacted`
+ * values) with Cloud KMS before they reach the bucket. A named store gets
+ * its own key, `alchemy-state-<name>`.
+ *
+ * **Example:** Secrets encrypted with Cloud KMS
+ * ```typescript
+ * const stateStore = GCP.state().pipe(Layer.provide(GCP.stateEncryption()));
+ * ```
+ *
+ * ### Keyless credentials
+ * Like `GCP.providers()`, the store uses GCP `Credentials` provided to it
+ * instead of the profile, e.g. Workload Identity on a GKE CI runner. Provide
+ * the same layer to both.
+ *
+ * **Example:** Deploy from GKE with the metadata server
+ * ```typescript
+ * const credentials = GCP.fromMetadataServer();
+ *
+ * export default Alchemy.Stack(
+ *   "MyApp",
+ *   {
+ *     providers: GCP.providers().pipe(Layer.provide(credentials)),
+ *     state: GCP.state().pipe(Layer.provide(credentials)),
+ *   },
+ *   Effect.gen(function* () {
+ *     return {};
+ *   }),
+ * );
+ * ```
+ *
  * ### Provisioning in CI
  * In CI (`CI=true`) a missing bucket fails the run instead of being
  * created. Create it once ahead of time:
@@ -172,6 +209,9 @@ export const state = (options: GcsStateOptions = {}) =>
 export const makeGcsState = (options: GcsStateOptions = {}) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<GcsDeps | GcpEnvironment | SecureRandom.SecureRandom>();
+    // A GCP.stateEncryption() provided to the store uses the store's own key.
+    const kmsKey = yield* Effect.serviceOption(StateKmsKey);
+    if (Option.isSome(kmsKey)) yield* kmsKey.value.forStore(options.name);
 
     const toError = (cause: unknown) =>
       new StateStoreError({
@@ -482,8 +522,10 @@ const ensureStateBucket = (
 export const stateEnvironment = () =>
   // Fresh per call, so an environment provided to this layer is not
   // shadowed by one memoized for another stack in the same run.
-  Layer.fresh(fromCredentials()).pipe(
-    Layer.provideMerge(Layer.fresh(GcpCredentials.fromAuthProvider())),
+  Layer.fresh(providedEnvironmentOrFromCredentials()).pipe(
+    // GCP `Credentials` provided to the store (the metadata server, a minted
+    // token) win over the profile.
+    Layer.provideMerge(GcpCredentials.fromAuthProvider().pipe(providedCredentialsOr, Layer.fresh)),
     Layer.provideMerge(GcpAuth),
     Layer.provideMerge(CredentialsStoreLive),
   );

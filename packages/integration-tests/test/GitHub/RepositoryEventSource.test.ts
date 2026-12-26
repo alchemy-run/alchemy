@@ -72,7 +72,7 @@ test.provider(
       // GitHub masks a configured secret as "********" and omits it otherwise.
       const hook = (yield* listHooks).find((hook) => hook.config.url === deliveryUrl);
       const secret = hook?.config.secret;
-      expect(Redacted.isRedacted(secret) ? Redacted.value(secret) : secret).toBe("********");
+      expect(secret?.pipe(Redacted.value)).toBe("********");
 
       // An unsigned delivery is rejected.
       const forged = yield* executeWhenReady(

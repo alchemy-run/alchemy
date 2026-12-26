@@ -108,7 +108,7 @@ test.provider(
               forceDestroy: true,
             });
             return yield* QueryLoggingConfig("QueryLogging", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               cloudWatchLogsLogGroupArn: logGroupArnA,
             });
           }),
@@ -132,7 +132,7 @@ test.provider(
               forceDestroy: true,
             });
             return yield* QueryLoggingConfig("QueryLogging", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               cloudWatchLogsLogGroupArn: logGroupArnB,
             });
           }),

@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as stream from "@distilled.cloud/cloudflare/stream";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails } from "../../lookup.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -45,8 +46,8 @@ test.provider(
         const input = Cloudflare.Stream.LiveInput.lookup({ liveInputId });
         const output = yield* Cloudflare.Stream.LiveInputOutput("live-input-lookup-output", {
           liveInputId: input.liveInputId,
-          url: "rtmps://a.rtmps.youtube.com/live2",
-          streamKey: "alchemy-test-stream-key",
+          url: Redacted.make("rtmps://a.rtmps.youtube.com/live2"),
+          streamKey: Redacted.make("alchemy-test-stream-key"),
         });
         return { outputId: output.outputId };
       });

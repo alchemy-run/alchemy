@@ -19,7 +19,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
  * Rides out 403 blips (`Forbidden`) from token propagation.
  */
 const keyListed = (accountId: string, keyId: string) =>
-  stream.getKey({ accountId }).pipe(
+  stream.listKeys({ accountId }).pipe(
     Effect.map((res) => (res.result ?? []).some((k) => k.id === keyId)),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",

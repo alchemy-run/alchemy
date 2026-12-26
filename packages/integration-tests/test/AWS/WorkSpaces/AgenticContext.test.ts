@@ -4,6 +4,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Region as AwsRegion } from "@distilled.cloud/aws/Region";
 import * as workspaces from "@distilled.cloud/aws/workspaces";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -25,10 +26,7 @@ const getContext = (agenticContextId: string) =>
     inRegion,
   );
 
-const bodyOf = (context: workspaces.AgenticContext) =>
-  context.ContextBody === undefined || typeof context.ContextBody === "string"
-    ? context.ContextBody
-    : Redacted.value(context.ContextBody);
+const bodyOf = (context: workspaces.AgenticContext) => reveal(context.ContextBody);
 
 const tagsOf = (resourceId: string) =>
   workspaces.describeTags({ ResourceId: resourceId }).pipe(
@@ -64,7 +62,7 @@ describe(
                 contextType: "STEERING",
                 description: "alchemy agentic context lifecycle test",
                 targetFilePath: "alchemy-steering.md",
-                body: props.body,
+                body: Redacted.make(props.body),
                 tags: props.tags,
               });
               return {
@@ -134,7 +132,7 @@ describe(
                 name,
                 contextType,
                 targetFilePath: "alchemy-named.md",
-                body: "# Named",
+                body: Redacted.make("# Named"),
               });
               return { agenticContextId: context.agenticContextId, name: context.name };
             });

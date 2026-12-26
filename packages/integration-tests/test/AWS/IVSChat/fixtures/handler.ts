@@ -1,5 +1,6 @@
 import * as IVSChat from "@alchemy.run/aws/IVSChat";
 import * as Lambda from "@alchemy.run/aws/Lambda";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -65,7 +66,7 @@ export default IVSChatTestFunction.make(
 
         if (request.method === "POST" && pathname === "/token") {
           const result = yield* createChatToken({
-            userId: TEST_USER_ID,
+            userId: Redacted.make(TEST_USER_ID),
             capabilities: ["SEND_MESSAGE"],
             // Exercises the Duration.Input -> sessionDurationInMinutes wiring.
             sessionDuration: "30 minutes",
@@ -73,12 +74,7 @@ export default IVSChatTestFunction.make(
           });
           // The token is sensitive — assert on its shape, never echo it.
           const token = result.token;
-          const tokenLength =
-            token === undefined
-              ? 0
-              : Redacted.isRedacted(token)
-                ? Redacted.value(token).length
-                : token.length;
+          const tokenLength = token === undefined ? 0 : Redacted.value(token).length;
           return yield* HttpServerResponse.json({
             tokenLength,
             tokenIsRedacted: token !== undefined && Redacted.isRedacted(token),
@@ -93,17 +89,12 @@ export default IVSChatTestFunction.make(
           // (scoped to this test room, 30-minute session) and the room's
           // messaging endpoint.
           const result = yield* createChatToken({
-            userId: TEST_USER_ID,
+            userId: Redacted.make(TEST_USER_ID),
             capabilities: ["SEND_MESSAGE"],
             sessionDuration: "30 minutes",
           });
           const token = result.token;
-          const raw =
-            token === undefined
-              ? undefined
-              : Redacted.isRedacted(token)
-                ? Redacted.value(token)
-                : token;
+          const raw = reveal(token);
           const roomArn = yield* RoomArn;
           return yield* HttpServerResponse.json({
             token: raw,
@@ -134,7 +125,7 @@ export default IVSChatTestFunction.make(
 
         if (request.method === "POST" && pathname === "/disconnect-user") {
           yield* disconnectUser({
-            userId: TEST_USER_ID,
+            userId: Redacted.make(TEST_USER_ID),
             reason: "alchemy test",
           });
           return yield* HttpServerResponse.json({ ok: true });

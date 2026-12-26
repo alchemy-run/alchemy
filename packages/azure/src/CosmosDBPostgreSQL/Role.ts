@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -14,6 +15,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -21,7 +23,6 @@ import {
   clusterOwnedByStack,
   COSMOS_POSTGRES_NAMESPACE,
   generatePassword,
-  reveal,
   sameText,
   whileClusterBusy,
 } from "./common.ts";
@@ -147,7 +148,8 @@ export const RoleProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameText(news.resourceGroup, output.resourceGroup) ||
         !sameText(news.cluster, output.cluster) ||
@@ -193,7 +195,7 @@ export const RoleProvider = () =>
       const observed = yield* getRole(ref);
       const applied = output?.password;
       const password = news.password ?? applied ?? (yield* generatePassword);
-      const passwordChanged = applied === undefined || reveal(password) !== reveal(applied);
+      const passwordChanged = applied === undefined || !sameValue(password, applied);
 
       // Ensure + sync: the PUT is an upsert that also resets the password.
       if (observed === undefined || passwordChanged) {

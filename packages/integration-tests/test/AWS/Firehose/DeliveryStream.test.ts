@@ -4,14 +4,25 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Firehose from "@distilled.cloud/aws/firehose";
 import * as iam from "@distilled.cloud/aws/iam";
+import * as S3 from "@distilled.cloud/aws/s3";
+import type { Input } from "alchemy/Input";
+import type { Output } from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
+import HttpCollectorLive, {
+  CollectorBucket,
+  HttpCollector,
+  type CollectedRequest,
+} from "./fixtures/http-endpoint.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-describe.skipIf(!!process.env.FAST)(
+describe.concurrent.skipIf(!!process.env.FAST)(
   "AWS.Firehose.DeliveryStream",
   { tags: ["provider:aws", "provider:aws:firehose", "provider:aws:s3", "live"] },
   () => {
@@ -216,6 +227,212 @@ describe.skipIf(!!process.env.FAST)(
           yield* assertDeliveryStreamDeleted(replaced.stream.deliveryStreamName);
         }),
       { tags: ["provider:aws:kinesis"], timeout: 420_000 },
+    );
+
+    // A stack with the collector (a Lambda function URL the stack owns) and a
+    // delivery stream. `httpEndpoint` is given the collector's URL; without
+    // it the stream delivers to the bucket.
+    const collectorStack = <R>(
+      httpEndpoint: (
+        url: Output<string>,
+      ) => Effect.Effect<Input<AWS.Firehose.HttpEndpointDestinationProps> | undefined, never, R>,
+    ) =>
+      Effect.gen(function* () {
+        const collector = yield* HttpCollector;
+        const collected = yield* CollectorBucket;
+        const backup = yield* AWS.S3.Bucket("FirehoseBackupBucket", { forceDestroy: true });
+        const url = collector.functionUrl.as<string>();
+        const stream = yield* DeliveryStream("HttpDeliveryStream", {
+          destination: { bucketArn: backup.bucketArn },
+          httpEndpoint: yield* httpEndpoint(url),
+        });
+        return { stream, backup, collected, url };
+      }).pipe(Effect.provide(HttpCollectorLive));
+
+    class NotDeliveredYet extends Data.TaggedError("NotDeliveredYet") {}
+
+    // Put a record on the stream and wait for the collector to store a request
+    // carrying `accessKey`. Firehose treats buffering as a hint, so allow two
+    // minutes.
+    const deliverWith = Effect.fn(function* ({
+      deliveryStreamName,
+      bucketName,
+      accessKey,
+    }: {
+      deliveryStreamName: string;
+      bucketName: string;
+      accessKey: string;
+    }) {
+      const find = Effect.gen(function* () {
+        yield* Firehose.putRecord({
+          DeliveryStreamName: deliveryStreamName,
+          Record: { Data: new TextEncoder().encode(`${accessKey}\n`) },
+        });
+        const listing = yield* S3.listObjectsV2({ Bucket: bucketName, Prefix: "received/" });
+        for (const object of listing.Contents ?? []) {
+          if (object.Key === undefined) continue;
+          const got = yield* S3.getObject({ Bucket: bucketName, Key: object.Key });
+          const text = yield* Stream.mkString(Stream.decodeText(got.Body!)).pipe(
+            Effect.catch(() => Effect.fail(new NotDeliveredYet())),
+          );
+          const request = JSON.parse(text) as CollectedRequest;
+          if (request.accessKey === accessKey) return request;
+        }
+        return yield* new NotDeliveredYet();
+      });
+      return yield* find.pipe(
+        Effect.retry({
+          while: (e) => e._tag === "NotDeliveredYet",
+          schedule: Schedule.max([Schedule.fixed("10 seconds"), Schedule.recurs(12)]),
+        }),
+      );
+    });
+
+    const describeHttp = Effect.fn(function* (deliveryStreamName: string) {
+      const described = yield* Firehose.describeDeliveryStream({
+        DeliveryStreamName: deliveryStreamName,
+      });
+      return described.DeliveryStreamDescription.Destinations[0];
+    });
+
+    test.provider(
+      "delivers to an HTTP endpoint and updates its settings in place",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const v1 = collectorStack((url) =>
+            Effect.succeed({
+              url,
+              accessKey: Redacted.make("key-one"),
+              bufferingInterval: "0 seconds",
+              bufferingSizeInMBs: 1,
+            }),
+          );
+          const initial = yield* stack.deploy(v1);
+          expect(initial.stream.httpEndpointUrl).toEqual(initial.url);
+          expect(initial.stream.bucketArn).toEqual(initial.backup.bucketArn);
+
+          // Out-of-band: an HTTP endpoint destination with the defaults.
+          const created = yield* describeHttp(initial.stream.deliveryStreamName);
+          const http = created?.HttpEndpointDestinationDescription;
+          expect(created?.ExtendedS3DestinationDescription).toBeUndefined();
+          expect(reveal(http?.EndpointConfiguration?.Url)).toEqual(initial.url);
+          expect(http?.RequestConfiguration?.ContentEncoding ?? "NONE").toEqual("NONE");
+          expect(http?.S3BackupMode).toEqual("FailedDataOnly");
+          expect(http?.BufferingHints?.IntervalInSeconds).toEqual(0);
+          expect(http?.S3DestinationDescription?.BucketARN).toEqual(initial.backup.bucketArn);
+
+          // Unchanged props plan nothing.
+          const unchanged = yield* stack.plan(v1);
+          expect(unchanged.resources.HttpDeliveryStream?.action).toEqual("noop");
+
+          // The endpoint receives the records, with the access key.
+          const first = yield* deliverWith({
+            deliveryStreamName: initial.stream.deliveryStreamName,
+            bucketName: initial.collected.bucketName,
+            accessKey: "key-one",
+          });
+          expect(first.contentEncoding).toBeUndefined();
+          expect(Buffer.from(first.body, "base64").toString("utf8")).toContain('"records"');
+
+          // Change endpoint settings and the access key.
+          const v2 = collectorStack((url) =>
+            Effect.succeed({
+              url,
+              name: "collector",
+              accessKey: Redacted.make("key-two"),
+              contentEncoding: "GZIP",
+              bufferingInterval: "0 seconds",
+              bufferingSizeInMBs: 2,
+              s3BackupMode: "AllData",
+            }),
+          );
+          const planned = yield* stack.plan(v2);
+          expect(planned.resources.HttpDeliveryStream?.action).toEqual("update");
+          const updated = yield* stack.deploy(v2);
+          // Same physical stream.
+          expect(updated.stream.deliveryStreamName).toEqual(initial.stream.deliveryStreamName);
+
+          const changed = (yield* describeHttp(initial.stream.deliveryStreamName))
+            ?.HttpEndpointDestinationDescription;
+          expect(changed?.EndpointConfiguration?.Name).toEqual("collector");
+          expect(changed?.RequestConfiguration?.ContentEncoding).toEqual("GZIP");
+          expect(changed?.S3BackupMode).toEqual("AllData");
+          expect(changed?.BufferingHints?.SizeInMBs).toEqual(2);
+
+          expect((yield* stack.plan(v2)).resources.HttpDeliveryStream?.action).toEqual("noop");
+
+          // Firehose never returns the key; the endpoint shows it changed.
+          const second = yield* deliverWith({
+            deliveryStreamName: initial.stream.deliveryStreamName,
+            bucketName: initial.collected.bucketName,
+            accessKey: "key-two",
+          });
+          expect(second.contentEncoding).toEqual("gzip");
+
+          yield* stack.destroy();
+          yield* assertDeliveryStreamDeleted(initial.stream.deliveryStreamName);
+        }),
+      { tags: ["provider:aws:lambda"], timeout: 600_000 },
+    );
+
+    test.provider(
+      "replaces an S3 stream when an HTTP endpoint is added",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const s3Only = collectorStack(() => Effect.succeed(undefined));
+          const initial = yield* stack.deploy(s3Only);
+          expect(initial.stream.httpEndpointUrl).toBeUndefined();
+          expect(
+            (yield* describeHttp(initial.stream.deliveryStreamName))
+              ?.ExtendedS3DestinationDescription?.BucketARN,
+          ).toEqual(initial.backup.bucketArn);
+
+          // Add the endpoint, with its key in Secrets Manager.
+          const withEndpoint = collectorStack((url) =>
+            Effect.gen(function* () {
+              const secret = yield* AWS.SecretsManager.Secret("CollectorKey", {
+                secretString: Redacted.make(JSON.stringify({ api_key: "key-from-secret" })),
+              });
+              return {
+                url,
+                secretArn: secret.secretArn,
+                bufferingInterval: "0 seconds",
+                bufferingSizeInMBs: 1,
+              };
+            }),
+          );
+          const planned = yield* stack.plan(withEndpoint);
+          // Firehose can't change a stream's destination type.
+          expect(planned.resources.HttpDeliveryStream?.action).toEqual("replace");
+          const switched = yield* stack.deploy(withEndpoint);
+          expect(switched.stream.deliveryStreamName).not.toEqual(initial.stream.deliveryStreamName);
+          expect(switched.stream.httpEndpointUrl).toEqual(switched.url);
+          yield* assertDeliveryStreamDeleted(initial.stream.deliveryStreamName);
+
+          const destination = yield* describeHttp(switched.stream.deliveryStreamName);
+          expect(destination?.ExtendedS3DestinationDescription).toBeUndefined();
+          expect(
+            destination?.HttpEndpointDestinationDescription?.SecretsManagerConfiguration?.Enabled,
+          ).toBe(true);
+          expect((yield* stack.plan(withEndpoint)).resources.HttpDeliveryStream?.action).toEqual(
+            "noop",
+          );
+
+          // The auto-created role can read the secret: the key arrives.
+          yield* deliverWith({
+            deliveryStreamName: switched.stream.deliveryStreamName,
+            bucketName: switched.collected.bucketName,
+            accessKey: "key-from-secret",
+          });
+
+          yield* stack.destroy();
+          yield* assertDeliveryStreamDeleted(switched.stream.deliveryStreamName);
+        }),
+      { tags: ["provider:aws:lambda", "provider:aws:secretsmanager"], timeout: 600_000 },
     );
 
     class DeliveryStreamStillExists extends Data.TaggedError("DeliveryStreamStillExists") {}

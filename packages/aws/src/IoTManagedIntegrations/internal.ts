@@ -1,16 +1,6 @@
 import * as mi from "@distilled.cloud/aws/iot-managed-integrations";
 import { diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
-
-/**
- * Unwrap a distilled `SensitiveString` (`string | Redacted<string>`) into a
- * plain string, preserving `undefined`.
- */
-export const unwrapSensitive = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
 
 /**
  * Convert the wire `TagsMap` (`Record<string, string | undefined>`) into a

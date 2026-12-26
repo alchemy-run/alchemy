@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 // One import + one `services` entry per service, sorted. Each service owns
 // its `<Service>/Providers.ts`; never list resources here.
 import * as AdvisorProviders from "./Advisor/Providers.ts";
@@ -66,6 +67,7 @@ import * as DevOpsInfrastructureProviders from "./DevOpsInfrastructure/Providers
 import * as DevTestLabsProviders from "./DevTestLabs/Providers.ts";
 import * as DigitalTwinsProviders from "./DigitalTwins/Providers.ts";
 import * as DiscoveryProviders from "./Discovery/Providers.ts";
+import { AdapterLive as DnsAdapterLive } from "./Dns/Adapter.ts";
 import * as DnsProviders from "./Dns/Providers.ts";
 import * as DnsResolverProviders from "./DnsResolver/Providers.ts";
 import * as DomainRegistrationProviders from "./DomainRegistration/Providers.ts";
@@ -345,18 +347,53 @@ export class Providers extends Provider.ProviderCollection<Providers>()("Azure")
 
 export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
 
-/** Auth, subscription environment, and HTTP client for every provider. */
-const azureLive = Layer.mergeAll(
-  Environment.environmentFromAuthProvider(),
-  Credentials.fromAuthProvider(),
-  Credentials.graphFromAuthProvider(),
+/**
+ * Credentials, subscription environment and Graph credentials from the
+ * Alchemy profile (or CI's `AZURE_*` variables).
+ */
+const fromProfile = () =>
+  Layer.mergeAll(
+    Environment.environmentFromAuthProvider(),
+    Credentials.fromAuthProvider(),
+    Credentials.graphFromAuthProvider(),
+  ).pipe(Layer.provideMerge(ProfileStoreLive), Layer.provideMerge(CredentialsStoreLive));
+
+/**
+ * The same services from Azure `Credentials` the caller provided (workload
+ * identity, a federated client assertion, managed identity). The profile store
+ * is never built, so nothing is read or written under the Alchemy home.
+ */
+const fromProvidedCredentials = (credentials: Credentials.Credentials["Service"]) =>
+  Layer.unwrap(
+    Environment.AzureEnvironment.pipe(
+      Effect.serviceOption,
+      Effect.map((environment) =>
+        Layer.mergeAll(
+          Option.isSome(environment)
+            ? Layer.succeed(Environment.AzureEnvironment, environment.value)
+            : Environment.environmentFromCredentials(),
+          Credentials.graphFromCredentials(),
+        ),
+      ),
+    ),
+  ).pipe(Layer.provideMerge(Layer.succeed(Credentials.Credentials, credentials)));
+
+/**
+ * Auth, subscription environment, and HTTP client for every provider. An
+ * Azure `Credentials` provided from outside wins over the profile.
+ */
+const azureLive = Layer.unwrap(
+  Credentials.Credentials.pipe(
+    Effect.serviceOption,
+    Effect.map((provided) =>
+      Option.isSome(provided) ? fromProvidedCredentials(provided.value) : fromProfile(),
+    ),
+  ),
 ).pipe(
   // Retry throttling (Storage's write limits, a busy server farm) and other
   // transient errors with the shared deploy policy.
   Layer.provideMerge(Layer.succeed(AzureRetry, AzureDeployRetry.policy)),
   Layer.provideMerge(AzureAuth),
-  Layer.provideMerge(ProfileStoreLive),
-  Layer.provideMerge(CredentialsStoreLive),
   Layer.provideMerge(FetchHttpClient.layer),
 );
 
@@ -389,6 +426,8 @@ const makeProviders = () =>
     // The AKS cluster adapter is merged (not just provided) so the
     // cluster-agnostic `Kubernetes.*` workload providers resolve it from
     // the stack context.
+    // `domain.dns: Azure.Dns.Adapter()` on any platform's custom domain.
+    Layer.provideMerge(DnsAdapterLive),
     Layer.provideMerge(AksKubernetesAdapter().pipe(Layer.provide(azureLive))),
     Layer.provideMerge(azureLive),
     Layer.orDie,
@@ -405,11 +444,27 @@ let cachedProviders: ReturnType<typeof makeProviders> | undefined;
  * `HttpClient`. Include it from your stack alongside other cloud
  * `providers()` layers.
  *
+ * By default credentials resolve from the configured Alchemy profile, or
+ * from `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` /
+ * `AZURE_SUBSCRIPTION_ID` in CI. Provide your own Azure `Credentials` to
+ * deploy with another source, e.g. keyless workload identity or a federated
+ * client assertion. The profile is then never read, nothing is written under
+ * the Alchemy home, and the subscription, tenant and Microsoft Graph token
+ * (for `Azure.Entra`) come from those credentials:
+ *
+ * ```typescript
+ * providers: Azure.providers().pipe(
+ *   Layer.provide(Azure.fromWorkloadIdentity({ subscriptionId })),
+ *   Layer.provideMerge(Azure.location("westeurope")),
+ * ),
+ * ```
+ *
  * @example
  * ```typescript
  * import * as Alchemy from "alchemy";
  * import * as Azure from "@alchemy.run/azure";
- * import * as Effect from "effect/Effect";
+ * import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
  * import * as Layer from "effect/Layer";
  *
  * export default Alchemy.Stack(

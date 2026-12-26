@@ -70,13 +70,13 @@ export const recordToTagList = (tags: Record<string, string>): aoss.Tag[] =>
 const untilCollectionTerminal = <E, R>(
   self: Effect.Effect<aoss.BatchGetCollectionResponse, E, R>,
 ): Effect.Effect<aoss.CollectionDetail | undefined, E, R> =>
-  Effect.repeat(
-    Effect.map(self, (response) => response.collectionDetails?.[0]),
-    {
+  self.pipe(
+    Effect.map((response) => response.collectionDetails?.[0]),
+    Effect.repeat({
       schedule: Schedule.spaced("10 seconds"),
       until: (detail) => detail?.status === "ACTIVE" || detail?.status === "FAILED",
       times: 30,
-    },
+    }),
   );
 
 /**
@@ -103,13 +103,13 @@ export const awaitCollectionActive = Effect.fn("AWS.OpenSearchServerless.awaitCo
 const untilVpcEndpointTerminal = <E, R>(
   self: Effect.Effect<aoss.BatchGetVpcEndpointResponse, E, R>,
 ): Effect.Effect<aoss.VpcEndpointDetail | undefined, E, R> =>
-  Effect.repeat(
-    Effect.map(self, (response) => response.vpcEndpointDetails?.[0]),
-    {
+  self.pipe(
+    Effect.map((response) => response.vpcEndpointDetails?.[0]),
+    Effect.repeat({
       schedule: Schedule.spaced("10 seconds"),
       until: (detail) => detail?.status === "ACTIVE" || detail?.status === "FAILED",
       times: 30,
-    },
+    }),
   );
 
 /**

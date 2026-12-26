@@ -80,7 +80,13 @@ interface Video {
   preview: string;
   hlsPlaybackUrl: string;
   dashPlaybackUrl: string;
+  duration: number;
+  clippedFromId: string | null;
+  customerCode: string;
 }
+
+/** Decodes one base64url segment of a JWT-shaped token. */
+const decodeSegment = (segment: string) => atob(segment.replace(/-/g, "+").replace(/_/g, "/"));
 
 interface Caption {
   language: string;
@@ -192,13 +198,22 @@ async function handleCommand(stream, op, args) {
       await stream.video(args.id).delete();
       return null;
     case "video.generateToken":
-      return stream.video(args.id).generateToken();
+      return stream.video(args.id).generateToken(
+        args.options && {
+          ...args.options,
+          ...(args.options.expiresAtDate && { expiresAt: new Date(args.options.expiresAtDate) }),
+        },
+      );
+    case "clip":
+      return stream.clip(args.id, args.params);
     case "videos.list":
       return stream.videos.list(args.params);
     case "captions.generate":
       return stream.video(args.id).captions.generate(args.language);
     case "captions.list":
       return stream.video(args.id).captions.list(args.language);
+    case "captions.get":
+      return new Response(await stream.video(args.id).captions.get(args.language)).text();
     case "captions.delete":
       await stream.video(args.id).captions.delete(args.language);
       return null;
@@ -571,15 +586,97 @@ layer(StreamTestLayer)("Stream binding", (it) => {
         });
 
         expect(typeof token).toBe("string");
-        // Token is b64 encoded JSON
-        const payload = JSON.parse(atob(token)) as {
+        // JWT-shaped: header.payload.placeholder-signature
+        const [header, payload, signature] = token.split(".").map(decodeSegment);
+        expect(JSON.parse(header!)).toEqual({ alg: "RS256", kid: "local-mode-key" });
+        const claims = JSON.parse(payload!) as {
           sub: string;
           kid: string;
           exp: number;
+          nbf: number;
         };
-        expect(payload.sub).toBe(video.id);
-        expect(payload.kid).toBe("local-mode-key");
-        expect(payload.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
+        const now = Math.floor(Date.now() / 1000);
+        expect(claims.sub).toBe(video.id);
+        expect(claims.kid).toBe("local-mode-key");
+        expect(claims.exp).toBeGreaterThan(now);
+        expect(claims.exp).toBeLessThanOrEqual(now + 60 * 60 + 5);
+        expect(claims.nbf).toBeLessThan(now);
+        expect(signature).toBe("local-mode-signature");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("generate token includes options in the claims", () =>
+      Effect.gen(function* () {
+        const worker = yield* StreamTestWorker;
+        const videoUrl = yield* useServer(staticBytesListener(TEST_VIDEO_BYTES));
+        const video = yield* uploadVideo(worker, videoUrl);
+        const expiresAt = Math.floor(Date.now() / 1000) + 600;
+
+        const token = yield* sendCmd<string>(worker, "video.generateToken", {
+          id: video.id,
+          options: {
+            signingKey: { id: "my-key", pem: btoa("pem") },
+            expiresAt,
+            downloadable: true,
+            accessRules: [
+              { type: "ip.src", action: "allow", ip: ["10.0.0.0/8", "::1"], extra: "dropped" },
+              { type: "any", action: "block" },
+            ],
+            flags: { original: true },
+          },
+        });
+        const [header, payload] = token.split(".").map(decodeSegment);
+        expect(JSON.parse(header!).kid).toBe("my-key");
+        expect(JSON.parse(payload!)).toMatchObject({
+          sub: video.id,
+          kid: "my-key",
+          exp: expiresAt,
+          downloadable: true,
+          accessRules: [
+            { type: "ip.src", action: "allow", ip: ["10.0.0.0/8", "::1"] },
+            { type: "any", action: "block" },
+          ],
+          flags: { original: true },
+        });
+        expect(JSON.parse(payload!).accessRules[0]).not.toHaveProperty("extra");
+
+        // `Date` values are accepted too
+        const fromDate = yield* sendCmd<string>(worker, "video.generateToken", {
+          id: video.id,
+          options: { expiresAtDate: expiresAt * 1000 },
+        });
+        expect(JSON.parse(decodeSegment(fromDate.split(".")[1]!)).exp).toBe(expiresAt);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("generate token rejects invalid options", () =>
+      Effect.gen(function* () {
+        const worker = yield* StreamTestWorker;
+        const videoUrl = yield* useServer(staticBytesListener(TEST_VIDEO_BYTES));
+        const video = yield* uploadVideo(worker, videoUrl);
+        const now = Math.floor(Date.now() / 1000);
+        const reject = (options: Record<string, unknown>) =>
+          sendCmdError(worker, "video.generateToken", { id: video.id, options });
+
+        expect(yield* reject({ expiresAt: now + 2 * 24 * 60 * 60 })).toContain(
+          "expiresAt must be within 24 hours",
+        );
+        expect(yield* reject({ expiresAt: now - 60, notBefore: now - 120 })).toContain(
+          "expiresAt must be in the future",
+        );
+        expect(yield* reject({ notBefore: now + 600, expiresAt: now + 300 })).toContain(
+          "notBefore must be before expiresAt",
+        );
+        expect(yield* reject({ signingKey: { id: "k" } })).toContain(
+          "signingKey requires both id and pem",
+        );
+        expect(yield* reject({ signingKey: { id: "k", pem: "not base64!" } })).toContain(
+          "signingKey.pem must be base64 encoded",
+        );
+        expect(yield* reject({ downloadable: "yes" })).toContain("downloadable must be a boolean");
+        expect(
+          yield* reject({ accessRules: [{ type: "ip.src", action: "allow", ip: ["nope"] }] }),
+        ).toContain("invalid accessRules");
       }).pipe(Effect.scoped),
     );
 
@@ -591,6 +688,77 @@ layer(StreamTestLayer)("Stream binding", (it) => {
         });
         expect(message).toContain("Video not found");
       }),
+    );
+  });
+
+  describe("Stream clips", () => {
+    it.effect("clip creates a new ready video from the source", () =>
+      Effect.gen(function* () {
+        const worker = yield* StreamTestWorker;
+        const videoUrl = yield* useServer(staticBytesListener(TEST_VIDEO_BYTES));
+        const source = yield* uploadVideo(worker, videoUrl, { meta: { name: "source" } });
+
+        const clip = yield* sendCmd<Video>(worker, "clip", {
+          id: source.id,
+          params: { startTimeSeconds: 0.1, endTimeSeconds: 0.3 },
+        });
+        expect(clip.id).not.toBe(source.id);
+        expect(clip.clippedFromId).toBe(source.id);
+        expect(clip.readyToStream).toBe(true);
+        expect(clip.duration).toBe(0.2);
+        expect(clip.size).toBe(source.size);
+        // Source settings aren't copied
+        expect(clip.meta).toEqual({});
+
+        // The clip stays playable after its source is deleted
+        yield* sendCmd(worker, "video.delete", { id: source.id });
+        const resp = yield* Effect.promise(() => fetch(clip.preview));
+        expect(new Uint8Array(yield* Effect.promise(() => resp.arrayBuffer()))).toEqual(
+          TEST_VIDEO_BYTES,
+        );
+
+        // A clip of a clip can't exceed the clip's duration, but may end at it
+        expect(
+          yield* sendCmdError(worker, "clip", {
+            id: clip.id,
+            params: { startTimeSeconds: 0, endTimeSeconds: 0.3 },
+          }),
+        ).toContain("clip range must not exceed the duration of the parent media");
+        const nested = yield* sendCmd<Video>(worker, "clip", {
+          id: clip.id,
+          params: { startTimeSeconds: 0.1, endTimeSeconds: 0.2 },
+        });
+        expect(nested.clippedFromId).toBe(clip.id);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("clip validates its range", () =>
+      Effect.gen(function* () {
+        const worker = yield* StreamTestWorker;
+        const videoUrl = yield* useServer(staticBytesListener(TEST_VIDEO_BYTES));
+        const source = yield* uploadVideo(worker, videoUrl);
+        const clipError = (params: Record<string, unknown>, id = source.id) =>
+          sendCmdError(worker, "clip", { id, params });
+
+        expect(yield* clipError({ startTimeSeconds: 0 })).toContain(
+          "startTimeSeconds and endTimeSeconds must be numbers",
+        );
+        expect(yield* clipError({ startTimeSeconds: -1, endTimeSeconds: 1 })).toContain(
+          "negative input ranges failed validation",
+        );
+        expect(yield* clipError({ startTimeSeconds: 0, endTimeSeconds: 0 })).toContain(
+          "end time seconds failed validation for being 0",
+        );
+        expect(yield* clipError({ startTimeSeconds: 2, endTimeSeconds: 1 })).toContain(
+          "start time must be strictly less than the end time",
+        );
+        expect(
+          yield* clipError(
+            { startTimeSeconds: 0, endTimeSeconds: 1 },
+            "00000000-0000-0000-0000-000000000000",
+          ),
+        ).toContain("Video not found");
+      }).pipe(Effect.scoped),
     );
   });
 
@@ -665,6 +833,54 @@ layer(StreamTestLayer)("Stream binding", (it) => {
   });
 
   describe("Stream captions", () => {
+    it.effect("get returns uploaded and generated caption files", () =>
+      Effect.gen(function* () {
+        const worker = yield* StreamTestWorker;
+        const videoUrl = yield* useServer(staticBytesListener(TEST_VIDEO_BYTES));
+        const video = yield* uploadVideo(worker, videoUrl);
+
+        yield* sendCmd(worker, "captions.upload", { id: video.id, language: "en" });
+        expect(
+          yield* sendCmd<string>(worker, "captions.get", { id: video.id, language: "en" }),
+        ).toBe("test");
+
+        yield* sendCmd(worker, "captions.generate", { id: video.id, language: "fr" });
+        expect(
+          yield* sendCmd<string>(worker, "captions.get", { id: video.id, language: "fr" }),
+        ).toMatch(/^WEBVTT\n/);
+
+        expect(
+          yield* sendCmdError(worker, "captions.get", { id: video.id, language: "de" }),
+        ).toContain(`Caption not found: ${video.id}/de`);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("caption operations reject invalid BCP 47 language tags", () =>
+      Effect.gen(function* () {
+        const worker = yield* StreamTestWorker;
+        const videoUrl = yield* useServer(staticBytesListener(TEST_VIDEO_BYTES));
+        const video = yield* uploadVideo(worker, videoUrl);
+
+        for (const op of [
+          "captions.get",
+          "captions.list",
+          "captions.delete",
+          "captions.generate",
+        ]) {
+          expect(
+            yield* sendCmdError(worker, op, { id: video.id, language: "not a tag" }),
+          ).toContain("Invalid BCP 47 language tag: not a tag");
+        }
+        // The video is checked before the language tag
+        expect(
+          yield* sendCmdError(worker, "captions.get", {
+            id: "00000000-0000-0000-0000-000000000000",
+            language: "not a tag",
+          }),
+        ).toContain("Video not found");
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("generate caption", () =>
       Effect.gen(function* () {
         const worker = yield* StreamTestWorker;

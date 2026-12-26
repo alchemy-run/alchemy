@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import path from "pathe";
 
@@ -41,7 +42,7 @@ export default CloudFrontTestFunction.make(
     const distribution = yield* CloudFront.Distribution("TestDistribution", {
       // Deterministic marker so the test can find this distribution
       // out-of-band via listDistributions.
-      comment: "alchemy-cf-bindings-fixture",
+      comment: Redacted.make("alchemy-cf-bindings-fixture"),
       origins: [
         {
           id: "origin",

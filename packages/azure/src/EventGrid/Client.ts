@@ -3,9 +3,11 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEventGridName, sameName } from "./common.ts";
@@ -220,16 +222,6 @@ const toAttrs = (
   description: userDescription(observed.properties?.description),
 });
 
-/** JSON with sorted keys, so attribute order does not matter. */
-const canonical = (value: Record<string, unknown> | undefined) =>
-  JSON.stringify(
-    Object.fromEntries(
-      Object.entries(value ?? {})
-        .filter(([, v]) => v !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b)),
-    ),
-  );
-
 const sortedLower = (values: readonly string[] | undefined) =>
   JSON.stringify([...(values ?? [])].map((v) => v.toLowerCase()).sort());
 
@@ -243,7 +235,8 @@ export const ClientProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.namespace, output.namespace) ||
@@ -306,7 +299,7 @@ export const ClientProvider = () =>
               properties.clientCertificateAuthentication.validationScheme ||
             sortedLower(auth?.allowedThumbprints) !== sortedLower(news.allowedThumbprints) ||
             (props.state ?? "Enabled") !== properties.state ||
-            canonical(props.attributes) !== canonical(properties.attributes)
+            stableJson(props.attributes ?? {}) !== stableJson(properties.attributes ?? {})
           );
         },
       });

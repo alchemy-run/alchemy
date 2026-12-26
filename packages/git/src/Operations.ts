@@ -7,6 +7,8 @@ import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as Layer from "effect/Layer";
 import type {
   CompactRepo,
+  GetGc,
+  StartGc,
   Compare,
   CreatePull,
   CreateRepo,
@@ -554,6 +556,39 @@ export const makeOperations = Effect.gen(function* () {
                 ),
             }),
           );
+      }),
+    gc: ({
+      params,
+      payload,
+    }: Pick<HttpApiEndpoint.Request<typeof StartGc>, "params" | "payload">) =>
+      Effect.gen(function* () {
+        const entry = yield* resolveOrNotFound(params.owner, params.repo);
+        const status = yield* repos
+          .getByName(entry.repoId)
+          .startGc({ graceMs: payload.graceMs })
+          .pipe(
+            Effect.catchTags({
+              StoreError: (error) => Effect.die(error),
+              RepoNotFound: () =>
+                Effect.fail(RepoNotFound.make({ owner: params.owner, repo: params.repo })),
+            }),
+          );
+        return status;
+      }),
+    gcStatus: ({ params }: Pick<HttpApiEndpoint.Request<typeof GetGc>, "params">) =>
+      Effect.gen(function* () {
+        const entry = yield* resolveOrNotFound(params.owner, params.repo);
+        const status = yield* repos
+          .getByName(entry.repoId)
+          .readGcStatus()
+          .pipe(
+            Effect.catchTags({
+              StoreError: (error) => Effect.die(error),
+              RepoNotFound: () =>
+                Effect.fail(RepoNotFound.make({ owner: params.owner, repo: params.repo })),
+            }),
+          );
+        return status;
       }),
     import: ({ payload }: Pick<HttpApiEndpoint.Request<typeof ImportRepo>, "payload">) =>
       Effect.gen(function* () {

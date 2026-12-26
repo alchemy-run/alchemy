@@ -2,6 +2,7 @@ import * as GitHub from "@alchemy.run/github";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Repos from "@distilled.cloud/github/repos";
+import * as Users from "@distilled.cloud/github/users";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
@@ -26,6 +27,7 @@ const fixtureNames = [
   "alchemy-pr-1570-ruleset-replace-b",
   "alchemy-pr-1570-ruleset-adopt",
   "alchemy-pr-1570-ruleset-legacy-rules",
+  "alchemy-pr-1570-ruleset-copilot-review",
 ];
 
 // Retain public fixtures: the gh token lacks delete_repo, and private rulesets are plan-gated.
@@ -62,7 +64,11 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const repo = fixtureNames[0]!;
-      const deploy = (props: Omit<GitHub.RulesetProps, "owner" | "repository">) =>
+      const { id: userId } = yield* gh(Users.getAuthenticated({}));
+      const deploy = (
+        props: Omit<GitHub.RulesetProps, "owner" | "repository">,
+        options?: { force?: boolean },
+      ) =>
         stack.deploy(
           Effect.gen(function* () {
             const fixture = yield* repository(repo);
@@ -72,12 +78,16 @@ test.provider(
               ...props,
             }).pipe(destroy());
           }),
+          options,
         );
 
       const created = yield* deploy({
         name: "main protection",
         conditions: { include: ["refs/heads/main"] },
-        bypassActors: [{ actorType: "RepositoryRole", actorId: 5 }],
+        bypassActors: [
+          { actorType: "RepositoryRole", actorId: 5 },
+          { actorType: "User", actorId: userId },
+        ],
         nonFastForward: true,
         deletion: true,
         update: true,
@@ -130,6 +140,7 @@ test.provider(
       });
       expect(fetched?.bypass_actors).toEqual([
         { actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "always" },
+        { actor_type: "User", actor_id: userId, bypass_mode: "always" },
       ]);
       expect(created.createdAt).toBe(fetched?.created_at);
 
@@ -148,11 +159,25 @@ test.provider(
       });
       expect(relaxed.rulesetId).toBe(created.rulesetId);
       const afterRelax = yield* getRuleset(repo, created.rulesetId);
-      expect(
-        afterRelax?.rules?.find((rule) => rule.type === "pull_request")?.parameters,
-      ).toMatchObject({
+      expect(afterRelax?.rules?.find((rule) => rule.type === "pull_request")?.parameters).toEqual({
+        required_approving_review_count: 0,
+        dismiss_stale_reviews_on_push: false,
+        require_code_owner_review: false,
+        require_last_push_approval: false,
+        required_review_thread_resolution: false,
         allowed_merge_methods: ["merge", "squash", "rebase"],
         require_extra_approval_for_unattributed_changes: true,
+        required_reviewers: [],
+        dismissal_restriction: { enabled: false, allowed_actors: [] },
+      });
+      // Every parameter GitHub returns is one the request sends, so a matching
+      // ruleset compares equal and isn't written again.
+      expect(
+        afterRelax?.rules?.find((rule) => rule.type === "required_status_checks")?.parameters,
+      ).toEqual({
+        required_status_checks: [{ context: "ci/test" }],
+        strict_required_status_checks_policy: false,
+        do_not_enforce_on_create: false,
       });
       // An empty merge queue converges to GitHub's defaults.
       expect(afterRelax?.rules?.find((rule) => rule.type === "merge_queue")?.parameters).toEqual({
@@ -164,6 +189,47 @@ test.provider(
         min_entries_to_merge_wait_minutes: 5,
         check_response_timeout_minutes: 60,
       });
+
+      // GitHub returns defaults the request leaves out (required_reviewers,
+      // dismissal_restriction, do_not_enforce_on_create), and drift ignores
+      // them; a non-default value set outside the stack is still drift.
+      yield* gh(
+        Repos.updateRepoRuleset({
+          owner,
+          repo,
+          ruleset_id: created.rulesetId,
+          rules: (afterRelax?.rules ?? []).map((rule) =>
+            rule.type === "required_status_checks"
+              ? {
+                  type: rule.type,
+                  parameters: {
+                    required_status_checks: [{ context: "ci/test" }],
+                    strict_required_status_checks_policy: false,
+                    do_not_enforce_on_create: true,
+                  },
+                }
+              : rule,
+          ),
+        }),
+      );
+      yield* deploy(
+        {
+          name: "main protection",
+          conditions: { include: ["refs/heads/main"] },
+          bypassActors: [{ actorType: "RepositoryRole", actorId: 5 }],
+          nonFastForward: true,
+          deletion: true,
+          update: true,
+          pullRequest: {},
+          requiredStatusChecks: { checks: [{ context: "ci/test" }] },
+          mergeQueue: {},
+        },
+        { force: true },
+      );
+      const afterForce = yield* getRuleset(repo, created.rulesetId);
+      expect(
+        afterForce?.rules?.find((rule) => rule.type === "required_status_checks")?.parameters,
+      ).toMatchObject({ do_not_enforce_on_create: false });
 
       const updated = yield* deploy({
         name: "updated main protection",
@@ -406,6 +472,60 @@ test.provider(
       expect(yield* getRuleset(repoB, replaced.rulesetId)).toBeUndefined();
       expect(yield* getRulesets(repoA)).toEqual([]);
       expect(yield* getRulesets(repoB)).toEqual([]);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:github", "provider:github:repository", "provider:github:ruleset", "live"] },
+);
+
+test.provider(
+  "requests Copilot code review through a ruleset rule",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const repo = fixtureNames[6]!;
+      const deploy = (copilotCodeReview: GitHub.RulesetProps["copilotCodeReview"]) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const fixture = yield* repository(repo);
+            return yield* GitHub.Ruleset("CopilotReview", {
+              owner,
+              repository: repoName(fixture),
+              name: "copilot review",
+              conditions: { include: ["~DEFAULT_BRANCH"] },
+              deletion: true,
+              copilotCodeReview,
+            }).pipe(destroy());
+          }),
+        );
+      const copilotRule = (rulesetId: number) =>
+        Effect.map(getRuleset(repo, rulesetId), (ruleset) =>
+          ruleset?.rules?.find((rule) => rule.type === "copilot_code_review"),
+        );
+
+      // An empty rule converges to GitHub's defaults.
+      const created = yield* deploy({});
+      expect(yield* copilotRule(created.rulesetId)).toEqual({
+        type: "copilot_code_review",
+        parameters: { review_on_push: false, review_draft_pull_requests: false },
+      });
+
+      const updated = yield* deploy({ reviewOnPush: true, reviewDraftPullRequests: true });
+      expect(updated.rulesetId).toBe(created.rulesetId);
+      expect(yield* copilotRule(created.rulesetId)).toEqual({
+        type: "copilot_code_review",
+        parameters: { review_on_push: true, review_draft_pull_requests: true },
+      });
+
+      // Dropping the prop removes the rule and keeps the others.
+      const removed = yield* deploy(undefined);
+      expect(removed.rulesetId).toBe(created.rulesetId);
+      expect(yield* copilotRule(created.rulesetId)).toBeUndefined();
+      expect((yield* getRuleset(repo, created.rulesetId))?.rules?.map((rule) => rule.type)).toEqual(
+        ["deletion"],
+      );
+
+      yield* stack.deploy(repository(repo));
+      expect(yield* getRulesets(repo)).toEqual([]);
       yield* stack.destroy();
     }),
   { tags: ["provider:github", "provider:github:repository", "provider:github:ruleset", "live"] },

@@ -47,7 +47,7 @@ export type ApplicationProps = {
    * replaces the application. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`. Regional applications use `scope.type = REGIONAL`;
    * global applications use `scope.type = GLOBAL`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;

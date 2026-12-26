@@ -5,6 +5,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -20,7 +21,7 @@ export type SecretProps = {
   /** Region the secret is stored in. A change replaces the secret. @default "nyc3" */
   region?: string;
   /** Key-value pairs to store. A change writes a new version in place. */
-  values: Record<string, string | Redacted.Redacted<string>>;
+  values: Record<string, Redacted.Redacted<string>>;
 };
 
 export type Secret = Resource<
@@ -72,19 +73,12 @@ export const Secret = Resource<Secret>("DigitalOcean.Security.Secret");
 const physicalName = (id: string) => createPhysicalName({ id, lowercase: true, maxLength: 63 });
 
 const plainValues = (values: SecretProps["values"]): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(values).map(([key, value]) => [
-      key,
-      typeof value === "string" ? value : Redacted.value(value),
-    ]),
-  );
+  Object.fromEntries(Object.entries(values).map(([key, value]) => [key, reveal(value)]));
 
 const storedValues = (secret: ApiSecret): Record<string, string> =>
   Object.fromEntries(
     Object.entries(secret.values ?? {}).flatMap(([key, value]) =>
-      value === undefined
-        ? []
-        : [[key, typeof value === "string" ? value : Redacted.value(value)] as const],
+      value === undefined ? [] : [[key, reveal(value)] as const],
     ),
   );
 
@@ -131,10 +125,13 @@ export const SecretProvider = () =>
       const region = news.region ?? "nyc3";
       const name = news.name ?? output?.name ?? (yield* physicalName(id));
       const desired = plainValues(news.values);
+      const values = Object.fromEntries(
+        Object.entries(news.values).map(([key, value]) => [key, value]),
+      );
 
       const observed = yield* observe(name, region);
       if (Option.isNone(observed)) {
-        yield* DO.createSecuritySecret({ name, region, values: desired }).pipe(
+        yield* DO.createSecuritySecret({ name, region, values }).pipe(
           // A secret pending deletion still holds the name: take it back.
           Effect.catchTag("SecretPendingDeletion", () =>
             DO.securityPostRestoreSecret({ secret: name, region }),
@@ -150,7 +147,7 @@ export const SecretProvider = () =>
           secret: name,
           region,
           version: current.version,
-          values: desired,
+          values,
         });
       }
       const final = yield* DO.getSecuritySecret({ secret: name, region });

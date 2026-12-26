@@ -135,14 +135,13 @@ describe("Domain InMemory: drain", { tags: ["unit", "local"] }, () => {
         const hosted = InMemory.make({ manual });
         const first = Deferred.makeUnsafe<void>();
         const third = Deferred.makeUnsafe<void>();
-        const until = (done: Effect.Effect<boolean>) =>
-          Effect.gen(function* () {
-            for (let tries = 0; !(yield* done); tries++) {
-              expect(tries).toBeLessThan(10_000);
-              yield* hosted.control.drain;
-              yield* Effect.yieldNow;
-            }
-          });
+        const until = Effect.fn(function* (done: Effect.Effect<boolean>) {
+          for (let tries = 0; !(yield* done); tries++) {
+            expect(tries).toBeLessThan(10_000);
+            yield* hosted.control.drain;
+            yield* Effect.yieldNow;
+          }
+        });
         const committed = (count: number) =>
           until(Effect.sync(() => hosted.control.commits.length >= count));
         return Effect.gen(function* () {

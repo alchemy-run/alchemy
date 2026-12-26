@@ -24,7 +24,7 @@ test.provider(
 
       // Known baseline so each run starts from the same cloud state
       // regardless of what a previous (possibly interrupted) run left.
-      yield* zeroTrust.putAccessKey({
+      yield* zeroTrust.updateAccessSigningKey({
         accountId,
         keyRotationIntervalDays: 90,
       });
@@ -42,7 +42,7 @@ test.provider(
       // The pre-management interval was captured for restore-on-destroy.
       expect(keys.initialKeyRotationIntervalDays).toEqual(90);
 
-      const live = yield* zeroTrust.getAccessKey({ accountId });
+      const live = yield* zeroTrust.getAccessSigningKey({ accountId });
       expect(live.keyRotationIntervalDays).toEqual(45);
 
       // Update — the singleton converges in place and the captured
@@ -57,13 +57,13 @@ test.provider(
       expect(updated.keyRotationIntervalDays).toEqual(60);
       expect(updated.initialKeyRotationIntervalDays).toEqual(90);
 
-      const liveUpdated = yield* zeroTrust.getAccessKey({ accountId });
+      const liveUpdated = yield* zeroTrust.getAccessSigningKey({ accountId });
       expect(liveUpdated.keyRotationIntervalDays).toEqual(60);
 
       yield* stack.destroy();
 
       // Destroy restored the interval the account had before management.
-      const restored = yield* zeroTrust.getAccessKey({ accountId });
+      const restored = yield* zeroTrust.getAccessSigningKey({ accountId });
       expect(restored.keyRotationIntervalDays).toEqual(90);
     }).pipe(logLevel),
   {

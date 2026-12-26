@@ -5,7 +5,7 @@ import * as authorization from "@distilled.cloud/azure/authorization";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
@@ -14,7 +14,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
 import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
-import { packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
+import { splitEnvStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
@@ -45,6 +45,7 @@ import { managedIdentityHostBundle, type HostRoleAssignment } from "../AzureBind
 import { Registry } from "../ContainerRegistry/Registry.ts";
 import { Token } from "../ContainerRegistry/Token.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import {
@@ -54,7 +55,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   secretsMatch,
   toIdentity,
@@ -952,22 +952,21 @@ const envSecretName = (key: string) =>
     .replace(/^-+|-+$/g, "")}`.slice(0, 253);
 
 /**
- * Env vars for `env`: strings as they are, other values packed as the
- * runtime unpacks them, and `Redacted` values (packed) through a secret.
+ * Env vars for `env`, as the strings the process reads; a `Redacted` value
+ * goes through a secret.
  */
 const toEnvVars = (env: Record<string, unknown>) => {
+  const { plain, secrets: secretValues } = splitEnvStrings(env);
   const vars: app.EnvironmentVar[] = [];
   const secrets: ContainerAppsSecret[] = [];
-  for (const key of Object.keys(env).sort()) {
-    const value = env[key];
-    if (value === undefined) continue;
-    const packed = typeof value === "string" ? value : packEnvValueKeepRedacted(value);
-    if (Redacted.isRedacted(packed)) {
+  for (const key of Object.keys({ ...plain, ...secretValues }).sort()) {
+    const secret = secretValues[key];
+    if (secret !== undefined) {
       const name = envSecretName(key);
-      secrets.push({ name, value: packed });
+      secrets.push({ name, value: secret });
       vars.push({ name: key, secretRef: name });
     } else {
-      vars.push({ name: key, value: packed });
+      vars.push({ name: key, value: plain[key] });
     }
   }
   return { vars, secrets };
@@ -1034,7 +1033,7 @@ const toDesired = (props: ContainerAppProps, ctx: DesiredContext) => {
           {
             server: registry.loginServer,
             username: registry.tokenName,
-            passwordSecretRef: REGISTRY_SECRET,
+            passwordSecretRef: Redacted.make(REGISTRY_SECRET),
           },
         ],
       };
@@ -1091,7 +1090,7 @@ const withPlainSecretRefs = (properties: app.GetContainerAppResponse["properties
           ...properties.configuration,
           registries: registries.map((registry) => ({
             ...registry,
-            passwordSecretRef: reveal(registry.passwordSecretRef),
+            passwordSecretRef: registry.passwordSecretRef,
           })),
         },
       };
@@ -1248,8 +1247,10 @@ export const ContainerAppProvider = () =>
           });
         }),
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
-          if (!isResolved(news) || output === undefined) return undefined;
+        diff: Effect.fn(function* ({ news: desired, olds, output }) {
+          const news = stripExportEffects(desired);
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as ContainerAppProps;
           if (
             (props.resourceGroup !== undefined &&

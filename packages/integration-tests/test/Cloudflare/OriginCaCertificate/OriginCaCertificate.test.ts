@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as originCa from "@distilled.cloud/cloudflare/origin-ca-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
@@ -28,7 +28,7 @@ const zoneName = "alchemy-test-2.us";
 // consistently across Cloudflare's edge — ride out 403 blips (`Forbidden`,
 // declared in the distilled error union) on out-of-band verification calls.
 const getCertificate = (certificateId: string) =>
-  originCa.getOriginCaCertificate({ certificateId }).pipe(
+  ssl.getOriginCaCertificate({ certificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -145,7 +145,7 @@ test.provider(
 // engine state (their rows lose `attr`, so `stack.destroy()` can't reclaim
 // them). Revoked/absent both count as cleaned up.
 const revokeQuietly = (certificateId: string) =>
-  originCa.deleteOriginCaCertificate({ certificateId }).pipe(
+  ssl.deleteOriginCaCertificate({ certificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),

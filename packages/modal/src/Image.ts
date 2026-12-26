@@ -7,7 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { buildImage, ImageBuildOps, type ImageBuildSpec } from "./ImageBuild.ts";
+import { buildImage, ImageBuildOps, imageReference, type ImageBuildSpec } from "./ImageBuild.ts";
 import { checkCommands, lowerPlan, MODAL_CAPABILITIES } from "./ImagePlan.ts";
 import { declarable } from "./internal/Declared.ts";
 import type { Providers } from "./Providers.ts";
@@ -79,6 +79,13 @@ export interface ImageAttributes {
   environment: string | undefined;
   /** Content hash of the build inputs; a change rebuilds. */
   hash: string;
+  /**
+   * Whether the image is a snapshot taken after `run`. A snapshot is this
+   * resource's own; any other image is a build the workspace shares.
+   */
+  snapshot: boolean;
+  /** The tag the image is published under. */
+  tag: string | undefined;
 }
 
 /**
@@ -93,6 +100,11 @@ export interface ImageAttributes {
  * are images too and work anywhere an image does.
  *
  * Modal builds remotely: deploying needs no local Docker.
+ *
+ * Modal builds a recipe once per workspace, so two Stacks or stages that
+ * declare the same image share one image ID. Destroying the resource
+ * therefore leaves the build in Modal's cache, and deletes only what is the
+ * resource's own: the snapshot a `run` took, and its `tag`.
  *
  * ### Building an Image
  * **Example:** From a registry image with extra packages
@@ -194,6 +206,20 @@ const planOf = Effect.fn(function* (news: ImageProps) {
   return { spec, hash, warnings: plan.warnings };
 });
 
+/** Remove `tag`, unless it has been published for another image since. */
+const unpublish = Effect.fn(function* (
+  tag: string,
+  target: { readonly imageId: string; readonly environment: string | undefined },
+) {
+  const found = yield* image
+    .imageGetByTag({ tag, environmentName: target.environment ?? "" })
+    .pipe(Effect.catchTag("ImageNotFound", () => Effect.undefined));
+  if (found?.imageId !== target.imageId) return;
+  yield* image
+    .deleteImageName({ tag: imageReference(tag, target.environment) })
+    .pipe(Effect.catchTag("ImageNotFound", () => Effect.void));
+});
+
 export const ImageProvider = () =>
   Provider.effect(
     Image,
@@ -213,7 +239,7 @@ export const ImageProvider = () =>
             .pipe(Effect.catchTag("ImageNotFound", () => Effect.undefined));
           return found?.imageId ? output : undefined;
         }),
-        reconcile: Effect.fn(function* ({ news, output, session }) {
+        reconcile: Effect.fn(function* ({ news, olds, output, session }) {
           const appId = idOf(news.app, "appId") ?? "";
           const { spec, hash, warnings } = yield* planOf(news);
           for (const warning of warnings) yield* session.note(warning);
@@ -230,7 +256,8 @@ export const ImageProvider = () =>
             note: session.note,
           });
           // Warm base: run setup in a sandbox and snapshot its filesystem.
-          if (news.run && news.run.length > 0) {
+          const snapshotted = news.run !== undefined && news.run.length > 0;
+          if (snapshotted) {
             yield* session.note(`Running setup for image ${imageId}...`);
             const box = yield* createSandbox(
               yield* SandboxOps,
@@ -263,15 +290,29 @@ export const ImageProvider = () =>
               environmentName: idOf(news.app, "environment") ?? "",
             });
           }
+          // State written before `tag` was recorded has it only in the props.
+          const published = output?.tag ?? olds?.tag;
+          if (output !== undefined && published !== undefined && published !== news.tag) {
+            yield* unpublish(published, output);
+          }
           return {
             imageId,
             appId,
             appName: idOf(news.app, "name"),
             environment: idOf(news.app, "environment"),
             hash,
+            snapshot: snapshotted,
+            tag: news.tag,
           };
         }),
-        delete: Effect.fn(function* ({ output }) {
+        delete: Effect.fn(function* ({ olds, output }) {
+          // State written before `tag` and `snapshot` were recorded has them
+          // only in the props.
+          const tag = output.tag ?? olds.tag;
+          if (tag !== undefined) yield* unpublish(tag, output);
+          // Another Stack or stage with the same recipe has the same image ID,
+          // so a build stays in Modal's cache. A snapshot is this resource's own.
+          if (!(output.snapshot ?? (olds.run ?? []).length > 0)) return;
           yield* image
             .deleteImage({ imageId: output.imageId })
             .pipe(Effect.catchTag("ImageNotFound", () => Effect.void));

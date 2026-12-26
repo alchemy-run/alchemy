@@ -28,7 +28,7 @@ import type * as Effect from "effect/Effect";
  * const data = res.authorizationData?.[0];
  * const token = data?.authorizationToken;
  * const decoded = Buffer.from(
- *   Redacted.isRedacted(token) ? Redacted.value(token) : (token ?? ""),
+ *   token === undefined ? "" : Redacted.value(token),
  *   "base64",
  * ).toString("utf8"); // "AWS:<password>" for `docker login`
  * ```

@@ -5,12 +5,12 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  canonicalJson,
   cleanMap,
   databrewArn,
   fetchObservedTags,
@@ -286,7 +286,7 @@ export const RecipeProvider = () =>
             changed = true;
             recipe = yield* observeWorking(name);
           } else if (
-            canonicalJson(recipe.Steps ?? []) !== canonicalJson(desiredSteps) ||
+            stableJson(recipe.Steps ?? []) !== stableJson(desiredSteps) ||
             (recipe.Description ?? undefined) !== news.description
           ) {
             // 3. SYNC the working copy only when observed differs

@@ -1,5 +1,7 @@
 import * as Hetzner from "@alchemy.run/hetzner";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -80,8 +82,6 @@ const networkZoneOf = (location: string) =>
         ? "ap-southeast"
         : "eu-central";
 
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
-
 /**
  * Boot one engine: mount its Volume, find its address on the private
  * Network, then run the engine on the host network.
@@ -145,7 +145,7 @@ const edgeEndpoint = (ipv4: string | undefined) =>
   `https://${(ipv4 ?? "").replaceAll(".", "-")}.sslip.io`;
 
 /** A storage value as a string for the engine's environment. */
-const plain = (value: unknown) => (Redacted.isRedacted(value) ? Redacted.value(value) : value);
+const plain = (value: unknown) => reveal(value);
 
 /**
  * A Rivet control plane on Hetzner Cloud, as a `Rivet.Cluster` Layer:

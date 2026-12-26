@@ -74,12 +74,12 @@ export interface WriteSecretClient {
   /** Create or upsert a secret by name. */
   create(
     name: string,
-    value: Redacted.Redacted<string> | string,
+    value: Redacted.Redacted<string>,
   ): Effect.Effect<SetAppSecretResponse, CreateSecretError, RuntimeContext>;
   /** Update secrets by name (batch of one). */
   update(
     name: string,
-    value: Redacted.Redacted<string> | string,
+    value: Redacted.Redacted<string>,
   ): Effect.Effect<AppSecretsUpdateResp, UpdateSecretsError, RuntimeContext>;
   /** Delete a secret by name. */
   delete(name: string): Effect.Effect<DeleteAppSecretResponse, DeleteSecretError, RuntimeContext>;

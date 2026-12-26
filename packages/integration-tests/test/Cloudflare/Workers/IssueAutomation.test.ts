@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as observability from "@distilled.cloud/cloudflare/unstable/observability";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -49,7 +49,7 @@ test.provider(
       expect(automation.enabled).toBe(true);
 
       // Verify out-of-band via the API.
-      const created = yield* workers.getObservabilityIssueAutomation({
+      const created = yield* observability.getIssueAutomation({
         accountId,
         automationId: automation.automationId,
       });
@@ -91,7 +91,7 @@ test.provider(
       expect(updated.afterOccurrences).toBeUndefined();
       expect(updated.enabled).toBe(false);
 
-      const afterUpdate = yield* workers.getObservabilityIssueAutomation({
+      const afterUpdate = yield* observability.getIssueAutomation({
         accountId,
         automationId: automation.automationId,
       });
@@ -134,7 +134,7 @@ test.provider(
 );
 
 const waitForAutomationDeleted = (accountId: string, automationId: string) =>
-  workers.getObservabilityIssueAutomation({ accountId, automationId }).pipe(
+  observability.getIssueAutomation({ accountId, automationId }).pipe(
     Effect.flatMap(() => Effect.fail({ _tag: "AutomationNotDeleted" } as const)),
     Effect.catchTag("ObservabilityIssueAutomationNotFound", () => Effect.void),
     Effect.retry({

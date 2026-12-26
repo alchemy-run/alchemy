@@ -3,6 +3,7 @@ import type { SecurityGroupId } from "@alchemy.run/aws/EC2/SecurityGroup";
 import type { SubnetId } from "@alchemy.run/aws/EC2/Subnet";
 import type { Input } from "alchemy/Input";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { isImageProgram, makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 import { poolNetworkOf, resolvePoolNetwork, secretNodeEnvironment } from "./internal/Pool.ts";
 
@@ -104,7 +105,9 @@ export const Ec2Pool = (id: string, options: Ec2PoolOptions = {}) =>
               ? program
               : {
                   ...program,
-                  userData: installRivetKit(options.rivetkitVersion ?? nodes.rivetkitVersion),
+                  userData: Redacted.make(
+                    installRivetKit(options.rivetkitVersion ?? nodes.rivetkitVersion),
+                  ),
                 }),
             imageId: EC2.amazonLinux2023(),
             instanceType: options.instanceType ?? "t3.small",

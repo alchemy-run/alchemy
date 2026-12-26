@@ -701,11 +701,11 @@ export const SandboxProvider = () =>
             ? yield* resolveName(id, props.name, props.name === undefined ? output.name : undefined)
             : output.name;
           const snapshot =
-            props.snapshot && known(props.snapshot)
+            props.snapshot && known<Ref<SandboxSnapshot>>(props.snapshot)
               ? (yield* resolveRef(props.snapshot)).name
               : undefined;
           const linked =
-            props.linkedSandbox && known(props.linkedSandbox)
+            props.linkedSandbox && known<Ref<SandboxLinkRef>>(props.linkedSandbox)
               ? (yield* resolveRef(props.linkedSandbox)).sandboxId
               : undefined;
           const replace =

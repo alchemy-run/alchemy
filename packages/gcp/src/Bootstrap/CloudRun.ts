@@ -28,7 +28,9 @@ import { fromMetadataServer } from "../MetadataCredentials.ts";
 export const bootstrap = (entrypoint: unknown): Promise<void> => {
   // Cloud Run sets `PORT` only on the ingress container; a sidecar
   // `GCP.Run.Container` gets its port from `ALCHEMY_HTTP_PORT`.
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: sets the port the program's ConfigProvider reads, before any Effect runs
   if (process.env.ALCHEMY_HTTP_PORT && !process.env.PORT) {
+    // oxlint-disable-next-line node/no-process-env -- bootstrap: sets the port the program's ConfigProvider reads, before any Effect runs
     process.env.PORT = process.env.ALCHEMY_HTTP_PORT;
   }
   const platform = Layer.mergeAll(

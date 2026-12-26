@@ -46,7 +46,6 @@ test.provider.skipIf(!!process.env.FAST)(
               replicasPerNodeGroup,
               automaticFailoverEnabled: replicasPerNodeGroup > 0,
               multiAzEnabled: replicasPerNodeGroup > 0,
-              transitEncryptionEnabled: true,
             });
             return { cache };
           }),
@@ -85,7 +84,6 @@ test.provider.skipIf(!!process.env.FAST)(
               securityGroupIds: [net.securityGroupId],
               numNodeGroups,
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
             });
             return { cache };
           }),
@@ -124,7 +122,6 @@ test.provider.skipIf(!!process.env.FAST)(
               replicasPerNodeGroup: 1,
               automaticFailoverEnabled: true,
               multiAzEnabled: true,
-              transitEncryptionEnabled: true,
             });
             return { cache };
           }),

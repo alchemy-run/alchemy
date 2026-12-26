@@ -43,6 +43,10 @@ export const frontApp = <R>(Tally?: ReturnType<typeof tallyOn<R>>) =>
         const counter = yield* counters.getByName(id);
         const json = (value: unknown) => HttpServerResponse.json(value);
         switch (route) {
+          case "configuration":
+            return yield* json({
+              matches: yield* (yield* turnstiles.getByName(id)).ConfigurationMatches(),
+            });
           case "increment":
             return yield* json({ value: yield* counter.Increment({ amount: Number(arg ?? 1) }) });
           case "get":

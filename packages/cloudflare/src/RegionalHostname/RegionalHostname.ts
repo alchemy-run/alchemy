@@ -193,7 +193,7 @@ export const RegionalHostnameProvider = () =>
       // 3. Sync — regionKey is the only patchable field; skip the PATCH
       //    entirely on a no-op.
       if (observed.regionKey !== news.regionKey) {
-        const patched = yield* addressing.patchRegionalHostname({
+        const patched = yield* addressing.editRegionalHostname({
           zoneId,
           hostname: news.hostname,
           regionKey: news.regionKey,

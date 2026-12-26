@@ -1,4 +1,4 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as mcp from "@distilled.cloud/cloudflare/unstable/mcp";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -340,7 +340,7 @@ export const McpServerProvider = () =>
       // Attributes `read` returns. Accounts without the AI Controls
       // entitlement reject the route with the typed `Forbidden` — treat
       // them as having no servers.
-      return yield* zeroTrust.listAccessAiControlMcpServers.pages({ accountId }).pipe(
+      return yield* mcp.listServers.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -379,7 +379,7 @@ export const McpServerProvider = () =>
               // An id Cloudflare would never accept cannot name a server.
               Effect.catchTag("McpServerInvalidId", () => Effect.undefined),
             )
-          : yield* zeroTrust.listAccessAiControlMcpServers.items({ accountId }).pipe(
+          : yield* mcp.listServers.items({ accountId }).pipe(
               Stream.filter((server) => server.name === props.name),
               Stream.runHead,
               Effect.map(Option.getOrUndefined),
@@ -423,7 +423,7 @@ export const McpServerProvider = () =>
       // 2. Ensure — immutable changes are handled by engine replacement.
       let changed = false;
       if (observed === undefined) {
-        observed = yield* zeroTrust.createAccessAiControlMcpServer({
+        observed = yield* mcp.createServer({
           accountId,
           id: serverId,
           authType: news.authType,
@@ -452,7 +452,7 @@ export const McpServerProvider = () =>
           secretRotated(news.authCredentials, olds?.authCredentials) ||
           secretRotated(news.clientSecret, olds?.clientSecret);
         if (dirty) {
-          observed = yield* zeroTrust.updateAccessAiControlMcpServer({
+          observed = yield* mcp.updateServer({
             accountId,
             id: serverId,
             ...mutableBody(news, name),
@@ -471,8 +471,8 @@ export const McpServerProvider = () =>
         news.sync !== false &&
         observed.authenticationStatus !== "required"
       ) {
-        yield* zeroTrust
-          .syncAccessAiControlMcpServer({ accountId, id: serverId })
+        yield* mcp
+          .syncServer({ accountId, id: serverId })
           .pipe(
             Effect.catchTag("McpServerSyncFailure", (error) =>
               Effect.logDebug(`capability sync for MCP server ${serverId} failed`, error.body),
@@ -486,8 +486,8 @@ export const McpServerProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* zeroTrust
-        .deleteAccessAiControlMcpServer({
+      yield* mcp
+        .deleteServer({
           accountId: output.accountId,
           id: output.serverId,
         })
@@ -508,14 +508,14 @@ type ObservedOverride = {
 /**
  * Structural shape shared by create/read/update/list responses.
  */
-type ObservedServer = zeroTrust.ReadAccessAiControlMcpServerResponse;
+type ObservedServer = mcp.ReadServerResponse;
 
 /**
  * Read a server by id, mapping "gone" to `undefined`.
  */
 const observeServer = (accountId: string, id: string) =>
-  zeroTrust
-    .readAccessAiControlMcpServer({ accountId, id })
+  mcp
+    .readServer({ accountId, id })
     .pipe(Effect.catchTag("McpServerNotFound", () => Effect.undefined));
 
 const createServerId = (id: string, serverId: string | undefined) =>
@@ -537,10 +537,8 @@ const mutableBody = (news: McpServerProps, name: string) => ({
     : {}),
   ...(news.updatedTools !== undefined ? { updatedTools: news.updatedTools } : {}),
   ...(news.updatedPrompts !== undefined ? { updatedPrompts: news.updatedPrompts } : {}),
-  ...(news.authCredentials !== undefined
-    ? { authCredentials: Redacted.value(news.authCredentials) }
-    : {}),
-  ...(news.clientSecret !== undefined ? { clientSecret: Redacted.value(news.clientSecret) } : {}),
+  ...(news.authCredentials !== undefined ? { authCredentials: news.authCredentials } : {}),
+  ...(news.clientSecret !== undefined ? { clientSecret: news.clientSecret } : {}),
 });
 
 /**

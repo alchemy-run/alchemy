@@ -19,7 +19,7 @@ import { makePlainConsoleSink, prettyLine } from "@/Util/ConsoleSink.ts";
 import { jsonLogger, parseRecord } from "@/Util/LogRecord.ts";
 import { PlatformServices } from "@/Util/PlatformServices.ts";
 import { formatResourceTag, logResourceLine } from "@/Util/ResourceOutput.ts";
-import { processTrace } from "@/Util/TraceParent.ts";
+import { ProcessTrace } from "@/Util/TraceParent.ts";
 
 /**
  * The console sink keeps an Info floor by default so the run log stays the
@@ -131,7 +131,7 @@ describe("makeConsoleLogger", { tags: ["unit", "local"] }, () => {
             kind: "output",
             process: "cli",
             scope: "project",
-            trace: processTrace,
+            trace: Context.get(Context.empty(), ProcessTrace),
             attributes: { fqn: "Site/Web" },
             data: { stream: "stderr", text: "\x1b[31mboom\x1b[39m" },
           });

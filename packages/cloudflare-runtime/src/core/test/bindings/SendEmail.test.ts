@@ -399,6 +399,72 @@ layer(localRuntimeLayer)("SendEmail binding", (it) => {
     }),
   );
 
+  it.effect("MessageBuilder sends with only cc or bcc recipients", () =>
+    Effect.gen(function* () {
+      const worker = yield* startTestWorker({
+        name: "send-email-builder-cc-bcc",
+        compatibilityDate,
+        compatibilityFlags: [],
+        bindings: [
+          SendEmail.local({
+            binding: "SEND_EMAIL",
+            allowedDestinationAddresses: ["allowed@example.com"],
+          }),
+        ],
+        modules: [...modules],
+      });
+      const send = (recipients: Record<string, unknown>) =>
+        worker.fetch("/builder", {
+          method: "POST",
+          body: JSON.stringify({
+            from: "sender@example.com",
+            subject: "s",
+            text: "t",
+            ...recipients,
+          }),
+        });
+
+      expect((yield* send({ cc: "allowed@example.com" })).status).toBe(200);
+      expect((yield* send({ bcc: ["allowed@example.com"] })).status).toBe(200);
+
+      // Destination limits cover cc and bcc as well as to.
+      const blocked = yield* send({ bcc: "blocked@example.com" });
+      expect(blocked.status).toBe(500);
+      expect(yield* Effect.promise(() => blocked.text())).toContain("not allowed");
+
+      const none = yield* send({});
+      expect(none.status).toBe(500);
+      expect(yield* Effect.promise(() => none.text())).toContain(
+        'TypeError: Email must have at least one recipient in "to", "cc", or "bcc".',
+      );
+    }),
+  );
+
+  it.effect("MessageBuilder rejects an EmailAddress without a name with a TypeError", () =>
+    Effect.gen(function* () {
+      const worker = yield* startTestWorker({
+        name: "send-email-builder-address",
+        compatibilityDate,
+        compatibilityFlags: [],
+        bindings: [SendEmail.local({ binding: "SEND_EMAIL" })],
+        modules: [...modules],
+      });
+      const res = yield* worker.fetch("/builder", {
+        method: "POST",
+        body: JSON.stringify({
+          from: "sender@example.com",
+          to: { email: "recipient@example.com" },
+          subject: "s",
+          text: "t",
+        }),
+      });
+      expect(res.status).toBe(500);
+      expect(yield* Effect.promise(() => res.text())).toBe(
+        "TypeError: Incorrect type for the 'name' field on 'EmailAddress': the provided value is not of type 'string'.",
+      );
+    }),
+  );
+
   it.effect("MessageBuilder respects allowed sender addresses (plain and named)", () =>
     Effect.gen(function* () {
       const worker = yield* startTestWorker({

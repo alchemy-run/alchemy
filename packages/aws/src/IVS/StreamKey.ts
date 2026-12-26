@@ -7,7 +7,6 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import { toRedactedString } from "../IAM/common.ts";
 import type { Providers } from "../Providers.ts";
 import { retryWhileThrottled, syncIvsTags, toTagRecord } from "./internal.ts";
 
@@ -115,7 +114,7 @@ export const StreamKeyProvider = () =>
         return {
           streamKeyArn: streamKey.arn,
           channelArn: streamKey.channelArn,
-          value: toRedactedString(streamKey.value),
+          value: streamKey.value,
         };
       });
 

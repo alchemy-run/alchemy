@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -13,7 +14,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { lower } from "./common.ts";
@@ -66,7 +67,7 @@ export interface StaticSiteCustomDomain extends Resource<
      * Token to publish as a TXT record at `_dnsauth.{domain}` (for
      * `dns-txt-token` validation).
      */
-    validationToken: string | undefined;
+    validationToken: Redacted.Redacted<string> | undefined;
   },
   never,
   Providers
@@ -148,7 +149,7 @@ const toAttrs = (
   customDomainId: domain.id ?? "",
   validationMethod: props.validationMethod,
   status: domain.properties?.status,
-  validationToken: reveal(domain.properties?.validationToken),
+  validationToken: domain.properties?.validationToken,
 });
 
 export const StaticSiteCustomDomainProvider = () =>
@@ -167,7 +168,8 @@ export const StaticSiteCustomDomainProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.staticSiteName) !== lower(output.staticSiteName) ||

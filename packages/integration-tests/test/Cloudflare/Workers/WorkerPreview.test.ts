@@ -5,8 +5,10 @@ import { WorkerPreviewConfigError } from "@alchemy.run/cloudflare/Workers/Worker
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as containers from "@distilled.cloud/cloudflare/containers";
-import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as observabilitySdk from "@distilled.cloud/cloudflare/observability";
+import * as workers from "@distilled.cloud/cloudflare/unstable/workers";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as path from "pathe";
@@ -25,7 +27,7 @@ const loggingScript = `export default { fetch(request) { console.log("preview-lo
 const logEvents = (accountId: string, marker: string) =>
   // Re-evaluate the timeframe per poll: rows are keyed by ingestion time.
   Effect.suspend(() =>
-    workers.queryObservabilityTelemetry({
+    observabilitySdk.queryTelemetry({
       accountId,
       queryId: "adhoc-preview-observability",
       view: "events",
@@ -235,7 +237,7 @@ describe.concurrent(
                   format: "jwk",
                   algorithm: { name: "ECDSA", namedCurve: "P-256" },
                   usages: ["sign"],
-                  keyJwk: ECDSA_P256_JWK,
+                  keyJwk: Redacted.make(ECDSA_P256_JWK),
                 }),
               };
               const parent = yield* Cloudflare.Worker("EnvParent", { script: envScript, env });
@@ -302,7 +304,7 @@ describe.concurrent(
           expect(application.durableObjects?.namespaceId).toEqual(namespaceId);
 
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const observed = yield* containers.getContainerApplication({
+          const observed = yield* containers.getApplication({
             accountId,
             applicationId: application.applicationId,
           });
@@ -316,7 +318,7 @@ describe.concurrent(
           yield* stack.destroy();
 
           const applicationGone = yield* containers
-            .getContainerApplication({ accountId, applicationId: application.applicationId })
+            .getApplication({ accountId, applicationId: application.applicationId })
             .pipe(
               Effect.map(() => false),
               Effect.catchTag("ContainerApplicationNotFound", () => Effect.succeed(true)),

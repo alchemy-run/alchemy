@@ -137,7 +137,7 @@ export const MetadataIndexProvider = () =>
       let mutationId = output?.mutationId;
       if (!existing) {
         const created = yield* vectorize
-          .createIndexMetadataIndex({
+          .createMetadataIndex({
             accountId: acct,
             indexName,
             propertyName: news.propertyName,
@@ -161,7 +161,7 @@ export const MetadataIndexProvider = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* vectorize
-        .deleteIndexMetadataIndex({
+        .deleteMetadataIndex({
           accountId: output.accountId,
           indexName: output.indexName,
           propertyName: output.propertyName,
@@ -174,7 +174,7 @@ export const MetadataIndexProvider = () =>
       // Parent fan-out: metadata indexes are sub-resources of a Vectorize
       // index. Enumerate every parent index (account-scoped, paginated),
       // then list metadata indexes per index with bounded concurrency.
-      const indexNames = yield* vectorize.listIndexes.pages({ accountId }).pipe(
+      const indexNames = yield* vectorize.listVectorize.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -192,7 +192,7 @@ export const MetadataIndexProvider = () =>
       const rows = yield* Effect.forEach(
         indexNames,
         (indexName) =>
-          vectorize.listIndexMetadataIndexes({ accountId, indexName }).pipe(
+          vectorize.listMetadataIndexes({ accountId, indexName }).pipe(
             Effect.map((res) =>
               (res.metadataIndexes ?? []).flatMap((m): MetadataIndexAttributes[] => {
                 if (m.propertyName == null || m.indexType == null) {
@@ -223,7 +223,7 @@ export const MetadataIndexProvider = () =>
 
 const findExisting = (acct: string, indexName: string, propertyName: string) =>
   vectorize
-    .listIndexMetadataIndexes({
+    .listMetadataIndexes({
       accountId: acct,
       indexName,
     })

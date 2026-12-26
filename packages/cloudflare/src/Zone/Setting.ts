@@ -177,7 +177,7 @@ export type SettingProps = {
    *
    * Mutable — patched in place.
    */
-  value: unknown;
+  value: zones.SettingValueInput;
 };
 
 export type SettingAttributes = {
@@ -199,7 +199,7 @@ export type SettingAttributes = {
    * on destroy, so deleting the resource puts the zone back the way it
    * was found.
    */
-  initialValue: unknown;
+  initialValue: zones.SettingValueInput | undefined;
 };
 
 export type Setting = Resource<TypeId, SettingProps, SettingAttributes, never, Providers>;
@@ -295,7 +295,7 @@ export const SettingProvider = () =>
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       const settingId = output?.settingId ?? olds?.settingId;
       if (!zoneId || !settingId) return undefined;
-      const observed = yield* zones.getSetting({ zoneId, settingId }).pipe(
+      const observed = yield* zones.getSettings({ zoneId, settingId }).pipe(
         // Zone deleted out-of-band — the setting is gone with it.
         Effect.catchTag("InvalidZoneIdentifier", () => Effect.undefined),
       );
@@ -314,7 +314,7 @@ export const SettingProvider = () =>
       const settingId = news.settingId;
 
       // 1. Observe — the setting always exists; read its live value.
-      const observed = yield* zones.getSetting({ zoneId, settingId });
+      const observed = yield* zones.getSettings({ zoneId, settingId });
 
       // 2. Capture — the pre-management value, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -326,7 +326,7 @@ export const SettingProvider = () =>
       if (deepValueEquals(settingValue(observed), news.value)) {
         return toAttributes(zoneId, settingId, observed, initialValue);
       }
-      const patched = yield* zones.patchSetting({
+      const patched = yield* zones.editSettings({
         zoneId,
         settingId,
         value: news.value,
@@ -338,14 +338,14 @@ export const SettingProvider = () =>
       const { zoneId, settingId, initialValue } = output;
       // Observe — if the zone itself is gone, so is the setting.
       const observed = yield* zones
-        .getSetting({ zoneId, settingId })
+        .getSettings({ zoneId, settingId })
         .pipe(Effect.catchTag("InvalidZoneIdentifier", () => Effect.undefined));
       if (observed === undefined) return;
       // Restore the pre-management value; skip the call when it already
       // matches (idempotent re-delete after a crashed run).
       if (deepValueEquals(settingValue(observed), initialValue)) return;
       yield* zones
-        .patchSetting({ zoneId, settingId, value: initialValue })
+        .editSettings({ zoneId, settingId, value: initialValue })
         .pipe(Effect.catchTag("InvalidZoneIdentifier", () => Effect.void));
     }),
 
@@ -371,7 +371,7 @@ export const SettingProvider = () =>
       const rows = yield* Effect.forEach(
         pairs,
         ({ zoneId, settingId }) =>
-          zones.getSetting({ zoneId, settingId }).pipe(
+          zones.getSettings({ zoneId, settingId }).pipe(
             Effect.map((observed) =>
               // Unmanaged at discovery time, so the observed value is the
               // setting's pre-management value (mirrors a cold `read`).
@@ -402,14 +402,14 @@ export const SettingProvider = () =>
  * response union carries `value` (a couple type it optional), so widen
  * rather than switch on all sixty setting ids.
  */
-const settingValue = (setting: zones.GetSettingResponse | zones.PatchSettingResponse): unknown =>
-  (setting as { value?: unknown }).value;
+const settingValue = (setting: zones.ZonesSetting): zones.SettingValueInput | undefined =>
+  "value" in setting ? (setting.value ?? undefined) : undefined;
 
 const toAttributes = (
   zoneId: string,
   settingId: string,
-  setting: zones.GetSettingResponse | zones.PatchSettingResponse,
-  initialValue: unknown,
+  setting: zones.ZonesSetting,
+  initialValue: zones.SettingValueInput | undefined,
 ): SettingAttributes => {
   const s = setting as {
     value?: unknown;

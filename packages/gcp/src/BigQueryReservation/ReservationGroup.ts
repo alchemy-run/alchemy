@@ -36,7 +36,7 @@ export type ReservationGroupProps = {
    * BigQuery location (`us-central1`, `US`, `EU`, …). Immutable —
    * changing it replaces the group. Multi-regions `US` and `EU` stay
    * uppercase; regional ids are lowercased.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
 };

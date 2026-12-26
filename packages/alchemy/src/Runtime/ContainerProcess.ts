@@ -1,4 +1,3 @@
-import type { NodeServices } from "@effect/platform-node/NodeServices";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -9,12 +8,13 @@ import type { HttpServer } from "../Http.ts";
 import { RuntimeConfigProviderLive } from "../Runtime.ts";
 import type { Terminals } from "../Terminal.ts";
 import { entrypointLayer, resolveProgram, runProcess, stackFromEnv } from "./Bootstrap.ts";
+import type { ProcessServices as PlatformServices } from "./Process.ts";
 
-type ProcessServices = NodeServices | HttpClient | SecureRandom.SecureRandom;
+type ProcessServices = PlatformServices | HttpClient | SecureRandom.SecureRandom;
 
 export interface ContainerPlatformLayers<E = never> {
   /** The runtime's platform services, and the `Terminals` sandbox terminals open with. */
-  readonly services: Layer.Layer<NodeServices | Terminals, E>;
+  readonly services: Layer.Layer<PlatformServices | Terminals, E>;
   readonly httpServer: Layer.Layer<HttpServer, E, ProcessServices>;
 }
 

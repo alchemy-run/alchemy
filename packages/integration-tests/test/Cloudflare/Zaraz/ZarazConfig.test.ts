@@ -83,7 +83,7 @@ describe.sequential(
             const liveRetained = yield* zaraz.getConfig({ zoneId });
             expect(liveRetained.dataLayer).toEqual(original.dataLayer);
           }).pipe(
-            Effect.ensuring(zaraz.putConfig(toPutConfig(zoneId, original)).pipe(Effect.ignore)),
+            Effect.ensuring(zaraz.updateConfig(toPutConfig(zoneId, original)).pipe(Effect.ignore)),
           );
         }).pipe(logLevel),
       { timeout: 120_000 },
@@ -125,8 +125,10 @@ describe.sequential(
           }).pipe(
             Effect.ensuring(
               Effect.gen(function* () {
-                yield* zaraz.putConfig(toPutConfig(zoneId, original)).pipe(Effect.ignore);
-                yield* zaraz.putZaraz({ zoneId, workflow: originalWorkflow }).pipe(Effect.ignore);
+                yield* zaraz.updateConfig(toPutConfig(zoneId, original)).pipe(Effect.ignore);
+                yield* zaraz
+                  .updateWorkflow({ zoneId, workflow: originalWorkflow })
+                  .pipe(Effect.ignore);
               }),
             ),
           );
@@ -165,7 +167,9 @@ describe.sequential(
             const liveRetained = yield* zaraz.getWorkflow({ zoneId });
             expect(liveRetained).toEqual(workflow);
           }).pipe(
-            Effect.ensuring(zaraz.putZaraz({ zoneId, workflow: original }).pipe(Effect.ignore)),
+            Effect.ensuring(
+              zaraz.updateWorkflow({ zoneId, workflow: original }).pipe(Effect.ignore),
+            ),
           );
         }).pipe(logLevel),
       { timeout: 120_000 },
@@ -283,7 +287,7 @@ describe.sequential(
               Effect.gen(function* () {
                 const current = yield* zaraz.getConfig({ zoneId: zone.id });
                 if (!deepEqual(current, original)) {
-                  yield* zaraz.putConfig(toPutConfig(zone.id, original));
+                  yield* zaraz.updateConfig(toPutConfig(zone.id, original));
                 }
               }).pipe(Effect.ignore),
             ),
@@ -294,9 +298,9 @@ describe.sequential(
   },
 );
 
-type ConfigResponse = zaraz.GetConfigResponse | zaraz.PutConfigResponse;
+type ConfigResponse = zaraz.GetConfigResponse | zaraz.UpdateConfigResponse;
 
-const toPutConfig = (zoneId: string, config: ConfigResponse): zaraz.PutConfigRequest =>
+const toPutConfig = (zoneId: string, config: ConfigResponse): zaraz.UpdateConfigRequest =>
   stripUndefinedFields({
     zoneId,
     dataLayer: config.dataLayer,
@@ -309,4 +313,4 @@ const toPutConfig = (zoneId: string, config: ConfigResponse): zaraz.PutConfigReq
     analytics: config.analytics ? stripNullFields(config.analytics) : undefined,
     consent: config.consent ? stripNullFields(config.consent) : undefined,
     historyChange: config.historyChange ?? undefined,
-  }) as zaraz.PutConfigRequest;
+  }) as zaraz.UpdateConfigRequest;

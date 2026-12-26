@@ -524,6 +524,83 @@ describe
           }).pipe(logLevel),
         5_000_000,
       );
+
+      test.provider(
+        "deletionProtection protects a development branch until it is turned off",
+        (stack) =>
+          Effect.gen(function* () {
+            const branchName = "protected-dev";
+            // Set once the database is deployed, for the cleanup below.
+            let dbName: string | undefined;
+            const { organization } = yield* yield* Planetscale.Credentials;
+
+            const deploy = (deletionProtection: boolean) =>
+              stack.deploy(
+                Effect.gen(function* () {
+                  const database = yield* Planetscale.MySQLDatabase("ProtectDatabase", {
+                    clusterSize: "PS_10",
+                  });
+                  const branch = yield* Planetscale.MySQLBranch("ProtectBranch", {
+                    name: branchName,
+                    database,
+                    parentBranch: "main",
+                    isProduction: false,
+                    deletionProtection,
+                  });
+                  return { database, branch };
+                }),
+              );
+
+            yield* Effect.gen(function* () {
+              yield* stack.destroy();
+
+              const { database, branch } = yield* deploy(true);
+              dbName = database.name;
+              expect(branch.production).toBe(false);
+              expect(branch.deletionProtection).toBe(true);
+              const live = yield* ps.getBranch({
+                organization,
+                database: dbName,
+                branch: branchName,
+              });
+              expect(live.deletion_protected).toBe(true);
+
+              const exit = yield* Effect.exit(stack.destroy());
+              expect(Exit.isFailure(exit)).toBe(true);
+              if (Exit.isFailure(exit)) {
+                expect(Cause.pretty(exit.cause)).toContain("deletionProtection: false");
+              }
+
+              const { branch: unprotected } = yield* deploy(false);
+              expect(unprotected.deletionProtection).toBe(false);
+
+              yield* stack.destroy();
+              yield* waitForDatabaseToBeDeleted(database.name, organization);
+            }).pipe(
+              // A failed run must not leave a protected branch behind.
+              Effect.ensuring(
+                Effect.gen(function* () {
+                  const database = dbName;
+                  if (!database) return;
+                  yield* ps
+                    .updateBranch({
+                      organization,
+                      database,
+                      branch: branchName,
+                      deletion_protected: false,
+                    })
+                    .pipe(Effect.catchTag("NotFound", () => Effect.void));
+                  yield* deleteBranchIfExists(organization, database, branchName);
+                  yield* ps
+                    .deleteDatabase({ organization, database })
+                    .pipe(Effect.catchTag("NotFound", () => Effect.void));
+                  yield* waitForDatabaseToBeDeleted(database, organization);
+                }).pipe(Effect.orDie),
+              ),
+            );
+          }).pipe(logLevel),
+        5_000_000,
+      );
     },
   );
 

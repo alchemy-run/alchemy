@@ -48,7 +48,7 @@ const listLiveRules = (zoneId: string) =>
 // (possibly interrupted) run left behind.
 const purgeRules = (zoneId: string) =>
   cloudConnector
-    .putRule({ zoneId, rules: [] })
+    .updateRule({ zoneId, body: [] })
     .pipe(Effect.retry({ while: (e) => e._tag === "Forbidden", ...forbiddenRetryPolicy }));
 
 describe.sequential(

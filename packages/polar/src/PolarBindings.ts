@@ -10,7 +10,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 
 /**
  * How a Polar binding reaches the API from any host.
@@ -41,11 +40,13 @@ export interface PolarAccess {
 /** The deployer's credentials, resolved at deploy with the stack's services. */
 const deployerCredentials = Effect.flatten(Credentials).pipe(Effect.orDie);
 
-const accessToken = Output.fromEffect(
-  Effect.map(deployerCredentials, (credentials) => credentials.apiKey),
+const accessToken = deployerCredentials.pipe(
+  Effect.map((credentials) => credentials.apiKey),
+  Output.fromEffect,
 );
-const apiBaseUrl = Output.fromEffect(
-  Effect.map(deployerCredentials, (credentials) => credentials.apiBaseUrl),
+const apiBaseUrl = deployerCredentials.pipe(
+  Effect.map((credentials) => credentials.apiBaseUrl),
+  Output.fromEffect,
 );
 
 /**
@@ -104,11 +105,9 @@ export const makeAccess = Effect.gen(function* () {
     const baseUrl = yield* bindToHost(apiBaseUrl, "POLAR_API_BASE_URL");
     const authorize = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
-        // A secret env value can come back unwrapped on some hosts.
-        const apiKey: Redacted.Redacted<string> | string = yield* token;
         return yield* withCredentials(
           {
-            apiKey: typeof apiKey === "string" ? Redacted.make(apiKey) : apiKey,
+            apiKey: yield* token,
             apiBaseUrl: yield* baseUrl,
           },
           effect,

@@ -14,6 +14,7 @@
   "references": [
     { "path": "../alchemy/tsconfig.json" },
     { "path": "../archil/tsconfig.json" },
+    { "path": "../aws/tsconfig.json" },
     { "path": "../boat/tsconfig.json" },
     { "path": "../cloudflare/tsconfig.json" },
     { "path": "../daytona/tsconfig.json" },

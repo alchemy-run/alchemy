@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as certificatemanager from "@distilled.cloud/gcp/certificatemanager_v1";
 import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -137,7 +138,7 @@ test.provider(
             description: "frontend tls a",
             labels: { env: "test" },
             pemCertificate: CERT_A,
-            pemPrivateKey: KEY_A,
+            pemPrivateKey: Redacted.make(KEY_A),
           });
         }),
       );
@@ -192,7 +193,7 @@ test.provider(
             description: "frontend tls b",
             labels: { env: "prod", role: "tls" },
             pemCertificate: CERT_A,
-            pemPrivateKey: KEY_A,
+            pemPrivateKey: Redacted.make(KEY_A),
           });
         }),
       );
@@ -218,7 +219,7 @@ test.provider(
             description: "frontend tls c",
             labels: { env: "prod", role: "tls" },
             pemCertificate: CERT_B,
-            pemPrivateKey: KEY_B,
+            pemPrivateKey: Redacted.make(KEY_B),
           });
         }),
       );

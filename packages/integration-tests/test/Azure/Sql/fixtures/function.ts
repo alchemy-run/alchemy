@@ -174,7 +174,7 @@ export default class SqlFunction extends Azure.Functions.Function<SqlFunction>()
                 exportDatabase({
                   storageUri: param("uri"),
                   storageKeyType: "StorageAccessKey",
-                  storageKey: param("key"),
+                  storageKey: Redacted.make(param("key")),
                   administratorLogin: ADMIN_LOGIN,
                   administratorLoginPassword: Redacted.make(param("password")),
                 }),

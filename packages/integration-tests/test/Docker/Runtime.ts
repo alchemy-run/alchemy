@@ -180,6 +180,37 @@ export const localRegistry = Effect.fn(function* () {
   return { host, credentials, manifestDigest };
 });
 
+/**
+ * Create a Buildx builder on the `docker-container` driver for the current
+ * scope and return the environment that selects it. Its BuildKit runs in a
+ * container of its own, so a build's result stays in the builder's cache
+ * and never reaches the engine's image store unless the build exports it:
+ * the behavior of every remote builder, and of the builder
+ * `docker/setup-buildx-action` makes current in CI. The builder shares the
+ * host's network, so `localhost:<port>` reaches a scoped registry.
+ */
+export const containerBuilder = Effect.fn(function* (name: string) {
+  const docker = yield* Docker;
+  const remove = docker.run(["buildx", "rm", "--force", name]).pipe(Effect.ignore);
+  // A killed run cannot release its builder; start from a fresh one.
+  yield* remove;
+  yield* Effect.acquireRelease(
+    docker.run([
+      "buildx",
+      "create",
+      "--name",
+      name,
+      "--driver",
+      "docker-container",
+      "--driver-opt",
+      "network=host",
+    ]),
+    () => remove,
+  );
+  yield* docker.run(["buildx", "inspect", "--bootstrap", name]);
+  return { BUILDX_BUILDER: name };
+});
+
 const buildxAsset = (version: string) =>
   Effect.sync(() => {
     const os = process.platform === "win32" ? "windows" : process.platform;

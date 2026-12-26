@@ -79,7 +79,7 @@ export const WriteScriptsHttp = Layer.effect(
         putScript: (namespace, name, script) =>
           authorize(
             Effect.gen(function* () {
-              const put = yield* wfp.putDispatchNamespaceScript({
+              const put = yield* wfp.updateDispatchNamespaceScript({
                 ...(yield* target(namespace, name)),
                 metadata: { ...script.metadata, mainModule: script.mainModule },
                 files: script.modules.map(
@@ -145,7 +145,7 @@ export const WriteScriptsHttp = Layer.effect(
         getScriptSettings: (namespace, name) =>
           authorize(
             Effect.gen(function* () {
-              return yield* wfp.getDispatchNamespaceScriptSetting(yield* target(namespace, name));
+              return yield* wfp.getDispatchNamespaceScriptSettings(yield* target(namespace, name));
             }).pipe(
               Effect.catchTag("DispatchNamespaceScriptNotFound", () => Effect.succeed(undefined)),
             ),
@@ -162,7 +162,7 @@ export const WriteScriptsHttp = Layer.effect(
         putScriptSecret: (namespace, name, secret) =>
           authorize(
             Effect.gen(function* () {
-              yield* wfp.putDispatchNamespaceScriptSecret({
+              yield* wfp.updateDispatchNamespaceScriptSecret({
                 ...(yield* target(namespace, name)),
                 name: secret.name,
                 text: secret.text,
@@ -188,7 +188,7 @@ export const WriteScriptsHttp = Layer.effect(
         putScriptTags: (namespace, name, tags) =>
           authorize(
             Effect.gen(function* () {
-              const put = yield* wfp.putDispatchNamespaceScriptTag({
+              const put = yield* wfp.updateDispatchNamespaceScriptTag({
                 ...(yield* target(namespace, name)),
                 body: tags,
               });

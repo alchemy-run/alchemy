@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as app from "@distilled.cloud/azure/app";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { logLevel, waitGone } from "./fixtures/shared.ts";
 
 // SRE Agent regions: swedencentral, eastus2, australiaeast.
@@ -42,7 +43,7 @@ const program = (props: {
       agent: agent.agentName,
       name: props.name,
       dataConnectorType: "Kusto",
-      dataSource: `${KUSTO_CLUSTER}/${props.database}`,
+      dataSource: Redacted.make(`${KUSTO_CLUSTER}/${props.database}`),
       identity: "system",
       extendedProperties: props.extendedProperties,
     });

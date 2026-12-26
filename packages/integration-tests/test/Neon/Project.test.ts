@@ -31,10 +31,10 @@ const { test } = Test.make({ providers: providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const expectPooledOrigin = (project: {
-  pooledConnectionUri: string;
+  pooledConnectionUri: Redacted.Redacted<string>;
   pooledOrigin: PostgresOrigin;
 }) => {
-  const uri = new URL(project.pooledConnectionUri);
+  const uri = new URL(Redacted.value(project.pooledConnectionUri));
   expect(project.pooledOrigin).toMatchObject({
     scheme: uri.protocol === "postgresql:" ? "postgresql" : "postgres",
     host: uri.hostname,
@@ -61,8 +61,8 @@ test.provider(
       expect(project.projectId).toBeDefined();
       expect(project.projectName).toBeDefined();
       expect(project.defaultBranchId).toBeDefined();
-      expect(project.connectionUri).toContain("postgres");
-      expect(project.pooledConnectionUri).toContain("postgres");
+      expect(Redacted.value(project.connectionUri)).toContain("postgres");
+      expect(Redacted.value(project.pooledConnectionUri)).toContain("postgres");
       expectPooledOrigin(project);
 
       const fetched = yield* getProject({ project_id: project.projectId });
@@ -86,7 +86,7 @@ test.provider(
       expect(created.projectId).toBeDefined();
       expect(created.projectName).toBeDefined();
       expect(created.defaultBranchId).toBeDefined();
-      expect(created.connectionUri).toContain("postgres");
+      expect(Redacted.value(created.connectionUri)).toContain("postgres");
       expectPooledOrigin(created);
 
       const fetched = yield* getProject({ project_id: created.projectId });
@@ -97,7 +97,7 @@ test.provider(
       expect(updated.projectId).toEqual(created.projectId);
       expect(updated.projectName).toEqual(created.projectName);
       expect(updated.defaultBranchId).toEqual(created.defaultBranchId);
-      expect(updated.connectionUri).toEqual(created.connectionUri);
+      expect(Redacted.value(updated.connectionUri)).toEqual(Redacted.value(created.connectionUri));
       expectPooledOrigin(updated);
 
       const renamed = yield* stack.deploy(
@@ -293,7 +293,7 @@ test.provider(
         role_name: reset.roleName,
         pooled: true,
       });
-      expect(reset.pooledConnectionUri === uri.uri).toBe(true);
+      expect(Redacted.value(reset.pooledConnectionUri) === uri.uri).toBe(true);
       yield* deleteProject({ project_id: reset.projectId });
       const recovered = yield* deploy(21600);
       expect(recovered.projectId).not.toBe(reset.projectId);
@@ -540,7 +540,7 @@ test.provider(
           return yield* Project("DrizzleAdoptionProject");
         }),
       );
-      const connectionUri = Redacted.make(seeded.connectionUri);
+      const connectionUri = seeded.connectionUri;
       yield* runSql(connectionUri, initSql);
       yield* runSql(connectionUri, "CREATE SCHEMA IF NOT EXISTS drizzle;");
       yield* runSql(

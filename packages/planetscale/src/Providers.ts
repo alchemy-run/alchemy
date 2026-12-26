@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { PlanetscaleAuth } from "./AuthProvider.ts";
+import { BackupPolicy, BackupPolicyProvider } from "./BackupPolicy.ts";
 import * as Credentials from "./Credentials.ts";
 import { MySQLBranch, MySQLBranchProvider } from "./MySQL/MySQLBranch.ts";
 import { MySQLDatabase, MySQLDatabaseProvider } from "./MySQL/MySQLDatabase.ts";
@@ -51,6 +52,7 @@ export const providers = () =>
       PostgresDefaultRole,
       PostgresBouncer,
       ServiceToken,
+      BackupPolicy,
     ]),
   ).pipe(
     Layer.provide(
@@ -64,6 +66,7 @@ export const providers = () =>
         PostgresDefaultRoleProvider(),
         PostgresBouncerProvider(),
         ServiceTokenProvider(),
+        BackupPolicyProvider(),
       ),
     ),
     Layer.provideMerge(Layer.succeed(PlanetscaleRetry, DeployRetry.policy)),

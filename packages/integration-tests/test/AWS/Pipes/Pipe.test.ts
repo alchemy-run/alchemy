@@ -7,11 +7,8 @@ import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const firstFilterPattern = (described: pipes.DescribePipeResponse): string | undefined =>
-  unwrap(described.SourceParameters?.FilterCriteria?.Filters?.[0]?.Pattern);
+  described.SourceParameters?.FilterCriteria?.Filters?.[0]?.Pattern?.pipe(Redacted.value);
 
 // Read/receive statements the pipes.amazonaws.com role needs on the source
 // queue, plus send on the target queue.
@@ -69,7 +66,7 @@ describe(
                   target: target.queueArn,
                   roleArn: role.roleArn,
                   sourceParameters: {
-                    FilterCriteria: { Filters: [{ Pattern: pattern }] },
+                    FilterCriteria: { Filters: [{ Pattern: Redacted.make(pattern) }] },
                     SqsQueueParameters: { BatchSize: 1 },
                   },
                 });

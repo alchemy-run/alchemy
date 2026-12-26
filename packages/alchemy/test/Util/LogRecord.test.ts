@@ -11,7 +11,7 @@ import {
   recordOf,
   replayRecord,
 } from "@/Util/LogRecord.ts";
-import { processTrace } from "@/Util/TraceParent.ts";
+import { ProcessTrace } from "@/Util/TraceParent.ts";
 
 const capture = () => {
   const records: Array<LogRecord> = [];
@@ -158,6 +158,7 @@ describe("trace", { tags: ["unit", "local"] }, () => {
       yield* Effect.logInfo("outside");
       yield* Effect.logInfo("inside").pipe(Effect.withSpan("work"));
       const span = yield* Effect.withSpan(Effect.currentSpan, "check");
+      const processTrace = yield* ProcessTrace;
       expect(records[0]!.trace).toEqual(processTrace);
       expect(records[1]!.trace.traceId).not.toBe(processTrace.traceId);
       expect(span.traceId).toMatch(/^[0-9a-f]+$/);

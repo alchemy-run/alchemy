@@ -1,5 +1,6 @@
 import * as compute from "@distilled.cloud/azure/compute";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -91,9 +92,7 @@ export const scaleSetLocation = (
 
 /** Canonical form of protected settings (redacted or not). */
 export const protectedKey = (value: unknown) =>
-  value === undefined
-    ? undefined
-    : canonical(Redacted.isRedacted(value) ? Redacted.value(value) : value);
+  value === undefined ? undefined : canonical(reveal(value));
 
 /** Props shared by VM run commands and diagnostic run commands. */
 export interface RunCommandSourceProps {
@@ -147,9 +146,7 @@ export const runCommandInput = (
     scriptShell: props.scriptShell,
   },
   parameters: toParams(props.parameters),
-  protectedParameters: toParams(
-    props.protectedParameters === undefined ? undefined : Redacted.value(props.protectedParameters),
-  ),
+  protectedParameters: toParams(reveal(props.protectedParameters)),
   runAsUser: props.runAsUser,
   runAsPassword: props.runAsPassword,
   asyncExecution: props.asyncExecution ?? false,

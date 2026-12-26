@@ -7,7 +7,7 @@
  * a Node `(req, res)` `handler`, and `.output/public` holds the static
  * assets. The finishing pass writes a Node HTTP program that serves
  * `clientDirectory` first, then falls through to that handler on `PORT`
- * (default 3000), and answers `GET /health`.
+ * (default 3000), and answers `GET /__alchemy/health`.
  *
  * - **`nitroPreset`** — `"node"`, enforced as the last word on the
  *   resolved nitro config. A user `nitro.preset` mismatch fails the build.

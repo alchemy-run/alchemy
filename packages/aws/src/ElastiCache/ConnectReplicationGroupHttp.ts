@@ -1,5 +1,5 @@
 import * as Output from "alchemy/Output";
-import { unpackEnvValue } from "alchemy/RuntimeContext";
+import { readEnvValue } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as AWSBindings from "../AWSBindings.ts";
@@ -51,14 +51,12 @@ export const ConnectReplicationGroupHttp = Layer.effect(
         }
       }
       return Effect.gen(function* () {
-        // oxlint-disable effecttsgo/process-env-in-effect -- unpackEnvValue needs the raw env; Config would unwrap packed values
-        const host = unpackEnvValue<string>(process.env[`${prefix}_HOST`]);
+        const host = yield* readEnvValue<string>(`${prefix}_HOST`);
         if (host !== undefined) {
-          const port = unpackEnvValue<number>(process.env[`${prefix}_PORT`]);
-          const tls = unpackEnvValue<boolean>(process.env[`${prefix}_TLS`]);
-          const readerHost = unpackEnvValue<string>(process.env[`${prefix}_READER_HOST`]);
-          const readerPort = unpackEnvValue<number>(process.env[`${prefix}_READER_PORT`]);
-          // oxlint-enable effecttsgo/process-env-in-effect
+          const port = yield* readEnvValue<number>(`${prefix}_PORT`);
+          const tls = yield* readEnvValue<boolean>(`${prefix}_TLS`);
+          const readerHost = yield* readEnvValue<string>(`${prefix}_READER_HOST`);
+          const readerPort = yield* readEnvValue<number>(`${prefix}_READER_PORT`);
           if (!host || port === undefined) {
             return yield* Effect.die(
               `ElastiCache endpoint for '${group.LogicalId}' is not available`,

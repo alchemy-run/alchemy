@@ -6,13 +6,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -72,7 +73,7 @@ export type GitHubEnterpriseConfig = {
   /**
    * API key used to authenticate webhook events.
    */
-  apiKey?: string;
+  apiKey?: Redacted.Redacted<string>;
   /**
    * Id of the GitHub App created from the manifest.
    */
@@ -210,7 +211,7 @@ export type ConnectionProps = {
    * Cloud Build location (`us-central1`, `us-east1`, …). Immutable —
    * changing it replaces the connection. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -577,7 +578,7 @@ const fromGithubEnterprise = (
   if (config === undefined) return undefined;
   return compact({
     hostUri: config.hostUri,
-    apiKey: revealOptional(config.apiKey),
+    apiKey: config.apiKey,
     appId: config.appId,
     appSlug: config.appSlug,
     privateKeySecretVersion: config.privateKeySecretVersion,
@@ -738,7 +739,7 @@ const githubEnterpriseChanged = (
   if (desired === undefined) return false;
   return (
     fieldChanged(desired.hostUri, observed?.hostUri) ||
-    fieldChanged(desired.apiKey, observed?.apiKey) ||
+    (desired.apiKey !== undefined && !sameValue(desired.apiKey, observed?.apiKey)) ||
     fieldChanged(desired.appId, observed?.appId) ||
     fieldChanged(desired.appSlug, observed?.appSlug) ||
     fieldChanged(desired.privateKeySecretVersion, observed?.privateKeySecretVersion) ||

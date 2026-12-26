@@ -41,6 +41,7 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Artifacts from "alchemy/Artifacts";
 import { getStableContextDir } from "alchemy/Bundle/TempRoot";
 import { hashDirectory } from "alchemy/Command/Memo";
+import { optionalEnv } from "alchemy/Util/Env";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -65,10 +66,12 @@ import { MicrovmImageProvider } from "./MicrovmProvider.ts";
  * 2023 mirror in its own builds, and host-side dev builds must match so
  * both paths produce the same image.
  */
-const LOCAL_MICROVM_BASE_IMAGE =
-  process.env.FLOCI_MICROVM_BASE_IMAGE || "public.ecr.aws/amazonlinux/amazonlinux:2023";
+const localMicrovmBaseImage = Effect.map(
+  optionalEnv("FLOCI_MICROVM_BASE_IMAGE"),
+  (image) => image ?? "public.ecr.aws/amazonlinux/amazonlinux:2023",
+);
 
-const rewriteBaseImage = (dockerfile: string): string =>
+const rewriteBaseImage = (dockerfile: string, baseImage: string): string =>
   dockerfile
     .split("\n")
     .map((line) => {
@@ -80,7 +83,7 @@ const rewriteBaseImage = (dockerfile: string): string =>
       }
       const space = rest.indexOf(" ");
       const suffix = space >= 0 ? rest.slice(space) : "";
-      return `FROM ${LOCAL_MICROVM_BASE_IMAGE}${suffix}`;
+      return `FROM ${baseImage}${suffix}`;
     })
     .join("\n");
 
@@ -97,6 +100,7 @@ const buildLocalImage = Effect.fn(function* (id: string, news: MicrovmImageProps
   const { dotAlchemy } = yield* AlchemyContext;
   const runtime = news.runtime ?? "node";
   const port = news.port ?? DEFAULT_MICROVM_PORT;
+  const baseImage = yield* localMicrovmBaseImage;
 
   if (news.main) {
     const { files, hash: bundleHash } = yield* bundleMicrovmProgram({
@@ -115,6 +119,7 @@ const buildLocalImage = Effect.fn(function* (id: string, news: MicrovmImageProps
       buildMicrovmDockerfile(userDockerfile, runtime, port, {
         sourceMaps: files.some((f) => f.path.endsWith(".map")),
       }),
+      baseImage,
     );
     const contentHash = yield* sha256(`${bundleHash}:${dockerfile}`);
     const context = yield* getStableContextDir(process.cwd(), dotAlchemy, `${id}-microvm`);
@@ -135,7 +140,7 @@ const buildLocalImage = Effect.fn(function* (id: string, news: MicrovmImageProps
         ? yield* fs.realPath(news.dockerfile)
         : path.join(context, "Dockerfile");
     const original = yield* fs.readFileString(dockerfilePath);
-    const rewritten = rewriteBaseImage(original);
+    const rewritten = rewriteBaseImage(original, baseImage);
     const contextHash = yield* hashDirectory({ cwd: context });
     const contentHash = yield* sha256(`${contextHash}:${rewritten}`);
     // The rewritten Dockerfile lives OUTSIDE the user's context (never

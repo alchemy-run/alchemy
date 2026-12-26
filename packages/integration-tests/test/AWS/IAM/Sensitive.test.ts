@@ -4,6 +4,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as IAM from "@distilled.cloud/aws/iam";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -24,7 +25,7 @@ describe(
             });
             const loginProfile = yield* LoginProfile("LoginProfile", {
               userName: user.userName,
-              password: "TempPassword123!",
+              password: Redacted.make("TempPassword123!"),
               passwordResetRequired: true,
             });
             return { user, accessKey, loginProfile };
@@ -39,7 +40,7 @@ describe(
             yield* AccessKey("AccessKey", { userName: user.userName, status: "Inactive" });
             yield* LoginProfile("LoginProfile", {
               userName: user.userName,
-              password: "UpdatedPassword123!",
+              password: Redacted.make("UpdatedPassword123!"),
               passwordResetRequired: false,
             });
           }),

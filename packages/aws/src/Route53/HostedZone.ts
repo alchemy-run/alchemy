@@ -66,7 +66,7 @@ export interface HostedZone extends Resource<
     /**
      * Hosted zone ID (without the `/hostedzone/` prefix).
      */
-    id: string;
+    hostedZoneId: string;
     /**
      * Fully qualified zone name (with trailing dot).
      */
@@ -147,7 +147,7 @@ export type HostedZoneLookup =
  * const zone = AWS.Route53.HostedZone.lookup({ name: "example.com" });
  *
  * yield* AWS.Route53.Record("Api", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   name: "api.example.com",
  *   type: "CNAME",
  *   ttl: "5 minutes",
@@ -176,6 +176,11 @@ export class AdoptedHostedZoneNameMismatch extends Data.TaggedError(
 }> {}
 
 const normalizeId = (id: string) => id.replace(/^\/hostedzone\//, "");
+
+// Version 0 persisted the zone ID as `id`. Old rows can reach any lifecycle
+// operation, including destroy without an intervening deploy.
+const trackedZoneId = (output: HostedZone["Attributes"] | { id: string }) =>
+  "hostedZoneId" in output ? output.hostedZoneId : output.id;
 
 const normalizeName = (name: string) => (name.endsWith(".") ? name : `${name}.`);
 
@@ -323,14 +328,15 @@ export const HostedZoneProvider = () =>
       });
 
       return {
-        stables: ["id", "name"],
+        version: 1,
+        stables: ["hostedZoneId", "name"],
         list: () =>
           route53.listHostedZones.pages({}).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
                 (page.HostedZones ?? []).map((zone) => ({
-                  id: normalizeId(zone.Id),
+                  hostedZoneId: normalizeId(zone.Id),
                   name: zone.Name,
                   nameServers: [] as string[],
                   comment: zone.Config?.Comment,
@@ -343,7 +349,8 @@ export const HostedZoneProvider = () =>
           // Adopting a different zone than the one tracked → replace.
           if (
             news.hostedZoneId !== undefined &&
-            normalizeId(news.hostedZoneId) !== normalizeId(output?.id ?? olds.hostedZoneId ?? "")
+            normalizeId(news.hostedZoneId) !==
+              normalizeId(output ? trackedZoneId(output) : (olds.hostedZoneId ?? ""))
           ) {
             return { action: "replace" } as const;
           }
@@ -359,6 +366,11 @@ export const HostedZoneProvider = () =>
           ) {
             return { action: "replace" } as const;
           }
+          // A version bump alone doesn't schedule reconciliation. Refresh legacy
+          // rows even with unchanged props, after checking for replacement.
+          if (output && !("hostedZoneId" in output)) {
+            return { action: "update" as const, stables: ["name"] };
+          }
         }),
         lookup: Effect.fn(function* (props) {
           const zoneId = "id" in props ? props.id : (yield* findByName(props.name))?.Id;
@@ -366,7 +378,7 @@ export const HostedZoneProvider = () =>
           const detail = yield* observe(zoneId);
           if (!detail) return undefined;
           return {
-            id: normalizeId(detail.HostedZone.Id),
+            hostedZoneId: normalizeId(detail.HostedZone.Id),
             name: detail.HostedZone.Name,
             nameServers: detail.DelegationSet?.NameServers ?? [],
             comment: detail.HostedZone.Config?.Comment,
@@ -378,7 +390,7 @@ export const HostedZoneProvider = () =>
           // so a name match can be another stack's or another VPC's zone.
           // State-loss recovery of a zone we created goes through reconcile's
           // CallerReference match instead.
-          const zoneId = output?.id ?? olds?.hostedZoneId;
+          const zoneId = output ? trackedZoneId(output) : olds?.hostedZoneId;
           if (zoneId === undefined) {
             return undefined;
           }
@@ -387,7 +399,7 @@ export const HostedZoneProvider = () =>
             return undefined;
           }
           return {
-            id: normalizeId(detail.HostedZone.Id),
+            hostedZoneId: normalizeId(detail.HostedZone.Id),
             name: detail.HostedZone.Name,
             nameServers: detail.DelegationSet?.NameServers ?? [],
             comment: detail.HostedZone.Config?.Comment,
@@ -395,7 +407,7 @@ export const HostedZoneProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ id, instanceId, news, output }) {
           // Observe.
-          const trackedId = output?.id ?? news.hostedZoneId;
+          const trackedId = output ? trackedZoneId(output) : news.hostedZoneId;
           let zone = trackedId ? yield* observe(trackedId) : undefined;
 
           // An adopted zone is never recreated: a missing or misnamed zone
@@ -493,19 +505,20 @@ export const HostedZoneProvider = () =>
           // Re-read for fresh name servers + comment.
           const detail = yield* observe(zoneId);
           return {
-            id: normalizeId(zoneId),
+            hostedZoneId: normalizeId(zoneId),
             name: detail?.HostedZone.Name ?? normalizeName(news.name),
             nameServers: detail?.DelegationSet?.NameServers ?? [],
             comment: detail?.HostedZone.Config?.Comment ?? news.comment,
           };
         }),
         delete: Effect.fn(function* ({ olds, output }) {
+          const zoneId = trackedZoneId(output);
           if (olds.forceDestroy) {
-            yield* purgeRecords(output.id).pipe(
+            yield* purgeRecords(zoneId).pipe(
               Effect.catchTag("NoSuchHostedZone", () => Effect.void),
             );
           }
-          yield* route53.deleteHostedZone({ Id: normalizeId(output.id) }).pipe(
+          yield* route53.deleteHostedZone({ Id: normalizeId(zoneId) }).pipe(
             Effect.asVoid,
             Effect.catchTag("NoSuchHostedZone", () => Effect.void),
             // A still-non-empty zone (without forceDestroy) is retried briefly

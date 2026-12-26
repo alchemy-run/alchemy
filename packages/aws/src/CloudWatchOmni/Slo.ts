@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { observedTags, syncTags, unlessSpaceGone } from "./common.ts";
@@ -172,9 +173,6 @@ export interface SloLookup {
  */
 export const Slo = Resource<Slo>("AWS.CloudWatchOmni.Slo");
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /**
  * Whether every field `desired` defines deep-equals the same field of
  * `observed`. Fields only the service fills in are ignored, so a reconcile
@@ -189,9 +187,9 @@ const subsetMatches = (desired: unknown, observed: unknown): boolean => {
       desired.every((item, index) => subsetMatches(item, observed[index]))
     );
   }
-  if (isPlainObject(desired)) {
+  if (Predicate.isObject(desired)) {
     return (
-      isPlainObject(observed) &&
+      Predicate.isObject(observed) &&
       Object.entries(desired).every(([key, value]) => subsetMatches(value, observed[key]))
     );
   }

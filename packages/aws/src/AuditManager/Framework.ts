@@ -4,11 +4,13 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unredact } from "./internal.ts";
+import { toTagRecord } from "./internal.ts";
 
 export class FrameworkUnexpectedResponse extends Data.TaggedError("FrameworkUnexpectedResponse")<{
   readonly message: string;
@@ -52,7 +54,7 @@ export interface FrameworkProps {
   /**
    * The compliance standard the framework relates to (e.g. `CIS`, `HIPAA`).
    */
-  complianceType?: string;
+  complianceType?: Redacted.Redacted<string>;
   /**
    * The control sets that make up the framework. At least one set with at
    * least one control is required.
@@ -261,7 +263,7 @@ export const FrameworkProvider = () =>
           const drifted =
             (framework.name ?? "") !== name ||
             (framework.description ?? "") !== (news.description ?? "") ||
-            (unredact(framework.complianceType) ?? "") !== (news.complianceType ?? "") ||
+            !sameValue(framework.complianceType, news.complianceType) ||
             JSON.stringify(projectControlSets(framework.controlSets ?? [])) !==
               JSON.stringify(projectControlSets(news.controlSets));
           if (drifted) {

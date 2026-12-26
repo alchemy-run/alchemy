@@ -61,7 +61,7 @@ export type ReservationProps = {
    * changing it replaces the reservation. Multi-regions `US` and `EU`
    * stay uppercase; regional ids are lowercased (`US-CENTRAL1` becomes
    * `us-central1`).
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

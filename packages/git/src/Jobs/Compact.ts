@@ -1,5 +1,7 @@
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 /**
  * The compaction alarm job (DESIGN.md §12.1) — the v2 storage plane.
  *
@@ -29,9 +31,8 @@ import * as Effect from "effect/Effect";
  * {@link MAX_OBJECTS_PER_RUN} objects / {@link MAX_BYTES_PER_RUN} bytes are
  * moved per alarm, and the job reports whether more remain.
  */
-import type { BlobStoreError, BlobStoreShape } from "../BlobStore.ts";
+import { PACK_HEAD_CONCURRENCY, type BlobStoreError, type BlobStoreShape } from "../BlobStore.ts";
 import {
-  concatBytes,
   bytesToHex,
   encodeTypeSize,
   makeSha1,
@@ -41,15 +42,18 @@ import { StoreError } from "../Protocol/Store.ts";
 import { packKey, isWirePackId, packKeyOf } from "../Store/Keys.ts";
 import { LIVE_OBJECTS } from "../Store/ObjectStore.ts";
 import type { SqlClient } from "../Store/Sql.ts";
+import { queueDeleteSync } from "./Gc.ts";
 
 /** Objects moved per alarm run. */
 export const MAX_OBJECTS_PER_RUN = 2_000;
 
 /**
- * Byte budget per alarm run (assembled in memory before the R2 put). Well
- * under the 128 MB isolate limit; the streaming-multipart upgrade lifts it.
+ * Byte budget per alarm run. The run holds its rows' bytes in memory, in
+ * the Durable Object's isolate, which also serves every push and fetch of
+ * the repository (and shares 128 MB with them): 32 MiB here, plus the
+ * merge below, reset the isolate under load (DESIGN §22.17).
  */
-export const MAX_BYTES_PER_RUN = 32 * 1024 * 1024;
+export const MAX_BYTES_PER_RUN = 8 * 1024 * 1024;
 
 /**
  * Loose-bytes threshold that arms compaction (DESIGN.md §12.1).
@@ -196,22 +200,15 @@ export const runCompactJob = (
     const trailerHex = yield* Effect.sync(() => bytesToHex(trailer));
 
     const total = body.reduce((sum, chunk) => sum + chunk.length, 0) + trailer.length;
-    const pack = yield* Effect.sync(() => {
-      const out = new Uint8Array(total);
-      let at = 0;
-      for (const chunk of body) {
-        out.set(chunk, at);
-        at += chunk.length;
-      }
-      out.set(trailer, at);
-      return out;
-    });
 
     // Offsets recorded above are relative to the start of the entry stream;
     // shift them past the 12-byte header to get absolute file offsets.
     const packId = trailerHex;
     const key = packKey(options.repoId, packId);
-    yield* runR2(`blob put ${key}`)(options.blobs.put(key, pack, { contentLength: pack.length }));
+    // Streamed from the chunks: no second, assembled copy in memory.
+    yield* runR2(`blob put ${key}`)(
+      options.blobs.put(key, Stream.fromIterable([...body, trailer]), { contentLength: total }),
+    );
 
     yield* options.sql
       .transactionSync((raw) => {
@@ -271,8 +268,14 @@ export const shouldCompact = (
  */
 export const GEOMETRIC_FACTOR = 2;
 
-/** Per-run ceiling on merged input, keeping a run inside the alarm budget. */
-export const MAX_MERGE_INPUT_BYTES = 96 * 1024 * 1024;
+/**
+ * Per-run ceiling on merged input. The sources are held in the DO's memory
+ * while the merged pack streams out (no second copy); 96 MiB of sources plus
+ * a 96 MiB merged copy exceeded the isolate's 128 MB and reset it, failing
+ * every request in flight (DESIGN §22.17). Packs larger than this are not
+ * merged with each other.
+ */
+export const MAX_MERGE_INPUT_BYTES = 32 * 1024 * 1024;
 
 export interface MergeOutcome {
   /** Source packs merged this run (0 = the invariant already holds). */
@@ -282,11 +285,7 @@ export interface MergeOutcome {
   /** Bytes of merged pack written. */
   readonly bytes: number;
   readonly packId: string | undefined;
-  /**
-   * R2 keys of the source packs, now unreferenced. NOT deleted here: an
-   * in-flight read planned before the row flip may still hold spans into
-   * them, so the caller deletes these on a LATER run (grace period).
-   */
+  /** Source pack keys queued for delayed deletion in the row flip. */
   readonly pendingDelete: ReadonlyArray<string>;
   /** More merging remains (input cap hit); re-arm the alarm. */
   readonly more: boolean;
@@ -314,8 +313,7 @@ const noMerge: MergeOutcome = {
  *
  * Ordering matches {@link runCompactJob}: the merged pack is written
  * before the row flip (a crash between leaves an unreferenced,
- * content-addressed, GC-able pack), and source packs are only deleted by
- * the caller on a later run.
+ * content-addressed, GC-able pack), and GC deletes the source packs later.
  */
 export const runGeometricMergeJob = (options: {
   readonly repoId: string;
@@ -327,25 +325,28 @@ export const runGeometricMergeJob = (options: {
     const maxInput = options.maxInputBytes ?? MAX_MERGE_INPUT_BYTES;
 
     const rows = yield* options.sql.all<{ pack_id: string; n: number }>(
+      // Own packs only: a fork's copied rows name their parent's packs
+      // (`r2_key`), which this repository must not rewrite.
       `SELECT pack_id, COUNT(*) AS n FROM objects
-        WHERE location = 'pack' AND pack_id IS NOT NULL
+        WHERE location = 'pack' AND pack_id IS NOT NULL AND r2_key IS NULL
         GROUP BY pack_id`,
     );
     if (rows.length < 2) return noMerge;
 
     // Exact byte sizes from the store (offsets are absolute file offsets,
     // so the merge math needs real lengths, not row sums).
-    const packs: Array<{ id: string; count: number; size: number }> = [];
-    for (const row of rows) {
-      const meta = yield* runR2(`merge head ${row.pack_id}`)(
-        options.blobs.head(packKeyOf(options.repoId, row.pack_id)),
-      );
-      // A pack R2 lost (or a crash orphaned) cannot be merged; skip it —
-      // reads through it will surface the real error on their own path.
-      if (meta !== null) {
-        packs.push({ id: row.pack_id, count: row.n, size: meta.size });
-      }
-    }
+    const metadata = yield* Effect.forEach(
+      rows,
+      (row) =>
+        options.blobs.head(packKeyOf(options.repoId, row.pack_id)).pipe(
+          runR2(`merge head ${row.pack_id}`),
+          Effect.map((meta) =>
+            meta === null ? null : { id: row.pack_id, count: row.n, size: meta.size },
+          ),
+        ),
+      { concurrency: PACK_HEAD_CONCURRENCY },
+    );
+    const packs = metadata.filter((pack) => pack !== null);
     if (packs.length < 2) return noMerge;
     packs.sort((a, b) => a.size - b.size);
 
@@ -398,7 +399,7 @@ export const runGeometricMergeJob = (options: {
           pack_offset: number;
         }>(
           `SELECT oid, type, size, zsize, pack_offset FROM objects
-             WHERE location = 'pack' AND pack_id = ? ORDER BY pack_offset`,
+             WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL ORDER BY pack_offset`,
           source.id,
         );
         const pieces: Array<Uint8Array> = [];
@@ -414,10 +415,9 @@ export const runGeometricMergeJob = (options: {
           rewrites.push({ oid: row.oid, offset: 12 + at + head.length });
           at += head.length + row.zsize;
         }
-        const body = concatBytes(pieces);
         totalCount += rows.length;
-        bodies.push(body);
-        bodyOffset += body.length;
+        bodies.push(...pieces);
+        bodyOffset = at;
         continue;
       }
       if (
@@ -446,33 +446,26 @@ export const runGeometricMergeJob = (options: {
       return hash.digest();
     });
     const packId = yield* Effect.sync(() => bytesToHex(trailer));
-    const merged = yield* Effect.sync(() => {
-      const out = new Uint8Array(12 + bodyOffset + 20);
-      out.set(header, 0);
-      let at = 12;
-      for (const body of bodies) {
-        out.set(body, at);
-        at += body.length;
-      }
-      out.set(trailer, at);
-      return out;
-    });
+    const mergedLength = 12 + bodyOffset + 20;
 
     const key = packKey(options.repoId, packId);
+    // Streamed from the source buffers: no second, assembled copy in memory.
     yield* runR2(`merge put ${key}`)(
-      options.blobs.put(key, merged, { contentLength: merged.length }),
+      options.blobs.put(key, Stream.fromIterable([header, ...bodies, trailer]), {
+        contentLength: mergedLength,
+      }),
     );
 
     // One additive UPDATE per source: new_offset = old_offset + delta
     // (old header and new header are both 12 bytes, so they cancel).
-    let moved = 0;
+    const due = (yield* Clock.currentTimeMillis) + 60_000;
     yield* options.sql
       .transactionSync((raw) => {
         for (const { id, delta } of deltas) {
           raw.exec(
             `UPDATE objects
                 SET pack_id = ?, pack_offset = pack_offset + ?
-              WHERE location = 'pack' AND pack_id = ?`,
+              WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL`,
             packId,
             delta,
             id,
@@ -486,14 +479,22 @@ export const runGeometricMergeJob = (options: {
             oid,
           );
         }
+        for (const source of sources) {
+          queueDeleteSync(raw, {
+            key: packKeyOf(options.repoId, source.id),
+            packId: source.id,
+            size: source.size,
+            due,
+          });
+        }
       })
       .pipe(Effect.asVoid);
-    moved = sources.reduce((sum, source) => sum + source.count, 0);
+    const moved = sources.reduce((sum, source) => sum + source.count, 0);
 
     return {
       packs: sources.length,
       moved,
-      bytes: merged.length,
+      bytes: mergedLength,
       packId,
       pendingDelete: sources.map((source) => packKeyOf(options.repoId, source.id)),
       more,

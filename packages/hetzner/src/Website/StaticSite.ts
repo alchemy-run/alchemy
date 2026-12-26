@@ -6,6 +6,7 @@ import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
 import { loadFrontendCore } from "alchemy/Website/FrontendCore";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
@@ -15,7 +16,6 @@ import {
   publishWebsiteDomain,
   requireWebsiteDomainZone,
   resolveWebsiteServer,
-  unwrapEnv,
   websiteDomainName,
   websiteUrl,
   type FrameworkSiteProps,
@@ -196,7 +196,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
         command: `${bun} ${servePath}`,
         cwd: path.dirname(servePath),
         env: {
-          ...unwrapEnv(props.env),
+          ...props.env,
           ALCHEMY_BUILD_HASH: build.hash.output as unknown as string,
           PORT: "0",
           HOST: "127.0.0.1",
@@ -214,7 +214,8 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       main: servePath,
       extraFiles: [{ source: outdir, destination: path.basename(outdir) }],
       port,
-      env: { ...unwrapEnv(props.env), PORT: String(port) },
+      healthPath: WEBSITE_HEALTH_PATH,
+      env: { ...props.env, PORT: String(port) },
       // Generated static-file server is a complete bun/node program.
       isExternal: true,
     });

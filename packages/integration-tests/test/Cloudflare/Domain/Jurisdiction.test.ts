@@ -30,7 +30,7 @@ const stateOf = (url: string, total: number) =>
 const workflowJurisdictions = (scriptName: string, expected: Record<string, string>) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    const settings = yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+    const settings = yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
     const found: Record<string, string> = {};
     for (const binding of settings.bindings ?? [])
       if (binding.type === "workflow" && binding.name.startsWith("Counters.")) {

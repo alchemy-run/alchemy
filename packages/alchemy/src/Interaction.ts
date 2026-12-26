@@ -1,3 +1,4 @@
+import type { InputStream, OutputStream } from "@alchemy.run/sigil/stream";
 /**
  * The capability to talk to the human driving this process.
  *
@@ -28,7 +29,6 @@ import * as Option from "effect/Option";
 import { ChildProcess } from "effect/process";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
-import type { ReactNode } from "react";
 import { UserFacingError } from "./UserFacingError.ts";
 import { colorsEnabled, terminalStyle, unicodeEnabled } from "./Util/Terminal.ts";
 import { glyphsFor, statusColor, type StatusVariant } from "./Util/Theme.ts";
@@ -141,8 +141,30 @@ export interface ProgressOptions {
   readonly spinning?: boolean;
 }
 
-/** A composable layout. Views are inert; only a renderer draws them. */
-export type View = ReactNode;
+/**
+ * A composable layout. Views are inert; only a renderer draws them.
+ *
+ * Any React node is a View: JSX elements, text, numbers, fragments and
+ * arrays of them. It is spelled out structurally so these declarations
+ * type-check without `@types/react` installed.
+ */
+export type View =
+  | ViewElement
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | undefined
+  | Iterable<View>
+  | PromiseLike<View>;
+
+/** A JSX element, as React's `ReactElement` shapes it. */
+export interface ViewElement {
+  readonly type: unknown;
+  readonly props: unknown;
+  readonly key: string | null;
+}
 
 /** What the terminal behind this process can do. */
 export interface TerminalCapabilities {
@@ -376,9 +398,9 @@ const loadSigilRuntime = importOnce(() => import("./Cli/components/view/Runtime.
 const loadCapabilities = importOnce(() => import("./Cli/components/capabilities.ts"));
 
 export interface TerminalOptions {
-  readonly stdin?: NodeJS.ReadStream;
-  readonly stdout?: NodeJS.WriteStream;
-  readonly stderr?: NodeJS.WriteStream;
+  readonly stdin?: InputStream;
+  readonly stdout?: OutputStream;
+  readonly stderr?: OutputStream;
   /** Override automatic TTY input detection. Primarily useful for tests. */
   readonly input?: boolean;
   readonly colors?: boolean;
@@ -552,8 +574,9 @@ export const layerSigil = (options: TerminalOptions = {}) =>
     Effect.gen(function* () {
       const { resolveCapabilities } = yield* Effect.promise(loadCapabilities);
       const { makeRuntime } = yield* Effect.promise(loadSigilRuntime);
+      const capabilities = yield* resolveCapabilities(options);
       const { service } = yield* Effect.acquireRelease(
-        Effect.sync(() => makeRuntime(options, { ...resolveCapabilities(options), input: true })),
+        Effect.sync(() => makeRuntime(options, { ...capabilities, input: true })),
         ({ dispose }) => Effect.promise(dispose),
       );
       return service;
@@ -569,7 +592,7 @@ export const layer = (options: TerminalOptions = {}) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const { resolveCapabilities } = yield* Effect.promise(loadCapabilities);
-      const capabilities = resolveCapabilities(options);
+      const capabilities = yield* resolveCapabilities(options);
       return capabilities.input
         ? layerSigil(options)
         : layerNonInteractive({

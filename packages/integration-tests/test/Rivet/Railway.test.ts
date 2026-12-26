@@ -49,13 +49,7 @@ const queryVariables = Query.fn((projectId: string, environmentId: string, servi
 /** A service's variables. distilled marks the map sensitive, so it arrives as Redacted. */
 const readVariables = (projectId: string, environmentId: string, serviceId: string) =>
   queryVariables(projectId, environmentId, serviceId).pipe(
-    Effect.map(
-      (variables) =>
-        (Redacted.isRedacted(variables) ? Redacted.value(variables) : variables) as Record<
-          string,
-          string
-        >,
-    ),
+    Effect.map((variables) => Redacted.value(variables) as Record<string, string>),
   );
 
 // A Rust Durable Object on a pool of its own.

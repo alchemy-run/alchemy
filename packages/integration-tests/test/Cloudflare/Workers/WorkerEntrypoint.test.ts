@@ -262,9 +262,9 @@ describe(
         expected: "Admin",
       },
       {
-        name: "another Worker's entrypoint receives the props of each call",
-        path: "/scoped?tenant=acme",
-        expected: "acme",
+        name: "two bindings to the same entrypoint retain separate props",
+        path: "/scoped",
+        expected: "acme:other",
       },
       {
         name: "an entrypoint implemented by a Layer answers without being yielded",

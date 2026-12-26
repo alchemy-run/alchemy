@@ -1,12 +1,13 @@
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, subsetMatches } from "./Common.ts";
-import { entityLifecycle, reveal } from "./Entity.ts";
+import { entityLifecycle } from "./Entity.ts";
 
 export interface OpenIdConnectProviderProps {
   /** Resource group of the API Management service. Changing it replaces the provider. */
@@ -172,7 +173,7 @@ export const OpenIdConnectProviderProvider = () =>
       // GET never returns the client secret; compare it to the last deploy.
       inSync: (news, observed, olds) =>
         olds !== undefined &&
-        reveal(olds.clientSecret) === reveal(news.clientSecret) &&
+        sameValue(olds.clientSecret, news.clientSecret) &&
         subsetMatches(desiredOf(news, observed.name ?? ""), observed.properties),
       toAttrs: (_subscriptionId, key, observed) => ({
         resourceGroup: key.resourceGroup,

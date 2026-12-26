@@ -35,7 +35,7 @@ export type AppsToolProps = {
   app: string;
   /**
    * Region used when `app` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**

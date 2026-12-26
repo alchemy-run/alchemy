@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -15,7 +16,6 @@ import {
   MAX_NAME_LENGTH,
   collectPages,
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   listAtLocation,
@@ -72,7 +72,7 @@ export type EntryGroupsEntryProps = {
   /**
    * Region used when `entryGroup` is a bare id. Immutable — changing it
    * replaces the entry.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -466,7 +466,8 @@ export const EntryGroupsEntryProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const fqnChanged = (current.fullyQualifiedName ?? "") !== (news.fullyQualifiedName ?? "");
       const aspectsChanged =
-        news.aspects !== undefined && fingerprint(news.aspects) !== fingerprint(current.aspects);
+        news.aspects !== undefined &&
+        stablePrunedJson(news.aspects) !== stablePrunedJson(current.aspects);
       const sourceChanged =
         (current.entrySource?.resource ?? "") !== (news.entrySource?.resource ?? "") ||
         (current.entrySource?.system ?? "") !== (news.entrySource?.system ?? "") ||

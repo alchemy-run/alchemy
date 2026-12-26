@@ -30,7 +30,7 @@ export interface IdentityProviderProps {
   /** OIDC client ID. */
   clientId: string;
   /** OIDC client secret. Updated in place. */
-  clientSecret: string | Redacted.Redacted<string>;
+  clientSecret: Redacted.Redacted<string>;
   /** Scopes to request. @default "openid email profile" */
   scope?: string;
   /** Email domains that sign in through this provider. */

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   collectPages,
   expandName,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   lastSegment,
   normalizeLocation,
@@ -62,7 +62,7 @@ export type ReleaseProps = {
    * Region of the release (`us-central1`, …). Immutable — changing it
    * replaces the release. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -369,14 +369,15 @@ export const ReleaseProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const defaultsChanged =
         news.inputVariableDefaults !== undefined &&
-        fingerprint(current.inputVariableDefaults) !== fingerprint(news.inputVariableDefaults);
+        stablePrunedJson(current.inputVariableDefaults) !==
+          stablePrunedJson(news.inputVariableDefaults);
       const requirementsChanged =
         news.upgradeableFromReleases !== undefined &&
-        fingerprint(current.releaseRequirements?.upgradeableFromReleases) !==
-          fingerprint(upgradeableFromReleases);
+        stablePrunedJson(current.releaseRequirements?.upgradeableFromReleases) !==
+          stablePrunedJson(upgradeableFromReleases);
       const mask = fieldMask([
         labelsChanged && "labels",
         annotationsChanged && "annotations",

@@ -35,8 +35,8 @@ export type Services =
  * bypass the fiber's minimum level, so the sink applies its own.
  */
 const consoleSink = makePlainConsoleSink();
-const ConsoleLog = Layer.unwrap(
-  Effect.map(Logger.CurrentLoggers, (current) =>
+const ConsoleLog = Logger.CurrentLoggers.pipe(
+  Effect.map((current) =>
     Logger.layer([
       ...[...current].filter((logger) => logger !== Logger.defaultLogger),
       Logger.make<unknown, void>((options) => {
@@ -44,6 +44,7 @@ const ConsoleLog = Layer.unwrap(
       }),
     ]),
   ),
+  Layer.unwrap,
 );
 
 /**

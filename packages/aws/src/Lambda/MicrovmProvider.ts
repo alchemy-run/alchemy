@@ -13,6 +13,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { Assets } from "../Assets.ts";
@@ -27,9 +28,14 @@ import { MicrovmImage, type MicrovmImageProps } from "./MicrovmImage.ts";
 
 // Fold the `env` map (user-provided + capability-binding contributions) into the
 // MicroVM API's `environmentVariables` (a `Record<string, string>`).
-const foldEnv = (env: Record<string, any> | undefined): Record<string, string> | undefined => {
+/** The env prop as the API's sensitive environment variables. */
+const foldEnv = (
+  env: Record<string, any> | undefined,
+): Record<string, Redacted.Redacted<string>> | undefined => {
   const out = envStrings(env);
-  return Object.keys(out).length > 0 ? out : undefined;
+  return Object.keys(out).length > 0
+    ? Object.fromEntries(Object.entries(out).map(([key, value]) => [key, Redacted.make(value)]))
+    : undefined;
 };
 
 const READY_STATES = new Set<string>(["CREATED", "UPDATED"]);

@@ -15,6 +15,7 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { Self } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -476,7 +477,7 @@ const nodeValues = (
     })),
   );
 
-const unwrap = (value: unknown) => (Redacted.isRedacted(value) ? Redacted.value(value) : value);
+const unwrap = (value: unknown) => reveal(value);
 
 /**
  * Every value a node needs, as plain strings, for hosts whose environments

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, waitForProvisioned, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { clusterOwnedByStage, getCluster, getDatabase, lower, readiness } from "./Common.ts";
@@ -277,9 +278,6 @@ export const ManagedRedisDatabase = GroupedResource<ManagedRedisDatabase>(
 
 type ObservedDatabase = redisenterprise.GetDatabaseResponse;
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const listKeys = (
   subscriptionId: string,
   resourceGroupName: string,
@@ -295,8 +293,10 @@ const listKeys = (
     })
     .pipe(
       Effect.map((keys) => ({
-        primaryKey: redact(keys.primaryKey),
-        secondaryKey: redact(keys.secondaryKey),
+        // The list-keys API returns the access keys as plain strings.
+        primaryKey: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
+        secondaryKey:
+          keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
       })),
     );
 
@@ -360,7 +360,9 @@ export const ManagedRedisDatabaseProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news))
+        return replaceOnMove(news, output, ["resourceGroup"], { deleteFirst: true });
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.cluster) !== lower(output.cluster) ||

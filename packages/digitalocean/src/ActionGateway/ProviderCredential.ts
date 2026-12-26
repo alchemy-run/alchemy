@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -105,9 +106,6 @@ const kindOf = (props: ProviderCredentialProps) =>
       ? ("PROVIDER_CREDENTIAL_KIND_OAUTH_CLIENT" as const)
       : ("PROVIDER_CREDENTIAL_KIND_NONE" as const);
 
-const reveal = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
-
 const observe = (id: string) =>
   noneIfNotFound(DO.getProviderCredentials({ id }).pipe(Effect.map((r) => r.credential))).pipe(
     Effect.map((c) =>
@@ -133,7 +131,7 @@ export const ProviderCredentialProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observe(output.credentialId);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;
@@ -156,9 +154,9 @@ export const ProviderCredentialProvider = () =>
           provider: news.provider,
           kind: kindOf(news),
           display_name: name,
-          api_key: reveal(news.apiKey),
+          api_key: news.apiKey,
           client_id: news.oauthClient?.clientId,
-          client_secret: reveal(news.oauthClient?.clientSecret),
+          client_secret: news.oauthClient?.clientSecret,
           redirect_url: news.oauthClient?.redirectUrl,
           base_url: news.baseUrl,
           reusable_by_team: news.shared,
@@ -181,10 +179,10 @@ export const ProviderCredentialProvider = () =>
       const updated = yield* DO.updateProviderCredentials({
         id: current.id ?? output!.credentialId,
         display_name: rename ? name : undefined,
-        api_key: rotateKey ? apiKey : undefined,
+        api_key: rotateKey ? news.apiKey : undefined,
         client_id:
           rotateSecret || (rebase && news.oauthClient) ? news.oauthClient?.clientId : undefined,
-        client_secret: rotateSecret ? clientSecret : undefined,
+        client_secret: rotateSecret ? news.oauthClient?.clientSecret : undefined,
         base_url: rebase ? news.baseUrl : undefined,
         reusable_by_team: share ? true : undefined,
       });

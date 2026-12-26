@@ -8,7 +8,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
-import { conformanceTests, get, waitForReady } from "./conformance.ts";
+import { conformanceTests, hostedConfig, get, waitForReady } from "./conformance.ts";
 import Front from "./fixtures/cloudflare/front.ts";
 import { Lives } from "./fixtures/cloudflare/index.ts";
 import { scheduledConformanceTests } from "./scheduled-conformance.ts";
@@ -35,6 +35,7 @@ const deploy = (generation: string) =>
         return { url: front.url };
       }).pipe(
         Effect.provide(Lives),
+        Effect.provide(hostedConfig),
         Effect.provideService(
           ConfigProvider.ConfigProvider,
           ConfigProvider.orElse(
@@ -69,6 +70,7 @@ describe.skipIf(!!process.env.FAST)(
     const options = { timeout: 120_000, tags: ["live"] };
 
     conformanceTests(test as never, {
+      stack: sharedStack,
       baseUrl: () => baseUrl,
       kind: "live",
       external: false,

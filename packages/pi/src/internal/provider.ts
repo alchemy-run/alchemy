@@ -23,12 +23,25 @@ import type {
 } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { applyOpenRouterReportedCost } from "@earendil-works/pi-ai/utils/openrouter-cost";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { LanguageModel, Tool as AiTool, type Prompt, type Response, type Toolkit } from "effect/ai";
+import { messageOf } from "alchemy/Util/error";
+import {
+  AiError,
+  LanguageModel,
+  Tool as AiTool,
+  type Prompt,
+  Response,
+  type Toolkit,
+} from "effect/ai";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { messageOf } from "./promise.ts";
 
 export const API = "alchemy-effect-ai";
 
@@ -55,32 +68,76 @@ const emptyUsage = (): Usage => ({
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 });
 
-const usageOf = (usage: Response.Usage): Usage => {
-  const input = usage.inputTokens.total ?? usage.inputTokens.uncached ?? 0;
-  const output = usage.outputTokens.total ?? 0;
-  return {
+// Effect allows omitted cost details and upstream totals. Pi uses null for both.
+const decodeOpenRouter = Schema.decodeUnknownOption(
+  Schema.Struct({
+    usage: Schema.Struct({
+      cost: Schema.Number,
+      is_byok: Schema.Boolean,
+      cost_details: Schema.NullOr(
+        Schema.Struct({
+          upstream_inference_cost: Schema.NullOr(Schema.Number).pipe(
+            Schema.withDecodingDefaultKey(Effect.succeed(null)),
+          ),
+          upstream_inference_prompt_cost: Schema.Number,
+          upstream_inference_completions_cost: Schema.Number,
+        }),
+      ).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+    }),
+  }),
+);
+
+const usageOf = ({ usage, metadata }: Response.FinishPartEncoded): Usage => {
+  const { total, uncached, cacheRead = 0, cacheWrite = 0 } = usage.inputTokens;
+  // OpenAI and OpenRouter count cache writes as uncached, Anthropic does not, so
+  // Pi's input comes from the total, which includes both for all of them.
+  const input = total === undefined ? (uncached ?? 0) : Math.max(0, total - cacheRead - cacheWrite);
+  const { total: output = 0, reasoning } = usage.outputTokens;
+  const result: Usage = {
     ...emptyUsage(),
     input,
     output,
-    cacheRead: usage.inputTokens.cacheRead ?? 0,
-    cacheWrite: usage.inputTokens.cacheWrite ?? 0,
-    ...(usage.outputTokens.reasoning !== undefined
-      ? { reasoning: usage.outputTokens.reasoning }
-      : {}),
-    totalTokens: input + output,
+    cacheRead,
+    cacheWrite,
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    totalTokens: input + cacheRead + cacheWrite + output,
   };
+  if (metadata?.openrouter != null) {
+    const reported = decodeOpenRouter(metadata.openrouter);
+    if (Option.isSome(reported)) applyOpenRouterReportedCost(result, reported.value.usage);
+  }
+  return result;
 };
 
 const stopOf = (
   reason: Response.FinishReason,
-): Extract<StopReason, "stop" | "length" | "toolUse"> =>
-  reason === "tool-calls" ? "toolUse" : reason === "length" ? "length" : "stop";
+): Extract<StopReason, "stop" | "length" | "toolUse" | "error"> => {
+  if (reason === "tool-calls") return "toolUse";
+  if (reason === "length" || reason === "error") return reason;
+  return "stop";
+};
 
-/** Pi's system messages replayed: the prompt text and the tools in effect. */
+/**
+ * Pi decides whether to retry from the error's text alone, and its patterns
+ * miss some errors Effect knows are transient (an HTTP 529, a failure with no
+ * status). They always match this sentence.
+ */
+const retryable = (message: string): string =>
+  `${message.trimEnd().replace(/\.$/, "")}. Please retry your request.`;
+
+const failureMessage = (cause: Cause.Cause<unknown>): string => {
+  const error = Cause.squash(cause);
+  if (!AiError.isAiError(error)) return messageOf(error);
+  const reason = error.reason;
+  const status = "http" in reason ? reason.http?.response?.status : undefined;
+  const message = `${reason._tag}${status === undefined ? "" : ` (HTTP ${status})`}: ${reason.message}`;
+  return error.isRetryable ? retryable(message) : message;
+};
+
+/** Pi's system prompt with the latest version of each named section. */
 const systemOf = (messages: ReadonlyArray<Message>) => {
   const text: string[] = [];
   const sections = new Map<string, string>();
-  const tools = new Map<string, PiTool>();
   for (const message of messages) {
     if (message.role !== "system") continue;
     const content =
@@ -92,14 +149,47 @@ const systemOf = (messages: ReadonlyArray<Message>) => {
       if (section === null) sections.delete(name);
       else sections.set(name, section);
     }
-    for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
-    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
   }
-  return { prompt: [...text, ...sections.values()].join("\n\n"), tools: [...tools.values()] };
+  return [...text, ...sections.values()].join("\n\n");
 };
 
-const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
-  const { prompt } = systemOf(messages);
+/**
+ * Keyed by this provider's API name, so a signature written by another pi-ai
+ * provider, or before metadata was kept, decodes to nothing.
+ */
+const signatureOf = (metadata: Response.ProviderMetadata): string =>
+  JSON.stringify({ [API]: metadata });
+
+const decodeSignature = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ [API]: Response.ProviderMetadata })),
+);
+
+const mergeMetadata = (
+  current: Response.ProviderMetadata | undefined,
+  next: Response.ProviderMetadata,
+): Response.ProviderMetadata => {
+  const merged = { ...current };
+  for (const [provider, value] of Object.entries(next)) {
+    const previous = merged[provider];
+    merged[provider] =
+      Predicate.isObject(previous) &&
+      !Array.isArray(previous) &&
+      Predicate.isObject(value) &&
+      !Array.isArray(value)
+        ? Object.assign({}, previous, value)
+        : value;
+  }
+  return merged;
+};
+
+const optionsOf = (signature: string | undefined): { readonly options?: Prompt.ProviderOptions } =>
+  Option.match(signature === undefined ? Option.none() : decodeSignature(signature), {
+    onNone: () => ({}),
+    onSome: (kept) => ({ options: kept[API] }),
+  });
+
+export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Prompt.RawInput => {
+  const prompt = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
   if (prompt.length > 0) out.push({ role: "system", content: prompt });
   for (const message of messages) {
@@ -119,23 +209,31 @@ const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
                 ),
         });
         break;
-      case "assistant":
+      case "assistant": {
+        const replay =
+          message.api === API && message.provider === provider ? optionsOf : () => ({});
         out.push({
           role: "assistant",
           content: message.content.map((part) =>
             part.type === "text"
-              ? { type: "text" as const, text: part.text }
+              ? { type: "text" as const, text: part.text, ...replay(part.textSignature) }
               : part.type === "thinking"
-                ? { type: "reasoning" as const, text: part.thinking }
+                ? {
+                    type: "reasoning" as const,
+                    text: part.thinking,
+                    ...replay(part.thinkingSignature),
+                  }
                 : {
                     type: "tool-call" as const,
                     id: part.id,
                     name: part.name,
                     params: part.arguments,
+                    ...replay(part.thoughtSignature),
                   },
           ),
         });
         break;
+      }
       case "toolResult":
         out.push({
           role: "tool",
@@ -157,6 +255,26 @@ const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
   return out;
 };
 
+const contentKeyOf = (part: Response.StreamPartEncoded): string | undefined => {
+  switch (part.type) {
+    case "text-start":
+    case "text-delta":
+    case "text-end":
+      return `text:${part.id}`;
+    case "reasoning-start":
+    case "reasoning-delta":
+    case "reasoning-end":
+      return `thinking:${part.id}`;
+    case "tool-params-start":
+    case "tool-params-delta":
+    case "tool-params-end":
+    case "tool-call":
+      return `tool:${part.id}`;
+    default:
+      return undefined;
+  }
+};
+
 /** The tools Pi offers, as an Effect toolkit that is declared but never run. */
 const toolkitOf = (
   tools: ReadonlyArray<PiTool>,
@@ -173,6 +291,159 @@ const toolkitOf = (
   handle: (() => Effect.die(new Error("Pi runs tool calls itself"))) as never,
 });
 
+export const makeAssistant = (
+  model: Pick<Model<string>, "id" | "api" | "provider">,
+  push: (event: AssistantMessageEvent) => void,
+) => {
+  const partial: AssistantMessage = {
+    role: "assistant",
+    content: [],
+    api: model.api,
+    provider: model.provider,
+    model: model.id,
+    usage: emptyUsage(),
+    stopReason: "pending",
+    timestamp: Date.now(),
+  };
+  const indexOf = new Map<string, number>();
+  const argumentText = new Map<string, string>();
+
+  // Merged across a block's parts: Anthropic signs thinking on a delta,
+  // OpenAI names its item on start and end.
+  const metadataOf = new Map<number, Response.ProviderMetadata>();
+  const keepMetadata = (part: Response.StreamPartEncoded) => {
+    if (part.metadata === undefined || Object.keys(part.metadata).length === 0) return;
+    const key = contentKeyOf(part);
+    const index = key === undefined ? undefined : indexOf.get(key);
+    if (index === undefined) return;
+    const metadata = mergeMetadata(metadataOf.get(index), part.metadata);
+    metadataOf.set(index, metadata);
+    const signature = signatureOf(metadata);
+    const content = partial.content[index]!;
+    if (content.type === "text") content.textSignature = signature;
+    else if (content.type === "thinking") content.thinkingSignature = signature;
+    else if (content.type === "toolCall") content.thoughtSignature = signature;
+  };
+
+  const append = (part: Response.StreamPartEncoded) => {
+    switch (part.type) {
+      case "text-start": {
+        indexOf.set(`text:${part.id}`, partial.content.push({ type: "text", text: "" }) - 1);
+        push({ type: "text_start", contentIndex: indexOf.get(`text:${part.id}`)!, partial });
+        return;
+      }
+      case "text-delta": {
+        const index = indexOf.get(`text:${part.id}`);
+        if (index === undefined) return;
+        (partial.content[index] as TextContent).text += part.delta;
+        push({ type: "text_delta", contentIndex: index, delta: part.delta, partial });
+        return;
+      }
+      case "text-end": {
+        const index = indexOf.get(`text:${part.id}`);
+        if (index === undefined) return;
+        const content = (partial.content[index] as TextContent).text;
+        push({ type: "text_end", contentIndex: index, content, partial });
+        return;
+      }
+      case "reasoning-start": {
+        indexOf.set(
+          `thinking:${part.id}`,
+          partial.content.push({ type: "thinking", thinking: "" }) - 1,
+        );
+        push({
+          type: "thinking_start",
+          contentIndex: indexOf.get(`thinking:${part.id}`)!,
+          partial,
+        });
+        return;
+      }
+      case "reasoning-delta": {
+        const index = indexOf.get(`thinking:${part.id}`);
+        if (index === undefined) return;
+        (partial.content[index] as ThinkingContent).thinking += part.delta;
+        push({ type: "thinking_delta", contentIndex: index, delta: part.delta, partial });
+        return;
+      }
+      case "reasoning-end": {
+        const index = indexOf.get(`thinking:${part.id}`);
+        if (index === undefined) return;
+        const content = (partial.content[index] as ThinkingContent).thinking;
+        push({ type: "thinking_end", contentIndex: index, content, partial });
+        return;
+      }
+      case "tool-params-start": {
+        const index =
+          partial.content.push({
+            type: "toolCall",
+            id: part.id,
+            name: part.name,
+            arguments: {},
+          }) - 1;
+        indexOf.set(`tool:${part.id}`, index);
+        push({ type: "toolcall_start", contentIndex: index, partial });
+        return;
+      }
+      case "tool-params-delta": {
+        const index = indexOf.get(`tool:${part.id}`);
+        if (index === undefined) return;
+        argumentText.set(part.id, (argumentText.get(part.id) ?? "") + part.delta);
+        push({ type: "toolcall_delta", contentIndex: index, delta: part.delta, partial });
+        return;
+      }
+      case "tool-call": {
+        let index = indexOf.get(`tool:${part.id}`);
+        const args =
+          part.params !== null && typeof part.params === "object" && !Array.isArray(part.params)
+            ? (part.params as PiToolCall["arguments"])
+            : {};
+        if (index === undefined) {
+          index =
+            partial.content.push({
+              type: "toolCall",
+              id: part.id,
+              name: part.name,
+              arguments: args,
+            }) - 1;
+          indexOf.set(`tool:${part.id}`, index);
+          push({ type: "toolcall_start", contentIndex: index, partial });
+        }
+        const call = partial.content[index] as PiToolCall;
+        call.arguments = args;
+        push({ type: "toolcall_end", contentIndex: index, toolCall: call, partial });
+        return;
+      }
+      case "response-metadata": {
+        if (part.id !== undefined) partial.responseId = part.id;
+        if (part.modelId !== undefined) partial.responseModel = part.modelId;
+        return;
+      }
+      case "finish": {
+        partial.usage = usageOf(part);
+        partial.stopReason = stopOf(part.reason);
+        // Pi has no stop reason for a model that would not answer: kept as the model said it.
+        if (part.reason === "content-filter" || part.reason === "error") {
+          partial.rawStopReason = part.reason;
+        }
+        return;
+      }
+      case "error": {
+        throw part.error;
+      }
+      default:
+        return;
+    }
+  };
+
+  return {
+    partial,
+    onPart: (part: Response.StreamPartEncoded) => {
+      append(part);
+      keepMetadata(part);
+    },
+  };
+};
+
 /**
  * Stream one answer from an Effect `LanguageModel` as Pi's events.
  */
@@ -184,160 +455,42 @@ const streamWith =
     options?: { readonly signal?: AbortSignal; readonly sessionId?: string },
   ) => {
     const events = createAssistantMessageEventStream();
-    const partial: AssistantMessage = {
-      role: "assistant",
-      content: [],
-      api: model.api,
-      provider: model.provider,
-      model: model.id,
-      usage: emptyUsage(),
-      stopReason: "pending",
-      timestamp: Date.now(),
-    };
-    const indexOf = new Map<string, number>();
-    const argumentText = new Map<string, string>();
     const push = (event: AssistantMessageEvent) => events.push(event);
+    const { partial, onPart } = makeAssistant(model, push);
 
-    const onPart = (part: Response.StreamPartEncoded) =>
-      Effect.sync(() => {
-        switch (part.type) {
-          case "text-start": {
-            indexOf.set(`text:${part.id}`, partial.content.push({ type: "text", text: "" }) - 1);
-            push({ type: "text_start", contentIndex: indexOf.get(`text:${part.id}`)!, partial });
-            return;
-          }
-          case "text-delta": {
-            const index = indexOf.get(`text:${part.id}`);
-            if (index === undefined) return;
-            (partial.content[index] as TextContent).text += part.delta;
-            push({ type: "text_delta", contentIndex: index, delta: part.delta, partial });
-            return;
-          }
-          case "text-end": {
-            const index = indexOf.get(`text:${part.id}`);
-            if (index === undefined) return;
-            const content = (partial.content[index] as TextContent).text;
-            push({ type: "text_end", contentIndex: index, content, partial });
-            return;
-          }
-          case "reasoning-start": {
-            indexOf.set(
-              `thinking:${part.id}`,
-              partial.content.push({ type: "thinking", thinking: "" }) - 1,
-            );
-            push({
-              type: "thinking_start",
-              contentIndex: indexOf.get(`thinking:${part.id}`)!,
-              partial,
-            });
-            return;
-          }
-          case "reasoning-delta": {
-            const index = indexOf.get(`thinking:${part.id}`);
-            if (index === undefined) return;
-            (partial.content[index] as ThinkingContent).thinking += part.delta;
-            push({ type: "thinking_delta", contentIndex: index, delta: part.delta, partial });
-            return;
-          }
-          case "reasoning-end": {
-            const index = indexOf.get(`thinking:${part.id}`);
-            if (index === undefined) return;
-            const content = (partial.content[index] as ThinkingContent).thinking;
-            push({ type: "thinking_end", contentIndex: index, content, partial });
-            return;
-          }
-          case "tool-params-start": {
-            const index =
-              partial.content.push({
-                type: "toolCall",
-                id: part.id,
-                name: part.name,
-                arguments: {},
-              }) - 1;
-            indexOf.set(`tool:${part.id}`, index);
-            push({ type: "toolcall_start", contentIndex: index, partial });
-            return;
-          }
-          case "tool-params-delta": {
-            const index = indexOf.get(`tool:${part.id}`);
-            if (index === undefined) return;
-            argumentText.set(part.id, (argumentText.get(part.id) ?? "") + part.delta);
-            push({ type: "toolcall_delta", contentIndex: index, delta: part.delta, partial });
-            return;
-          }
-          case "tool-call": {
-            let index = indexOf.get(`tool:${part.id}`);
-            const args =
-              part.params !== null && typeof part.params === "object" && !Array.isArray(part.params)
-                ? (part.params as PiToolCall["arguments"])
-                : {};
-            if (index === undefined) {
-              index =
-                partial.content.push({
-                  type: "toolCall",
-                  id: part.id,
-                  name: part.name,
-                  arguments: args,
-                }) - 1;
-              indexOf.set(`tool:${part.id}`, index);
-              push({ type: "toolcall_start", contentIndex: index, partial });
-            }
-            const call = partial.content[index] as PiToolCall;
-            call.arguments = args;
-            push({ type: "toolcall_end", contentIndex: index, toolCall: call, partial });
-            return;
-          }
-          case "finish": {
-            partial.usage = usageOf(part.usage as Response.Usage);
-            partial.stopReason = stopOf(part.reason);
-            // Pi has no stop reason for a model that would not answer: kept as the model said it.
-            if (part.reason === "content-filter") partial.rawStopReason = part.reason;
-            return;
-          }
-          case "error": {
-            throw part.error;
-          }
-          default:
-            return;
-        }
-      });
-
-    const { tools } = systemOf(context.messages);
+    const tools = getCurrentTools(context.messages);
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
     const streamed = languageModel
       .streamText({
-        prompt: promptOf(context.messages),
+        prompt: promptOf(context.messages, model.provider),
         toolkit: toolkitOf(tools),
         disableToolCallResolution: true,
         toolCallValidation: "deferred",
       })
       .pipe(
-        Stream.runForEach((part) => onPart(part as unknown as Response.StreamPartEncoded)),
+        Stream.runForEach((part) =>
+          Effect.sync(() => onPart(part as unknown as Response.StreamPartEncoded)),
+        ),
       ) as Effect.Effect<void, unknown>;
     const request = round === undefined ? streamed : round(options?.sessionId)(streamed);
 
     push({ type: "start", partial });
     void run(request, options?.signal).then((exit) => {
-      if (Exit.isSuccess(exit)) {
-        if (partial.stopReason === "pending") {
-          partial.stopReason = partial.content.some((part) => part.type === "toolCall")
-            ? "toolUse"
-            : "stop";
-        }
-        push({
-          type: "done",
-          reason: partial.stopReason as Extract<StopReason, "stop" | "length" | "toolUse">,
-          message: partial,
-        });
-      } else {
-        const aborted = options?.signal?.aborted === true;
-        const error: AssistantMessage = {
-          ...partial,
-          stopReason: aborted ? "aborted" : "error",
-          errorMessage: messageOf(exit.cause),
-        };
-        push({ type: "error", reason: aborted ? "aborted" : "error", error });
+      const reason = partial.stopReason;
+      if (
+        Exit.isSuccess(exit) &&
+        (reason === "stop" || reason === "length" || reason === "toolUse")
+      ) {
+        push({ type: "done", reason, message: partial });
+        return;
       }
+      const stopReason = options?.signal?.aborted ? "aborted" : "error";
+      const errorMessage = Exit.isFailure(exit)
+        ? failureMessage(exit.cause)
+        : reason === "pending"
+          ? retryable("The model stream ended without a finish part")
+          : retryable("The model finished with an error");
+      push({ type: "error", reason: stopReason, error: { ...partial, stopReason, errorMessage } });
     });
     return events;
   };

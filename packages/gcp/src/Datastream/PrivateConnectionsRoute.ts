@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   normalizeLocation,
   parseName,
@@ -37,7 +37,7 @@ export type PrivateConnectionsRouteProps = {
   privateConnection: string;
   /**
    * Region used when `privateConnection` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -237,8 +237,8 @@ export const PrivateConnectionsRouteProvider = () =>
       const nextPort = news.destinationPort ?? previousPort;
       const previousDisplay = olds?.displayName ?? output?.displayName;
       const nextDisplay = news.displayName ?? previousDisplay;
-      const previousLabels = fingerprint(olds?.labels ?? output?.labels);
-      const nextLabels = fingerprint(news.labels ?? olds?.labels ?? output?.labels);
+      const previousLabels = stablePrunedJson(olds?.labels ?? output?.labels);
+      const nextLabels = stablePrunedJson(news.labels ?? olds?.labels ?? output?.labels);
       const previousParent = olds?.privateConnection ?? output?.privateConnection;
       const nextParent = news.privateConnection ?? previousParent;
       return replaceOnIdentity({

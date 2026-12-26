@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { toRedactedBytes, toTagRecord } from "./common.ts";
+import { toTagRecord } from "./common.ts";
 
 export class VirtualMFADeviceUnexpectedResponse extends Data.TaggedError(
   "VirtualMFADeviceUnexpectedResponse",
@@ -244,8 +244,8 @@ export const VirtualMFADeviceProvider = () =>
               });
             }
             serialNumber = created.VirtualMFADevice.SerialNumber;
-            base32StringSeed = toRedactedBytes(created.VirtualMFADevice.Base32StringSeed);
-            qrCodePNG = toRedactedBytes(created.VirtualMFADevice.QRCodePNG);
+            base32StringSeed = created.VirtualMFADevice.Base32StringSeed;
+            qrCodePNG = created.VirtualMFADevice.QRCodePNG;
 
             // The device was just created, so it is unassigned. Activate
             // it for the user when activation codes are provided. After

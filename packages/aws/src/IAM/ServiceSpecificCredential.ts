@@ -9,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { toRedactedString } from "./common.ts";
 
 export class ServiceSpecificCredentialUnexpectedResponse extends Data.TaggedError(
   "ServiceSpecificCredentialUnexpectedResponse",
@@ -230,8 +229,8 @@ export const ServiceSpecificCredentialProvider = () =>
         expirationDate = credential.ExpirationDate;
         serviceUserName = credential.ServiceUserName;
         serviceCredentialAlias = credential.ServiceCredentialAlias;
-        servicePassword = toRedactedString(credential.ServicePassword);
-        serviceCredentialSecret = toRedactedString(credential.ServiceCredentialSecret);
+        servicePassword = credential.ServicePassword;
+        serviceCredentialSecret = credential.ServiceCredentialSecret;
         observedStatus = credential.Status;
       }
 

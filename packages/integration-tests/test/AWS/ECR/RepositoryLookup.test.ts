@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ecr from "@distilled.cloud/aws/ecr";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -60,7 +62,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-repository", {
-            value: AWS.ECR.Repository.lookup({ repositoryName: name }).repositoryUri,
+            value: Redacted.make(AWS.ECR.Repository.lookup({ repositoryName: name }).repositoryUri),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -82,8 +84,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-repository-consumer", {
-              value: AWS.ECR.Repository.lookup({ repositoryName: attrs.repositoryName })
-                .repositoryUri,
+              value: AWS.ECR.Repository.lookup({
+                repositoryName: attrs.repositoryName,
+              }).repositoryUri.pipe(Output.map(Redacted.make)),
             });
           }),
         ),

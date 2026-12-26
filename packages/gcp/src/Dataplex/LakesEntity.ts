@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -10,7 +11,6 @@ import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  fingerprint,
   lastSegment,
   listChildResources,
   listEntities,
@@ -440,8 +440,8 @@ export const LakesEntityProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
       const patternChanged = (current.dataPathPattern ?? "") !== (news.dataPathPattern ?? "");
-      const formatChanged = fingerprint(current.format) !== fingerprint(format);
-      const schemaChanged = fingerprint(current.schema) !== fingerprint(schema);
+      const formatChanged = stablePrunedJson(current.format) !== stablePrunedJson(format);
+      const schemaChanged = stablePrunedJson(current.schema) !== stablePrunedJson(schema);
 
       if (
         descriptionChanged ||

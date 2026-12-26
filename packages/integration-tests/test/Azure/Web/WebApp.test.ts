@@ -12,6 +12,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { AsyncWebApp, AsyncWebAppContainer } from "./fixtures/async-webapp-stack.ts";
 import EffectWebApp, { WebAppFiles } from "./fixtures/effect-webapp.ts";
 
@@ -405,6 +406,22 @@ test.provider(
         result: { text: string | null };
       };
       expect(reread.result.text).toEqual("still-here");
+    }).pipe(logLevel),
+  { tags: ["provider:azure", "provider:azure:web", "live"], timeout: 900_000 },
+);
+
+test.provider(
+  "Effect-native Web App updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-webapp", import.meta.url),
+        resource: "SourceChangeWebApp",
+      });
+      expect(updated.name).toBe(created.name);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
     }).pipe(logLevel),
   { tags: ["provider:azure", "provider:azure:web", "live"], timeout: 900_000 },
 );

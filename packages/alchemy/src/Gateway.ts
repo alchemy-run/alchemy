@@ -42,7 +42,7 @@ import {
   framedRequestBody,
   isRpcDefect,
 } from "./Rpc.ts";
-import { RuntimeContext, unpackEnvValue, type BaseRuntimeContext } from "./RuntimeContext.ts";
+import { RuntimeContext, readEnvValue, type BaseRuntimeContext } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
 import { wrapClientInvocations } from "./Util/ClientInvocations.ts";
 
@@ -127,10 +127,15 @@ export const makeHeld: Effect.Effect<Held["Service"]> = Effect.gen(function* () 
     keep: (key, client) => Ref.update(clients, (kept) => new Map(kept).set(key, client)),
     forward: (id, upstream) => Ref.update(origins, (kept) => new Map(kept).set(id, upstream)),
     client: (key) =>
-      Effect.map(Ref.get(clients), (kept) =>
-        kept.has(key) ? Option.some(kept.get(key)) : Option.none(),
+      clients.pipe(
+        Ref.get,
+        Effect.map((kept) => (kept.has(key) ? Option.some(kept.get(key)) : Option.none())),
       ),
-    origin: (id) => Effect.map(Ref.get(origins), (kept) => Option.fromNullishOr(kept.get(id))),
+    origin: (id) =>
+      origins.pipe(
+        Ref.get,
+        Effect.map((kept) => Option.fromNullishOr(kept.get(id))),
+      ),
   };
 });
 
@@ -315,9 +320,7 @@ export const make = <R>(
       // The program is the sandbox's, so its context reads the sandbox
       // platform's environment (a Worker's bindings, …). Here the values are
       // the gateway's, which its entry put in the process environment.
-      sandbox.get = <T>(key: string) =>
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- bound values are read raw, never through Config (see unpackEnvValue)
-        Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T);
+      sandbox.get = <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>;
       yield* install({
         in: "gateway",
         self: { Type: options.type, LogicalId: gatewayId(sandbox.id) },

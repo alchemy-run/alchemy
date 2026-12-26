@@ -1,0 +1,186 @@
+---
+title: AgentCore Harness
+description: Run an AI process's sessions on an AgentCore Harness, AWS's own agent loop declared as configuration, with each session in a microVM and your tools answered by your program.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+An **AgentCore Harness** is an agent declared as configuration: a model, instructions, tools and memory. AWS runs the agent loop, each session in a microVM of its own with a file system and a shell. There's no agent code and no image to build, and the model can be any one Bedrock hosts.
+
+The word means two things here. AWS's harness is the agent itself, the resource `AWS.BedrockAgentCore.Harness`. An Alchemy [harness](/ai/harnesses) is whatever drives a process's turns. `AIAWS.AgentCoreHarness` is the second kind, driving the first: each turn of a process runs on AWS's agent, with that process's prose, model and tools.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["api harness"], phoneAreas: ["api", "harness"], colGap: 7 },
+    { id: "api", label: "Api", type: "Lambda Function · your app", parent: "account", icon: "square-function", areas: ["driver", "tool"] },
+    { id: "driver", label: "AgentCoreHarness", type: "AI.Harness", parent: "api", icon: "sparkles" },
+    { id: "tool", label: "count_lines", type: "your tool", parent: "api", icon: "wrench" },
+    { id: "harness", label: "MyAgent", type: "AgentCore Harness", parent: "account", tone: "accent", icon: "bot", specs: [["model", "us.anthropic.claude-sonnet-5-5"]], areas: ["s1 s2"] },
+    { id: "s1", label: "pr-142", type: "microVM", parent: "harness", dashed: true, icon: "cpu" },
+    { id: "s2", label: "pr-157", type: "microVM", parent: "harness", dashed: true, icon: "cpu" },
+  ]}
+  links={[
+    { from: "driver", to: "harness", label: "invokes a turn" },
+    { from: "driver", to: "tool", label: "calls" },
+  ]}
+  caption="Each session Api invokes gets a microVM of its own, where AWS's loop runs the turn with the shell and files there. When the model calls count_lines, the turn stops and the harness runs the tool in the Function."
+/>
+
+## Declare the Agent
+
+The agent runs as an execution role, which may call its model, read and write the memory the service makes for it, and write logs:
+
+```typescript title="src/Agent.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+
+export const Agent = Effect.gen(function* () {
+  const role = yield* AWS.IAM.Role("MyAgentRole", {
+    assumeRolePolicyDocument: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { Service: "bedrock-agentcore.amazonaws.com" },
+          Action: ["sts:AssumeRole"],
+        },
+      ],
+    },
+    inlinePolicies: {
+      agent: {
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+            Resource: [
+              "arn:aws:bedrock:*:*:inference-profile/*.anthropic.*",
+              "arn:aws:bedrock:*::foundation-model/anthropic.*",
+            ],
+          },
+          {
+            Effect: "Allow",
+            Action: ["bedrock-agentcore:*"],
+            Resource: ["arn:aws:bedrock-agentcore:*:*:memory/*"],
+          },
+          {
+            Effect: "Allow",
+            Action: ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+            Resource: ["*"],
+          },
+        ],
+      },
+    },
+  });
+  return yield* AWS.BedrockAgentCore.Harness("MyAgent", {
+    executionRoleArn: role.roleArn,
+    model: { bedrockModelConfig: { modelId: "us.anthropic.claude-sonnet-5-5" } },
+    maxIterations: 20,
+    timeoutSeconds: 300,
+  });
+});
+```
+
+`maxIterations` and `timeoutSeconds` bound a turn. Leave out `systemPrompt`: each turn sends the process's prose instead.
+
+## Run the Process on it
+
+The process is the same one any harness runs:
+
+```typescript title="src/Engineer.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { CountLines } from "./CountLines.tool.ts";
+
+export class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
+
+export const EngineerLive = Engineer.toLayer({
+  description: "Answer questions about a repository.",
+})`
+  Clone the repository with ${AI.Bash}, and read files with ${AI.Read}.
+  To size a file, call ${CountLines}.
+`;
+```
+
+`AIAWS.AgentCoreHarness` runs it on the agent, and `AIAWS.AgentCoreCodingTools` maps the coding tools onto the agent's own:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as Layer from "effect/Layer";
+import { Agent } from "./Agent.ts";
+import { CountLinesLive } from "./CountLines.tool.ts";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart, SmartLive } from "./Models.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(AIAWS.AgentCoreCodingTools, CountLinesLive, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(Layer.mergeAll(AIAWS.AgentCoreHarness({ agent: Agent }), SmartLive)),
+    ),
+  ),
+);
+```
+
+Provide `Live` to the Function that serves your app, and reach a session by its key, as [Claude Managed Agents](/aws/bedrock/managed-agents#talk-to-a-session) shows.
+
+## Where each Tool runs
+
+`AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write` are the agent's own `shell`, `read`, `edit` and `write`, in the session's microVM. It has no search tool: the model searches with `shell`. A turn allows only the tools its process mentions.
+
+When the model calls a tool of yours, the turn stops and hands the call to your program, which answers it and lets the turn go on. That tool reads the session's files through `AI.Sandbox`, which is the session's microVM:
+
+```typescript title="src/CountLines.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+export class CountLines extends AI.Tool<CountLines>()("count_lines", {
+  description: "Count the lines of a file in the working directory.",
+  parameters: Schema.Struct({ path: Schema.String }),
+  success: Schema.Struct({ lines: Schema.Number }),
+}) {}
+
+export const CountLinesLive = CountLines.make(
+  Effect.fn(function* ({ path }) {
+    const sandbox = yield* AI.Sandbox;
+    const text = yield* sandbox.readTextFile(path).pipe(Effect.orDie);
+    return { lines: text.trimEnd().split("\n").length };
+  }),
+);
+```
+
+## Keep transcripts across restarts
+
+The agent keeps each session's conversation. The Layer keeps the process's transcript, in memory unless you give it a table, as on [Claude Managed Agents](/aws/bedrock/managed-agents#keep-sessions-across-restarts):
+
+```typescript
+Layer.mergeAll(AIAWS.AgentCoreCodingTools, AIAWS.TableStorage(Sessions), CountLinesLive, AI.DefaultModel(Smart));
+```
+
+A session runs like any [AgentCore Runtime](/aws/bedrock/agentcore-runtime) session: it stops when idle and resumes on the next call, and its microVM's files go with it.
+
+## Without a Process
+
+`AWS.BedrockAgentCore.InvokeHarness` grants the caller's role the invocation, and streams what the agent says and does:
+
+```typescript
+// init
+const invoke = yield* AWS.BedrockAgentCore.InvokeHarness(agent);
+
+// runtime
+const response = yield* invoke({
+  runtimeSessionId: `support-${customerId}`.padEnd(33, "0"),
+  messages: [{ role: "user", content: [{ text: Redacted.make("Why was I charged twice?") }] }],
+});
+const text = yield* response.stream.pipe(
+  Stream.map((event) => {
+    const delta = event.contentBlockDelta?.delta.text;
+    return delta ? Redacted.value(delta) : "";
+  }),
+  Stream.mkString,
+);
+```
+
+A session's id is at least 33 characters. `AWS.BedrockAgentCore.HarnessEndpoint` keeps callers on one version of the agent.
+
+Next, [AgentCore Runtime](/aws/bedrock/agentcore-runtime) runs a loop of your own, such as Claude Code, in each session's microVM.

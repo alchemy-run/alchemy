@@ -258,7 +258,7 @@ const toEnvironment = (
     ...Object.entries(plain ?? {}).map(([name, value]) => ({ name, value })),
     ...Object.entries(secure ?? {}).map(([name, value]) => ({
       name,
-      secureValue: Redacted.value(value),
+      secureValue: value,
     })),
   ];
   return variables.length === 0 ? undefined : variables;

@@ -1,7 +1,7 @@
 import { ReadSecret } from "@alchemy.run/cloudflare/SecretsStore/ReadSecret";
 import type { Secret } from "@alchemy.run/cloudflare/SecretsStore/Secret";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import type * as Layer from "effect/Layer";
 import { KeyWrap, rootKeyWrap } from "../KeyWrap.ts";
 
 /**
@@ -48,10 +48,9 @@ import { KeyWrap, rootKeyWrap } from "../KeyWrap.ts";
 export const SecretKeyWrap = <E = never, R = never>(
   secret: Secret | Effect.Effect<Secret, E, R>,
 ): Layer.Layer<KeyWrap, E, R | ReadSecret> =>
-  Layer.effect(
-    KeyWrap,
+  KeyWrap.layer(
     Effect.gen(function* () {
       const root = yield* ReadSecret(Effect.isEffect(secret) ? yield* secret : secret);
-      return rootKeyWrap(root.get());
+      return yield* rootKeyWrap(root.get());
     }),
   );

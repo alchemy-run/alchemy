@@ -2,7 +2,7 @@ import * as Railway from "@alchemy.run/railway";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
-import { Railway as RailwayApi } from "@distilled.cloud/railway";
+import { type EnvironmentConfig, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as Provider from "alchemy/Provider";
 import { noopSession } from "alchemy/Report";
 import * as Effect from "effect/Effect";
@@ -62,7 +62,7 @@ const createService = Query.fn(
 
 const deleteService = Query.fn((id: string) => RailwayApi.serviceDelete({ id }));
 
-const commitEnvironmentPatch = Query.fn((environmentId: string, patch: unknown) =>
+const commitEnvironmentPatch = Query.fn((environmentId: string, patch: EnvironmentConfig) =>
   RailwayApi.environmentPatchCommit({ environmentId, patch }),
 );
 

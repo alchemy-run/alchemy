@@ -1,4 +1,5 @@
 import * as aiGateway from "@distilled.cloud/cloudflare/ai-gateway";
+import * as aiGatewayUnstable from "@distilled.cloud/cloudflare/unstable/ai_gateway";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -373,7 +374,7 @@ export const DynamicRoutingProvider = () =>
       // create) by recovering the existing route by name.
       const routeId =
         observed?.id ??
-        (yield* aiGateway
+        (yield* aiGatewayUnstable
           .createDynamicRouting({
             accountId,
             gatewayId,
@@ -391,15 +392,15 @@ export const DynamicRoutingProvider = () =>
 
       // Sync — observed cloud state is the diff baseline. Creation above
       // auto-deploys version 1, so a fresh `get` covers all paths.
-      const current = yield* aiGateway.getDynamicRouting({
+      const current = yield* aiGatewayUnstable.getDynamicRouting({
         accountId,
         gatewayId,
         id: routeId,
       });
 
       if (current.name !== name) {
-        yield* aiGateway
-          .patchDynamicRouting({
+        yield* aiGatewayUnstable
+          .updateDynamicRouting({
             accountId,
             gatewayId,
             id: routeId,
@@ -420,14 +421,14 @@ export const DynamicRoutingProvider = () =>
                 if (holder === undefined || holder.id === routeId) {
                   return yield* error;
                 }
-                yield* aiGateway
+                yield* aiGatewayUnstable
                   .deleteDynamicRouting({
                     accountId,
                     gatewayId,
                     id: holder.id,
                   })
                   .pipe(Effect.catchTag("RouteNotFound", () => Effect.void));
-                yield* aiGateway.patchDynamicRouting({
+                yield* aiGatewayUnstable.updateDynamicRouting({
                   accountId,
                   gatewayId,
                   id: routeId,
@@ -442,13 +443,13 @@ export const DynamicRoutingProvider = () =>
       // draft version naturally shows up as drift and gets re-deployed.
       const observedElements = elementsOf(current);
       if (!deepEqual(observedElements, desired)) {
-        const version = yield* aiGateway.createVersionDynamicRouting({
+        const version = yield* aiGatewayUnstable.createDynamicRoutingVersion({
           accountId,
           gatewayId,
           id: routeId,
           elements: desired,
         });
-        yield* aiGateway.createDeploymentDynamicRouting({
+        yield* aiGatewayUnstable.createDynamicRoutingDeployment({
           accountId,
           gatewayId,
           id: routeId,
@@ -458,7 +459,7 @@ export const DynamicRoutingProvider = () =>
 
       // Return — re-read the final state so attributes reflect the
       // deployed version, not stale intermediate responses.
-      const final = yield* aiGateway.getDynamicRouting({
+      const final = yield* aiGatewayUnstable.getDynamicRouting({
         accountId,
         gatewayId,
         id: routeId,
@@ -466,7 +467,7 @@ export const DynamicRoutingProvider = () =>
       return toAttributes(final, accountId);
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* aiGateway
+      yield* aiGatewayUnstable
         .deleteDynamicRouting({
           accountId: output.accountId,
           gatewayId: output.gatewayId,
@@ -485,7 +486,7 @@ export const DynamicRoutingProvider = () =>
       // Routes are scoped under a gateway and there is no account-wide
       // route list, so fan out: enumerate every account gateway, then
       // exhaustively list each gateway's routes.
-      const gateways = yield* aiGateway.listAiGateways.pages({ accountId }).pipe(
+      const gateways = yield* aiGateway.listGateways.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) => Array.from(chunk).flatMap((page) => page.result ?? [])),
       );
@@ -520,7 +521,7 @@ const listRoutes = (accountId: string, gatewayId: string) =>
     const perPage = 50;
     const ids: string[] = [];
     for (let page = 1; ; page++) {
-      const response = yield* aiGateway.listDynamicRoutings({
+      const response = yield* aiGatewayUnstable.listDynamicRouting({
         accountId,
         gatewayId,
         page,
@@ -544,7 +545,7 @@ const listRoutes = (accountId: string, gatewayId: string) =>
  * deleted) to `undefined`.
  */
 const getRoute = (accountId: string, gatewayId: string, id: string) =>
-  aiGateway.getDynamicRouting({ accountId, gatewayId, id }).pipe(
+  aiGatewayUnstable.getDynamicRouting({ accountId, gatewayId, id }).pipe(
     Effect.catchTags({
       RouteNotFound: () => Effect.undefined,
       GatewayNotFound: () => Effect.undefined,
@@ -556,7 +557,7 @@ const getRoute = (accountId: string, gatewayId: string, id: string) =>
  * missing parent gateway means the route is gone too.
  */
 const findByName = (accountId: string, gatewayId: string, name: string) =>
-  aiGateway.listDynamicRoutings({ accountId, gatewayId, perPage: 50 }).pipe(
+  aiGatewayUnstable.listDynamicRouting({ accountId, gatewayId, perPage: 50 }).pipe(
     Effect.map((list) => list.data.routes.find((r) => r.name === name)),
     Effect.catchTag("GatewayNotFound", () => Effect.undefined),
   );
@@ -571,11 +572,11 @@ const createRouteName = (id: string, name: string | undefined) =>
  * distilled schema types it `unknown` because the public spec wrongly
  * declares it a string).
  */
-const elementsOf = (route: aiGateway.GetDynamicRoutingResponse): RouteElement[] =>
+const elementsOf = (route: aiGatewayUnstable.GetDynamicRoutingResponse): RouteElement[] =>
   (route.version.data ?? []) as RouteElement[];
 
 const toAttributes = (
-  route: aiGateway.GetDynamicRoutingResponse,
+  route: aiGatewayUnstable.GetDynamicRoutingResponse,
   accountId: string,
 ): GatewayDynamicRoutingAttributes => ({
   routeId: route.id,

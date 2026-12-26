@@ -1,7 +1,6 @@
 import * as automation from "@distilled.cloud/azure/automation";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
 /** Observe an Automation account; `undefined` when it does not exist. */
@@ -76,10 +75,6 @@ export const sameRecord = (
 export const childNuke = {
   dependsOn: ["Azure.Automation.AutomationAccount", "Azure.Resources.ResourceGroup"],
 };
-
-/** Plain value of a secret prop (state may hold it unwrapped). */
-export const reveal = (value: unknown): unknown =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** Text equality where empty and absent are the same. */
 export const sameText = (a: string | null | undefined, b: string | null | undefined) =>

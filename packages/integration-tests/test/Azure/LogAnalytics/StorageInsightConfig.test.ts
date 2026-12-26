@@ -6,7 +6,6 @@ import * as storage from "@distilled.cloud/azure/storage";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { secret } from "../secret.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -42,7 +41,7 @@ const accountKeys = (resourceGroupName: string, accountName: string) =>
       resourceGroupName,
       accountName,
     });
-    return (result.keys ?? []).map((key) => secret(key.value!));
+    return (result.keys ?? []).map((key) => key.value!);
   });
 
 const program = (config?: { name?: string; key: Redacted.Redacted<string>; tables: string[] }) =>

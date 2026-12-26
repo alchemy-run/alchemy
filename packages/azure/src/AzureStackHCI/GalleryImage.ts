@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -20,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -60,7 +62,7 @@ export interface GalleryImageProps {
    * storage blob URL. Changing it replaces the image.
    * @default not set
    */
-  imagePath?: string;
+  imagePath?: Redacted.Redacted<string>;
   /**
    * ARM ID of the storage container that stores the image. Changing it
    * replaces the image.
@@ -213,7 +215,8 @@ export const GalleryImageProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameId(news.resourceGroup, output.resourceGroup) ||
         (news.name !== undefined && !sameId(news.name, output.galleryImageName)) ||

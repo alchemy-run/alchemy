@@ -223,36 +223,35 @@ export const domainClass = Effect.fn(function* (
      * declared as retiring (`retiring` says how): it has no binding of its own,
      * and the deploy keeps it only while the Worker has it.
      */
-    object: (
+    object: Effect.fn(function* (
       route: string,
       impl: ObjectImpl,
       legacy: ReadonlyArray<LegacyClass> = [],
       retiring: ReadonlyArray<RetiringClass> = [],
-    ) =>
-      Effect.gen(function* () {
-        shared.routes.set(route, impl);
-        if (shared.movers.has(route)) return routeView(shared.namespace, route);
-        // At deploy time every old class is declared, and the upload keeps the one
-        // the Worker has while it still holds objects (see `Migration.ts`). At
-        // runtime only a class the upload kept has a binding: declaring another
-        // would fail.
-        const kept = globalThis.__ALCHEMY_RUNTIME__
-          ? legacy.filter(({ binding }) => shared.env?.[binding] !== undefined)
-          : legacy;
-        const mover = kept[0];
-        if (mover === undefined) return routeView(shared.namespace, route);
-        shared.movers.set(route, mover.binding);
-        shared.retiring.push(...retiring);
-        for (const old of kept)
-          yield* declare(
-            old.binding,
-            old.binding === old.className ? {} : { className: old.className },
-            legacyObject(shared, route, impl),
-            // Bound by the Worker deploy, only while the Worker has it.
-            { bind: false },
-          );
-        return routeView(shared.namespace, route);
-      }),
+    ) {
+      shared.routes.set(route, impl);
+      if (shared.movers.has(route)) return routeView(shared.namespace, route);
+      // At deploy time every old class is declared, and the upload keeps the one
+      // the Worker has while it still holds objects (see `Migration.ts`). At
+      // runtime only a class the upload kept has a binding: declaring another
+      // would fail.
+      const kept = globalThis.__ALCHEMY_RUNTIME__
+        ? legacy.filter(({ binding }) => shared.env?.[binding] !== undefined)
+        : legacy;
+      const mover = kept[0];
+      if (mover === undefined) return routeView(shared.namespace, route);
+      shared.movers.set(route, mover.binding);
+      shared.retiring.push(...retiring);
+      for (const old of kept)
+        yield* declare(
+          old.binding,
+          old.binding === old.className ? {} : { className: old.className },
+          legacyObject(shared, route, impl),
+          // Bound by the Worker deploy, only while the Worker has it.
+          { bind: false },
+        );
+      return routeView(shared.namespace, route);
+    }),
     /** The model's class, unscoped: see `Resolver.namespace`. */
     namespace: shared.namespace,
     /** Every route this code hosts in the model's class. */

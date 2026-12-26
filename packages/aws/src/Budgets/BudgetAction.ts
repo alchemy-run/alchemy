@@ -176,7 +176,7 @@ export interface BudgetAction extends Resource<
  *   },
  *   executionRoleArn: executionRole.roleArn,
  *   approvalModel: "MANUAL",
- *   subscribers: [{ subscriptionType: "EMAIL", address: "team@example.com" }],
+ *   subscribers: [{ subscriptionType: "EMAIL", address: Redacted.make("team@example.com") }],
  * });
  * ```
  *
@@ -199,7 +199,7 @@ export interface BudgetAction extends Resource<
  *   },
  *   executionRoleArn: executionRole.roleArn,
  *   approvalModel: "AUTOMATIC",
- *   subscribers: [{ subscriptionType: "EMAIL", address: "team@example.com" }],
+ *   subscribers: [{ subscriptionType: "EMAIL", address: Redacted.make("team@example.com") }],
  * });
  * ```
  *
@@ -281,12 +281,7 @@ const updatableSlice = (a: {
     // come back Redacted; unwrap so the observed-vs-desired comparison does
     // not see `<redacted>` and issue a dirty update on every reconcile.
     Subscribers: [...a.Subscribers]
-      .map(
-        (s) =>
-          `${s.SubscriptionType}:${
-            Redacted.isRedacted(s.Address) ? Redacted.value(s.Address) : s.Address
-          }`,
-      )
+      .map((s) => `${s.SubscriptionType}:${Redacted.value(s.Address)}`)
       .sort(),
   });
 

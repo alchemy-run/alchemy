@@ -17,6 +17,7 @@ import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -30,9 +31,11 @@ import {
   sharedWithOtherEnvironments,
   waitUntilDeleted,
 } from "./GraphQL.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
 import { waitOutVolumeCreateThrottle, withEnvironmentConfigLock } from "./transient.ts";
 
 const serviceFields = <E>(service: Query<Service, E>) => ({
@@ -140,7 +143,10 @@ const variableUpsert = Query.fn(
     serviceId: string;
     name: string;
     value: string;
-  }) => Railway.variableUpsert({ input: { ...input, skipDeploys: true } }),
+  }) =>
+    Railway.variableUpsert({
+      input: { ...input, value: Redacted.make(input.value), skipDeploys: true },
+    }),
 );
 
 /**
@@ -210,7 +216,7 @@ export interface MySQLProps {
    * password is generated on first create and stored as
    * `MYSQL_ROOT_PASSWORD`. Create-only.
    */
-  password?: Redacted.Redacted<string> | string;
+  password?: Redacted.Redacted<string>;
   /**
    * Initial database name. Create-only.
    *
@@ -261,12 +267,12 @@ export type MySQL = Resource<
      * Private MySQL URI (`{name}.railway.internal:3306`). Prefer
      * {@link ConnectMySQL} from a {@link Service}.
      */
-    connectionUri: string;
+    connectionUri: Redacted.Redacted<string>;
     /**
      * Public TCP-proxy URI. Empty when `public` is false. Use this from
      * the laptop / deploy-time migrations.
      */
-    publicConnectionUri: string;
+    publicConnectionUri: Redacted.Redacted<string>;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
   },
@@ -375,6 +381,29 @@ const MySQLResource = Resource<MySQL>("Railway.MySQL");
  * });
  * ```
  *
+ * ### Connection URIs are Redacted
+ * `connectionUri` and `publicConnectionUri` are `Redacted<string>`, so
+ * state encryption seals them and logs print `<redacted>`. Bound into a
+ * host's `env`, they arrive as the plain URI. Anywhere else, unwrap them
+ * with `Redacted.value`.
+ *
+ * **Example:** Bind the URI into env
+ * ```typescript
+ * const ping = yield* Railway.Function("Ping", {
+ *   project: site,
+ *   main: "./src/ping.ts",
+ *   env: { MYSQL_URL: db.connectionUri }, // a plain string in process.env
+ * });
+ * ```
+ *
+ * **Example:** Read the plain URI at deploy time
+ * ```typescript
+ * import * as Output from "alchemy/Output";
+ * import * as Redacted from "effect/Redacted";
+ *
+ * const url = db.publicConnectionUri.pipe(Output.map(Redacted.value));
+ * ```
+ *
  * ### Image
  * Default is official MySQL 9. Pass `image` to pin another tag.
  *
@@ -475,9 +504,6 @@ const environmentIdOf = (value: unknown): string | undefined => {
     ? rec.environmentId
     : undefined;
 };
-
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 const generatePassword = Effect.sync(() => {
   const bytes = randomBytes(16);
@@ -585,6 +611,7 @@ const desiredVariables = (input: {
 
 const toAttrs = (input: {
   service: CloudService;
+  region: string | undefined;
   instance: CloudAttributeInstance | undefined;
   volume: CloudInstance | undefined;
   proxy: CloudProxy | undefined;
@@ -603,7 +630,7 @@ const toAttrs = (input: {
     projectId: input.projectId,
     environmentId: input.environmentId,
     image: input.instance?.source?.image ?? undefined,
-    region: input.instance?.region ?? undefined,
+    region: input.region,
     volumeId: input.volume?.volumeId || input.volume?.volume.id || "",
     volumeInstanceId: input.volume?.id ?? "",
     tcpProxyId: input.proxy?.id,
@@ -611,7 +638,7 @@ const toAttrs = (input: {
     tcpProxyPort: proxyPort,
     user: input.user,
     database: input.database,
-    connectionUri:
+    connectionUri: Redacted.make(
       input.password.length > 0
         ? privateConnectionUri({
             user: input.user,
@@ -620,11 +647,12 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
-    publicConnectionUri:
+    ),
+    publicConnectionUri: Redacted.make(
       input.password.length > 0 &&
-      domain !== undefined &&
-      domain.length > 0 &&
-      proxyPort !== undefined
+        domain !== undefined &&
+        domain.length > 0 &&
+        proxyPort !== undefined
         ? publicConnectionUri({
             user: input.user,
             password: input.password,
@@ -633,6 +661,7 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
+    ),
     deploymentId: input.instance?.latestDeployment?.id,
   };
 };
@@ -710,7 +739,7 @@ const deleteProxy = (id: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -906,9 +935,16 @@ const readMySQLAttributes = Effect.fn(function* ({
     resolvedProjectId.length > 0 && resolvedEnvId.length > 0
       ? yield* listVariableMap(resolvedProjectId, resolvedEnvId, found.id)
       : {};
+  const region = yield* readServiceRegion({
+    environmentId: resolvedEnvId,
+    projectId: resolvedProjectId,
+    serviceId: found.id,
+    legacy: instance?.region,
+  });
   const attrs = toAttrs({
     service: found,
     instance,
+    region,
     volume,
     proxy,
     projectId: resolvedProjectId,
@@ -934,9 +970,20 @@ export const MySQLProvider = () =>
       const projectChanged = nextProject !== undefined && nextProject !== output.projectId;
       const nextEnv = environmentIdOf(news.environment);
       const environmentChanged = nextEnv !== undefined && nextEnv !== output.environmentId;
-      const regionChanged = news.region !== undefined && news.region !== output.region;
+      // Railway reports no region for some instances; an unobserved region
+      // is not a change, or every deploy would replace the database.
+      const regionChanged =
+        news.region !== undefined && output.region !== undefined && news.region !== output.region;
       if (projectChanged || environmentChanged || regionChanged) {
         return { action: "replace" as const };
+      }
+      // State written before the URIs were Redacted holds them as plain
+      // strings, password included. Re-observe so they are stored Redacted.
+      if (
+        !Redacted.isRedacted(output.connectionUri) ||
+        !Redacted.isRedacted(output.publicConnectionUri)
+      ) {
+        return { action: "update" as const };
       }
       return undefined;
     }),
@@ -997,6 +1044,7 @@ export const MySQLProvider = () =>
                       toAttrs({
                         service,
                         instance,
+                        region: instance.region ?? undefined,
                         projectId: project.projectId,
                         environmentId,
                         volume: volumes.find((row) => row.serviceId === service.id),
@@ -1058,7 +1106,7 @@ export const MySQLProvider = () =>
         DEFAULT_MYSQL_DATABASE;
       const password =
         passwordFromVars(existingVars) ??
-        (props.password !== undefined ? unwrapSecret(props.password) : undefined) ??
+        (props.password !== undefined ? Redacted.value(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 
@@ -1066,7 +1114,13 @@ export const MySQLProvider = () =>
 
       if (current === undefined) {
         const created = yield* serviceCreate({
-          input: { projectId, environmentId, name, source: { image: sourceImage }, variables },
+          input: {
+            projectId,
+            environmentId,
+            name,
+            source: { image: sourceImage },
+            variables: Redacted.make(variables),
+          },
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }
@@ -1090,12 +1144,10 @@ export const MySQLProvider = () =>
 
       const observedImage = instance?.source?.image ?? undefined;
       const imageChanged = sourceImage !== undefined && !sameImage(observedImage, sourceImage);
-      const observedRegion = instance?.region ?? undefined;
-      const regionChanged = props.region !== undefined && props.region !== observedRegion;
       const sleepOn = instance?.sleepApplication !== false;
       const observedStart = instance?.startCommand ?? undefined;
       const startChanged = startCommand !== undefined && observedStart !== startCommand;
-      if (imageChanged || regionChanged || sleepOn || startChanged) {
+      if (imageChanged || sleepOn || startChanged) {
         yield* withEnvironmentConfigLock(
           environmentId,
           serviceInstanceUpdate({
@@ -1103,7 +1155,6 @@ export const MySQLProvider = () =>
             serviceId: current.id,
             input: {
               ...(imageChanged ? { source: { image: sourceImage } } : {}),
-              ...(regionChanged ? { region: props.region } : {}),
               ...(sleepOn ? { sleepApplication: false } : {}),
               ...(startChanged ? { startCommand } : {}),
             },
@@ -1112,6 +1163,16 @@ export const MySQLProvider = () =>
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
+
+      // Placement lives in `deploy.multiRegionConfig`; `ServiceInstance.region`
+      // is often null, so it can't be written or compared directly.
+      const region = yield* syncServiceRegion({
+        environmentId,
+        projectId,
+        serviceId: current.id,
+        region: props.region,
+        legacy: instance?.region,
+      });
 
       const envChanged = yield* syncEnv({
         projectId,
@@ -1241,6 +1302,7 @@ export const MySQLProvider = () =>
       return toAttrs({
         service: current,
         instance,
+        region,
         volume,
         proxy,
         projectId,
@@ -1329,4 +1391,7 @@ export const MySQLProvider = () =>
         yield* waitUntilDeleted("Volume", output.volumeId, check);
       }
     }),
+
+    logs: ({ output, options }) => serviceLogs(output, options),
+    tail: ({ output }) => serviceTail(output),
   });

@@ -16,7 +16,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
-import { subsetDiffers } from "alchemy/Util/equal";
+import { sameValue, subsetDiffers } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { fromWire, toWire } from "./internal/case.ts";
@@ -240,17 +240,17 @@ export interface AccountPersonProps {
    * returns it, so a deploy sends it when the person has none on file or
    * the value changed since the last deploy.
    */
-  idNumber?: string | Redacted.Redacted<string>;
+  idNumber?: Redacted.Redacted<string>;
   /**
    * Secondary government id number, where the person's country requires
    * one. Write-only, like `idNumber`.
    */
-  idNumberSecondary?: string | Redacted.Redacted<string>;
+  idNumberSecondary?: Redacted.Redacted<string>;
   /**
    * Last 4 digits of the person's SSN (US only). Write-only, like
    * `idNumber`.
    */
-  ssnLast4?: string | Redacted.Redacted<string>;
+  ssnLast4?: Redacted.Redacted<string>;
   /**
    * User-defined metadata. Alchemy ownership keys (`alchemy_stack` /
    * `alchemy_stage` / `alchemy_id`) are merged in automatically. Keys may
@@ -499,9 +499,6 @@ const fileIdOf = (file: unknown): string | undefined =>
       ? file.id
       : undefined;
 
-const secretOf = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Wire fields for the details set in the props, or only those that changed. */
 const detailsToWire = (
   news: AccountPersonProps,
@@ -523,9 +520,9 @@ const detailsToWire = (
       if (desired === undefined) return [];
       const onFile = current?.[provided] === true;
       const previous = olds?.[key];
-      const unchanged = previous !== undefined && secretOf(previous) === secretOf(desired);
+      const unchanged = previous !== undefined && sameValue(previous, desired);
       if (current !== undefined && onFile && unchanged) return [];
-      return [[wire, secretOf(desired)]];
+      return [[wire, Redacted.value(desired)]];
     }),
   );
   return { ...toWire<Record<string, unknown>>(details), ...secrets };

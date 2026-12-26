@@ -40,7 +40,7 @@ export type TaxonomyProps = {
    * Region (`us-central1`, `us`, …). Immutable — changing it replaces
    * the taxonomy. Policy Tag Manager assigns the taxonomy id; it is not
    * chosen by the caller.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**

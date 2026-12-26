@@ -6,6 +6,7 @@ import type { TestApi as VitestTestApi } from "@alchemy.run/test/Vitest";
 import * as Cause from "effect/Cause";
 import type { ConfigError } from "effect/Config";
 import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as EffectExit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -15,6 +16,7 @@ import * as Destroy from "@/Destroy.ts";
 import * as Alchemy from "@/index.ts";
 import * as Output from "@/Output.ts";
 import * as Plan from "@/Plan.ts";
+import * as Provider from "@/Provider.ts";
 import * as Stack from "@/Stack.ts";
 import { Stage } from "@/Stage.ts";
 import * as State from "@/State/index.ts";
@@ -603,6 +605,43 @@ describe("state store init during deploy", { tags: ["unit", "local"] }, () => {
       expect(Cause.pretty(exit.cause)).toContain("providers failed");
       expect(Cause.pretty(exit.cause)).not.toContain("state failed");
     }
+  });
+
+  // `AWS.state()` merges the AWS environment into the stack, and a provider
+  // whose `read`/`diff` calls AWS reads credentials from there (#4411).
+  it("keeps the services the state layer merges into the stack", async () => {
+    class Ambient extends Context.Service<Ambient, string>()("test/Stack/Ambient") {}
+    const seen: Array<string> = [];
+    const provider = Provider.succeed(TestResource, {
+      list: () => Effect.succeed([]),
+      read: Effect.fn(function* () {
+        seen.push(`read:${yield* Ambient}`);
+        return undefined;
+      }),
+      diff: Effect.fn(function* () {
+        seen.push(`diff:${yield* Ambient}`);
+      }),
+      reconcile: Effect.fn(function* ({ news = {} }) {
+        return { string: news.string ?? "", stringArray: [], env: {}, replaceString: "" } as any;
+      }),
+      delete: Effect.fn(function* () {}),
+    });
+    const store = State.InMemoryService();
+    const stack = Alchemy.Stack(
+      "StateMergedServices",
+      {
+        // `Ambient` is satisfied only by the state layer, as with `AWS.state()`.
+        providers: provider as Layer.Layer<Provider.Provider<TestResource>, never, any>,
+        state: Layer.succeed(State.State, store).pipe(
+          Layer.provideMerge(Layer.succeed(Ambient, "from-state")),
+        ),
+      },
+      Effect.map(TestResource("Merged", { string: "a" }), (r) => ({ string: r.string })),
+    );
+    await Effect.runPromise(deploy({ stack, stage: "merged" }));
+    await Effect.runPromise(deploy({ stack, stage: "merged" }));
+    expect(seen).toContain("read:from-state");
+    expect(seen).toContain("diff:from-state");
   });
 
   it("hands the planner the state store's own failure", async () => {

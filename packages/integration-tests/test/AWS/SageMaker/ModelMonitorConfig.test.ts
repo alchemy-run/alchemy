@@ -8,7 +8,6 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as bedrock from "@distilled.cloud/aws/bedrock";
 import * as sagemaker from "@distilled.cloud/aws/sagemaker";
-import * as preview from "@distilled.cloud/aws/unstable/sagemaker";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -27,7 +26,7 @@ test.provider(
   () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(
-        preview.getModelMonitorConfig({
+        sagemaker.getModelMonitorConfig({
           ModelMonitorConfigNameOrArn: "alchemy-nonexistent-monitor-probe",
         }),
       );
@@ -62,7 +61,7 @@ test.provider(
       expect(pretty).toContain(`Endpoint [${endpointName}] does not exist`);
 
       // Nothing is attached to the endpoint name the deploy asked for.
-      const attached = yield* preview.listModelMonitorConfigs({
+      const attached = yield* sagemaker.listModelMonitorConfigs({
         TargetType: "SageMakerEndpoint",
         TargetName: endpointName,
       });
@@ -74,7 +73,7 @@ test.provider(
 );
 
 const findMonitor = (name: string) =>
-  preview
+  sagemaker
     .getModelMonitorConfig({ ModelMonitorConfigNameOrArn: name })
     .pipe(Effect.catchTag("ResourceNotFound", () => Effect.succeed(undefined)));
 

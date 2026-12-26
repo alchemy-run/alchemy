@@ -27,9 +27,7 @@ export const REDIS_URL_ENV = "REDIS_URL";
  * NOT exported from `index.ts`.
  */
 
-const redisUrlFromEnv = Config.Redacted(REDIS_URL_ENV).pipe(
-  Effect.map((value) => Redacted.value(value)),
-);
+const redisUrlFromEnv = Config.Redacted(REDIS_URL_ENV);
 
 const endpointOf = (instance: Instance) =>
   Output.map(
@@ -61,9 +59,11 @@ const authGrantOf = (instance: Instance) =>
   );
 
 const withPassword = (endpoint: string, password: string) =>
-  password.length === 0
-    ? endpoint
-    : endpoint.replace("://", `://:${encodeURIComponent(password)}@`);
+  Redacted.make(
+    password.length === 0
+      ? endpoint
+      : endpoint.replace("://", `://:${encodeURIComponent(password)}@`),
+  );
 
 export const makeRedisBinding = <Client>(options: {
   tag: string;
@@ -102,7 +102,7 @@ export const makeRedisBinding = <Client>(options: {
                 typeof name === "string" && name.length > 0
                   ? yield* getAuthString({ name })
                   : undefined;
-              cachedPassword = auth?.authString ?? "";
+              cachedPassword = auth?.authString ? Redacted.value(auth.authString) : "";
               return cachedPassword;
             }),
       );

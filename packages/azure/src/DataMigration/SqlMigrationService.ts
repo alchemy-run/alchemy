@@ -21,7 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -168,8 +168,8 @@ const toAttrs = (
   location: service.location,
   provisioningState: service.properties?.provisioningState,
   integrationRuntimeState: service.properties?.integrationRuntimeState,
-  authKey1: keys?.authKey1 ? secret(keys.authKey1) : undefined,
-  authKey2: keys?.authKey2 ? secret(keys.authKey2) : undefined,
+  authKey1: keys?.authKey1 ? keys.authKey1 : undefined,
+  authKey2: keys?.authKey2 ? keys.authKey2 : undefined,
   tags: userTags(service.tags),
 });
 
@@ -191,7 +191,8 @@ export const SqlMigrationServiceProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         (news.name !== undefined &&

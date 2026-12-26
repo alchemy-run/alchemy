@@ -1,3 +1,10 @@
+import * as Compare from "@alchemy.run/symbolic/Compare";
+import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
+import type * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Solve from "@alchemy.run/symbolic/Solve";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
+import type { Eval, Module, Node, V } from "@alchemy.run/symbolic/Value";
+import * as Value from "@alchemy.run/symbolic/Value";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -9,14 +16,8 @@ import type * as Compaction from "../../Compaction.ts";
 import type * as Rewrite from "../../Rewrite.ts";
 import type { Verdict } from "./Check.ts";
 import * as Check from "./Check.ts";
-import * as Compare from "./Compare.ts";
 import * as Induction from "./Induction.ts";
-import type { Interpreter } from "./Interpreter.ts";
 import * as Paths from "./Paths.ts";
-import type * as Smt from "./Smt.ts";
-import * as Symbolic from "./Symbolic.ts";
-import type { Eval, Module, Node, V } from "./Value.ts";
-import * as Value from "./Value.ts";
 
 /** What a file passes to `Domain.Compaction` or `Domain.Rewrite`: the object, as written. */
 export interface Written {
@@ -102,15 +103,20 @@ export interface CompactionRow {
 }
 
 /** The events a roll-up gives for a state, in the interpreter's current run. */
-const rolled = (
+const rolled: (
   interpreter: Interpreter,
+
   definition: Paths.Definition,
+
   written: Written,
+
   state: V,
+
   id: V,
+
   version: V,
-): Eval<ReadonlyArray<V>> =>
-  Effect.gen(function* () {
+) => Eval<ReadonlyArray<V>> = Effect.fn(
+  function* (interpreter, definition, written, state, id, version) {
     const site = Paths.siteOf(written);
     const node = Paths.property(written, "rollup");
     if (!node) return yield* Value.notTranslated(site, `${written.name} has no rollup`);
@@ -126,7 +132,8 @@ const rolled = (
         `the rollup of ${written.name} gives something that is not a list of ${definition.name}'s events`,
       );
     return made.items;
-  });
+  },
+);
 
 /**
  * Take a roll-up from any state that satisfies every invariant, along every
@@ -213,8 +220,11 @@ export const compaction = Effect.fn(function* (
             _tag: "Unknown",
             reason: `the prover cannot compare the state the roll-up folds to with the one it was made from`,
           })
-        : Check.checkAt(solver, run, condition, (build) =>
-            Effect.gen(function* () {
+        : Check.checkAt(
+            solver,
+            run,
+            condition,
+            Effect.fn(function* (build) {
               const state = yield* build("state", taken.state);
               if (!Schema.is(aggregate.definition.state)(state))
                 return yield* Effect.fail(
@@ -241,7 +251,7 @@ export const compaction = Effect.fn(function* (
                   version,
                 ),
               );
-              if (Check.canon(after) === Check.canon(state))
+              if (Solve.canon(after) === Solve.canon(state))
                 return Check.notConfirmed(
                   `the solver found ${Symbolic.show(state)}, but the real roll-up folds back to it`,
                 );
@@ -286,11 +296,15 @@ export interface RewriteRow {
 }
 
 /** Each event as a rewrite leaves it: kept, replaced, or removed. */
-const rewritten = (
+export const rewritten: (
   interpreter: Interpreter,
+
   written: Written,
+
   events: ReadonlyArray<V>,
+
   input: V,
+
   on: {
     readonly id: V;
     readonly stream: V;
@@ -298,50 +312,49 @@ const rewritten = (
     readonly now: V;
     readonly commandId: V;
   },
-): Eval<ReadonlyArray<V>> =>
-  Effect.gen(function* () {
-    const site = Paths.siteOf(written);
-    const node = Paths.property(written, "events");
-    const handlers = node
-      ? yield* interpreter.evaluate(node, interpreter.moduleEnv(written.module))
-      : Value.obj({});
-    const made: Array<V> = [];
-    for (const [index, event] of events.entries()) {
-      const tag =
-        event._tag === "Obj" && event.brand?.kind === "Event" ? event.fields._tag : undefined;
-      if (tag?._tag !== "Str")
-        return yield* Value.notTranslated(site, "an event to rewrite is not an event");
-      const handler = yield* interpreter.member(handlers, tag.value, site);
-      if (handler._tag === "Undef") {
-        made.push(event);
-        continue;
-      }
-      const envelope = Value.obj({
-        id: on.id,
-        stream: on.stream,
-        seq:
-          on.version._tag === "Term"
-            ? Value.term("Int", `(+ ${on.version.term.text} ${index + 1})`)
-            : on.version,
-        at: on.now,
-        commandId: on.commandId,
-        correlationId: on.commandId,
-      });
-      const next = yield* Paths.strict(
-        interpreter.call(handler, [event, input, envelope], site),
-        site,
-        `${written.name} for ${tag.value}`,
-      );
-      if (next._tag === "Null") continue;
-      if (next._tag !== "Obj" || next.brand?.kind !== "Event")
-        return yield* Value.notTranslated(
-          site,
-          `${written.name} for ${tag.value} gives something that is not an event or null`,
-        );
-      made.push(next);
+) => Eval<ReadonlyArray<V>> = Effect.fn(function* (interpreter, written, events, input, on) {
+  const site = Paths.siteOf(written);
+  const node = Paths.property(written, "events");
+  const handlers = node
+    ? yield* interpreter.evaluate(node, interpreter.moduleEnv(written.module))
+    : Value.obj({});
+  const made: Array<V> = [];
+  for (const [index, event] of events.entries()) {
+    const tag =
+      event._tag === "Obj" && event.brand?.kind === "Event" ? event.fields._tag : undefined;
+    if (tag?._tag !== "Str")
+      return yield* Value.notTranslated(site, "an event to rewrite is not an event");
+    const handler = yield* interpreter.member(handlers, tag.value, site);
+    if (handler._tag === "Undef") {
+      made.push(event);
+      continue;
     }
-    return made;
-  });
+    const envelope = Value.obj({
+      id: on.id,
+      stream: on.stream,
+      seq:
+        on.version._tag === "Term"
+          ? Value.term("Int", `(+ ${on.version.term.text} ${index + 1})`)
+          : on.version,
+      at: on.now,
+      commandId: on.commandId,
+      correlationId: on.commandId,
+    });
+    const next = yield* Paths.strict(
+      interpreter.call(handler, [event, input, envelope], site),
+      site,
+      `${written.name} for ${tag.value}`,
+    );
+    if (next._tag === "Null") continue;
+    if (next._tag !== "Obj" || next.brand?.kind !== "Event")
+      return yield* Value.notTranslated(
+        site,
+        `${written.name} for ${tag.value} gives something that is not an event or null`,
+      );
+    made.push(next);
+  }
+  return made;
+});
 
 /** The fields of a state's schema, when it is a struct the prover holds as an object. */
 const fieldsOf = (state: V): ReadonlyArray<string> | undefined =>
@@ -376,15 +389,20 @@ interface Ran {
  * That state is any the rules allow that is the recorded one in every part
  * outside `differs`.
  */
-const taken = (
+const taken: (
   interpreter: Interpreter,
+
   definition: Paths.Definition,
+
   rewrite: Rewrite.Any,
+
   written: Written,
+
   source: Source,
+
   differs: ReadonlySet<string> | "all",
-): Eval<Ran | undefined> =>
-  Effect.gen(function* () {
+) => Eval<Ran | undefined> = Effect.fn(
+  function* (interpreter, definition, rewrite, written, source, differs) {
     const run = interpreter.current.run;
     const site = Paths.siteOf(definition);
     const ast = Symbolic.typeOf(definition.state);
@@ -475,7 +493,8 @@ const taken = (
       after,
       afterRewritten,
     };
-  });
+  },
+);
 
 /** Every path of one source, each run with `visit`. */
 const eachPath = Effect.fn(function* (
@@ -541,42 +560,41 @@ const differing = Effect.fn(function* (
         interpreter,
         nameOf(source),
         () => taken(interpreter, definition, rewrite, written, source, differs),
-        (outcome) =>
-          Effect.gen(function* () {
-            // Unread: nothing is known of what the rewrite leaves alone.
-            if (outcome._tag === "Stopped") {
-              whole = true;
-              return;
+        Effect.fn(function* (outcome) {
+          // Unread: nothing is known of what the rewrite leaves alone.
+          if (outcome._tag === "Stopped") {
+            whole = true;
+            return;
+          }
+          const { ran, run } = outcome;
+          const fields = fieldsOf(ran.after);
+          const others = fieldsOf(ran.afterRewritten);
+          if (!fields || !others) {
+            whole = true;
+            return;
+          }
+          // The rewritten events fold to another shape of the state: everything may differ.
+          if (!alike(ran.after, ran.afterRewritten)) {
+            found.add("_tag");
+            for (const key of [...fields, ...others]) found.add(key);
+            return;
+          }
+          const force = forcing(run);
+          for (const key of fields) {
+            if (found.has(key)) continue;
+            const a = ran.after._tag === "Obj" ? ran.after.fields[key] : undefined;
+            const b =
+              ran.afterRewritten._tag === "Obj" ? ran.afterRewritten.fields[key] : undefined;
+            const same = a && b ? formula(Compare.equals(a, b, force)) : undefined;
+            if (same === "true") continue;
+            if (same === undefined || same === "false") {
+              found.add(key);
+              continue;
             }
-            const { ran, run } = outcome;
-            const fields = fieldsOf(ran.after);
-            const others = fieldsOf(ran.afterRewritten);
-            if (!fields || !others) {
-              whole = true;
-              return;
-            }
-            // The rewritten events fold to another shape of the state: everything may differ.
-            if (!alike(ran.after, ran.afterRewritten)) {
-              found.add("_tag");
-              for (const key of [...fields, ...others]) found.add(key);
-              return;
-            }
-            const force = forcing(run);
-            for (const key of fields) {
-              if (found.has(key)) continue;
-              const a = ran.after._tag === "Obj" ? ran.after.fields[key] : undefined;
-              const b =
-                ran.afterRewritten._tag === "Obj" ? ran.afterRewritten.fields[key] : undefined;
-              const same = a && b ? formula(Compare.equals(a, b, force)) : undefined;
-              if (same === "true") continue;
-              if (same === undefined || same === "false") {
-                found.add(key);
-                continue;
-              }
-              const answer = yield* Check.solve(solver, run, same);
-              if (answer._tag !== "Unsat") found.add(key);
-            }
-          }),
+            const answer = yield* Solve.solve(solver, run, same);
+            if (answer._tag !== "Unsat") found.add(key);
+          }
+        }),
       );
       if (whole) return "all" as const;
     }
@@ -630,168 +648,157 @@ export const rewrite = Effect.fn(function* (
       interpreter,
       nameOf(source),
       () => taken(interpreter, definition, cls, written, source, differs),
-      (outcome) =>
-        Effect.gen(function* () {
-          if (outcome._tag === "Stopped") return all(outcome.verdict);
-          const { ran, run } = outcome;
-          if (run.bounds.size > 0) all(Induction.within({ _tag: "Proved" }, run));
-          const confirm =
-            (holds: (state: unknown) => boolean, what: string) =>
-            (build: Check.Build): Effect.Effect<Verdict, Verdict> =>
-              Effect.gen(function* () {
-                const state = yield* build("state", ran.state);
-                const other = yield* build("rewritten state", ran.other);
-                for (const [label, value] of [
-                  ["state", state],
-                  ["rewritten state", other],
-                ] as const) {
-                  if (!Schema.is(aggregate.definition.state)(value))
-                    return yield* Effect.fail(
-                      Check.notConfirmed(
-                        `the solver's ${label} ${Symbolic.show(value)} is not one the state's schema allows`,
-                      ),
-                    );
-                  for (const [name, rule] of Object.entries(real))
-                    if (
-                      !(yield* attempt(`${name} threw on the solver's ${label}`, () => rule(value)))
-                    )
-                      return yield* Effect.fail(
-                        Check.notConfirmed(
-                          `the solver's ${label} ${Symbolic.show(value)} already breaks ${name}, which the prover could not read`,
-                        ),
-                      );
-                }
-                const id = yield* build("id", ran.id);
-                const version = (yield* build("version", ran.version)) as number;
-                const { _tag: _name, ...given } = (yield* build("rewrite", ran.input)) as {
-                  readonly _tag: string;
-                };
-                const input = yield* attempt(
-                  `${written.name} refuses the solver's input ${Symbolic.show(given)}`,
-                  () =>
-                    new (cls as unknown as new (fields: object) => { readonly _tag: string })(
-                      given,
+      Effect.fn(function* (outcome) {
+        if (outcome._tag === "Stopped") return all(outcome.verdict);
+        const { ran, run } = outcome;
+        if (run.bounds.size > 0) all(Induction.within({ _tag: "Proved" }, run));
+        const confirm = (holds: (state: unknown) => boolean, what: string) =>
+          Effect.fn(function* (build: Check.Build): Effect.fn.Return<Verdict, Verdict> {
+            const state = yield* build("state", ran.state);
+            const other = yield* build("rewritten state", ran.other);
+            for (const [label, value] of [
+              ["state", state],
+              ["rewritten state", other],
+            ] as const) {
+              if (!Schema.is(aggregate.definition.state)(value))
+                return yield* Effect.fail(
+                  Check.notConfirmed(
+                    `the solver's ${label} ${Symbolic.show(value)} is not one the state's schema allows`,
+                  ),
+                );
+              for (const [name, rule] of Object.entries(real))
+                if (!(yield* attempt(`${name} threw on the solver's ${label}`, () => rule(value))))
+                  return yield* Effect.fail(
+                    Check.notConfirmed(
+                      `the solver's ${label} ${Symbolic.show(value)} already breaks ${name}, which the prover could not read`,
                     ),
-                );
-                let events: ReadonlyArray<{ readonly _tag: string }>;
-                let command: unknown = { _tag: written.name };
-                let now: DateTime.Utc | undefined;
-                if (source._tag === "Command") {
-                  const { _tag: tag, ...fields } = (yield* build("command", ran.command!)) as {
-                    readonly _tag: string;
-                  };
-                  const made = aggregate.definition.commands.find(
-                    (c) => c.tag === tag,
-                  ) as unknown as new (fields: object) => { readonly _tag: string };
-                  command = yield* attempt(
-                    `${tag} refuses the solver's input ${Symbolic.show(fields)}`,
-                    () => new made(fields),
                   );
-                  let context = Context.empty() as Context.Context<unknown>;
-                  for (const [key, entry] of run.contexts) {
-                    const value = yield* build(key, entry.value);
-                    context = Context.add(
-                      context,
-                      entry.tag as Context.Key<unknown, unknown>,
-                      value,
-                    );
-                  }
-                  now = (yield* build("now", ran.now!)) as DateTime.Utc;
-                  const commandId = (yield* build("commandId", ran.commandId!)) as string;
-                  const prediction = yield* attempt(`${tag} threw`, () =>
-                    Aggregate.predict(aggregate, state, command as { readonly _tag: string }, {
-                      now: now!,
-                      version,
-                      commandId,
-                      context: context as Context.Context<never>,
-                    }),
-                  );
-                  if (prediction._tag === "Rejected")
-                    return Check.notConfirmed(
-                      `the solver found ${Symbolic.show(command)} on ${Symbolic.show(state)}, but the real code rejects it`,
-                    );
-                  if (prediction._tag === "Unpredictable")
-                    return Check.notConfirmed(
-                      `the solver found ${Symbolic.show(command)} on ${Symbolic.show(state)}, but the real code fails on it: ${Cause.pretty(prediction.cause)}`,
-                    );
-                  events = prediction.events as ReadonlyArray<{ readonly _tag: string }>;
-                } else {
-                  events = yield* attempt(`the rollup of ${source.written.name} threw`, () =>
-                    (
-                      source.cls.definition.rollup as unknown as (
-                        state: unknown,
-                        ctx: unknown,
-                      ) => ReadonlyArray<{ readonly _tag: string }>
-                    )(state, { id, version }),
-                  );
-                }
-                const left = yield* attempt(`${written.name} threw`, () =>
-                  events.flatMap((event, index) => {
-                    const handler = handlers[event._tag];
-                    const next = handler
-                      ? handler(event, input, {
-                          id,
-                          stream: `${aggregate.aggregateName}/${String(id)}`,
-                          seq: version + index + 1,
-                          at: now ?? DateTime.makeUnsafe(0),
-                          commandId: "prove",
-                          correlationId: "prove",
-                        })
-                      : event;
-                    return next === null ? [] : [next];
-                  }),
-                );
-                const after = yield* attempt("evolve threw on the rewritten events", () =>
-                  realFold(aggregate, other, left, id, version),
-                );
-                if (yield* attempt(`${what} threw`, () => holds(after)))
-                  return Check.notConfirmed(
-                    `the solver found a history ${written.name} would break ${what} on, but the real code keeps it`,
-                  );
-                // Two states the rules allow, not a history: whether the rewrite can
-                // leave the second where the commands left the first is not known here.
-                return Check.notConfirmed(
-                  `on a recorded state ${Symbolic.show(state)} and a rewritten state ${Symbolic.show(other)}, ${
-                    source._tag === "Command"
-                      ? Symbolic.show(command)
-                      : `the roll-up of ${source.written.name}`
-                  } leaves ${left.length === 0 ? "nothing" : left.map(Symbolic.show).join(", ")} and the state ${Symbolic.show(after)}, which breaks ${what}. The proof does not know whether a history rewrites to that state: a sequence that does is looked for by Verify.model`,
-                );
-              });
-          for (const check of yield* Paths.checks(interpreter, definition, ran.afterRewritten).pipe(
-            Effect.catchTags({
-              NotTranslated: (error) =>
-                Effect.sync(() => {
-                  const unread = Induction.notRead(error);
-                  all(unread);
-                  return [] as ReadonlyArray<Paths.Check>;
-                }),
-              Infeasible: () => Effect.succeed([] as ReadonlyArray<Paths.Check>),
-              Rejected: () => Effect.succeed([] as ReadonlyArray<Paths.Check>),
-            }),
-          )) {
-            if (!names.includes(check.name)) continue;
-            const verdict: Verdict = Result.isFailure(check.condition)
-              ? Induction.notRead(check.condition.failure)
-              : yield* Check.checkAt(
-                  solver,
-                  run,
-                  check.condition.success,
-                  confirm(real[check.name]!, check.name),
-                );
-            verdicts.set(
-              check.name,
-              Induction.worse(verdicts.get(check.name)!, Induction.within(verdict, run)),
+            }
+            const id = yield* build("id", ran.id);
+            const version = (yield* build("version", ran.version)) as number;
+            const { _tag: _name, ...given } = (yield* build("rewrite", ran.input)) as {
+              readonly _tag: string;
+            };
+            const input = yield* attempt(
+              `${written.name} refuses the solver's input ${Symbolic.show(given)}`,
+              () =>
+                new (cls as unknown as new (fields: object) => { readonly _tag: string })(given),
             );
-          }
-          const fitting = yield* Check.checkAt(
-            solver,
-            run,
-            Symbolic.fits(ran.afterRewritten, stateAst, run),
-            confirm(Schema.is(aggregate.definition.state), "the state's schema"),
+            let events: ReadonlyArray<{ readonly _tag: string }>;
+            let command: unknown = { _tag: written.name };
+            let now: DateTime.Utc | undefined;
+            if (source._tag === "Command") {
+              const { _tag: tag, ...fields } = (yield* build("command", ran.command!)) as {
+                readonly _tag: string;
+              };
+              const made = aggregate.definition.commands.find(
+                (c) => c.tag === tag,
+              ) as unknown as new (fields: object) => { readonly _tag: string };
+              command = yield* attempt(
+                `${tag} refuses the solver's input ${Symbolic.show(fields)}`,
+                () => new made(fields),
+              );
+              let context = Context.empty() as Context.Context<unknown>;
+              for (const [key, entry] of run.contexts) {
+                const value = yield* build(key, entry.value);
+                context = Context.add(context, entry.tag as Context.Key<unknown, unknown>, value);
+              }
+              now = (yield* build("now", ran.now!)) as DateTime.Utc;
+              const commandId = (yield* build("commandId", ran.commandId!)) as string;
+              const prediction = yield* attempt(`${tag} threw`, () =>
+                Aggregate.predict(aggregate, state, command as { readonly _tag: string }, {
+                  now: now!,
+                  version,
+                  commandId,
+                  context: context as Context.Context<never>,
+                }),
+              );
+              if (prediction._tag === "Rejected")
+                return Check.notConfirmed(
+                  `the solver found ${Symbolic.show(command)} on ${Symbolic.show(state)}, but the real code rejects it`,
+                );
+              if (prediction._tag === "Unpredictable")
+                return Check.notConfirmed(
+                  `the solver found ${Symbolic.show(command)} on ${Symbolic.show(state)}, but the real code fails on it: ${Cause.pretty(prediction.cause)}`,
+                );
+              events = prediction.events as ReadonlyArray<{ readonly _tag: string }>;
+            } else {
+              events = yield* attempt(`the rollup of ${source.written.name} threw`, () =>
+                (
+                  source.cls.definition.rollup as unknown as (
+                    state: unknown,
+                    ctx: unknown,
+                  ) => ReadonlyArray<{ readonly _tag: string }>
+                )(state, { id, version }),
+              );
+            }
+            const left = yield* attempt(`${written.name} threw`, () =>
+              events.flatMap((event, index) => {
+                const handler = handlers[event._tag];
+                const next = handler
+                  ? handler(event, input, {
+                      id,
+                      stream: `${aggregate.aggregateName}/${String(id)}`,
+                      seq: version + index + 1,
+                      at: now ?? DateTime.makeUnsafe(0),
+                      commandId: "prove",
+                      correlationId: "prove",
+                    })
+                  : event;
+                return next === null ? [] : [next];
+              }),
+            );
+            const after = yield* attempt("evolve threw on the rewritten events", () =>
+              realFold(aggregate, other, left, id, version),
+            );
+            if (yield* attempt(`${what} threw`, () => holds(after)))
+              return Check.notConfirmed(
+                `the solver found a history ${written.name} would break ${what} on, but the real code keeps it`,
+              );
+            // Two states the rules allow, not a history: whether the rewrite can
+            // leave the second where the commands left the first is not known here.
+            return Check.notConfirmed(
+              `on a recorded state ${Symbolic.show(state)} and a rewritten state ${Symbolic.show(other)}, ${
+                source._tag === "Command"
+                  ? Symbolic.show(command)
+                  : `the roll-up of ${source.written.name}`
+              } leaves ${left.length === 0 ? "nothing" : left.map(Symbolic.show).join(", ")} and the state ${Symbolic.show(after)}, which breaks ${what}. The proof does not know whether a history rewrites to that state: a sequence that does is looked for by Verify.model`,
+            );
+          });
+        for (const check of yield* Paths.checks(interpreter, definition, ran.afterRewritten).pipe(
+          Effect.catchTags({
+            NotTranslated: (error) =>
+              Effect.sync(() => {
+                const unread = Induction.notRead(error);
+                all(unread);
+                return [] as ReadonlyArray<Paths.Check>;
+              }),
+            Infeasible: () => Effect.succeed([] as ReadonlyArray<Paths.Check>),
+            Rejected: () => Effect.succeed([] as ReadonlyArray<Paths.Check>),
+          }),
+        )) {
+          if (!names.includes(check.name)) continue;
+          const verdict: Verdict = Result.isFailure(check.condition)
+            ? Induction.notRead(check.condition.failure)
+            : yield* Check.checkAt(
+                solver,
+                run,
+                check.condition.success,
+                confirm(real[check.name]!, check.name),
+              );
+          verdicts.set(
+            check.name,
+            Induction.worse(verdicts.get(check.name)!, Induction.within(verdict, run)),
           );
-          fits = Induction.worse(fits, Induction.within(fitting, run));
-        }),
+        }
+        const fitting = yield* Check.checkAt(
+          solver,
+          run,
+          Symbolic.fits(ran.afterRewritten, stateAst, run),
+          confirm(Schema.is(aggregate.definition.state), "the state's schema"),
+        );
+        fits = Induction.worse(fits, Induction.within(fitting, run));
+      }),
     );
     rows.push({ step: nameOf(source), paths, fits, verdicts });
   }

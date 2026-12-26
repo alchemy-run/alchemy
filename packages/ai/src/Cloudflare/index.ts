@@ -6,6 +6,8 @@
  * @module
  */
 export * from "./DurableObjectSessions.ts";
+export * from "./DurableObjectWorkspaces.ts";
 export * from "./Eval.ts";
 export * from "./Model.ts";
 export * from "./Sandboxes.ts";
+export * from "./SnapshotWorkspaces.ts";

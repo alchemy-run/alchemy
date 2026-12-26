@@ -9,6 +9,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { subsetDiffers } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import { fromWire, toWire } from "./internal/case.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -146,9 +147,8 @@ const pick = (desired: unknown, observed: unknown): unknown => {
 
 /** Deep merge where `earlier` wins: a field captured once keeps its first value. */
 const mergeCaptured = (later: unknown, earlier: unknown): unknown => {
-  const isObject = (value: unknown): value is Record<string, unknown> =>
-    typeof value === "object" && value !== null && !Array.isArray(value);
-  if (!isObject(later) || !isObject(earlier)) return earlier !== undefined ? earlier : later;
+  if (!Predicate.isObject(later) || !Predicate.isObject(earlier))
+    return earlier !== undefined ? earlier : later;
   const keys = new Set([...Object.keys(later), ...Object.keys(earlier)]);
   return Object.fromEntries([...keys].map((key) => [key, mergeCaptured(later[key], earlier[key])]));
 };

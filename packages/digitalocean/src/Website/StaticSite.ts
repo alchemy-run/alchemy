@@ -13,7 +13,6 @@ import { App } from "../App.ts";
 import {
   appProps,
   DEFAULT_WEBSITE_PORT,
-  unwrapEnv,
   type FrameworkSiteProps,
   type Website,
 } from "./FrameworkSite.ts";
@@ -165,7 +164,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
         command: `${bun} ${servePath}`,
         cwd: path.dirname(servePath),
         env: {
-          ...unwrapEnv(props.env),
+          ...props.env,
           ALCHEMY_BUILD_HASH: build.hash.output as unknown as string,
           PORT: "0",
           HOST: "127.0.0.1",
@@ -178,7 +177,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       ...appProps(props, port),
       main: servePath,
       extraFiles: [{ source: outdir, dest: path.basename(outdir) }],
-      env: { ...unwrapEnv(props.env), PORT: String(port) },
+      env: { ...props.env, PORT: String(port) },
     });
     return { url: app.url, app } satisfies Website;
   }).pipe(Effect.orDie);

@@ -12,7 +12,7 @@ import * as Schedule from "effect/Schedule";
 export const outOfBandConfig = (accountId: string, name: string, origin: PublicOrigin) =>
   Effect.acquireRelease(
     hyperdrive
-      .createConfig({
+      .createHyperdrive({
         accountId,
         name,
         origin: {
@@ -21,7 +21,7 @@ export const outOfBandConfig = (accountId: string, name: string, origin: PublicO
           port: origin.port ?? 5432,
           database: origin.database,
           user: origin.user,
-          password: Redacted.value(origin.password),
+          password: origin.password,
         },
       })
       .pipe(
@@ -33,7 +33,7 @@ export const outOfBandConfig = (accountId: string, name: string, origin: PublicO
         }),
       ),
     (config) =>
-      hyperdrive.deleteConfig({ accountId, hyperdriveId: config.id }).pipe(
+      hyperdrive.deleteHyperdrive({ accountId, hyperdriveId: config.id }).pipe(
         Effect.catchTag("HyperdriveConfigNotFound", () => Effect.void),
         Effect.orDie,
       ),

@@ -209,7 +209,7 @@ export const IpsecTunnelProvider = () =>
         observed = yield* findByName(accountId, news.name);
       }
 
-      const psk = news.psk ? Redacted.value(news.psk) : undefined;
+      const psk = news.psk;
 
       // Ensure — create when missing.
       if (!observed) {
@@ -236,8 +236,9 @@ export const IpsecTunnelProvider = () =>
       // is a full PUT, so send everything, but skip the call on a no-op.
       // The PSK cannot be observed: it is dirty when the desired value
       // differs from the last-applied props.
-      const oldPsk = olds?.psk ? Redacted.value(olds.psk) : undefined;
-      const pskDirty = psk !== undefined && psk !== oldPsk;
+      const pskDirty =
+        psk !== undefined &&
+        (olds?.psk === undefined || Redacted.value(psk) !== Redacted.value(olds.psk));
       if (dirty(observed, news) || pskDirty) {
         const updated = yield* magicTransit.updateIpsecTunnel({
           accountId,

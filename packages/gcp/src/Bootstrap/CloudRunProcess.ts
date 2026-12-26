@@ -11,7 +11,9 @@ export const bootstrap = <E>(
   mode: ContainerMode,
 ) => {
   // Cloud Run injects PORT only into the ingress container.
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: sets the port the program's ConfigProvider reads, before any Effect runs
   if (mode === "server" && process.env.ALCHEMY_HTTP_PORT && !process.env.PORT) {
+    // oxlint-disable-next-line node/no-process-env -- bootstrap: sets the port the program's ConfigProvider reads, before any Effect runs
     process.env.PORT = process.env.ALCHEMY_HTTP_PORT;
   }
   return run(

@@ -15,12 +15,9 @@ import {
   getEnvRedactedRequired,
   mapPromptCancellation,
 } from "alchemy/Auth/Env";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Redacted from "effect/Redacted";
@@ -147,13 +144,17 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
       );
 
       const url = loginSessionUrl(code, { hostname });
-      const cancel = withAnonymous(cancelLoginSession(code)).pipe(Effect.catch(() => Effect.void));
+      const cancel = code.pipe(
+        cancelLoginSession,
+        withAnonymous,
+        Effect.catch(() => Effect.void),
+      );
 
       const token = yield* Interaction.browserLogin({
         provider: "Railway",
         url,
-        code,
-        waitFor: withAnonymous(pollLoginSessionToken(code)),
+        code: Redacted.value(code),
+        waitFor: code.pipe(pollLoginSessionToken, withAnonymous),
       }).pipe(
         mapPromptCancellation,
         Effect.onInterrupt(() => cancel),
@@ -238,7 +239,7 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
             Effect.map((values) => ({
               method: "stored" as const,
               token: Redacted.value(storedSecret(values.token) ?? Redacted.make("")),
-              apiBaseUrl: storedValueText(values.apiBaseUrl),
+              apiBaseUrl: reveal(values.apiBaseUrl),
             })),
             Effect.tap(() => Interaction.success("Railway: credentials saved.")),
           )

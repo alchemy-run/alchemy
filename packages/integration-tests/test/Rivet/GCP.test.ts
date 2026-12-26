@@ -15,7 +15,7 @@ import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { conformanceTests, waitForReady } from "../Cloudflare/Workers/conformance/spec.ts";
 import { CLASS_SECRET, ClassSecretConfig } from "./fixtures/class-secret.ts";
@@ -44,7 +44,7 @@ let joinable: { endpoint: string; token: Redacted.Redacted<string> };
 const program = (named: boolean) =>
   Effect.gen(function* () {
     const front = yield* Front;
-    const extra = yield* SecretManager.Secret("RustExtra", { value: "extra-value" });
+    const extra = yield* SecretManager.Secret("RustExtra", { value: Redacted.make("extra-value") });
     const account = named
       ? (yield* IAM.ServiceAccount("RustNodeAccount", { displayName: "Rivet Rust nodes" })).email
       : undefined;

@@ -136,14 +136,13 @@ describe("Domain decision through an Api", { tags: ["unit", "local"] }, () => {
 
   it.live("plain HTTP takes its input as the body", () => {
     const http = DomainHttp.toHttpApi(BankApi, { expose: ["Deposit", "TransferMoney"] });
-    const post = (path: string, body: unknown) =>
-      Effect.gen(function* () {
-        const client = yield* HttpClient.HttpClient;
-        const response = yield* client.execute(
-          HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)),
-        );
-        return { status: response.status, body: yield* response.json };
-      });
+    const post = Effect.fn(function* (path: string, body: unknown) {
+      const client = yield* HttpClient.HttpClient;
+      const response = yield* client.execute(
+        HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)),
+      );
+      return { status: response.status, body: yield* response.json };
+    });
     return Effect.gen(function* () {
       yield* post("/Deposit", { input: { accountId: "a", amount: 100 } });
       const sent = yield* post("/TransferMoney", { input: { from: "a", to: "b", amount: 30 } });
@@ -203,24 +202,23 @@ describe("Domain decision through an Api", { tags: ["unit", "local"] }, () => {
       const handler = HttpEffect.toWebHandler(server.fetch as never);
       const fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
         handler(new Request(input, init))) as typeof globalThis.fetch;
-      const run = (args: ReadonlyArray<string>) =>
-        Effect.gen(function* () {
-          const stdout: Array<string> = [];
-          const console: Console.Console = {
-            ...globalThis.console,
-            log: (...line: ReadonlyArray<unknown>) => void stdout.push(line.join(" ")),
-            error: (...line: ReadonlyArray<unknown>) => void stdout.push(line.join(" ")),
-          };
-          yield* Command.runWith(cli, { version: "1.0.0" })(args).pipe(
-            Effect.provide(Domain.protocolHttp("http://bank.test/")),
-            Effect.provide(FetchHttpClient.layer),
-            Effect.provideService(FetchHttpClient.Fetch, fetch),
-            Effect.provide(CliEnvironment),
-            Effect.provideService(Console.Console, console),
-            Effect.exit,
-          );
-          return JSON.parse(stdout.join("\n")) as unknown;
-        });
+      const run = Effect.fn(function* (args: ReadonlyArray<string>) {
+        const stdout: Array<string> = [];
+        const console: Console.Console = {
+          ...globalThis.console,
+          log: (...line: ReadonlyArray<unknown>) => void stdout.push(line.join(" ")),
+          error: (...line: ReadonlyArray<unknown>) => void stdout.push(line.join(" ")),
+        };
+        yield* Command.runWith(cli, { version: "1.0.0" })(args).pipe(
+          Effect.provide(Domain.protocolHttp("http://bank.test/")),
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideService(FetchHttpClient.Fetch, fetch),
+          Effect.provide(CliEnvironment),
+          Effect.provideService(Console.Console, console),
+          Effect.exit,
+        );
+        return JSON.parse(stdout.join("\n")) as unknown;
+      });
       yield* run(["deposit", "--account-id", "a", "--amount", "100"]);
       expect(yield* run(["transfer-money", "--from", "a", "--to", "b", "--amount", "30"])).toEqual({
         reply: { balance: 70 },
@@ -236,13 +234,12 @@ describe("Domain decision through an Api", { tags: ["unit", "local"] }, () => {
 
   it.live("an agent's tool takes its input", () => {
     const tools = DomainAi.toToolkit(BankApi, { expose: ["Deposit", "TransferMoney"] });
-    const call = (name: string, params: unknown) =>
-      Effect.gen(function* () {
-        const toolkit = yield* tools.toolkit;
-        const results = yield* toolkit.handle(name as never, params as never);
-        const last = yield* Stream.runLast(results).pipe(Effect.flatMap(Effect.fromOption));
-        return { isFailure: last.isFailure, encoded: last.encodedResult as unknown };
-      });
+    const call = Effect.fn(function* (name: string, params: unknown) {
+      const toolkit = yield* tools.toolkit;
+      const results = yield* toolkit.handle(name as never, params as never);
+      const last = yield* Stream.runLast(results).pipe(Effect.flatMap(Effect.fromOption));
+      return { isFailure: last.isFailure, encoded: last.encodedResult as unknown };
+    });
     return Effect.gen(function* () {
       yield* call("DecisionBankApi_Deposit_send", { input: { accountId: "a", amount: 100 } });
       expect(

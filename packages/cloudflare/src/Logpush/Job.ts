@@ -3,10 +3,12 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
@@ -26,7 +28,7 @@ type TypeId = typeof TypeId;
  * `workers_trace_events` and `audit_logs` are account-scoped, while
  * `http_requests` and `firewall_events` are zone-scoped (Enterprise).
  */
-export type Dataset = Exclude<NonNullable<logpush.CreateJobForAccountRequest["dataset"]>, null>;
+export type Dataset = Exclude<logpush.LogpushDataset | (string & {}), null>;
 
 /**
  * Structured output configuration for a Logpush job — the replacement for
@@ -123,10 +125,10 @@ export interface JobProps {
    * *provider/domain* of an existing job; in that case change a
    * replacement-triggering prop instead.
    *
-   * Pass it `Redacted` when it embeds credentials, so plans and outputs
-   * never show them.
+   * Cloudflare marks it sensitive (it can embed credentials), so it is
+   * `Redacted`.
    */
-  destinationConf: string | Redacted.Redacted<string>;
+  destinationConf: Redacted.Redacted<string>;
   /**
    * Optional human readable job name (not unique). If omitted, a unique
    * name will be generated.
@@ -180,7 +182,7 @@ export interface JobProps {
    * Write-only: Cloudflare never echoes it back, so it does not
    * participate in drift detection.
    */
-  ownershipChallenge?: string;
+  ownershipChallenge?: Redacted.Redacted<string>;
 }
 
 export interface JobAttributes {
@@ -244,8 +246,8 @@ export type Job = Resource<TypeId, JobProps, JobAttributes, never, Providers>;
  * const job = yield* Cloudflare.Logpush.Job("http-logs", {
  *   zoneId: zone.zoneId,
  *   dataset: "http_requests",
- *   destinationConf: "s3://my-bucket/logs?region=us-east-1",
- *   ownershipChallenge: "00000000000000000000",
+ *   destinationConf: Redacted.make("s3://my-bucket/logs?region=us-east-1"),
+ *   ownershipChallenge: Redacted.make("00000000000000000000"),
  * });
  * ```
  *
@@ -395,12 +397,12 @@ export const JobProvider = () =>
         zoneId: (news.zoneId as string | undefined) ?? undefined,
       };
       const name = yield* createJobName(id, news.name);
-      const destinationConf = revealDestination(news.destinationConf);
+      const destinationConf = news.destinationConf;
       const body = buildMutableBody(news, name, destinationConf);
 
       // 1. Observe — by cached id first, falling back to a list scan by
       //    name so we recover from lost state or out-of-band deletes.
-      let observed: logpush.GetJobResponse | undefined;
+      let observed: logpush.GetJobForAccountResponse | undefined;
       if (output?.jobId !== undefined) {
         observed = yield* observeById(scope, output.jobId);
       }
@@ -440,7 +442,7 @@ export const JobProvider = () =>
       }
       return {
         ...attrs,
-        destinationConf: Redacted.make(destinationConf),
+        destinationConf,
         name: attrs.name || name,
       };
     }),
@@ -480,7 +482,7 @@ const observeById = (scope: Scope, jobId: number) =>
     ? logpush.getJobForZone({ zoneId: scope.zoneId, jobId })
     : logpush.getJobForAccount({ accountId: scope.accountId, jobId })
   ).pipe(
-    Effect.map((job): logpush.GetJobResponse | undefined => job),
+    Effect.map((job): logpush.GetJobForAccountResponse | undefined => job),
     Effect.catchTag("JobNotFound", () => Effect.undefined),
   );
 
@@ -490,7 +492,7 @@ const findByName = (scope: Scope, name: string, dataset: Dataset | undefined) =>
     : logpush.listJobsForAccount.items({ accountId: scope.accountId })
   ).pipe(
     Stream.runCollect,
-    Effect.map((chunk): logpush.GetJobResponse | undefined => {
+    Effect.map((chunk): logpush.GetJobForAccountResponse | undefined => {
       const match = Array.from(chunk)
         .filter((job): job is NonNullable<typeof job> => job != null)
         .find((job) => job.name === name && (dataset === undefined || job.dataset === dataset));
@@ -502,7 +504,7 @@ const findByName = (scope: Scope, name: string, dataset: Dataset | undefined) =>
  * The mutable body shared by create and update (PUT) requests.
  */
 interface JobMutableBody {
-  destinationConf: string;
+  destinationConf: Redacted.Redacted<string>;
   enabled: boolean;
   filter: string | undefined;
   kind: "" | "edge" | undefined;
@@ -511,16 +513,13 @@ interface JobMutableBody {
   maxUploadRecords: number | undefined;
   name: string;
   outputOptions: OutputOptions | undefined;
-  ownershipChallenge: string | undefined;
+  ownershipChallenge: Redacted.Redacted<string> | undefined;
 }
-
-const revealDestination = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 const buildMutableBody = (
   news: JobProps,
   name: string,
-  destinationConf: string,
+  destinationConf: Redacted.Redacted<string>,
 ): JobMutableBody => ({
   destinationConf,
   enabled: news.enabled ?? false,
@@ -534,6 +533,11 @@ const buildMutableBody = (
   ownershipChallenge: news.ownershipChallenge,
 });
 
+// Cloudflare validates the destination with a test write. R2 answers it with
+// 401 for a few seconds after an API token is minted, so a token created in
+// the same deploy fails the check until it propagates. Retry only that lag.
+const destinationUnauthorizedSchedule = Schedule.exponential("1 second");
+
 const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
   (scope.zoneId !== undefined
     ? logpush.createJobForZone({ zoneId: scope.zoneId, dataset, ...body })
@@ -542,7 +546,14 @@ const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
         dataset,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobResponse => job));
+  ).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "DestinationUnauthorized",
+      schedule: destinationUnauthorizedSchedule,
+      times: 5,
+    }),
+    Effect.map((job): logpush.GetJobForAccountResponse => job),
+  );
 
 const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
   (scope.zoneId !== undefined
@@ -552,7 +563,14 @@ const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
         jobId,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobResponse => job));
+  ).pipe(
+    Effect.retry({
+      while: (e) => e._tag === "DestinationUnauthorized",
+      schedule: destinationUnauthorizedSchedule,
+      times: 5,
+    }),
+    Effect.map((job): logpush.GetJobForAccountResponse => job),
+  );
 
 const asNumber = (v: "0" | number | null | undefined): number | undefined =>
   v == null ? undefined : typeof v === "string" ? Number(v) : v;
@@ -568,10 +586,10 @@ const needsUpdate = (
   desired: JobMutableBody,
   news: JobProps,
   olds: JobProps | undefined,
-  observed: logpush.GetJobResponse,
+  observed: logpush.GetJobForAccountResponse,
 ): boolean => {
   if (olds === undefined) return true;
-  if (revealDestination(news.destinationConf) !== revealDestination(olds.destinationConf)) {
+  if (!sameValue(news.destinationConf, olds.destinationConf)) {
     return true;
   }
   if (news.filter !== olds.filter) return true;
@@ -610,7 +628,7 @@ const needsUpdate = (
  */
 const outputOptionsEqual = (
   desired: OutputOptions,
-  observed: logpush.GetJobResponse["outputOptions"],
+  observed: logpush.OutputOptions | null | undefined,
 ): boolean => {
   const o = observed ?? {};
   for (const key of Object.keys(desired) as (keyof OutputOptions)[]) {
@@ -635,7 +653,7 @@ const outputOptionsEqual = (
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 
 const toAttributes = (
-  observed: logpush.GetJobResponse | undefined,
+  observed: logpush.GetJobForAccountResponse | undefined,
   scope: Scope,
 ): JobAttributes | undefined => {
   if (observed?.id == null || observed.dataset == null || observed.destinationConf == null) {
@@ -647,7 +665,7 @@ const toAttributes = (
     zoneId: scope.zoneId,
     name: observed.name ?? "",
     dataset: observed.dataset,
-    destinationConf: Redacted.make(observed.destinationConf),
+    destinationConf: observed.destinationConf,
     enabled: observed.enabled ?? false,
     kind: observed.kind ?? "",
     errorMessage: undef(observed.errorMessage),

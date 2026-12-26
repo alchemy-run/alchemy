@@ -41,7 +41,7 @@ import * as Redis from "@alchemy.run/redis";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 
-const url = Config.String("REDIS_URL").pipe(
+const url = Config.Redacted("REDIS_URL").pipe(
   Effect.mapError(() => new Redis.UrlMissing({ name: "cache" })),
 );
 

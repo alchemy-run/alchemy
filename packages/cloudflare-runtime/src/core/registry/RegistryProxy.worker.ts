@@ -20,6 +20,81 @@ interface Env {
   REGISTRY_UPDATE_SECRET: ArrayBuffer;
   /** This runtime's id as a storage owner candidate. */
   REGISTRY_OWNER_ID: string;
+  /** One `StorageConnection` per storage directory. */
+  STORAGE_CONNECTION: DurableObjectNamespace<StorageConnection>;
+}
+
+// -----------------------------------------------------------------------------
+// Tail event serialization (`@cloudflare/workers-utils/tail-events`)
+// -----------------------------------------------------------------------------
+
+const SERIALIZED_DATE = "___serialized_date___";
+const SERIALIZED_BIGINT = "___serialized_bigint___";
+
+// A payload key that looks like one of the tags (optionally already escaped
+// with leading "~") gets one more "~" on the way out and loses one on the way
+// back, so a tag key that reaches the reviver unescaped is always one we wrote.
+const RESERVED_KEY = /^~*___serialized_(?:date|bigint)___$/;
+const ESCAPED_KEY = /^~+___serialized_(?:date|bigint)___$/;
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * JSON replacer that serializes `Date` and `bigint` values into tagged
+ * objects so they survive a JSON round-trip in tail event forwarding. A
+ * `function` (not an arrow) so it can read the holder through `this`.
+ */
+function tailEventsReplacer(this: unknown, key: string, value: unknown): unknown {
+  // `JSON.stringify()` calls `Date.prototype.toJSON()` before handing a value
+  // to the replacer, so a real `Date` arrives here already flattened to an ISO
+  // string. Read the untouched value back off the holder to catch those.
+  if (typeof value === "string") {
+    const original = (this as Record<string, unknown>)[key];
+    return original instanceof Date ? { [SERIALIZED_DATE]: original.toISOString() } : value;
+  }
+  // Values a custom `toJSON()` returns reach the replacer unconverted.
+  if (value instanceof Date) {
+    return { [SERIALIZED_DATE]: value.toISOString() };
+  }
+  if (typeof value === "bigint") {
+    return { [SERIALIZED_BIGINT]: value.toString() };
+  }
+  if (!isPlainRecord(value)) return value;
+  if (!Object.keys(value).some((k) => RESERVED_KEY.test(k))) return value;
+  const escaped: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    escaped[RESERVED_KEY.test(k) ? `~${k}` : k] = v;
+  }
+  return escaped;
+}
+
+/**
+ * JSON reviver that restores `Date` and `bigint` values from the tagged
+ * objects produced by {@link tailEventsReplacer}.
+ */
+function tailEventsReviver(_key: string, value: unknown): unknown {
+  if (!isPlainRecord(value)) return value;
+  const keys = Object.keys(value);
+  if (keys.length === 1) {
+    const tagged = value[keys[0]!];
+    if (keys[0] === SERIALIZED_DATE && typeof tagged === "string") {
+      return new Date(tagged);
+    }
+    if (keys[0] === SERIALIZED_BIGINT && typeof tagged === "string") {
+      try {
+        return BigInt(tagged);
+      } catch {
+        return value;
+      }
+    }
+  }
+  if (!keys.some((k) => ESCAPED_KEY.test(k))) return value;
+  const unescaped: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    unescaped[ESCAPED_KEY.test(k) ? k.slice(1) : k] = v;
+  }
+  return unescaped;
 }
 
 /**
@@ -97,8 +172,8 @@ export namespace Target {
     value = newValue;
   }
 
-  export interface Resolver {
-    resolve(): Fetcher | undefined;
+  export interface Resolver<A = Fetcher> {
+    resolve(): A | undefined;
   }
 
   /**
@@ -106,12 +181,12 @@ export namespace Target {
    * This reuses the same fetcher while the target's debug port address and workerd instance are unchanged.
    * The `toFetcher` function should use the debug port binding to create a fetcher for the target service.
    */
-  export function makeResolver<T extends Subscriber>(
+  export function makeResolver<T extends Subscriber, A = Fetcher>(
     subscriber: T,
-    toFetcher: (target: ResolvedTarget<T>) => Fetcher,
-  ): Resolver {
+    toFetcher: (target: ResolvedTarget<T>) => A,
+  ): Resolver<A> {
     const key = resolvedTargetKey(subscriber);
-    let fetcher: Fetcher | undefined;
+    let fetcher: A | undefined;
     let debugPortAddress: string | undefined;
     let instanceId: string | undefined;
     return {
@@ -349,8 +424,8 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
       (item) => !(item.event && "rpcMethod" in item.event && item.event.rpcMethod === "tail"),
     );
     const serializedEvents = JSON.parse(
-      JSON.stringify(filtered, ExternalService.tailEventsReplacer),
-      ExternalService.tailEventsReviver,
+      JSON.stringify(filtered, tailEventsReplacer),
+      tailEventsReviver,
     );
     // @ts-expect-error tail() is not in the `Fetcher` type but it's a valid RPC call
     return await fetcher.tail(serializedEvents);
@@ -390,10 +465,7 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
       return drop;
     }
     const serialize = (tailEvent: unknown) =>
-      JSON.parse(
-        JSON.stringify(tailEvent, ExternalService.tailEventsReplacer),
-        ExternalService.tailEventsReviver,
-      );
+      JSON.parse(JSON.stringify(tailEvent, tailEventsReplacer), tailEventsReviver);
     const remote: TailStream.TailEventHandlerType | undefined =
       // @ts-expect-error tailStream() is not in the `Fetcher` type but it's a valid RPC call
       await fetcher.tailStream(serialize(event));
@@ -415,29 +487,6 @@ export class ExternalService extends WorkerEntrypoint<Env, Subscriber.Worker> {
   private notFoundMessage() {
     return `Worker "${this.ctx.props.scriptName}" not found. Make sure the worker is running locally.`;
   }
-
-  private static SERIALIZED_DATE = "___serialized_date___";
-  private static SERIALIZED_BIGINT = "___serialized_bigint___";
-
-  private static tailEventsReplacer = (_: string, value: any) => {
-    if (value instanceof Date) {
-      return { [ExternalService.SERIALIZED_DATE]: value.toISOString() };
-    } else if (typeof value === "bigint") {
-      return { [ExternalService.SERIALIZED_BIGINT]: value.toString() };
-    }
-    return value;
-  };
-
-  private static tailEventsReviver = (_: string, value: any) => {
-    if (value && typeof value === "object") {
-      if (ExternalService.SERIALIZED_DATE in value) {
-        return new Date(value[ExternalService.SERIALIZED_DATE]);
-      } else if (ExternalService.SERIALIZED_BIGINT in value) {
-        return BigInt(value[ExternalService.SERIALIZED_BIGINT]);
-      }
-    }
-    return value;
-  };
 }
 
 /**
@@ -506,72 +555,112 @@ class ExternalRpcTarget extends RpcTarget {
   }
 }
 
+const HEADER_STORAGE_TARGET = "Alchemy-Storage-Target";
+
+const notOwnedMessage = (scope: string) =>
+  `No runtime owns the local storage at "${scope}". The runtime that owned it stopped; another will take over within a few seconds.`;
+
+/**
+ * Holds this runtime's connection to the owner of one storage directory.
+ *
+ * workerd pins a debug-port connection to the request that opened it, so an
+ * entrypoint reaching the owner directly opens a TCP connection per call
+ * (Miniflare's `ExternalServiceProxy` does). A burst of a few hundred calls
+ * overflows the owner's accept queue (`SOMAXCONN`, 128 on macOS) and the
+ * kernel resets them: "Network connection lost." A Durable Object keeps one
+ * I/O context across its requests, so its connection is shared by every call,
+ * multiplexed over Cap'n Proto RPC.
+ */
+export class StorageConnection extends DurableObject<Env> {
+  private owner: Target.Resolver<Env.WorkerdDebugPortClient> | undefined;
+
+  // A `Request` passed as an RPC argument arrives with a body even for GET,
+  // so the target rides in a header to the native fetch handler instead.
+  override fetch(request: Request): Promise<Response> {
+    const target = JSON.parse(request.headers.get(HEADER_STORAGE_TARGET)!) as StorageTarget;
+    const headers = new Headers(request.headers);
+    headers.delete(HEADER_STORAGE_TARGET);
+    if (!this.entrypoint(target)) {
+      return Promise.resolve(new Response(notOwnedMessage(target.scope), { status: 503 }));
+    }
+    return this.use(target, (fetcher) => fetcher.fetch(new Request(request, { headers })));
+  }
+
+  call(target: StorageTarget, method: string, args: unknown[]): Promise<unknown> {
+    return this.use(target, (fetcher) =>
+      (Reflect.get(fetcher, method) as (...args: unknown[]) => unknown)(...args),
+    );
+  }
+
+  property(target: StorageTarget, name: string): unknown {
+    return Reflect.get(this.ownerEntrypoint(target), name);
+  }
+
+  private async use<A>(target: StorageTarget, f: (fetcher: Fetcher) => A): Promise<Awaited<A>> {
+    try {
+      return await f(this.ownerEntrypoint(target));
+    } catch (error) {
+      // Reconnect on the next call if the owner dropped the connection.
+      if (error instanceof Error && error.message.startsWith("Network connection lost")) {
+        this.owner = undefined;
+      }
+      throw error;
+    }
+  }
+
+  private ownerEntrypoint(target: StorageTarget): Fetcher {
+    const fetcher = this.entrypoint(target);
+    if (!fetcher) throw new Error(notOwnedMessage(target.scope));
+    return fetcher;
+  }
+
+  private entrypoint({ scope, service, entrypoint, props }: StorageTarget): Fetcher | undefined {
+    this.owner ??= Target.makeResolver({ kind: "storage-owner", scope }, (owner) => {
+      const debugPort = this.env.REGISTRY_DEBUG_PORT;
+      return owner.ownerId === this.env.REGISTRY_OWNER_ID && typeof debugPort.current === "function"
+        ? debugPort.current()
+        : debugPort.connect(owner.debugPortAddress);
+    });
+    return this.owner.resolve()?.getEntrypoint(service, entrypoint, props);
+  }
+}
+
 /**
  * Forwards a storage simulator binding (D1, R2, KV, ...) to the runtime that
  * owns the storage directory, so only one workerd process opens its SQLite
  * files (Miniflare's shared storage `ExternalServiceProxy` with
- * `storage: true`). Every runtime, including the owner, routes through here;
- * the owner reaches itself through the in-process debug port.
+ * `storage: true`). Every runtime, including the owner, routes through its
+ * `StorageConnection`; the owner reaches itself through the in-process debug
+ * port.
  */
 export class ExternalStorage extends WorkerEntrypoint<Env, StorageTarget> {
-  private storageOwner: Target.Resolver;
-
   constructor(ctx: ExecutionContext<StorageTarget>, env: Env) {
     super(ctx, env);
-    const { scope, service, entrypoint, props, rpcProperties } = ctx.props;
-    this.storageOwner = Target.makeResolver(
-      { kind: "storage-owner", scope },
-      (owner: ResolvedTarget<Subscriber.StorageOwner>) => {
-        const debugPort = env.REGISTRY_DEBUG_PORT;
-        const client =
-          owner.ownerId === env.REGISTRY_OWNER_ID && typeof debugPort.current === "function"
-            ? debugPort.current()
-            : debugPort.connect(owner.debugPortAddress);
-        return client.getEntrypoint(service, entrypoint, props);
-      },
-    );
+    const target = ctx.props;
+    const connection = env.STORAGE_CONNECTION.get(env.STORAGE_CONNECTION.idFromName(target.scope));
 
     return new Proxy(this, {
       get: (_, prop) => {
         if (Reflect.has(this, prop)) {
           return Reflect.get(this, prop);
         }
-        if (typeof prop === "string" && HANDLER_RESERVED_KEYS.has(prop)) {
+        // workerd probes `scheduled` on every request; storage has none.
+        if (typeof prop !== "string" || HANDLER_RESERVED_KEYS.has(prop) || prop === "scheduled") {
           return undefined;
         }
-        if (typeof prop === "string" && rpcProperties?.includes(prop)) {
-          return new ExternalRpcTarget(() => Reflect.get(this.resolveOwner(), prop) as object);
+        if (target.rpcProperties?.includes(prop)) {
+          return new ExternalRpcTarget(() => connection.property(target, prop) as object);
         }
-        const fetcher = this.storageOwner.resolve();
-        // Like the Durable Object proxy above: return a function that throws,
-        // since throwing in the trap would crash workerd's property probes.
-        if (!fetcher) {
-          return () => {
-            throw new Error(this.notFoundMessage());
-          };
-        }
-        return Reflect.get(fetcher, prop);
+        return (...args: unknown[]) => connection.call(target, prop, args);
       },
     });
   }
 
-  fetch(request: Request): Promise<Response> | Response {
-    const fetcher = this.storageOwner.resolve();
-    if (!fetcher) {
-      return new Response(this.notFoundMessage(), { status: 503 });
-    }
-    return fetcher.fetch(request);
-  }
-
-  private resolveOwner(): Fetcher {
-    const fetcher = this.storageOwner.resolve();
-    if (!fetcher) {
-      throw new Error(this.notFoundMessage());
-    }
-    return fetcher;
-  }
-
-  private notFoundMessage() {
-    return `No runtime owns the local storage at "${this.ctx.props.scope}". The runtime that owned it stopped; another will take over within a few seconds.`;
+  fetch(request: Request): Promise<Response> {
+    const headers = new Headers(request.headers);
+    headers.set(HEADER_STORAGE_TARGET, JSON.stringify(this.ctx.props));
+    return this.env.STORAGE_CONNECTION.get(
+      this.env.STORAGE_CONNECTION.idFromName(this.ctx.props.scope),
+    ).fetch(new Request(request, { headers }));
   }
 }

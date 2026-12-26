@@ -42,6 +42,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
+export const PACK_HEAD_CONCURRENCY = 6;
+
 /** Failure of a {@link BlobStore} operation. */
 export class BlobStoreError extends Data.TaggedError("BlobStoreError")<{
   readonly reason: string;
@@ -93,6 +95,8 @@ export const orderedParts = (parts: ReadonlyArray<UploadedPart>): Array<Uploaded
 export interface BlobMeta {
   readonly key: string;
   readonly size: number;
+  /** When it was written (epoch ms), where the store reports it (listings). */
+  readonly uploaded?: number | undefined;
 }
 
 /** The service shape — see the module doc for semantics. */

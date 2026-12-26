@@ -1,5 +1,4 @@
 import * as Convex from "@alchemy.run/convex";
-import { findConvexCli } from "@alchemy.run/convex/internal/cli";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as deployments from "@distilled.cloud/convex/deployment";
@@ -45,12 +44,15 @@ const variables = (url: string) =>
 
 const READS_AUTH_DOMAIN = `export default { providers: [{ domain: process.env.AUTH_DOMAIN, applicationID: "convex" }] };\n`;
 
-/** Makes the app fail to bundle, so the push fails after the variables are written. */
+/** Makes Convex refuse the app, with an error that repeats the value of TOKEN. */
 const breakApp = Effect.fn(function* (rootDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(rootDir, "convex/hello.ts");
-  yield* fs.writeFileString(file, `${yield* fs.readFileString(file)}import "./does-not-exist";\n`);
+  yield* fs.writeFileString(
+    file,
+    `${yield* fs.readFileString(file)}throw new Error("refused with " + process.env.TOKEN);\n`,
+  );
 });
 
 const client = (url: string) => new ConvexHttpClient(url);
@@ -101,7 +103,35 @@ test.provider(
 );
 
 test.provider(
-  "deleting a variable the auth config reads fails with its typed tag",
+  "authKit in convex.json applies to its type of deployment and needs the WorkOS variables",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("functions-authkit");
+      const rootDir = yield* scratchApp("functions-authkit");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const authKitFor = (type: string) =>
+        fs.writeFileString(
+          path.join(rootDir, "convex.json"),
+          JSON.stringify({
+            authKit: { [type]: { configure: { corsOrigins: ["https://example.com"] } } },
+          }),
+        );
+      yield* authKitFor("preview");
+      const failure = yield* stack.deploy(app(name, rootDir)).pipe(Effect.flip);
+      expect(String(failure)).toContain("AuthKit needs WORKOS_CLIENT_ID and WORKOS_API_KEY");
+
+      yield* authKitFor("prod");
+      const { deployment } = yield* stack.deploy(app(name, rootDir));
+      expect(yield* hello(deployment.url)).toBe("hello from the fixture");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a refused removal is retried after the auth config stops reading the variable",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -115,11 +145,18 @@ test.provider(
       );
       yield* stack.deploy(app(name, rootDir, { AUTH_DOMAIN: "https://accounts.google.com" }));
 
-      const refused = yield* stack.deploy(app(name, rootDir)).pipe(Effect.result);
-      expect(Result.isFailure(refused)).toBe(true);
-      if (Result.isFailure(refused)) {
-        expect(refused.failure).toMatchObject({ _tag: "AuthConfigMissingEnvironmentVariable" });
-      }
+      const deploy = app(name, rootDir);
+      const { deployment } = yield* stack.deploy(deploy);
+      expect((yield* variables(deployment.url)).AUTH_DOMAIN).toBe("https://accounts.google.com");
+      expect(pushAction(yield* stack.plan(deploy))).toBe("update");
+
+      yield* fs.writeFileString(
+        path.join(rootDir, "convex/auth.config.ts"),
+        "export default { providers: [] };\n",
+      );
+      yield* stack.deploy(deploy);
+      expect(yield* variables(deployment.url)).not.toHaveProperty("AUTH_DOMAIN");
+      expect(pushAction(yield* stack.plan(deploy))).toBe("noop");
       yield* stack.destroy();
     }),
   options,
@@ -188,25 +225,16 @@ test.provider(
       yield* stack.destroy();
       const name = yield* testName("functions-broken");
       const rootDir = yield* scratchApp("functions-broken");
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const file = path.join(rootDir, "convex/hello.ts");
-      yield* fs.writeFileString(
-        file,
-        `${yield* fs.readFileString(file)}import "./does-not-exist";\n`,
-      );
-
+      yield* breakApp(rootDir);
       const secret = "s3cr3t-value-123";
       const failed = yield* stack
         .deploy(app(name, rootDir, { TOKEN: Redacted.make(secret) }))
-        .pipe(Effect.result);
-      expect(Result.isFailure(failed)).toBe(true);
-      if (Result.isFailure(failed)) {
-        const text = `${String(failed.failure)} ${JSON.stringify(failed.failure)}`;
-        expect(text).toContain("does-not-exist");
-        expect(text).not.toMatch(/\|ey[A-Za-z0-9_-]{10,}/);
-        expect(text).not.toContain(secret);
-      }
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
+      const text = `${String(failed)} ${JSON.stringify(failed)}`;
+      expect(text).toContain("refused with [REDACTED]");
+      expect(text).not.toMatch(/\|ey[A-Za-z0-9_-]{10,}/);
+      expect(text).not.toContain(secret);
       yield* stack.destroy();
     }),
   options,
@@ -271,37 +299,16 @@ test.provider(
 );
 
 test.provider(
-  "findConvexCli finds the binary in a parent folder, or names rootDir",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "convex-cli-" });
-      const empty = yield* findConvexCli(dir).pipe(Effect.flip);
-      expect(empty._tag).toBe("ConvexCliNotFound");
-      expect(empty.message).toContain(dir);
-
-      const bin = path.join(dir, "node_modules/.bin");
-      const rootDir = path.join(dir, "packages/backend");
-      yield* fs.makeDirectory(bin, { recursive: true });
-      yield* fs.makeDirectory(rootDir, { recursive: true });
-      yield* fs.writeFileString(path.join(bin, "convex"), "");
-      expect(yield* findConvexCli(rootDir)).toBe(path.join(bin, "convex"));
-    }),
-  { tags: ["unit", "provider:convex", "local"] },
-);
-
-test.provider(
-  "a missing convex CLI fails at the push, not at plan",
+  "a missing convex package fails at the push, not at plan",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const name = yield* testName("functions-no-cli");
       const fs = yield* FileSystem.FileSystem;
-      const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "convex-no-cli-" });
+      const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "convex-no-package-" });
       yield* stack.plan(app(name, rootDir));
       const failed = yield* stack.deploy(app(name, rootDir)).pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "ConvexCliNotFound" });
+      expect(failed).toMatchObject({ _tag: "ConvexPackageNotFound" });
       yield* stack.destroy();
     }),
   options,
@@ -339,7 +346,7 @@ test.provider(
 
       yield* breakApp(rootDir);
       const failed = yield* stack.deploy(app(name, rootDir, { MODE: "two" })).pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "CodePushFailed" });
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       expect((yield* variables(deployment.url)).MODE).toBe("one");
       yield* stack.destroy();
     }),
@@ -392,7 +399,8 @@ test.provider(
       ).toBe(false);
 
       yield* breakApp(rootDir);
-      yield* stack.deploy(app(name, rootDir)).pipe(Effect.flip);
+      const failed = yield* stack.deploy(app(name, rootDir)).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       expect(yield* pushKeys(deployment.deploymentName)).toEqual([]);
       yield* stack.destroy();
     }),

@@ -7,6 +7,9 @@ import * as Redacted from "effect/Redacted";
 export const REDIS_PORT = 3000;
 export const REDIS_KEY = "alchemy-marker";
 export const REDIS_VALUE = "hello-from-redis";
+export const REDIS_ECHO = "echo-from-redis";
+export const REDIS_PIPELINE_KEY = "alchemy-pipeline-marker";
+export const REDIS_PIPELINE_VALUE = "hello-from-pipeline";
 
 export const RedisSite = Fly.App("RedisSite", {
   enableSubdomains: true,
@@ -67,6 +70,21 @@ export default class RedisApi extends Fly.Service<RedisApi>()(
           return yield* HttpServerResponse.json({
             ok: value === REDIS_VALUE,
             value,
+          });
+        }
+
+        if (path === "/commands") {
+          const echoed = yield* cache.send("ECHO", [REDIS_ECHO]).pipe(Effect.orDie);
+          const replies = yield* cache
+            .pipeline([
+              ["SET", REDIS_PIPELINE_KEY, REDIS_PIPELINE_VALUE],
+              ["GET", REDIS_PIPELINE_KEY],
+            ])
+            .pipe(Effect.orDie);
+          return yield* HttpServerResponse.json({
+            ok: echoed === REDIS_ECHO && replies[1] === REDIS_PIPELINE_VALUE,
+            echoed: typeof echoed === "string" ? echoed : String(echoed),
+            pipelined: typeof replies[1] === "string" ? replies[1] : String(replies[1]),
           });
         }
 

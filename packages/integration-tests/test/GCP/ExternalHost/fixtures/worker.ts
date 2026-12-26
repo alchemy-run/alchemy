@@ -15,8 +15,8 @@ export const Topic = GCP.PubSub.Topic("ExternalHostTopic", {});
 
 /**
  * A Cloudflare Worker using GCP bindings: an external host, so each binding
- * grants on the service account Alchemy mints for the Worker and signs with
- * tokens minted from its key. One route per binding; each answers
+ * grants on the service account Alchemy creates for the Worker, which the
+ * Worker impersonates with its Workers OIDC tokens. One route per binding; each answers
  * `{ ok, result | error }` so a failure surfaces the GCP error in the test.
  */
 export default class ExternalHostWorker extends Cloudflare.Worker<ExternalHostWorker>()(
@@ -52,6 +52,18 @@ export default class ExternalHostWorker extends Cloudflare.Worker<ExternalHostWo
             return yield* respond(
               Effect.map(topic.publish({ data: key }), (messageId) => ({ messageId })),
             );
+          case "/identity": {
+            // What the Worker exchanges (no secrets), so the test can check
+            // it federates instead of holding a key.
+            const env = (yield* Cloudflare.WorkerEnvironment) as Record<string, unknown>;
+            return yield* respond(
+              Effect.succeed({
+                audience: env.ALCHEMY_GCP_WORKLOAD_IDENTITY_AUDIENCE as string | undefined,
+                email: env.ALCHEMY_GCP_WORKLOAD_IDENTITY_SERVICE_ACCOUNT as string | undefined,
+                hasKey: env.ALCHEMY_GCP_SERVICE_ACCOUNT_KEY !== undefined,
+              }),
+            );
+          }
           default:
             return HttpServerResponse.text("ok");
         }

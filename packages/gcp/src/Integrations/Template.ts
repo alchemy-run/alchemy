@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -11,7 +12,6 @@ import type { Providers } from "../Providers.ts";
 import { findTemplateByDescription, listTemplates } from "./internal.ts";
 import {
   encodeOwnership,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationOf,
@@ -70,7 +70,7 @@ export type TemplateProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * template. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -380,13 +380,16 @@ export const TemplateProvider = () =>
       const descriptionChanged = (current.description ?? "") !== description;
       const usageChanged = !sameText(current.usageInfo, news.usageInfo);
       const docChanged = !sameText(current.docLink, news.docLink);
-      const bundleChanged = fingerprint(current.templateBundle) !== fingerprint(templateBundle);
-      const componentsChanged = fingerprint(current.components) !== fingerprint(components);
-      const tagsChanged = fingerprint(current.tags) !== fingerprint(tags);
-      const categoriesChanged = fingerprint(current.categories) !== fingerprint(categories);
+      const bundleChanged =
+        stablePrunedJson(current.templateBundle) !== stablePrunedJson(templateBundle);
+      const componentsChanged =
+        stablePrunedJson(current.components) !== stablePrunedJson(components);
+      const tagsChanged = stablePrunedJson(current.tags) !== stablePrunedJson(tags);
+      const categoriesChanged =
+        stablePrunedJson(current.categories) !== stablePrunedJson(categories);
       const authorChanged = !sameText(current.author, news.author);
       const visibilityChanged = !sameText(current.visibility, visibility);
-      const sharedChanged = fingerprint(current.sharedWith) !== fingerprint(sharedWith);
+      const sharedChanged = stablePrunedJson(current.sharedWith) !== stablePrunedJson(sharedWith);
 
       if (
         displayChanged ||

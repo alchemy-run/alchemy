@@ -26,19 +26,22 @@ export default class StorageFunction extends NeonFunction<StorageFunction>()(
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         if (request.url === "/presign") {
-          return yield* HttpServerResponse.json({
-            url: yield* files.presignPut("signed/spaces & unicode-λ.txt", {
-              contentType: "text/plain",
+          // "effect presign" is 14 bytes; the URL accepts no other size.
+          return yield* HttpServerResponse.json(
+            yield* files.presignPut("signed/spaces & unicode-λ.txt", {
+              ContentType: "text/plain",
+              ContentLength: 14,
               expiresIn: 60,
             }),
-          });
+          );
         }
         if (request.url === "/download") {
-          return yield* HttpServerResponse.json({
-            url: yield* files.presignGet("signed/spaces & unicode-λ.txt", {
+          return yield* HttpServerResponse.json(
+            yield* files.presignGet("signed/spaces & unicode-λ.txt", {
+              ResponseContentDisposition: 'attachment; filename="signed.txt"',
               expiresIn: 60,
             }),
-          });
+          );
         }
         if (request.url === "/write") {
           return yield* writer.put({ theme: "dark", pageSize: 50 }).pipe(

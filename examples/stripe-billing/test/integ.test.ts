@@ -17,6 +17,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Stack from "../alchemy.run.ts";
 
@@ -167,7 +168,7 @@ test(
 
     const paymentMethod = yield* CreatePaymentMethod({
       type: "card",
-      card: { token: "tok_visa" },
+      card: { token: Redacted.make("tok_visa") },
     }).pipe(Effect.provide(StripeHttp));
     yield* CreatePaymentMethodAttach({
       payment_method: paymentMethod.id,

@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -10,7 +11,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_BRANCH,
   expandDataStore,
-  fingerprint,
   MAX_DOCUMENT_ID_LENGTH,
   parseResourceName,
   rfc1035,
@@ -286,11 +286,11 @@ export const DataStoresBranchesDocumentProvider = () =>
         return yield* new DataStoresBranchesDocumentNotResolved({ resourceName: name });
       }
 
-      const jsonChanged = fingerprint(current.jsonData) !== fingerprint(jsonData);
+      const jsonChanged = stablePrunedJson(current.jsonData) !== stablePrunedJson(jsonData);
       const structChanged =
         news.jsonData === undefined &&
-        fingerprint(current.structData) !== fingerprint(news.structData);
-      const contentChanged = fingerprint(current.content) !== fingerprint(news.content);
+        stablePrunedJson(current.structData) !== stablePrunedJson(news.structData);
+      const contentChanged = stablePrunedJson(current.content) !== stablePrunedJson(news.content);
       const parentChanged =
         news.parentDocumentId !== undefined &&
         (current.parentDocumentId ?? "") !== news.parentDocumentId;

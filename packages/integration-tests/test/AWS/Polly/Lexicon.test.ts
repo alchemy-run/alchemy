@@ -23,9 +23,6 @@ const plsDocument = (alias: string) => `<?xml version="1.0" encoding="UTF-8"?>
 const PLS_V1 = plsDocument("infrastructure as code");
 const PLS_V2 = plsDocument("infrastructure as effects");
 
-const unredact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const getLexicon = (name: string) =>
   polly
     .getLexicon({ Name: name })
@@ -36,7 +33,7 @@ const waitForContent = (name: string, content: string) =>
     let found: polly.GetLexiconOutput | undefined;
     for (let attempt = 0; attempt < 20; attempt++) {
       found = yield* getLexicon(name);
-      if (unredact(found?.Lexicon?.Content)?.includes(content)) return found;
+      if (found?.Lexicon?.Content?.pipe(Redacted.value)?.includes(content)) return found;
       yield* Effect.sleep("250 millis");
     }
     return found;
@@ -64,7 +61,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Lexicon("TestLexicon", {
             lexiconName,
-            content: PLS_V1,
+            content: Redacted.make(PLS_V1),
           });
         }),
       );
@@ -76,7 +73,7 @@ test.provider(
 
       // Out-of-band verification via distilled.
       const created = yield* waitForContent(lexiconName, "infrastructure as code");
-      expect(unredact(created?.Lexicon?.Content)).toContain("infrastructure as code");
+      expect(created?.Lexicon?.Content?.pipe(Redacted.value)).toContain("infrastructure as code");
 
       // Canonical list() coverage.
       const provider = yield* Provider.findProvider(Lexicon);
@@ -88,12 +85,14 @@ test.provider(
         Effect.gen(function* () {
           return yield* Lexicon("TestLexicon", {
             lexiconName,
-            content: PLS_V2,
+            content: Redacted.make(PLS_V2),
           });
         }),
       );
       const updated = yield* waitForContent(lexiconName, "infrastructure as effects");
-      expect(unredact(updated?.Lexicon?.Content)).toContain("infrastructure as effects");
+      expect(updated?.Lexicon?.Content?.pipe(Redacted.value)).toContain(
+        "infrastructure as effects",
+      );
 
       // Destroy — the lexicon is gone.
       yield* stack.destroy();
@@ -111,7 +110,7 @@ test.provider(
 
       const deployed = yield* stack.deploy(
         Effect.gen(function* () {
-          return yield* Lexicon("GeneratedName", { content: PLS_V1 });
+          return yield* Lexicon("GeneratedName", { content: Redacted.make(PLS_V1) });
         }),
       );
       // Polly constrains names to [0-9A-Za-z]{1,20}.

@@ -1,0 +1,95 @@
+---
+title: SQLite
+description: Keep a small or per-tenant ontology in SQLite, in a Durable Object, Cloudflare D1 or Turso.
+---
+
+SQLite is a database in a single file. An ontology's [relational store](/ontology/relational-database) speaks it, so the store runs wherever SQLite is served: inside a Durable Object, in Cloudflare D1, or in Turso.
+
+It suits a small store, or one per tenant. Each of these databases has a size limit, and some reads scan whole tables, so keep a large ontology in [Postgres](/ontology/neon) and its history in a [data lake](/ontology/data-lake).
+
+## Keep one tenant's facts in a Durable Object
+
+A Durable Object has a SQLite database of its own, beside the code that reads it. A store kept there belongs to that one object: the facts of one tenant, one document or one conversation.
+
+`DurableObjectLayer` makes the object's storage a `SqlClient`. Provide the store to the object, and its methods read it:
+
+```typescript title="src/Tenant.ts"
+import * as SQL from "@alchemy.run/cloudflare/Workers/SQL";
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+
+const TenantStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.DurableObjectLayer()),
+  Layer.orDie,
+);
+
+export class Tenant extends Cloudflare.DurableObject<Tenant>()(
+  "Tenant",
+  Effect.gen(function* () {
+    const store = yield* BankOntology.Store;
+    return Effect.succeed({
+      overdrawn: () => store.members(Overdrawn),
+      setBalance: (accountId: AccountId, cents: number) =>
+        store.assert(Balance, accountId, cents),
+    });
+  }).pipe(Effect.provide(TenantStore)),
+) {}
+```
+
+A Worker names the object, and its facts are the only ones the read sees:
+
+```typescript title="src/Api.ts"
+const tenants = yield* Tenant;
+
+const overdrawn = yield* tenants.getByName("acme").overdrawn();
+```
+
+Reads and writes run inside the object, with no network between the store and its database. Of the three, it is the fastest by far.
+
+## Keep the facts in Cloudflare D1
+
+D1 is a SQLite database a Worker reaches through a binding. `Cloudflare.D1.QueryDatabase` gives the Worker the binding, and `D1Layer` makes it a `SqlClient`:
+
+```typescript title="src/BankStore.ts"
+import * as D1 from "@alchemy.run/cloudflare/D1/SQL";
+
+export const Facts = Cloudflare.D1.Database("BankFacts");
+
+const d1 = yield* Cloudflare.D1.QueryDatabase(Facts);
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(D1.D1Layer(d1)),
+  Layer.provide(Cloudflare.D1.QueryDatabaseBinding),
+);
+```
+
+D1 holds no transaction open for a Worker. One write of the store is two statements: giving a new value to a [functional property](/ontology/property#say-how-its-pairs-behave) whose class is computed, such as a limit on `Overdrawn`. On D1 the new value is written first and the old one deleted second, and between the two a read finds both.
+
+## Keep the facts in Turso
+
+Turso is a SQLite database reached over HTTP, so a Lambda or any other runtime can use it. `Turso.Connect` gives the Function the database's URL and a token of its own:
+
+```typescript title="src/BankStore.ts"
+import * as SQL from "@alchemy.run/sql/SQLite";
+
+const group = yield* Turso.Group("Bank", { location: "aws-us-east-1" });
+export const Facts = yield* Turso.Database("BankFacts", { group: group.name });
+
+const connect = yield* Turso.Connect(Facts);
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.LibSQLLayer(connect)),
+  Layer.provide(Turso.ConnectHttp),
+);
+```
+
+## Count the statements
+
+On D1 and Turso each statement is a request to the database, so a write or a read costs a round trip per statement it runs.
+
+The store's first use in a Worker or Function makes the tables and views, a statement each. Make them once in a [migration](/ontology/relational-database#let-it-make-the-schema-or-use-migrations) instead, and turn setup off:
+
+```typescript title="src/BankStore.ts"
+export const BankStore = OntologySql.Store(BankOntology, { setup: false });
+```
+
+See [how the ontology is laid out](/ontology/relational-database#know-how-the-ontology-is-laid-out).

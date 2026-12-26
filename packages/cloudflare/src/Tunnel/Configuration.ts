@@ -1,8 +1,7 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as tunnels from "@distilled.cloud/cloudflare/tunnels";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
@@ -13,9 +12,7 @@ import type { Providers } from "../Providers.ts";
  * server-recognised knob (TLS verify, keep-alives, HTTP/2, Access-protected
  * origin, etc.) is available without re-declaring the struct.
  */
-export type OriginRequest = NonNullable<
-  NonNullable<zeroTrust.PutTunnelCloudflaredConfigurationRequest["config"]>["originRequest"]
->;
+export type OriginRequest = tunnels.OriginRequest;
 
 /**
  * One ingress rule in the tunnel's routing list. cloudflared matches each
@@ -267,8 +264,8 @@ export const ConfigurationProvider = () =>
     Effect.gen(function* () {
       const env = yield* CloudflareEnvironment;
 
-      const getConfig = yield* zeroTrust.getTunnelCloudflaredConfiguration;
-      const putConfig = yield* zeroTrust.putTunnelCloudflaredConfiguration;
+      const getConfig = yield* tunnels.getConfig;
+      const putConfig = yield* tunnels.updateConfig;
 
       const observe = (accountId: string, tunnelId: string) =>
         Effect.gen(function* () {
@@ -367,7 +364,7 @@ export const ConfigurationProvider = () =>
           Effect.gen(function* () {
             const { accountId } = yield* env;
 
-            const tunnelIds = yield* zeroTrust.listTunnelCloudflareds
+            const tunnelIds = yield* tunnels.listTunnels
               .pages({ accountId, isDeleted: false })
               .pipe(
                 Stream.runCollect,
@@ -402,5 +399,3 @@ export const ConfigurationProvider = () =>
       };
     }),
   );
-
-void Option.none;

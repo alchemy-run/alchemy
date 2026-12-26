@@ -3,7 +3,7 @@
  * when downstream fetch middlewares are present.
  *
  * The `images` and `stream` bindings register entry-chain middlewares
- * (`images:delivery`, `stream:router`) at `order: 1` — *after* the entry
+ * (`images:delivery`, `stream:router`) at `order: -1.5` — *after* the entry
  * middleware — so the entry's `USER_WORKER` upstream binding points at a
  * fetch-only middleware instead of the raw user worker. The entry's JSRPC
  * dispatch for non-fetch events (`.queue(...)`, `.scheduled(...)`,

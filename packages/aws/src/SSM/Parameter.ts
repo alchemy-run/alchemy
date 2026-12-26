@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -45,11 +46,10 @@ export interface ParameterProps {
    */
   type?: ParameterType;
   /**
-   * The parameter value. Accepts a plain string or a `Redacted` string —
-   * use `Redacted.make(...)` for `SecureString` values so they never leak
-   * into logs.
+   * The parameter value. SSM marks every parameter value sensitive, so it is
+   * `Redacted` for each type; wrap it with `Redacted.make(...)`.
    */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
   /**
    * Description of the parameter.
    */
@@ -138,7 +138,7 @@ export interface ParameterLookup {
  * import * as SSM from "@alchemy.run/aws/SSM";
  *
  * const config = yield* SSM.Parameter("DatabaseUrl", {
- *   value: "postgres://db.example.com:5432/app",
+ *   value: Redacted.make("postgres://db.example.com:5432/app"),
  * });
  * ```
  *
@@ -146,7 +146,7 @@ export interface ParameterLookup {
  * ```typescript
  * const subnets = yield* SSM.Parameter("AllowedOrigins", {
  *   type: "StringList",
- *   value: "https://a.example.com,https://b.example.com",
+ *   value: Redacted.make("https://a.example.com,https://b.example.com"),
  * });
  * ```
  *
@@ -154,7 +154,7 @@ export interface ParameterLookup {
  * ```typescript
  * const param = yield* SSM.Parameter("DbUrl", {
  *   name: "/my-app/prod/db-url",
- *   value: "postgres://db.example.com:5432/app",
+ *   value: Redacted.make("postgres://db.example.com:5432/app"),
  * });
  * ```
  *
@@ -183,7 +183,7 @@ export interface ParameterLookup {
  * **Example:** Constrain values with an allowed pattern
  * ```typescript
  * const port = yield* SSM.Parameter("Port", {
- *   value: "5432",
+ *   value: Redacted.make("5432"),
  *   allowedPattern: "^\\d+$",
  * });
  * ```
@@ -221,10 +221,6 @@ export interface ParameterLookup {
  * @resource
  */
 export const Parameter = Resource<Parameter>("AWS.SSM.Parameter");
-
-/** Normalize a plain or redacted parameter value to its plain string. */
-const toPlainValue = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
 
 const toTagRecord = (
   tags: ReadonlyArray<{ Key?: string; Value?: string }> | undefined,
@@ -409,7 +405,6 @@ export const ParameterProvider = () =>
           const name = output?.parameterName ?? (yield* createName(id, news));
           const parameterArn = parameterArnOf(region, accountId, name);
           const desiredType = news.type ?? "String";
-          const desiredValue = toPlainValue(news.value)!;
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...news.tags, ...internalTags };
 
@@ -467,7 +462,7 @@ export const ParameterProvider = () =>
             //    prove a no-op" and we overwrite.
             const meta = yield* describeByName(name).pipe(Effect.orElseSucceed(() => undefined));
             const drift =
-              toPlainValue(observed.Value) !== desiredValue ||
+              !sameValue(observed.Value, news.value) ||
               (observed.Type ?? "String") !== desiredType ||
               (news.description !== undefined && meta?.Description !== news.description) ||
               (news.allowedPattern !== undefined && meta?.AllowedPattern !== news.allowedPattern) ||

@@ -231,7 +231,7 @@ export const SecurityTxtProvider = () =>
       ) {
         return toAttributes(zoneId, observed);
       }
-      yield* securityTxt.putSecurityTxt({
+      yield* securityTxt.updateSecurityTxt({
         zoneId,
         enabled: desired.enabled,
         contact: desired.contact,

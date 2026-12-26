@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as emailSecurity from "@distilled.cloud/cloudflare/email-security";
+import * as emailSecurity from "@distilled.cloud/cloudflare/unstable/email_security";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,7 @@ const sacrificialDomain = process.env.CLOUDFLARE_EMAIL_SECURITY_DOMAIN;
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const findDomain = (accountId: string, domain: string) =>
-  emailSecurity.listSettingDomains.items({ accountId, domain: [domain] }).pipe(
+  emailSecurity.listDomains.items({ accountId, domain: [domain] }).pipe(
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk).find((d) => d.domain === domain)),
     Effect.retry({

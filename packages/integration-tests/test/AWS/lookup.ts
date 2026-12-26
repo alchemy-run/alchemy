@@ -29,7 +29,9 @@ export const expectLookupConsumers = Effect.fn(function* (
     // Resolved to the parameter names by the deploy.
     const names: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(values())) {
-      const parameter = yield* AWS.SSM.Parameter(`lookup-${key}`, { value });
+      const parameter = yield* AWS.SSM.Parameter(`lookup-${key}`, {
+        value: Output.interpolate`${value}`.pipe(Output.map(Redacted.make)),
+      });
       names[key] = parameter.parameterName;
     }
     return names;
@@ -39,7 +41,7 @@ export const expectLookupConsumers = Effect.fn(function* (
   for (const [key, name] of Object.entries(names)) {
     const { Parameter } = yield* ssm.getParameter({ Name: name as string });
     const value = Parameter?.Value;
-    expect({ [key]: Redacted.isRedacted(value) ? Redacted.value(value) : value }).toEqual({
+    expect({ [key]: value?.pipe(Redacted.value) }).toEqual({
       [key]: expected[key],
     });
   }
@@ -64,7 +66,11 @@ export const expectAllMissing = Effect.fn(function* (
   const mismatches: Record<string, string> = {};
   for (const [id, value] of Object.entries(lookups)) {
     const exit = yield* Effect.exit(
-      stack.deploy(AWS.SSM.Parameter(id, { value: Output.interpolate`${value}` })),
+      stack.deploy(
+        AWS.SSM.Parameter(id, {
+          value: Output.interpolate`${value}`.pipe(Output.map(Redacted.make)),
+        }),
+      ),
     );
     const pretty = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "deploy succeeded";
     if (!pretty.includes("LookupNotFoundError")) {

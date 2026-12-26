@@ -72,6 +72,8 @@ export interface BasePluginOptions {
    * Extra rules for imports emitted as separate Worker modules, checked
    * before the built-in rules (`.wasm` → CompiledWasm, `.bin` → Data,
    * `.txt`/`.html`/`.sql` → Text). `test` receives the resolved file path.
+   * When a relative import goes through a symlink, it receives the path as
+   * imported first, then the resolved path.
    *
    * @default []
    * @example

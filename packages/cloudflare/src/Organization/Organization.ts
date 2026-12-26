@@ -287,7 +287,7 @@ export const OrganizationProvider = () =>
         });
       }
       if (profileChanged && news.profile !== undefined) {
-        yield* organizations.putOrganizationProfile({
+        yield* organizations.updateProfile({
           organizationId: observed.id,
           ...news.profile,
         });

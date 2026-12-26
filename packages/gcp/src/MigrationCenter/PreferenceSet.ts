@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   encodeOwnership,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   locationParent,
   normalizeLocation,
@@ -42,7 +42,7 @@ export type PreferenceSetProps = {
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * preference set. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -314,7 +314,8 @@ export const PreferenceSetProvider = () =>
       const descriptionChanged = (current.description ?? "") !== description;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
       const prefsChanged =
-        fingerprint(current.virtualMachinePreferences) !== fingerprint(virtualMachinePreferences);
+        stablePrunedJson(current.virtualMachinePreferences) !==
+        stablePrunedJson(virtualMachinePreferences);
       const mask = fieldMask([
         descriptionChanged && "description",
         displayNameChanged && "displayName",

@@ -106,7 +106,7 @@ describe(
           const { namespaceId } = yield* stack;
           const { accountId } = yield* yield* CloudflareEnvironment;
           const value = yield* kv
-            .getNamespaceValue({ accountId, namespaceId: namespaceId!, keyName: "kv-roundtrip" })
+            .getKey({ accountId, namespaceId: namespaceId!, keyName: "kv-roundtrip" })
             .pipe(Effect.flatMap((res) => res.body.pipe(Stream.decodeText, Stream.mkString)));
           expect(value).toBe("from-lambda");
         }),

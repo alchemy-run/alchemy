@@ -6,7 +6,7 @@ import { effectClass } from "alchemy/Util/effect";
 import { EventLifetime } from "alchemy/Workers/EventLifetime";
 import { HostedExport } from "alchemy/Workers/HostedExport";
 import { FetcherSource } from "alchemy/Workers/Workerd/Fetcher";
-import { ENTRYPOINT_WITH_PROPS, type EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
+import type { EntrypointExport } from "alchemy/Workers/Workerd/WorkerBridge";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -40,11 +40,6 @@ export interface WorkerEntrypointOptions {
    * Properties exposed to the target entrypoint via workerd's
    * `ctx.props`. Values accept `Output` references and resolve at deploy
    * time.
-   *
-   * Local dev (`alchemy dev`) delivers these today. On deployed Workers
-   * the Cloudflare API's binding schema does not carry `props` yet, so
-   * they are typed and plumbed but dropped at upload until the distilled
-   * `workers` service adds the field.
    */
   props?: Record<string, Input<unknown>>;
 }
@@ -290,8 +285,8 @@ export interface WorkerEntrypointBinding<
  *
  * ### Declaring an Entrypoint's Props
  * An entrypoint can declare the props its calls carry (`ctx.props`) with a
- * schema. Binding it then returns a function from the props to a client, so
- * each call carries its own, and the entrypoint reads them back decoded.
+ * schema. A service binding fixes props at deployment. Only the host Worker
+ * can mint loopback clients with different props at runtime.
  *
  * **Example:** Declare the props
  * ```typescript
@@ -316,13 +311,13 @@ export interface WorkerEntrypointBinding<
  * );
  * ```
  *
- * **Example:** Pass them with a call
+ * **Example:** Set props on a named service binding
  * ```typescript
  * // Construction
- * const gateway = yield* Gateway.from(Api);
+ * const gateway = yield* Gateway.from(Api, { name: "ACME", props: { tenant: "acme" } });
  *
  * // in a handler
- * yield* gateway({ tenant: "acme" }).greet("sam");
+ * yield* gateway.greet("sam");
  * ```
  *
  * **Example:** Route a container's requests through an entrypoint
@@ -453,7 +448,8 @@ export type WorkerEntrypointProps<Props> = Effect.Effect<
 /** `Gateway.from(worker)`: a client of the entrypoint `worker` exports. */
 export type WorkerEntrypointFrom<Self, Shape, Props> = <Req = never>(
   worker: WorkerEntrypoints<Self> | Effect.Effect<WorkerEntrypoints<Self>, never, Req>,
-) => Effect.Effect<WorkerEntrypointClient<Shape, Props>, never, Worker | Req>;
+  ...options: [Props] extends [never] ? [] : [binding: { name: string; props: Props }]
+) => Effect.Effect<Shape & FetcherSource, never, Worker | Req>;
 
 /** A call reached an entrypoint with props its declaration does not accept. */
 export class WorkerEntrypointPropsError extends Data.TaggedError("WorkerEntrypointPropsError")<{
@@ -517,10 +513,7 @@ const makeClient = (source: StubSource): object =>
   });
 
 /**
- * What binding an entrypoint returns: its client, or, when it declares props,
- * a function from the props to a client that carries them. The loopback is
- * callable with `{ props }`; through a service binding each call is forwarded
- * with its props (`ENTRYPOINT_WITH_PROPS`).
+ * Only the host's loopback can mint a client with runtime props.
  */
 const makeBinding = (name: string, source: StubSource, props: PropsSchema | undefined): object =>
   props === undefined
@@ -528,24 +521,8 @@ const makeBinding = (name: string, source: StubSource, props: PropsSchema | unde
     : (value: unknown) =>
         makeClient(
           Effect.all([source, Schema.encodeUnknownEffect(props)(value)]).pipe(
-            Effect.flatMap(([stub, encoded]) =>
-              typeof stub === "function"
-                ? Effect.sync(() =>
-                    (stub as (options: { props: unknown }) => unknown)({ props: encoded }),
-                  )
-                : Effect.succeed(
-                    new Proxy(
-                      {},
-                      {
-                        get:
-                          (_, method) =>
-                          (...args: unknown[]) =>
-                            (stub as Record<string, (...args: unknown[]) => Promise<unknown>>)[
-                              ENTRYPOINT_WITH_PROPS
-                            ](encoded, method, args),
-                      },
-                    ),
-                  ),
+            Effect.map(([stub, encoded]) =>
+              (stub as (options: { props: unknown }) => unknown)({ props: encoded }),
             ),
             Effect.mapError(
               (error) =>
@@ -565,8 +542,27 @@ const declareEntrypoint = <Req>(
 ) => {
   const impl = Effect.isEffect(optionsOrImpl) ? optionsOrImpl : implWithOptions;
   const schema = Effect.isEffect(optionsOrImpl) ? undefined : optionsOrImpl?.props;
-  const from = (worker: Worker) =>
-    Effect.map(bindWorkerSource(worker, name), (source) => makeBinding(name, source, schema));
+  const from = Effect.fn(function* (worker: Worker, binding?: { name: string; props: unknown }) {
+    if (schema === undefined) return makeClient(yield* bindWorkerSource(worker, name));
+    if (!binding?.name) {
+      return yield* Effect.die(
+        new WorkerEntrypointPropsError({
+          entrypoint: name,
+          message:
+            "Provide a unique binding name and fixed props to .from(worker, { name, props })",
+        }),
+      );
+    }
+    const encoded = yield* Schema.encodeUnknownEffect(schema)(binding.props).pipe(
+      Effect.mapError(
+        (error) => new WorkerEntrypointPropsError({ entrypoint: name, message: String(error) }),
+      ),
+      Effect.orDie,
+    );
+    return makeClient(
+      yield* bindWorkerSource(worker, name, { name: binding.name, props: encoded }),
+    );
+  });
   // Yielded in Construction, where `WorkerExecutionContext` is the deferred
   // one: the Effect it returns reads the props of the call that runs it.
   const props = Effect.gen(function* () {

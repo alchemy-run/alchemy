@@ -15,11 +15,11 @@ import { getEnv, getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env"
 import {
   collectFieldValues,
   storedSecret,
-  storedValueText,
   validateFieldValues,
   type StoredValues,
 } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -121,7 +121,7 @@ const orgOf = (value: string | undefined) => {
 const storedConfig = (values: StoredValues): BoatAuthConfig => ({
   method: "stored",
   apiKey: Redacted.value(storedSecret(values.apiKey) ?? Redacted.make("")).trim(),
-  ...orgOf(storedValueText(values.org)),
+  ...orgOf(reveal(values.org)),
 });
 
 /** Sentinel choice: pin nothing and follow the account's active wallet. */

@@ -214,12 +214,12 @@ const uploadedImageKeys = Effect.fn(function* (
 
 /** The `containers` metadata of a Worker's most recently uploaded version. */
 const uploadedContainers = Effect.fn(function* (accountId: string, scriptName: string) {
-  const versions = yield* Workers.listScriptVersions({ accountId, scriptName });
+  const versions = yield* Workers.listLegacyScriptVersions({ accountId, scriptName });
   const latest = versions.items?.toSorted((a, b) => (b.number ?? 0) - (a.number ?? 0))[0];
   if (!latest?.id) {
     return yield* Effect.die(`Worker ${scriptName} has no uploaded version.`);
   }
-  const version = yield* Workers.getScriptVersion({
+  const version = yield* Workers.getLegacyScriptVersion({
     accountId,
     scriptName,
     versionId: latest.id,
@@ -228,7 +228,7 @@ const uploadedContainers = Effect.fn(function* (accountId: string, scriptName: s
 });
 
 const waitForApplicationDeleted = (accountId: string, applicationId: string) =>
-  Containers.getContainerApplication({ accountId, applicationId }).pipe(
+  Containers.getApplication({ accountId, applicationId }).pipe(
     Effect.catchTag("ContainerApplicationNotFound", () => Effect.succeed(undefined)),
     Effect.repeat({
       schedule: Schedule.spaced("1 second"),
@@ -472,7 +472,7 @@ for (const dev of [true, false]) {
 
       if (!dev) {
         const observe = (application: { accountId: string; applicationId: string }) =>
-          Containers.getContainerApplication({
+          Containers.getApplication({
             accountId: application.accountId,
             applicationId: application.applicationId,
           });
@@ -517,7 +517,7 @@ for (const dev of [true, false]) {
                 expect(cleared.observability?.logs?.enabled ?? false).toBe(false);
 
                 // Settings this stack never declared are left alone.
-                yield* Containers.updateContainerApplication({
+                yield* Containers.editApplication({
                   accountId: application.accountId,
                   applicationId: application.applicationId,
                   configuration: { wranglerSsh: { enabled: true, port: 22 } },
@@ -616,7 +616,7 @@ for (const dev of [true, false]) {
                 ).toBe(undefined);
                 // The class's application takes the same namespace, so the
                 // Durable Objects and their storage stay.
-                const application = yield* Containers.getContainerApplication({
+                const application = yield* Containers.getApplication({
                   accountId: fleet.app.accountId,
                   applicationId: namespaceId,
                 });
@@ -649,7 +649,7 @@ for (const dev of [true, false]) {
 
             const application = grown.reviewerApplication!;
             if (!dev) {
-              const observed = yield* Containers.getContainerApplication({
+              const observed = yield* Containers.getApplication({
                 accountId: application.accountId,
                 applicationId: application.applicationId,
               });
@@ -838,7 +838,7 @@ for (const dev of [true, false]) {
                       new Set(classes.map(([application]) => application.applicationId)).size,
                     ).toBe(classes.length);
                     for (const [application, worker, className, images] of classes) {
-                      const observed = yield* Containers.getContainerApplication({
+                      const observed = yield* Containers.getApplication({
                         accountId: application.accountId,
                         applicationId: application.applicationId,
                       });

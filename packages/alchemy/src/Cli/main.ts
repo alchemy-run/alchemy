@@ -261,7 +261,7 @@ const program = Effect.gen(function* () {
       AlchemyContext | FileSystem.FileSystem | HttpClient.HttpClient | Path.Path | Scope.Scope
     >(),
   );
-  const check = yield* Effect.cached(Effect.provideContext(checkLatestVersion, services));
+  const check = yield* checkLatestVersion.pipe(Effect.provideContext(services), Effect.cached);
   return yield* cli.pipe(Effect.provideService(VersionCheck, check));
 }).pipe(logShutdown("cli"));
 

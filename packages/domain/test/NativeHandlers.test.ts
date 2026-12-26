@@ -1,0 +1,100 @@
+import * as fs from "node:fs";
+import * as Native from "@alchemy.run/domain/Native";
+import * as Verify from "@alchemy.run/domain/Verify";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+// What the engine says of a model rests on its reading the model's code as JavaScript runs
+// it. Here every fixture model is searched, the calls of each `decide` and each rule the
+// search made are written down, and each is made again of the real function: the code has
+// to come to what the engine read. Nothing of the engine is in the second call.
+
+const dir = new URL("./fixtures/", import.meta.url);
+
+it.effect(
+  "every call of a handler the engine makes comes to what the code itself makes of it",
+  () =>
+    Effect.gen(function* () {
+      const files = fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".model.ts"))
+        .sort();
+      let same = 0;
+      let models = 0;
+      const differs: Array<string> = [];
+      const left: Array<string> = [];
+      const unsearched: Array<string> = [];
+      for (const file of files) {
+        const source = new URL(file, dir);
+        const module = (yield* Effect.promise(() => import(source.pathname))) as Record<
+          string,
+          unknown
+        >;
+        const found = Object.entries(module).filter(
+          (entry): entry is [string, { readonly modelName: string }] =>
+            typeof entry[1] === "function" &&
+            typeof (entry[1] as { modelName?: unknown }).modelName === "string" &&
+            Array.isArray((entry[1] as { aggregates?: unknown }).aggregates),
+        );
+        for (const [name, model] of found) {
+          const apis = Object.values(module).filter(
+            (value) =>
+              typeof value === "function" && (value as { model?: unknown }).model === model,
+          );
+          if (apis.length === 0) continue;
+          const id = `${file.replace(".model.ts", "")}.${name}`;
+          const report = yield* Native.check(model as never, {
+            source,
+            apis: apis as never,
+            limit: 20_000,
+            proofs: false,
+            samples: 6,
+          }).pipe(Effect.result);
+          if (report._tag === "Failure") {
+            unsearched.push(id);
+            continue;
+          }
+          models++;
+          const held = Verify.handlers(model, (report.success.samples ?? []) as never);
+          same += held.same;
+          differs.push(...held.differs.map((one) => `${id}: ${one}`));
+          left.push(...held.left.map((one) => `${id}: ${one}`));
+        }
+      }
+      process.stderr.write(
+        `handlers: ${models} models, ${same} calls the code makes the same of, ${left.length} kinds of call it is not asked alone, ${unsearched.length} models not searched\n`,
+      );
+      expect(differs, "the engine read a handler otherwise than the code runs").toEqual([]);
+      expect(models).toBeGreaterThan(60);
+      expect(same).toBeGreaterThan(1_000);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  600_000,
+);
+
+it("a call the code makes something else of is said", () => {
+  const made = Effect.runPromise(
+    Effect.promise(() => import(new URL("Language.model.ts", dir).pathname)),
+  );
+  return made.then((module) => {
+    const model = (module as Record<string, unknown>).Language as {
+      readonly aggregates: ReadonlyArray<{ readonly aggregateName: string }>;
+    };
+    const aggregate = model.aggregates[0]!.aggregateName;
+    const held = Verify.handlers(model, [
+      {
+        kind: "rule",
+        rule: `${aggregate}.NoSuchRule`,
+        aggregate,
+        transition: false,
+        before: {},
+        after: {},
+        command: { _tag: "None" },
+        events: [],
+        held: true,
+      },
+    ]);
+    expect(held.same).toBe(0);
+    expect(held.left).toHaveLength(1);
+  });
+});

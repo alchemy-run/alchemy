@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -157,11 +158,11 @@ export default PersonalizeTestFunction.make(
         if (pathname === "/put-events") {
           const tag = yield* putEvents({
             sessionId: "alchemy-session-1",
-            userId: "alchemy-user-1",
+            userId: Redacted.make("alchemy-user-1"),
             eventList: [
               {
                 eventType: "click",
-                itemId: "alchemy-item-1",
+                itemId: Redacted.make("alchemy-item-1"),
                 sentAt: new Date(),
               },
             ],
@@ -177,7 +178,7 @@ export default PersonalizeTestFunction.make(
             items: [
               {
                 itemId: "alchemy-item-1",
-                properties: JSON.stringify({ category: "books" }),
+                properties: Redacted.make(JSON.stringify({ category: "books" })),
               },
             ],
           }).pipe(
@@ -192,7 +193,7 @@ export default PersonalizeTestFunction.make(
             users: [
               {
                 userId: "alchemy-user-1",
-                properties: JSON.stringify({ membership: "gold" }),
+                properties: Redacted.make(JSON.stringify({ membership: "gold" })),
               },
             ],
           }).pipe(
@@ -216,8 +217,8 @@ export default PersonalizeTestFunction.make(
           const tag = yield* putActionInteractions({
             actionInteractions: [
               {
-                actionId: "alchemy-action-1",
-                userId: "alchemy-user-1",
+                actionId: Redacted.make("alchemy-action-1"),
+                userId: Redacted.make("alchemy-user-1"),
                 sessionId: "alchemy-session-1",
                 eventType: "Taken",
                 timestamp: new Date(),

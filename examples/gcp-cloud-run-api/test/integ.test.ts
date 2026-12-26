@@ -9,6 +9,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Stack from "../alchemy.run.ts";
 
@@ -33,7 +34,10 @@ describe("gcp-cloud-run-api", () => {
       // The secret is created empty on purpose — the value is an operator
       // step. Add the version the service will read.
       yield* secretmanager
-        .addVersionProjectsSecrets({ payload: { data: btoa(API_KEY) }, parent: outputs.secretName })
+        .addVersionProjectsSecrets({
+          payload: { data: Redacted.make(btoa(API_KEY)) },
+          parent: outputs.secretName,
+        })
         .pipe(Effect.orDie, Effect.provide(GcpHttp));
       return outputs;
     }),

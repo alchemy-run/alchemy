@@ -175,7 +175,7 @@ export class PayOut extends Domain.Command("PayOut", {
 
 /** `to` stands for as many accounts as the command names. */
 export class Payout extends Domain.Decision(PayOut, {
-  reads: { from: Account, to: Account },
+  reads: { from: Account, to: Schema.Array(Account) },
   keyOf: (cmd) => ({ from: cmd.from, to: cmd.to }),
   decide: ({ from, to }, cmd) =>
     cmd.amount * to.length > from.state.balance

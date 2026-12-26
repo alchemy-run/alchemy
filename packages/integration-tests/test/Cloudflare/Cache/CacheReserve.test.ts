@@ -33,7 +33,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getCacheReserve = (zoneId: string) =>
-  cache.getCacheReserve({ zoneId }).pipe(
+  cache.getSettingsReserve({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -42,7 +42,7 @@ const getCacheReserve = (zoneId: string) =>
   );
 
 const setBaseline = (zoneId: string, value: "on" | "off") =>
-  cache.patchCacheReserve({ zoneId, value }).pipe(
+  cache.editSettingsReserve({ zoneId, value }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -65,7 +65,7 @@ describe.sequential(
 
           // The standard testing zone lacks the Cache Reserve subscription —
           // the distilled call must fail with the typed entitlement tag.
-          const error = yield* cache.getCacheReserve({ zoneId }).pipe(
+          const error = yield* cache.getSettingsReserve({ zoneId }).pipe(
             Effect.retry({
               while: (e) => e._tag === "Forbidden",
               schedule: forbiddenRetrySchedule,

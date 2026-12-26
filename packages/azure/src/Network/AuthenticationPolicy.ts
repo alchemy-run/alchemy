@@ -1,6 +1,7 @@
 import * as network from "@distilled.cloud/azure/network";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import type * as Redacted from "effect/Redacted";
 import { collectAll, orUndefinedIfNotFound, userTags } from "../Arm.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
@@ -47,7 +48,7 @@ export interface AuthenticationPolicyProps {
    * policies). Azure reads the secret with a user-assigned identity from
    * `userAssignedIdentityIds`.
    */
-  clientSecretUrl?: string;
+  clientSecretUrl?: Redacted.Redacted<string>;
   /** OAuth scopes requested at sign-in (at most 10). */
   scopes?: string[];
   /**

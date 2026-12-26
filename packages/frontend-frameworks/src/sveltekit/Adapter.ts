@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as NodeFs from "node:fs";
 import * as NodePath from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +21,11 @@ import { pathToFileURL } from "node:url";
  *   platform proxy (`getPlatformProxy`) instead of wrangler's: real bindings
  *   round-trip through a workerd instance, `caches` actually stores/matches
  *   (wrangler's is a no-op), `cf`/`ctx` mocks match wrangler's.
+ * - The same proxy serves `cloudflare:workers` in Node (see
+ *   `WorkersModule.ts`). Upstream builds its dev and preview Workers with
+ *   `@cloudflare/vite-plugin`; this adapter keeps kit's Node SSR in dev and
+ *   still passes `platform` to `server.respond` (upstream dropped it), so
+ *   apps written for either style work.
  *
  * The adapter does **not** bundle the app: `adapt()` records the assets
  * directory and the unbundled worker entry on `result`, and the `SvelteKit`
@@ -34,6 +40,11 @@ import { pathToFileURL } from "node:url";
 import type { BindingHooks } from "@alchemy.run/cloudflare-runtime/core";
 import type { Adapter, Builder, Emulator } from "@sveltejs/kit";
 import { generateWorkerShim } from "./WorkerShim.ts";
+import {
+  makeWorkersModulePlugin,
+  restoreWorkersImports,
+  workersRegistry,
+} from "./WorkersModule.ts";
 
 export interface CloudflareAdapterResult {
   /**
@@ -122,6 +133,7 @@ const generateFallbackInProcess = async (builder: Builder, dest: string): Promis
     (vite) => vite.loadEnv("production", kit.env.dir, ""),
     () =>
       Object.fromEntries(
+        // oxlint-disable-next-line node/no-process-env -- the build gets this process's whole environment, which Config can't list
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => typeof entry[1] === "string",
         ),
@@ -154,12 +166,22 @@ export const makeCloudflareAdapter = (
 ): CloudflareAdapter => {
   const result: { current?: CloudflareAdapterResult } = {};
   let emulator: CloudflareEmulator | undefined;
+  const workersKey = randomUUID();
+  const workersModule = makeWorkersModulePlugin(workersKey);
   return {
     name: "@alchemy.run/frontend-frameworks/sveltekit",
     result,
     async adapt(builder: Builder) {
       const root = options.root ?? process.cwd();
       const assetsBinding = options.assetsBinding ?? "ASSETS";
+
+      for (const file of ["_headers", "_redirects"]) {
+        if (NodeFs.existsSync(NodePath.join(builder.config.files.assets, file))) {
+          throw new Error(
+            `The ${file} file should be placed in the project root rather than the ${builder.config.files.assets} directory`,
+          );
+        }
+      }
       const dest = builder.getBuildDirectory("cloudflare");
       const tmp = builder.getBuildDirectory("cloudflare-tmp");
 
@@ -185,6 +207,14 @@ export const makeCloudflareAdapter = (
       builder.writePrerendered(assetsDest);
       if (options.notFoundHandling === "single-page-application") {
         await generateFallbackInProcess(builder, NodePath.join(assetsDest, "index.html"));
+      }
+
+      // Node is done importing the server output (analysis, prerendering,
+      // fallbacks): point its `cloudflare:workers` imports back at workerd's.
+      const stubId = workersModule.stubId();
+      if (stubId !== undefined) {
+        restoreWorkersImports(builder.getServerDirectory(), stubId);
+        workersModule.remove();
       }
 
       // pre-built server instance: kit 3.0 no longer exposes the internal
@@ -246,7 +276,9 @@ export const makeCloudflareAdapter = (
 
       // _redirects
       const userRedirects = readOptionalFile(NodePath.join(root, "_redirects"));
-      const redirects = generateRedirects(builder.prerendered.redirects, userRedirects);
+      const redirects = generateRedirects(builder.prerendered.redirects, userRedirects, (message) =>
+        builder.log.warn(message),
+      );
       if (redirects !== undefined) {
         NodeFs.writeFileSync(NodePath.join(dest, "_redirects"), redirects);
       }
@@ -259,14 +291,20 @@ export const makeCloudflareAdapter = (
     emulate: () =>
       (emulator ??=
         options.platform !== undefined
-          ? makeDevPlatformEmulator(options.platform)
+          ? makeDevPlatformEmulator({ workersKey, ...options.platform })
           : makeBuildEmulator()),
     dispose: async () => {
+      workersModule.remove();
       await emulator?.dispose();
     },
     supports: {
       read: () => true,
       instrumentation: () => true,
+    },
+    // kit applies these itself when the adapter is passed to `sveltekit()`;
+    // with a project-owned Vite config the framework half adds them.
+    vite: {
+      plugins: [workersModule.plugin],
     },
   };
 };
@@ -324,16 +362,29 @@ export const generateHeaders = (appDir: string, content = ""): string => {
 export const generateRedirects = (
   redirects: Map<string, { status: number; location: string }>,
   content?: string,
+  warn: (message: string) => void = console.warn,
 ): string | undefined => {
   const parts: Array<string> = [];
   if (content !== undefined) {
     parts.push(content);
   }
-  if (redirects.size > 0) {
-    const rules = Array.from(
-      redirects.entries(),
-      ([path, redirect]) => `${path} ${redirect.location} ${redirect.status}`,
-    ).join("\n");
+  const lines: Array<string> = [];
+  for (const [path, redirect] of redirects) {
+    // splats and placeholders can't be escaped and would match other paths
+    if (path.includes("*") || /:[A-Za-z]/.test(path)) {
+      warn(
+        `Skipping _redirects rule for prerendered redirect ${JSON.stringify(path)} because its path contains characters that would match other paths. The prerendered redirect page will be served instead`,
+      );
+      continue;
+    }
+    // encode the path as it appears in a request URL, which is what Cloudflare
+    // matches against; this also encodes whitespace, a token separator
+    const from = path.replace(/[\0-\x20"#<>?^`{}\x7f-\u{10ffff}]/gu, encodeURIComponent);
+    const to = redirect.location.replace(/[\0-\x20\x7f-\u{10ffff}]/gu, encodeURIComponent);
+    lines.push(`${from} ${to} ${redirect.status}`);
+  }
+  if (lines.length > 0) {
+    const rules = lines.join("\n");
     parts.push(
       `
 # === START AUTOGENERATED SVELTE PRERENDERED REDIRECTS ===
@@ -397,6 +448,12 @@ export interface CloudflareDevPlatformOptions {
   readonly compatibilityFlags?: ReadonlyArray<string> | undefined;
   /** Name of the proxy workerd service. @default "sveltekit-dev-platform-proxy" */
   readonly name?: string | undefined;
+  /**
+   * Registry key the adapter's `cloudflare:workers` stub reads `env` from
+   * (see `WorkersModule.ts`). Set by `makeCloudflareAdapter`; without it the
+   * emulator serves `platform` only.
+   */
+  readonly workersKey?: string | undefined;
   /**
    * Override how the platform proxy is opened. A test seam — the default
    * dynamically imports `cloudflare-runtime`'s `getPlatformProxy`.
@@ -506,6 +563,13 @@ export const makeDevPlatformEmulator = (
   options: CloudflareDevPlatformOptions = {},
 ): CloudflareEmulator => {
   const openProxy = options.openProxy ?? openPlatformProxy;
+  const workers =
+    options.workersKey !== undefined
+      ? { key: options.workersKey, entry: {} as { env?: Record<string, unknown> } }
+      : undefined;
+  if (workers !== undefined) {
+    workersRegistry().set(workers.key, workers.entry);
+  }
   let opened: Promise<DevPlatformProxy> | undefined;
   const open = () =>
     (opened ??= openProxy({
@@ -523,6 +587,19 @@ export const makeDevPlatformEmulator = (
     platform: async ({ prerender }) => {
       const proxy = await open();
       const env = { ...proxy.env, ...options.env };
+      if (workers !== undefined) {
+        workers.entry.env ??= env;
+      }
+      // `caches` is a global in workerd, and apps written for the upstream
+      // adapter (which no longer passes `platform`) reach for it directly
+      if ((globalThis as { caches?: unknown }).caches === undefined) {
+        Object.defineProperty(globalThis, "caches", {
+          value: proxy.caches,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      }
       return {
         env: prerender ? guardPrerenderEnv(env) : env,
         ctx: proxy.ctx,
@@ -531,8 +608,14 @@ export const makeDevPlatformEmulator = (
       } as unknown as App.Platform;
     },
     dispose: async () => {
+      if (workers !== undefined && workersRegistry().get(workers.key) === workers.entry) {
+        workersRegistry().delete(workers.key);
+      }
       if (opened === undefined) return;
       const proxy = await opened.catch(() => undefined);
+      if (proxy !== undefined && (globalThis as { caches?: unknown }).caches === proxy.caches) {
+        delete (globalThis as { caches?: unknown }).caches;
+      }
       await proxy?.dispose();
     },
   };

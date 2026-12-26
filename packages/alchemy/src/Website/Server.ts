@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as Redacted from "effect/Redacted";
 import { dotAlchemyDirectory } from "../AlchemyContext.ts";
 import { hashDirectory, type MemoOptions } from "../Command/Memo.ts";
 import { havePropsChanged, isResolved } from "../Diff.ts";
@@ -11,6 +12,7 @@ import * as LocalProvider from "../Local/LocalProvider.ts";
 import * as ProviderLayer from "../Local/ProviderLayer.ts";
 import * as Provider from "../Provider.ts";
 import { Resource } from "../Resource.ts";
+import { envStrings } from "../RuntimeContext.ts";
 import { initialCwd, moduleExtension } from "../Util/Node.ts";
 import { sha256Object } from "../Util/sha256.ts";
 
@@ -53,16 +55,6 @@ export class FrameworkServerError extends Data.TaggedError("FrameworkServerError
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-/** Drops `undefined`-valued entries from {@link ServerProps.env}. */
-const definedEnv = (
-  env: Record<string, string | undefined> | undefined,
-): Record<string, string> | undefined =>
-  env === undefined
-    ? undefined
-    : Object.fromEntries(
-        Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-      );
 
 /**
  * Options for the local dev server that runs a framework site under
@@ -161,9 +153,11 @@ export interface ServerProps {
    *
    * Entries whose value is `undefined` are dropped — this lets website
    * composites forward optional values (e.g. an `Output` service URL that
-   * resolves to `undefined`) without filtering first.
+   * resolves to `undefined`) without filtering first. A `Redacted` value
+   * stays redacted in state and is revealed only in the build and dev
+   * child processes.
    */
-  env?: Record<string, string | undefined>;
+  env?: Record<string, string | Redacted.Redacted<string> | undefined>;
   /**
    * Controls which files are hashed to decide whether the build should
    * re-run. By default every non-gitignored file in the root is hashed,
@@ -309,7 +303,7 @@ export const ServerProviderLive = () =>
         const service = yield* makeFramework(props, root);
         return yield* Effect.mapError(
           // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- framework-core is loaded from the project at runtime; its errors are mapped to FrameworkServerError here
-          service.build({ root, env: definedEnv(props.env) }),
+          service.build({ root, env: envStrings(props.env) }),
           (cause) =>
             new FrameworkServerError({
               framework: props.framework,
@@ -554,7 +548,7 @@ export const ServerProviderLocal = () =>
               // directory: a relative `ALCHEMY_DIR` would resolve against the
               // wrong root there, and the Vite plugin denies serving it.
               env: {
-                ...definedEnv(props.env),
+                ...envStrings(props.env),
                 ALCHEMY_DIR: path.resolve(yield* dotAlchemyDirectory),
               },
               makeOptions: { ...props.options, root, target: props.target },

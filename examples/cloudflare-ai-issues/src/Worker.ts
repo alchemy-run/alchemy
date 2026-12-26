@@ -11,6 +11,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { Answered } from "./Answered.state.ts";
 import { Board } from "./Board/Board.model.ts";
 import { Issue } from "./Board/Issue.aggregate.ts";
 import { IssueId } from "./Board/Issue.id.ts";
@@ -70,7 +71,8 @@ const Live = Layer.mergeAll(BoardLive, TriageSessions, GitHub.RepositoryEventSou
 /**
  * Receives the repository's events, serves the web app's Api at `/api`,
  * shows an issue at `GET /issues/<number>` and its session at
- * `GET /sessions/<number>`, and answers a signed-in maintainer's question
+ * `GET /sessions/<number>`, how often that session answered at
+ * `GET /answered/<number>`, and answers a signed-in maintainer's question
  * about an issue at `POST /ask/<number>`.
  */
 export default class Worker extends Cloudflare.Worker<Worker>()(
@@ -109,6 +111,10 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
             ...(yield* session.history({ after, take: 100 })),
           };
           return yield* HttpServerResponse.json(read);
+        }
+        if (area === "answered") {
+          // How many answers the issue's session has posted, read from its object.
+          return yield* HttpServerResponse.json(yield* triage.get(number).state(Answered));
         }
         if (area !== "issues") return HttpServerResponse.text("not found", { status: 404 });
         const detail = yield* details.get(Issue.ref(IssueId.make(number)));

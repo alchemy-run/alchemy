@@ -21,6 +21,15 @@ export type SvelteKitProps = FrameworkSiteProps<{
    * always owned by alchemy.
    */
   kit?: Record<string, unknown>;
+  /**
+   * Source maps for the server bundle, chained through the maps kit's
+   * server build writes so stack frames resolve to your `src/`. `true`
+   * adds a `//# sourceMappingURL` comment, which Node follows with
+   * `--enable-source-maps`; `"hidden"` leaves it out, for an error tracker
+   * you upload the maps to.
+   * @default false
+   */
+  sourcemap?: boolean | "hidden";
 }>;
 
 /**
@@ -97,6 +106,6 @@ export const SvelteKit = (id: string, props: InputProps<SvelteKitProps, "server"
     framework: SVELTEKIT_FRAMEWORK_SPECIFIER,
     target: SVELTEKIT_AWS_TARGET_SPECIFIER,
     webTarget: SVELTEKIT_WEB_TARGET_SPECIFIER,
-    options: { kit: p.kit },
+    options: { kit: p.kit, sourcemap: p.sourcemap },
   }).pipe(Namespace.push(id));
 };

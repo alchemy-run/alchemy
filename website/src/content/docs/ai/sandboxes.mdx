@@ -70,27 +70,33 @@ Every command of that process's sessions then runs with what the binding gives: 
 `@alchemy.run/ai` has an `AI.Sandboxes` Layer for each platform, as its own import. Give it the image sandboxes start from:
 
 ```typescript title="src/Sandbox.ts"
+import * as AI from "@alchemy.run/ai";
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
+import * as Layer from "effect/Layer";
 
 const Base = Boat.Snapshot("Base", {
   run: ["git --version"],
 });
 
-export const Sandbox = AIBoat.Sandboxes(Base);
+export const Sandbox = AIBoat.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
 The snapshot is declared with the Layer, so the deploy builds it, and every sandbox starts from it. The platform's package is an optional peer of `@alchemy.run/ai`: install the one you use.
+
+Every sandboxes Layer also takes a [workspaces](/ai/workspaces) Layer, which says where a sandbox keeps its files. `AI.EphemeralWorkspaces` is the sandbox's own disk.
 
 ## Use another platform
 
 Every platform's Layer has the same shape, so changing platform changes the imports, the image and the Layer it goes to:
 
 ```diff lang="typescript" title="src/Sandbox.ts"
+-import * as AI from "@alchemy.run/ai";
 -import * as AIBoat from "@alchemy.run/ai/Boat";
 -import * as Boat from "@alchemy.run/boat";
 +import * as AIE2B from "@alchemy.run/ai/E2B";
 +import * as E2B from "@alchemy.run/e2b";
+-import * as Layer from "effect/Layer";
 
 -const Base = Boat.Snapshot("Base", {
 -  run: ["git --version"],
@@ -99,22 +105,24 @@ Every platform's Layer has the same shape, so changing platform changes the impo
 +  image: "node:22-bookworm",
 +});
 
--export const Sandbox = AIBoat.Sandboxes(Base);
-+export const Sandbox = AIE2B.Sandboxes(Base);
+-export const Sandbox = AIBoat.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
++export const Sandbox = AIE2B.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
-Nothing in the harness or its tools changes. Each platform has its own page: [Boat](/ai/boat), [E2B](/ai/e2b), [Daytona](/ai/daytona), [Modal](/ai/modal), [Archil](/ai/archil) and [Cloudflare Containers](/ai/cloudflare-containers). For a platform that isn't there, or a Layer that works differently, see [Build your own](/ai/custom-sandboxes).
+Nothing in the harness or its tools changes. Each platform has its own page: [Boat](/ai/boat), [E2B](/ai/e2b), [Daytona](/ai/daytona), [Modal](/ai/modal), [Archil](/ai/archil), [Cloudflare Containers](/ai/cloudflare-containers) and [AWS AgentCore](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes). `AI.LocalSandboxes` uses the machine the program runs on, such as an AgentCore session's own microVM. For a platform that isn't there, or a Layer that works differently, see [Build your own](/ai/custom-sandboxes).
 
 ## Build the image from another resource
 
 Each Layer takes the image as a declaration or as an Effect that returns one. Use an Effect when the image is built from another resource, such as a repository to clone:
 
 ```typescript title="src/Sandbox.ts"
+import * as AI from "@alchemy.run/ai";
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import { Repo } from "./Repo.ts";
+import * as Layer from "effect/Layer";
 
 const Checkout = Effect.gen(function* () {
   const repo = yield* Repo;
@@ -123,7 +131,7 @@ const Checkout = Effect.gen(function* () {
   });
 });
 
-export const Sandbox = AIBoat.Sandboxes(Checkout);
+export const Sandbox = AIBoat.Sandboxes(Checkout).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
 ## What the image needs
@@ -147,4 +155,4 @@ yield* harness.suspendSandbox("pr-142");
 yield* harness.removeSandbox("pr-142");
 ```
 
-Whether files outlive an idle sandbox is up to the platform. A sandbox the platform deleted is created again, empty, by the next `open`.
+Whether files outlive an idle sandbox is up to the platform. A sandbox the platform deleted is created again, empty, by the next `open`. To keep a session's files somewhere that outlives its sandbox and every deploy, give the sandboxes a [workspaces Layer](/ai/workspaces) that lasts.

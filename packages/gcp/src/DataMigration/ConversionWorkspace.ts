@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   encodeOwnershipLine,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   locationParent,
   normalizeLocation,
@@ -47,7 +47,7 @@ export type ConversionWorkspaceProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * workspace. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -270,7 +270,7 @@ const listOwned = (project: string, region: string) =>
     );
 
 const engineOf = (value: DatabaseEngineInfo | undefined) =>
-  fingerprint({
+  stablePrunedJson({
     engine: value?.engine,
     version: value?.version,
   });
@@ -377,7 +377,7 @@ export const ConversionWorkspaceProvider = () =>
       const observedDisplay = current.displayName ?? "";
       const displayNameChanged = observedDisplay !== displayName;
       const settingsChanged =
-        fingerprint(settingsOf(current.globalSettings)) !== fingerprint(globalSettings);
+        stablePrunedJson(settingsOf(current.globalSettings)) !== stablePrunedJson(globalSettings);
       const mask = fieldMask([
         displayNameChanged && "displayName",
         settingsChanged && "globalSettings",

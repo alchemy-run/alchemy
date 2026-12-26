@@ -1,0 +1,28 @@
+---
+title: Domains
+description: The domains of a Workspace account — the primary domain it was created with, and secondary domains users and groups can have addresses on.
+---
+
+A Workspace account has one **primary domain**, the one it was created with, and any number of **secondary domains**. Users and groups get addresses on any of them.
+
+## Add a domain
+
+```typescript
+const marketing = yield* GCP.Directory.Domain("Marketing", { domainName: "example.org" });
+```
+
+Adding a domain doesn't prove you own it: verify it in the Admin console, and `marketing.verified` turns `true`. Changing `domainName` replaces the domain.
+
+## The primary domain
+
+The API can't remove the primary domain. Adopt it to read its attributes from the Stack:
+
+```typescript
+const primary = yield* GCP.Directory.Domain("Primary", {
+  domainName: "example.com",
+}).pipe(adopt(true));
+```
+
+Destroying the Stack leaves the primary domain in place.
+
+Every prop of the [Domain](/providers/gcp/directory#domain) is in the API reference.

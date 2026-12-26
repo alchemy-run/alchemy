@@ -105,9 +105,9 @@ export default class Api extends GCP.Function<Api>()(
           if (plaintext === undefined) {
             return yield* error(400, "plaintext is required");
           }
-          const { ciphertext } = yield* encrypt({ plaintext: yield* toBase64(plaintext) }).pipe(
-            Effect.orDie,
-          );
+          const { ciphertext } = yield* encrypt({
+            plaintext: Redacted.make(yield* toBase64(plaintext)),
+          }).pipe(Effect.orDie);
           return yield* HttpServerResponse.json({ ciphertext });
         }
 

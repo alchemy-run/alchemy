@@ -1,16 +1,19 @@
 import * as Docker from "@alchemy.run/docker";
 import * as Drizzle from "@alchemy.run/drizzle/MySQL";
 import * as SQL from "@alchemy.run/sql/MySQL";
+import { openMySQLPool } from "@alchemy.run/sql/MySQLDriver";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { inMemoryState } from "alchemy/State";
 import { eq, sql as fragment } from "drizzle-orm";
 import { int, mysqlTable, varchar } from "drizzle-orm/mysql-core";
 import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: Docker.providers(), state: inMemoryState() });
@@ -178,7 +181,17 @@ test.provider(
       );
       expect(drizzleLabels).toEqual(["updated", "renamed", "b", "kept"]);
 
+      // mysql2 queues the close behind the active query. The execution
+      // must finish while that query is still running.
+      const scope = yield* Scope.make();
+      const pool = yield* openMySQLPool(url).pipe(Scope.provide(scope));
+      const connection = yield* Effect.promise(() => pool.getConnection());
+      const query = connection.query("SELECT SLEEP(4)");
+      const [elapsed] = yield* Effect.timed(Scope.close(scope, Exit.void));
+      yield* Effect.promise(() => query);
+
       yield* stack.destroy();
+      expect(Duration.toMillis(elapsed)).toBeLessThan(3_000);
     }),
   { tags: ["provider:docker", "provider:docker:container", "local"], timeout: 240_000 },
 );

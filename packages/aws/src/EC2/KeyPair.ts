@@ -136,15 +136,6 @@ export const KeyPair = Resource<KeyPair>("AWS.EC2.KeyPair");
 const toKeyName = (id: string, props: { keyName?: string } = {}) =>
   props.keyName ? Effect.succeed(props.keyName) : createPhysicalName({ id, maxLength: 255 });
 
-const asRedacted = (
-  material: string | Redacted.Redacted<string> | undefined,
-): Redacted.Redacted<string> | undefined =>
-  material === undefined
-    ? undefined
-    : Redacted.isRedacted(material)
-      ? material
-      : Redacted.make(material);
-
 export const KeyPairProvider = () =>
   Provider.effect(
     KeyPair,
@@ -294,7 +285,7 @@ export const KeyPairProvider = () =>
                 })
                 .pipe(Effect.catchTag("InvalidKeyPair.Duplicate", () => Effect.undefined));
               if (created?.KeyPairId) {
-                privateKey = asRedacted(created.KeyMaterial) ?? privateKey;
+                privateKey = created.KeyMaterial ?? privateKey;
                 info = {
                   KeyPairId: created.KeyPairId,
                   KeyName: created.KeyName,

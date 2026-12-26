@@ -1,4 +1,4 @@
-import type * as k2 from "@distilled.cloud/cloudflare/k2";
+import type * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import * as Data from "effect/Data";
 import type * as Schema from "effect/Schema";
 
@@ -73,16 +73,16 @@ export class K2SchemaError extends Data.TaggedError("K2SchemaError")<{
 }> {}
 
 /** Errors a K2 producer (`WriteStream`, `StreamSink`) can fail with. */
-export type ProduceError = k2.ProduceError | K2SchemaError;
+export type ProduceError = k2.ProduceDataRecordsError | K2SchemaError;
 
 /** Errors {@link ReadSubscriptionClient.consume} can fail with. */
-export type ConsumeError = k2.ConsumeError;
+export type ConsumeError = k2.ConsumeDataRecordsError;
 
 /** Errors {@link ReadSubscriptionClient.ack} can fail with. */
-export type AckError = k2.AckBatchError;
+export type AckError = k2.AckDataConsumeBatchError;
 
 /** Errors {@link ReadSubscriptionClient.nack} can fail with. */
-export type NackError = k2.NackBatchError;
+export type NackError = k2.NackDataConsumeBatchError;
 
 /** Errors {@link ReadSubscriptionClient.extend} can fail with. */
-export type ExtendError = k2.ExtendLeaseError;
+export type ExtendError = k2.ExtendDataConsumeBatchError;

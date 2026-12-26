@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -60,7 +61,9 @@ export default TimestreamTestFunction.make(
 
         if (request.method === "GET" && pathname === "/prepare") {
           const result = yield* prepareQuery({
-            QueryString: `SELECT COUNT(*) AS c FROM "${DatabaseName}"."${TableName}"`,
+            QueryString: Redacted.make(
+              `SELECT COUNT(*) AS c FROM "${DatabaseName}"."${TableName}"`,
+            ),
             ValidateOnly: true,
           });
           return yield* HttpServerResponse.json({
@@ -70,7 +73,9 @@ export default TimestreamTestFunction.make(
 
         if (request.method === "GET" && pathname === "/query") {
           const result = yield* query({
-            QueryString: `SELECT COUNT(*) AS c FROM "${DatabaseName}"."${TableName}"`,
+            QueryString: Redacted.make(
+              `SELECT COUNT(*) AS c FROM "${DatabaseName}"."${TableName}"`,
+            ),
           });
           return yield* HttpServerResponse.json({
             rows: result.Rows,

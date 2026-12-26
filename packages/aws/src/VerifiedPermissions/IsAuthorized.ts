@@ -70,9 +70,9 @@ export interface IsAuthorizedClient {
  *
  * // runtime
  * const { decision } = yield* authz.isAuthorized({
- *   principal: { entityType: "PhotoApp::User", entityId: "alice" },
+ *   principal: { entityType: Redacted.make("PhotoApp::User"), entityId: Redacted.make("alice") },
  *   action: { actionType: "PhotoApp::Action", actionId: "viewPhoto" },
- *   resource: { entityType: "PhotoApp::Photo", entityId: "vacation.jpg" },
+ *   resource: { entityType: Redacted.make("PhotoApp::Photo"), entityId: Redacted.make("vacation.jpg") },
  * });
  * // decision === "ALLOW" | "DENY"
  * ```
@@ -82,7 +82,7 @@ export interface IsAuthorizedClient {
  * const { decision } = yield* authz.isAuthorizedWithToken({
  *   identityToken,
  *   action: { actionType: "PhotoApp::Action", actionId: "viewPhoto" },
- *   resource: { entityType: "PhotoApp::Photo", entityId: "vacation.jpg" },
+ *   resource: { entityType: Redacted.make("PhotoApp::Photo"), entityId: Redacted.make("vacation.jpg") },
  * });
  * ```
  *

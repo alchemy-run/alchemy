@@ -294,7 +294,7 @@ describe.concurrent("CustomDomainDns", () => {
                 ...siteProps(cwd),
                 domain: {
                   name: ROUTE53_HOST,
-                  dns: AWS.Route53.Adapter({ hostedZoneId: zone.id }),
+                  dns: AWS.Route53.Adapter({ hostedZoneId: zone.hostedZoneId }),
                 },
               });
               return { site, zone };
@@ -315,7 +315,7 @@ describe.concurrent("CustomDomainDns", () => {
           );
 
           // The records live in Route 53, not Cloudflare.
-          const sets = yield* route53Records(zone.id);
+          const sets = yield* route53Records(zone.hostedZoneId);
           const find = (name: string, type: string) =>
             sets.find((set) => normalize(set.Name) === name && set.Type === type);
           expect(
@@ -334,7 +334,7 @@ describe.concurrent("CustomDomainDns", () => {
           }
 
           yield* stack.destroy();
-          yield* assertHostedZoneGone(zone.id);
+          yield* assertHostedZoneGone(zone.hostedZoneId);
           expect(yield* cloudflareRecords(zoneId, ROUTE53_ZONE, "NS")).toEqual([]);
           yield* assertAppGone(appName);
         }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));

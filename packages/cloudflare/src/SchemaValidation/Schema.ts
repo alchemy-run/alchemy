@@ -1,4 +1,4 @@
-import * as schemaValidation from "@distilled.cloud/cloudflare/schema-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -226,7 +226,7 @@ export const SchemaProvider = () =>
       // 2. Ensure — upload when missing. Names are not unique server-side,
       //    so there is no AlreadyExists race to tolerate.
       if (observed === undefined) {
-        const created = yield* schemaValidation.createSchema({
+        const created = yield* apiSecurity.createSchemaValidationSchema({
           zoneId,
           kind: news.kind ?? "openapi_v3",
           name,
@@ -243,7 +243,7 @@ export const SchemaProvider = () =>
       if ((observed.validationEnabled ?? false) === desiredEnabled) {
         return toAttributes(zoneId, observed);
       }
-      const patched = yield* schemaValidation.patchSchema({
+      const patched = yield* apiSecurity.setSchemaValidationSchemaValidation({
         zoneId,
         schemaId: observed.schemaId,
         validationEnabled: desiredEnabled,
@@ -255,8 +255,8 @@ export const SchemaProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       // Idempotent — a schema already deleted out-of-band is success.
-      yield* schemaValidation
-        .deleteSchema({ zoneId: output.zoneId, schemaId: output.schemaId })
+      yield* apiSecurity
+        .deleteSchemaValidationSchema({ zoneId: output.zoneId, schemaId: output.schemaId })
         .pipe(Effect.catchTag("SchemaNotFound", () => Effect.void));
     }),
 
@@ -272,22 +272,24 @@ export const SchemaProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          schemaValidation.listSchemas.pages({ zoneId: zone.id, omitSource: false }).pipe(
-            Stream.runCollect,
-            Effect.map((chunk) =>
-              Array.from(chunk).flatMap((page) =>
-                (page.result ?? []).map((schema) => toAttributes(zone.id, schema)),
+          apiSecurity.listSchemaValidationSchemas
+            .pages({ zoneId: zone.id, omitSource: false })
+            .pipe(
+              Stream.runCollect,
+              Effect.map((chunk) =>
+                Array.from(chunk).flatMap((page) =>
+                  (page.result ?? []).map((schema) => toAttributes(zone.id, schema)),
+                ),
+              ),
+              // Skip zones schema-validation can't enumerate: `InvalidRoute`
+              // (feature not available on the zone), `ZonePurged` (the
+              // account-wide zone listing can momentarily include a zone that
+              // has since been purged), and `Forbidden` (the scoped token /
+              // zone plan doesn't grant schema-validation access).
+              Effect.catchTag(["InvalidRoute", "ZonePurged", "Forbidden"], () =>
+                Effect.succeed<SchemaAttributes[]>([]),
               ),
             ),
-            // Skip zones schema-validation can't enumerate: `InvalidRoute`
-            // (feature not available on the zone), `ZonePurged` (the
-            // account-wide zone listing can momentarily include a zone that
-            // has since been purged), and `Forbidden` (the scoped token /
-            // zone plan doesn't grant schema-validation access).
-            Effect.catchTag(["InvalidRoute", "ZonePurged", "Forbidden"], () =>
-              Effect.succeed<SchemaAttributes[]>([]),
-            ),
-          ),
         { concurrency: 10 },
       );
       return rows.flat();
@@ -299,8 +301,8 @@ export const SchemaProvider = () =>
  * code 19400) to `undefined`.
  */
 const getSchema = (zoneId: string, schemaId: string) =>
-  schemaValidation
-    .getSchema({ zoneId, schemaId, omitSource: false })
+  apiSecurity
+    .getSchemaValidationSchema({ zoneId, schemaId, omitSource: false })
     .pipe(Effect.catchTag("SchemaNotFound", () => Effect.undefined));
 
 /**
@@ -308,7 +310,7 @@ const getSchema = (zoneId: string, schemaId: string) =>
  * schemas carry the same name, pick the oldest for determinism.
  */
 const findByName = (zoneId: string, name: string) =>
-  schemaValidation.listSchemas.items({ zoneId, omitSource: true }).pipe(
+  apiSecurity.listSchemaValidationSchemas.items({ zoneId, omitSource: true }).pipe(
     Stream.filter((s) => s.name === name),
     Stream.runCollect,
     Effect.map((chunk) =>
@@ -326,10 +328,10 @@ const createSchemaName = (id: string, name: string | undefined) =>
 const toAttributes = (
   zoneId: string,
   schema:
-    | schemaValidation.GetSchemaResponse
-    | schemaValidation.CreateSchemaResponse
-    | schemaValidation.PatchSchemaResponse
-    | schemaValidation.ListSchemasResponse["result"][number],
+    | apiSecurity.GetSchemaValidationSchemaResponse
+    | apiSecurity.CreateSchemaValidationSchemaResponse
+    | apiSecurity.SetSchemaValidationSchemaValidationResponse
+    | apiSecurity.PublicSchema,
 ): SchemaAttributes => ({
   schemaId: schema.schemaId,
   zoneId,

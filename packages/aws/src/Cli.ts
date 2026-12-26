@@ -9,9 +9,11 @@ import * as Option from "effect/Option";
 import * as Aws from "./Alchemist/index.ts";
 
 const awsProfile = Flag.String("aws-profile").pipe(
-  Flag.withDescription("AWS CLI/SSO profile to use for bootstrap credentials"),
+  Flag.withDescription(
+    "AWS CLI/SSO profile to use (defaults to environment credentials, then the default profile)",
+  ),
   Flag.optional,
-  Flag.map(Option.getOrElse(() => "default")),
+  Flag.map(Option.getOrUndefined),
 );
 
 const awsRegion = Flag.String("region").pipe(
@@ -22,7 +24,7 @@ const awsRegion = Flag.String("region").pipe(
 
 const runBootstrap = Effect.fn(function* (args: {
   envFile: Option.Option<string>;
-  profile: string;
+  profile: string | undefined;
   region: string | undefined;
   destroy: boolean;
 }) {
@@ -53,8 +55,8 @@ const teardownCommand = Command.make(
   { envFile, profile: awsProfile, region: awsRegion, yes },
   instrumentCommand(
     "provider.aws.teardown",
-    (a: { profile: string; region: string | undefined }) => ({
-      "aws.profile": a.profile,
+    (a: { profile: string | undefined; region: string | undefined }) => ({
+      "aws.profile": a.profile ?? "",
       "alchemy.region": a.region ?? "",
     }),
   )(
@@ -75,8 +77,8 @@ const bootstrapCommand = Command.make(
   { envFile, profile: awsProfile, region: awsRegion },
   instrumentCommand(
     "provider.aws.bootstrap",
-    (a: { profile: string; region: string | undefined }) => ({
-      "aws.profile": a.profile,
+    (a: { profile: string | undefined; region: string | undefined }) => ({
+      "aws.profile": a.profile ?? "",
       "alchemy.region": a.region ?? "",
     }),
   )(

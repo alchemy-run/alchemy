@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -15,6 +16,7 @@ import * as Schedule from "effect/Schedule";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import { jsonStrings } from "../../JsonStrings.ts";
 import EffectFunction, { Marker, Pings } from "./fixtures/effect-function.ts";
+import InstallFunction from "./fixtures/install-function.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -186,6 +188,68 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV === "1")(
       }).pipe(Effect.ensuring(fs.remove(fixtureDir, { recursive: true }).pipe(Effect.ignore)));
 
       yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:cloudfunctions", "live"], timeout: 900_000 },
+);
+
+// `build.install` keeps a package out of the bundle and has the buildpack
+// install it at the lockfile's version (#4512).
+test.provider.skipIf(!!process.env.FAST)(
+  "effect-native function installs build.install packages unbundled",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const declaration = Effect.gen(function* () {
+        const fn = yield* InstallFunction;
+        yield* GCP.IAM.Member("InstallPublicInvoker", {
+          kind: "run.service",
+          name: fn.service.as<string>(),
+          role: "roles/run.invoker",
+          member: "allUsers",
+        });
+        return { name: fn.name, url: fn.url };
+      });
+      const out = yield* stack.deploy(declaration);
+
+      const client = yield* HttpClient.HttpClient;
+      const response = yield* client.get(out.url!).pipe(
+        Effect.flatMap((response) =>
+          response.status === 200
+            ? Effect.succeed(response)
+            : Effect.fail(new NotReady({ status: response.status })),
+        ),
+        Effect.retry({
+          while: (error) => error._tag === "NotReady",
+          schedule: Schedule.spaced("5 seconds"),
+          times: 18,
+        }),
+      );
+      const body = (yield* response.json) as {
+        resolved: string;
+        version: string;
+        client: string;
+        external: boolean;
+      };
+      const locked = yield* Effect.sync(
+        () => (createRequire(import.meta.url)("pg/package.json") as { version: string }).version,
+      );
+      // Resolves from the installed node_modules, at the lockfile's version.
+      expect(body.resolved).toContain("/node_modules/pg/");
+      expect(body.version).toEqual(locked);
+      expect(body.client).toEqual("function");
+      expect(body.external).toBe(true);
+
+      // The resolved install identity is stable across plans.
+      expect((yield* stack.plan(declaration)).resources.InstallFunction?.action).toBe("noop");
+
+      yield* stack.destroy();
+
+      const gone = yield* cloudfunctions.getProjectsLocationsFunctions({ name: out.name }).pipe(
+        Effect.as("found" as const),
+        Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
+      );
+      expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:cloudfunctions", "live"], timeout: 900_000 },
 );

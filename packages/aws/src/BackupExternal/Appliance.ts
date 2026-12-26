@@ -9,7 +9,6 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { toRedactedString } from "../IAM/common.ts";
 import type { Providers } from "../Providers.ts";
 import {
   findApplianceByName,
@@ -318,12 +317,10 @@ export const ApplianceProvider = () =>
                 .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined))
             : undefined;
         return {
-          activationToken: toRedactedString(credentials?.ActivationToken),
+          activationToken: credentials?.ActivationToken,
           activationTokenExpiresAt: credentials?.ActivationTokenExpiresAt.toISOString(),
-          image: toRedactedString(credentials?.Image),
-          imageRootCertificateUrl: toRedactedString(
-            credentials?.AwsOvaImageRootCertificateDownloadUrl,
-          ),
+          image: credentials?.Image,
+          imageRootCertificateUrl: credentials?.AwsOvaImageRootCertificateDownloadUrl,
         };
       });
 

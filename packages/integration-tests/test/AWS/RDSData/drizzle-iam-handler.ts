@@ -77,7 +77,8 @@ export default RDSDrizzleIamFunction.make(
             database: info.database,
             username: info.username,
             hasToken:
-              typeof info.password === "string" && info.password.includes("X-Amz-Signature="),
+              info.password !== undefined &&
+              Redacted.value(info.password).includes("X-Amz-Signature="),
             ssl: info.ssl,
             canRefresh: refreshed !== undefined && refreshed.includes("X-Amz-Signature="),
           });

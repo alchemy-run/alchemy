@@ -3,8 +3,8 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
-import * as schemaValidation from "@distilled.cloud/cloudflare/schema-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
+import * as webAssets from "@distilled.cloud/cloudflare/web-assets";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import { expectDeployFails } from "../../lookup.ts";
@@ -86,7 +86,7 @@ test.provider(
       expect(out.settingOperationId).toBe(operationId);
       expect(out.endpoint).toBe(ENDPOINT);
 
-      const live = yield* schemaValidation.getSettingOperation({ zoneId, operationId });
+      const live = yield* apiSecurity.getSchemaValidationSettingsOperation({ zoneId, operationId });
       expect(live.mitigationAction).toBe("block");
 
       // A lookup re-resolves to the same operation, so nothing changes.
@@ -95,7 +95,7 @@ test.provider(
 
       // Destroying the stack clears its override but leaves the operation.
       yield* stack.destroy();
-      const survivor = yield* apiGateway.getOperation({ zoneId, operationId });
+      const survivor = yield* webAssets.getOperation({ zoneId, operationId });
       expect(survivor.endpoint).toBe(ENDPOINT);
     }),
   { tags, timeout: 240_000 },

@@ -113,12 +113,6 @@ const call = (route: string, body?: string) =>
 
 const expectOk = (body: Body) => expect({ ok: body.ok, error: body.error }).toEqual({ ok: true });
 
-/** The plain value of a secret distilled decodes as `Redacted` (a plain string fails the test). */
-const reveal = (value: string | Redacted.Redacted<string> | undefined) => {
-  expect(Redacted.isRedacted(value)).toBe(true);
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
-};
-
 const vaultBaseUrl = Effect.map(stack, ({ vaultName }) => `https://${vaultName}.vault.azure.net`);
 
 /** Read a secret version through the data plane as the deployer (retried through role propagation). */
@@ -224,7 +218,7 @@ describe(
           expectOk(body);
           expect(body.result.contentType).toEqual("text/plain");
           const observed = yield* deployerGet(writeName, body.result.version);
-          expect(reveal(observed.value)).toEqual("set-by-function");
+          expect(observed.value?.pipe(Redacted.value)).toEqual("set-by-function");
         }),
         { timeout: 300_000 },
       );
@@ -260,7 +254,7 @@ describe(
           expect(body.result.updatedVersion).toEqual(body.result.version);
           const observed = yield* deployerGet(writeName, body.result.version);
           expect({
-            value: reveal(observed.value),
+            value: observed.value?.pipe(Redacted.value),
             contentType: observed.contentType,
             tags: observed.tags,
           }).toEqual({
@@ -285,7 +279,7 @@ describe(
             listed: true,
           });
           const latest = yield* deployerGet(writeName);
-          expect(reveal(latest.value)).toEqual("round-trip");
+          expect(latest.value?.pipe(Redacted.value)).toEqual("round-trip");
         }),
         { timeout: 300_000 },
       );
@@ -379,7 +373,7 @@ describe(
           expectOk(body);
           expect(body.result.name).toEqual(doomedName);
           const observed = yield* deployerGet(doomedName);
-          expect(reveal(observed.value)).toEqual(DOOMED_VALUE);
+          expect(observed.value?.pipe(Redacted.value)).toEqual(DOOMED_VALUE);
         }),
         { timeout: 300_000 },
       );
@@ -408,7 +402,7 @@ describe(
           expectOk(body);
           expect(body.result.name).toEqual(doomedName);
           const observed = yield* deployerGet(doomedName);
-          expect(reveal(observed.value)).toEqual(DOOMED_VALUE);
+          expect(observed.value?.pipe(Redacted.value)).toEqual(DOOMED_VALUE);
         }),
         { timeout: 300_000 },
       );

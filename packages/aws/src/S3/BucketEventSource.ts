@@ -1,6 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Bucket } from "./Bucket.ts";
 import type { BucketNotification, NotificationsProps } from "./BucketNotifications.ts";
 import type { S3EventType } from "./S3Event.ts";
@@ -92,4 +93,4 @@ export type BucketEventSourceService = <
   process: (
     stream: Stream.Stream<BucketNotification, never, StreamReq>,
   ) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;

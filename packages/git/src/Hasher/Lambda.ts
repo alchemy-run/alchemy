@@ -15,7 +15,7 @@ import { yieldDeclared } from "alchemy/Util/effect";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { hashBounds, resolveDeltas, scanPart } from "../Protocol/PartialScan.ts";
+import { hashBounds, scanPart } from "../Protocol/PartialScan.ts";
 import { Hasher, HashError, type HasherShape } from "./Hasher.ts";
 import {
   decodeHashResponse,
@@ -90,9 +90,6 @@ export const HasherLambda = (
               return scanPart(skip > 0 ? payload.subarray(skip) : payload, options);
             }),
           ),
-        // Delta batches stay on the receiver for now: a batch would need the
-        // same base64 event budget as a chunk.
-        resolveDeltas: (bases, jobs, options) => resolveDeltas(bases, jobs, options),
         hashBoundsPart: (payload, bounds, options) => hashBounds(payload, bounds, options),
       } satisfies HasherShape;
     }),

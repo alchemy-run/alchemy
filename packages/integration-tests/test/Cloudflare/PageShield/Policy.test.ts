@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as pageShield from "@distilled.cloud/cloudflare/page-shield";
+import * as clientSideSecurity from "@distilled.cloud/cloudflare/client-side-security";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -37,7 +37,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getPolicy = (zoneId: string, policyId: string) =>
-  pageShield.getPolicy({ zoneId, policyId }).pipe(
+  clientSideSecurity.getPolicy({ zoneId, policyId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -46,7 +46,7 @@ const getPolicy = (zoneId: string, policyId: string) =>
   );
 
 const findPolicyByDescription = (zoneId: string, description: string) =>
-  pageShield.listPolicies({ zoneId }).pipe(
+  clientSideSecurity.listPolicies({ zoneId }).pipe(
     Effect.map((list) => list.result.find((p) => p.description === description)),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -65,7 +65,7 @@ test.provider(
 
       // The standard testing zone lacks the Enterprise CSP entitlement —
       // the distilled call must fail with the typed quota tag.
-      const error = yield* pageShield
+      const error = yield* clientSideSecurity
         .createPolicy({
           zoneId,
           action: "log",

@@ -3,6 +3,7 @@ import { Account } from "@alchemy.run/aws/Organizations";
 import { expect } from "@alchemy.run/test";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as OrganizationLease from "./OrganizationLease.ts";
 
 const { test } = OrganizationLease.make({ providers: AWS.providers() }, "shared");
@@ -42,16 +43,14 @@ test.provider(
         expect(all.length).toBeGreaterThan(0);
         const management = all.find(
           (account) =>
-            typeof account.name === "string" &&
-            account.name.length > 0 &&
-            typeof account.email === "string" &&
-            account.email.length > 0,
+            account.name !== undefined &&
+            Redacted.value(account.name).length > 0 &&
+            account.email !== undefined &&
+            Redacted.value(account.email).length > 0,
         );
         expect(management).toBeDefined();
-        expect(typeof management?.name).toBe("string");
-        expect(management!.name!.length).toBeGreaterThan(0);
-        expect(typeof management?.email).toBe("string");
-        expect(management!.email!.length).toBeGreaterThan(0);
+        expect(Redacted.value(management!.name!).length).toBeGreaterThan(0);
+        expect(Redacted.value(management!.email!).length).toBeGreaterThan(0);
       }
     }),
   { tags: ["provider:aws", "provider:aws:organizations", "live"] },

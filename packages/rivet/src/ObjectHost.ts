@@ -122,10 +122,16 @@ const hostClassPhase = (name: string, classes: ReadonlyMap<string, ObjectImpl>) 
       const callbacks = storageCallbacks(storage, {
         set: (at) => state.storage.setAlarm(at),
         get: state.storage.getAlarm(),
+        // Set inside a transaction, the alarm is scheduled once it commits.
+        transactional: true,
       });
       const record = yield* build.pipe(
-        Effect.provideService(ObjectState, objectState(state, storage)),
-        Effect.provide(callbacks.callbacks),
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(ObjectState, objectState(state, storage)),
+            callbacks.callbacks,
+          ),
+        ),
       );
       return { ...record, alarm: () => callbacks.fire } satisfies HostShape;
     });

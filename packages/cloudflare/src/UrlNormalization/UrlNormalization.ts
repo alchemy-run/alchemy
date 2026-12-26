@@ -201,7 +201,7 @@ export const UrlNormalizationProvider = () =>
       if (observed.scope === desiredScope && observed.type === desiredType) {
         return toAttributes(zoneId, observed);
       }
-      const updated = yield* urlNormalization.putUrlNormalization({
+      const updated = yield* urlNormalization.updateUrlNormalization({
         zoneId,
         scope: desiredScope,
         type: desiredType,

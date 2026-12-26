@@ -1,4 +1,4 @@
-import type * as kv from "@distilled.cloud/cloudflare/kv";
+import * as kv from "@distilled.cloud/cloudflare/kv";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import type {
 /** Options for {@link WriteStorageClient.createNamespace}. */
 export interface CreateKVNamespaceOptions {
   /** Where the namespace's data may live; set only at creation. */
-  jurisdiction?: kv.NamespacesCreateRequestJurisdiction;
+  jurisdiction?: kv.WorkersKvJurisdiction;
 }
 
 /**

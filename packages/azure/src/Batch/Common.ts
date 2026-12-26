@@ -1,6 +1,7 @@
 import * as batch from "@distilled.cloud/azure/batch";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
@@ -38,9 +39,6 @@ export const createBatchChildName = Effect.fn(function* (id: string) {
   return name.replace(/[^A-Za-z0-9_-]/g, "-");
 });
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /**
  * Whether every field set in `desired` equals the observed value. Fields
  * Azure fills with defaults (and `desired` omits) are ignored, so a
@@ -62,9 +60,9 @@ export const matches = (desired: unknown, observed: unknown): boolean => {
       desired.every((item, i) => matches(item, observed[i]))
     );
   }
-  if (isRecord(desired)) {
+  if (Predicate.isObject(desired)) {
     return (
-      isRecord(observed) &&
+      Predicate.isObject(observed) &&
       Object.entries(desired).every(([key, value]) => matches(value, observed[key]))
     );
   }

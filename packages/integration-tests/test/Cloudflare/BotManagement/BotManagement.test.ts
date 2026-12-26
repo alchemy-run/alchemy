@@ -71,7 +71,7 @@ const restoreSbfm = (zoneId: string, original: ObservedConfig) =>
       body.sbfmStaticResourceProtection = original.sbfmStaticResourceProtection;
     }
     if (Object.keys(body).length === 0) return;
-    yield* botManagement.putBotManagement({ zoneId, ...body });
+    yield* botManagement.updateBotManagement({ zoneId, ...body });
   }).pipe(Effect.ignore);
 
 const AI_CRAWLER_KEYS = ["aiSearch", "aiUser", "aiTraining", "botPreferenceSyncEnabled"] as const;
@@ -87,7 +87,7 @@ const restoreAiCrawlers = (zoneId: string, original: ObservedConfig) =>
       if (original[key] != null) body[key] = original[key];
     }
     if (Object.keys(body).length === 0) return;
-    yield* botManagement.putBotManagement({ zoneId, ...body });
+    yield* botManagement.updateBotManagement({ zoneId, ...body });
   }).pipe(Effect.ignore);
 
 // Setting `sbfm_definitely_automated` to anything but "allow" makes the

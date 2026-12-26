@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { toRedactedString } from "./common.ts";
 
 export class AccessKeyUnexpectedResponse extends Data.TaggedError("AccessKeyUnexpectedResponse")<{
   readonly message: string;
@@ -135,7 +134,7 @@ export const AccessKeyProvider = () =>
           UserName: news.userName,
         });
         accessKeyId = created.AccessKey.AccessKeyId;
-        secretAccessKey = toRedactedString(created.AccessKey.SecretAccessKey);
+        secretAccessKey = created.AccessKey.SecretAccessKey;
         createDate = created.AccessKey.CreateDate;
       }
 

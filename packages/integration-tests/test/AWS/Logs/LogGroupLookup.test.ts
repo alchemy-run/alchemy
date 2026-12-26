@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as logs from "@distilled.cloud/aws/cloudwatch-logs";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -60,7 +61,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-log-group", {
-            value: AWS.Logs.LogGroup.lookup({ logGroupName: name }).logGroupArn,
+            value: Redacted.make(AWS.Logs.LogGroup.lookup({ logGroupName: name }).logGroupArn),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -82,7 +83,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-log-group-consumer", {
-              value: AWS.Logs.LogGroup.lookup({ logGroupName: attrs.logGroupName }).logGroupArn,
+              value: Redacted.make(
+                AWS.Logs.LogGroup.lookup({ logGroupName: attrs.logGroupName }).logGroupArn,
+              ),
             });
           }),
         ),

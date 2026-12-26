@@ -11,7 +11,7 @@ import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
 import { isScopeEjected, safeHttpEffect, type HttpEffect } from "alchemy/Http";
 import type { ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext } from "alchemy/Runtime/Process";
-import { packEnvValue, type BaseRuntimeContext } from "alchemy/RuntimeContext";
+import type { BaseRuntimeContext } from "alchemy/RuntimeContext";
 import { sha256Object } from "alchemy/Util/sha256";
 import type * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -273,10 +273,6 @@ export const scmHostOf = (
 ) =>
   site.properties?.hostNameSslStates?.find((state) => state.hostType === "Repository")?.name ??
   [defaultHostName.split(".")[0], "scm", ...defaultHostName.split(".").slice(1)].join(".");
-
-/** An env value as an app setting: strings as-is, anything else packed. */
-export const envString = (value: unknown): string =>
-  typeof value === "string" ? value : packEnvValue(value);
 
 /** Merge the active bindings' env, role grants, and Event Grid subscriptions. */
 export const collectBindings = (bindings: ResourceBinding<FunctionBinding>[]) => {

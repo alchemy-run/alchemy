@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import SmokeApiFunctionLive, { SmokeApiFunction } from "./fixtures/api-handler.ts";
@@ -43,7 +44,7 @@ interface StackOutputs {
   url: string;
   apiId: string;
   userPoolId: string;
-  clientId: string;
+  clientId: Redacted.Redacted<string>;
   tableName: string;
   bucketName: string;
   jobsQueueUrl: string;
@@ -149,7 +150,8 @@ const deployProgram = Effect.gen(function* () {
         pool.userPoolId,
         (id) => `https://cognito-idp.${id.split("_")[0]}.amazonaws.com/${id}`,
       ),
-      Audience: [client.clientId],
+      // The JWT authorizer takes the audience as a plain string.
+      Audience: [client.clientId.pipe(Output.map(Redacted.value))],
     },
   });
 
@@ -234,7 +236,7 @@ describe.sequential(
         // resources through ONE layer — the identifiers the deployed Lambda
         // observes must be the same physical resources the stack returned.
         expect(config.userPoolId).toBe(outputs.userPoolId);
-        expect(config.clientId).toBe(outputs.clientId);
+        expect(config.clientId).toBe(Redacted.value(outputs.clientId));
         expect(config.tableName).toBe(outputs.tableName);
         expect(config.bucketName).toBe(outputs.bucketName);
         expect(config.jobsQueueUrl).toBe(outputs.jobsQueueUrl);

@@ -118,12 +118,7 @@ export default IVSRealtimeTestFunction.make(
           });
           // The token is sensitive — assert on its shape, never echo it.
           const token = participantToken?.token;
-          const tokenLength =
-            token === undefined
-              ? 0
-              : Redacted.isRedacted(token)
-                ? Redacted.value(token).length
-                : token.length;
+          const tokenLength = token === undefined ? 0 : Redacted.value(token).length;
           return yield* HttpServerResponse.json({
             tokenLength,
             tokenIsRedacted: token !== undefined && Redacted.isRedacted(token),

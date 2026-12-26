@@ -1,6 +1,7 @@
 import * as AWS from "@alchemy.run/aws";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { missingName } from "../../lookup.ts";
 import { expectAllMissing } from "../lookup.ts";
 
@@ -22,8 +23,10 @@ test.provider(
           domainId: "dzd_aaaaaaaaaaaaaa",
           environmentId: "aaaaaaaaaaaaaa",
         }).environmentId,
-        "missing-project": AWS.DataZone.Project.lookup({ domainId: "dzd_aaaaaaaaaaaaaa", name })
-          .projectId,
+        "missing-project": AWS.DataZone.Project.lookup({
+          domainId: "dzd_aaaaaaaaaaaaaa",
+          name: Redacted.make(name),
+        }).projectId,
       });
     }),
   { tags, timeout: 180_000 },

@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -287,9 +288,6 @@ const toAttrs = (
   provisioningState: observed.properties?.provisioningState,
 });
 
-const secret = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
-
 /** The PUT/PATCH wire shape of the type properties. */
 const typeBody = (t: StorageClassType): kr.StorageClassTypeProperties => {
   switch (t.type) {
@@ -347,7 +345,7 @@ const typeDelta = (
   for (const [key, value] of Object.entries(typeBody(desired))) {
     if (key === "type" || value === undefined) continue;
     const changed = (SECRET_FIELDS as readonly string[]).includes(key)
-      ? secret(last[key]) !== secret(value)
+      ? reveal(last[key]) !== reveal(value)
       : seen[key] !== value;
     if (changed) delta[key] = value;
   }

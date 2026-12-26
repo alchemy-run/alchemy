@@ -7,6 +7,7 @@ import type { InputProps } from "alchemy/Input";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
 import { zipFiles } from "alchemy/Util/zip";
@@ -25,7 +26,6 @@ import {
 import {
   collectBindings,
   deployPackage,
-  envString,
   HOST_STORAGE_ROLES,
   makeBundler,
   makeFunctionsRuntimeContext,
@@ -880,9 +880,7 @@ export const FunctionAppProvider = () =>
             appSettings.ALCHEMY_STAGE = stack.stage;
             appSettings.ALCHEMY_PHASE = "runtime";
           }
-          for (const [key, value] of Object.entries({ ...collected.env, ...props.env })) {
-            if (value !== undefined) appSettings[key] = envString(value);
-          }
+          Object.assign(appSettings, envStrings({ ...collected.env, ...props.env }));
           Object.assign(appSettings, props.appSettings);
 
           const desired: GroupedProps = {

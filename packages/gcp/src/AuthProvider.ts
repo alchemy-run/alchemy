@@ -32,6 +32,10 @@ export const GOOGLE_ACCESS_TOKEN_ENV = "GOOGLE_ACCESS_TOKEN";
 export const GOOGLE_PROJECT_ID_ENV = "GOOGLE_PROJECT_ID";
 export const GOOGLE_CLOUD_PROJECT_ENV = "GOOGLE_CLOUD_PROJECT";
 export const GOOGLE_APPLICATION_CREDENTIALS_ENV = "GOOGLE_APPLICATION_CREDENTIALS";
+/** Google Workspace administrator that `GCP.Directory` resources act as. */
+export const GOOGLE_WORKSPACE_ADMIN_ENV = "GOOGLE_WORKSPACE_ADMIN";
+/** Service account a Workspace admin allowed through domain-wide delegation. */
+export const GOOGLE_WORKSPACE_SERVICE_ACCOUNT_ENV = "GOOGLE_WORKSPACE_SERVICE_ACCOUNT";
 /** Overrides gcloud's configuration directory (default `~/.config/gcloud`). */
 export const CLOUDSDK_CONFIG_ENV = "CLOUDSDK_CONFIG";
 /** Region when neither the environment nor the profile names one. */
@@ -42,6 +46,21 @@ export const DEFAULT_GCP_REGION = "us-central1";
  * location. Like the project, it is part of the profile.
  */
 const region = Schema.optionalKey(Schema.String);
+
+/**
+ * Google Workspace administrator that `GCP.Directory` resources act as.
+ * Only those resources read it; every other resource deploys as the
+ * profile's own identity.
+ */
+const workspaceAdmin = Schema.optionalKey(Schema.String);
+
+/**
+ * Service account a Workspace admin allowed, under Security > API controls
+ * > Domain-wide delegation, to act as `workspaceAdmin`. The profile's
+ * identity signs its tokens through IAM Credentials, so it needs
+ * `roles/iam.serviceAccountTokenCreator` on this service account.
+ */
+const workspaceServiceAccount = Schema.optionalKey(Schema.String);
 
 export const GcpAuthConfigSchema = Schema.Union([
   Schema.Struct({
@@ -55,13 +74,22 @@ export const GcpAuthConfigSchema = Schema.Union([
     /** Project to deploy into; defaults to the configuration's project. */
     project: Schema.optionalKey(Schema.String),
     region,
+    workspaceAdmin,
+    workspaceServiceAccount,
   }),
   Schema.Struct({
     method: Schema.Literal("serviceAccount"),
     credentialsFile: Schema.optionalKey(Schema.String),
     region,
+    workspaceAdmin,
+    workspaceServiceAccount,
   }),
-  Schema.Struct({ method: Schema.Literal("stored"), region }),
+  Schema.Struct({
+    method: Schema.Literal("stored"),
+    region,
+    workspaceAdmin,
+    workspaceServiceAccount,
+  }),
 ]);
 export type GcpAuthConfig = typeof GcpAuthConfigSchema.Type;
 
@@ -87,7 +115,32 @@ export type GcpResolvedCredentials = {
   region: string;
   /** Epoch millis when a minted service-account token expires; absent for supplied tokens. */
   expiresAt?: number;
+  /** Who `GCP.Directory` resources act as in Google Workspace, when configured. */
+  workspace?: GcpWorkspaceDelegation;
   source: { type: GcpAuthConfig["method"] | "env"; details?: string };
+};
+
+export interface GcpWorkspaceDelegation {
+  /** The Workspace administrator to act as. */
+  readonly admin?: string;
+  /** The service account allowed through domain-wide delegation. */
+  readonly serviceAccount?: string;
+}
+
+const workspaceOf = (values: {
+  readonly workspaceAdmin?: string | undefined;
+  readonly workspaceServiceAccount?: string | undefined;
+}): { workspace?: GcpWorkspaceDelegation } => {
+  const admin = values.workspaceAdmin?.trim();
+  const serviceAccount = values.workspaceServiceAccount?.trim();
+  return admin || serviceAccount
+    ? {
+        workspace: {
+          ...(admin ? { admin } : {}),
+          ...(serviceAccount ? { serviceAccount } : {}),
+        },
+      }
+    : {};
 };
 
 const options: Array<{
@@ -181,8 +234,10 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
 
     const runGcloud = Effect.fn(function* (args: ReadonlyArray<string>) {
       const env = yield* gcloudEnv;
+      const platform = yield* Effect.sync(() => process.platform);
+      const [command, commandArgs] = gcloudCommand(args, platform);
       return yield* exec(
-        ChildProcess.make("gcloud", [...args], {
+        ChildProcess.make(command, commandArgs, {
           env: { ...env, CLOUDSDK_CORE_DISABLE_PROMPTS: "1" },
           extendEnv: true,
         }),
@@ -460,13 +515,53 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
       Effect.map((value) => (value ?? "").trim() || DEFAULT_GCP_REGION),
     );
 
-    const configureCredentials = (_profileName: string) =>
+    const looksLikeEmail = (value: string) =>
+      /^[^\s@]+@[^\s@]+$/.test(value.trim()) ? undefined : "An email address";
+
+    /**
+     * Optional, default no: who `GCP.Directory` resources act as in Google
+     * Workspace. A reconfigure keeps and pre-fills the current values.
+     */
+    const promptWorkspace = (current: GcpAuthConfig | undefined) =>
+      Effect.gen(function* () {
+        const manage = yield* Interaction.confirm({
+          message: "Manage Google Workspace users and groups (GCP.Directory)?",
+          initialValue: current?.workspaceAdmin !== undefined,
+        }).pipe(mapPromptCancellation);
+        if (!manage) return {};
+        const admin = yield* Interaction.text({
+          message: "Workspace admin to act as",
+          description: "A Workspace administrator's email, e.g. admin@example.com",
+          ...(current?.workspaceAdmin ? { initialValue: current.workspaceAdmin } : {}),
+          validate: looksLikeEmail,
+        }).pipe(mapPromptCancellation);
+        const serviceAccount = yield* Interaction.text({
+          message: "Service account with domain-wide delegation",
+          description:
+            "Authorized under Admin console > Security > API controls > Domain-wide delegation. Your GCP identity needs roles/iam.serviceAccountTokenCreator on it.",
+          ...(current?.workspaceServiceAccount
+            ? { initialValue: current.workspaceServiceAccount }
+            : {}),
+          validate: looksLikeEmail,
+        }).pipe(mapPromptCancellation);
+        return {
+          workspaceAdmin: admin.trim(),
+          workspaceServiceAccount: serviceAccount.trim(),
+        };
+      });
+
+    const configureCredentials = (_profileName: string, current?: GcpAuthConfig) =>
       configureInteractive(_profileName).pipe(
         // The gcloud flow asks for a region only when gcloud has none.
         Effect.flatMap((config) =>
           config.method === "gcloud"
             ? Effect.succeed<GcpAuthConfig>(config)
-            : promptRegion.pipe(Effect.map((region) => ({ ...config, region }))),
+            : promptRegion.pipe(Effect.map((region): GcpAuthConfig => ({ ...config, region }))),
+        ),
+        Effect.flatMap((config) =>
+          promptWorkspace(current).pipe(
+            Effect.map((workspace): GcpAuthConfig => ({ ...config, ...workspace })),
+          ),
         ),
         Effect.mapError((e) =>
           AuthError.make({
@@ -483,6 +578,19 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
       optional: true,
     };
 
+    const workspaceFields: ReadonlyArray<ConfigureField> = [
+      {
+        name: "workspaceAdmin",
+        label: "Google Workspace admin to act as (for GCP.Directory)",
+        optional: true,
+      },
+      {
+        name: "workspaceServiceAccount",
+        label: "Service account with domain-wide delegation (for GCP.Directory)",
+        optional: true,
+      },
+    ];
+
     const serviceAccountFields: ReadonlyArray<ConfigureField> = [
       {
         name: "credentialsFile",
@@ -490,6 +598,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
         optional: true,
       },
       regionField,
+      ...workspaceFields,
     ];
 
     const gcloudFields: ReadonlyArray<ConfigureField> = [
@@ -499,6 +608,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
       },
       { name: "project", label: "GCP project id", optional: true },
       regionField,
+      ...workspaceFields,
     ];
 
     const configureMethods: ReadonlyArray<ConfigureMethod> = [
@@ -509,6 +619,15 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
     const regionOf = (values: Record<string, string>) => {
       const value = (values.region ?? "").trim();
       return value.length > 0 ? { region: value } : {};
+    };
+
+    const workspaceFieldsOf = (values: Record<string, string>) => {
+      const admin = (values.workspaceAdmin ?? "").trim();
+      const serviceAccount = (values.workspaceServiceAccount ?? "").trim();
+      return {
+        ...(admin.length > 0 ? { workspaceAdmin: admin } : {}),
+        ...(serviceAccount.length > 0 ? { workspaceServiceAccount: serviceAccount } : {}),
+      };
     };
 
     const configureWith = (
@@ -536,6 +655,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
           configuration,
           ...(project.length > 0 ? { project } : {}),
           ...regionOf(input.values),
+          ...workspaceFieldsOf(input.values),
         });
       }
       if (input.method === "serviceAccount") {
@@ -544,6 +664,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
           method: "serviceAccount" as const,
           ...(trimmed.length > 0 ? { credentialsFile: trimmed } : {}),
           ...regionOf(input.values),
+          ...workspaceFieldsOf(input.values),
         });
       }
       return Effect.fail(
@@ -642,14 +763,18 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
 
     // The region is part of the credential (the profile's `region`).
     // Google SDKs define no default-region environment variable; override
-    // per stack with the `GCP.Region(...)` layer.
+    // per stack with the `GCP.region(...)` layer.
     const resolveCredentials = (
       profileName: string,
       config: GcpAuthConfig,
     ): Effect.Effect<GcpResolvedCredentials, AuthError | NeedsReauth> =>
       Effect.gen(function* () {
         const { gcloudRegion, ...token } = yield* resolveToken(profileName, config);
-        return { ...token, region: config.region ?? gcloudRegion ?? DEFAULT_GCP_REGION };
+        return {
+          ...token,
+          region: config.region ?? gcloudRegion ?? DEFAULT_GCP_REGION,
+          ...workspaceOf(config),
+        };
       });
 
     const logout = (profileName: string, config: GcpAuthConfig) =>
@@ -710,6 +835,14 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
             lines: [
               { key: "project", value: creds.project },
               { key: "region", value: creds.region },
+              ...(creds.workspace
+                ? [
+                    {
+                      key: "workspace",
+                      value: `${creds.workspace.serviceAccount ?? "?"} as ${creds.workspace.admin ?? "?"}`,
+                    },
+                  ]
+                : []),
               {
                 key: "accessToken",
                 value: displayRedacted(creds.accessToken, 8),
@@ -720,9 +853,14 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
         }),
       );
 
-    const readEnvironment = resolveFromEnv().pipe(
-      Effect.map((token) => ({ ...token, region: DEFAULT_GCP_REGION })),
-    );
+    const readEnvironment = Effect.gen(function* () {
+      const token = yield* resolveFromEnv();
+      const workspace = workspaceOf({
+        workspaceAdmin: yield* getEnv(GOOGLE_WORKSPACE_ADMIN_ENV),
+        workspaceServiceAccount: yield* getEnv(GOOGLE_WORKSPACE_SERVICE_ACCOUNT_ENV),
+      });
+      return { ...token, region: DEFAULT_GCP_REGION, ...workspace };
+    });
 
     return {
       configSchema: GcpAuthConfigSchema,
@@ -750,6 +888,17 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
           alternatives: [GOOGLE_CLOUD_PROJECT_ENV],
           description:
             "GCP project id. Required with an access token; a key defaults to its project_id.",
+        },
+        {
+          name: GOOGLE_WORKSPACE_ADMIN_ENV,
+          required: false,
+          description: "Google Workspace administrator that GCP.Directory resources act as.",
+        },
+        {
+          name: GOOGLE_WORKSPACE_SERVICE_ACCOUNT_ENV,
+          required: false,
+          description:
+            "Service account a Workspace admin allowed through domain-wide delegation, for GCP.Directory resources.",
         },
       ],
     };
@@ -782,6 +931,20 @@ const ConfigHelperOutput = Schema.Struct({
   }),
 });
 
+/**
+ * Build the executable and argument list for invoking `gcloud`.
+ *
+ * On Windows, Google Cloud CLI installs a POSIX `gcloud` shell script beside
+ * `gcloud.cmd`, so spawning `"gcloud"` directly with `shell: false` fails with
+ * `ENOENT`. Invoking `cmd.exe /d /s /c gcloud ...` resolves `gcloud.cmd`
+ * without enabling Node's `shell: true` (avoiding `DEP0190`).
+ */
+export const gcloudCommand = (
+  args: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+): readonly [command: string, args: Array<string>] =>
+  platform === "win32" ? ["cmd.exe", ["/d", "/s", "/c", "gcloud", ...args]] : ["gcloud", [...args]];
+
 /** The authorization URL in gcloud's login prompt. */
 export const parseGcloudLoginOutput = (output: string): string | undefined =>
   output.match(/https:\/\/accounts\.google\.com\/[^\s]+/)?.[0];
@@ -796,7 +959,9 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
   const interaction = yield* Interaction.Interaction;
   const authorizationUrl = yield* Deferred.make<string>();
   const stderr = yield* Ref.make("");
-  const handle = yield* ChildProcess.make("gcloud", [...args], {
+  const platform = yield* Effect.sync(() => process.platform);
+  const [command, commandArgs] = gcloudCommand(args, platform);
+  const handle = yield* ChildProcess.make(command, commandArgs, {
     shell: false,
     stdin: "ignore",
     stdout: "pipe",
@@ -816,7 +981,7 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
       }),
     ),
   );
-  const process = Effect.gen(function* () {
+  const login = Effect.gen(function* () {
     const [exitCode] = yield* Effect.all(
       [handle.exitCode, Stream.runDrain(handle.stdout), collectStderr],
       { concurrency: 3 },
@@ -828,10 +993,10 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
       });
     }
   });
-  const processFiber = yield* Effect.forkScoped(process);
+  const loginFiber = yield* Effect.forkScoped(login);
   const url = yield* Deferred.await(authorizationUrl).pipe(
     Effect.raceFirst(
-      Fiber.join(processFiber).pipe(
+      Fiber.join(loginFiber).pipe(
         Effect.flatMap(() =>
           Effect.fail(
             AuthError.make({
@@ -846,7 +1011,7 @@ const loginGcloud = Effect.fn(function* (args: ReadonlyArray<string>, env: Recor
     provider: "GCP",
     waitingLabel: "waiting for browser authorization…",
     url,
-    waitFor: Fiber.join(processFiber),
+    waitFor: Fiber.join(loginFiber),
   });
   yield* interaction.output.success("GCP: gcloud login complete");
 }, Effect.scoped);

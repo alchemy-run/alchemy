@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -31,7 +32,7 @@ export interface GuestAgentProps {
    * Guest OS password used to install the agent. Never returned by Azure.
    * @default not set
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * Action to perform on the agent.
    * @default "install"
@@ -122,9 +123,6 @@ export const GuestAgent = Resource<GuestAgent>("Azure.AzureStackHCI.GuestAgent")
 
 const getAgent = (resourceUri: string) => orUndefinedIfNotFound(hci.GetGuestAgent({ resourceUri }));
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const toAttrs = (
   machineId: string,
   agent: hci.GetGuestAgentResponse,
@@ -178,7 +176,7 @@ export const GuestAgentProvider = () =>
       // changed since the last deploy.
       const credentialsChanged =
         olds !== undefined &&
-        (news.username !== olds.username || reveal(news.password) !== reveal(olds.password));
+        (news.username !== olds.username || !sameValue(news.password, olds.password));
       if (
         observed === undefined ||
         observed.properties.provisioningAction !== action ||

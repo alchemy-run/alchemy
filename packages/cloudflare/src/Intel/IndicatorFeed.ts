@@ -350,7 +350,7 @@ export const IndicatorFeedProvider = () =>
       if (news.snapshot !== undefined) {
         const hash = yield* sha256(news.snapshot);
         if (hash !== output?.snapshotHash) {
-          yield* intel.putIndicatorFeedSnapshot({
+          yield* intel.updateIndicatorFeedSnapshot({
             accountId,
             feedId,
             source: news.snapshot,

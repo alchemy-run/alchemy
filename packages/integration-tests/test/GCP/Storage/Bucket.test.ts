@@ -164,3 +164,101 @@ test.provider(
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 180_000 },
 );
+
+test.provider(
+  "converges lifecycle rules, publicAccessPrevention, and softDeleteRetentionSeconds",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const bucketOf = (options: {
+        lifecycle?: GCP.Storage.BucketLifecycleRule[];
+        publicAccessPrevention?: GCP.Storage.BucketPublicAccessPrevention;
+        softDeleteRetentionSeconds?: number;
+        versioning?: boolean;
+      }) =>
+        GCP.Storage.Bucket("Managed", {
+          location: "US-CENTRAL1",
+          uniformBucketLevelAccess: true,
+          forceDestroy: true,
+          ...options,
+        });
+
+      const firstRules: GCP.Storage.BucketLifecycleRule[] = [
+        { action: { type: "Delete" }, condition: { age: 1 } },
+      ];
+      const secondRules: GCP.Storage.BucketLifecycleRule[] = [
+        { action: { type: "Delete" }, condition: { daysSinceNoncurrentTime: 30 } },
+      ];
+
+      const created = yield* stack.deploy(
+        bucketOf({
+          lifecycle: firstRules,
+          publicAccessPrevention: "enforced",
+          softDeleteRetentionSeconds: 0,
+        }),
+      );
+      expect(created.lifecycle).toEqual(firstRules);
+      expect(created.publicAccessPrevention).toEqual("enforced");
+      expect(created.softDeleteRetentionSeconds).toEqual(0);
+
+      const liveCreated = yield* storage.getBuckets({
+        bucket: created.bucketName,
+        projection: "full",
+      });
+      expect(liveCreated.lifecycle?.rule).toEqual(firstRules);
+      expect(liveCreated.iamConfiguration?.publicAccessPrevention).toEqual("enforced");
+      expect(Number(liveCreated.softDeletePolicy?.retentionDurationSeconds ?? 0)).toEqual(0);
+
+      expect(
+        (yield* stack.plan(
+          bucketOf({
+            lifecycle: firstRules,
+            publicAccessPrevention: "enforced",
+            softDeleteRetentionSeconds: 0,
+          }),
+        )).resources.Managed,
+      ).toMatchObject({ action: "noop" });
+
+      const updated = yield* stack.deploy(
+        bucketOf({
+          versioning: true,
+          lifecycle: secondRules,
+          publicAccessPrevention: "inherited",
+          softDeleteRetentionSeconds: 604_800,
+        }),
+      );
+      expect(updated.bucketName).toEqual(created.bucketName);
+      expect(updated.lifecycle).toEqual(secondRules);
+      expect(updated.publicAccessPrevention).toEqual("inherited");
+      expect(updated.softDeleteRetentionSeconds).toEqual(604_800);
+
+      const liveUpdated = yield* storage.getBuckets({
+        bucket: created.bucketName,
+        projection: "full",
+      });
+      expect(liveUpdated.lifecycle?.rule).toEqual(secondRules);
+      expect(liveUpdated.iamConfiguration?.publicAccessPrevention).toEqual("inherited");
+      expect(Number(liveUpdated.softDeletePolicy?.retentionDurationSeconds ?? 0)).toEqual(604_800);
+
+      // `lifecycle: []` clears all lifecycle rules.
+      const cleared = yield* stack.deploy(
+        bucketOf({
+          versioning: true,
+          lifecycle: [],
+          publicAccessPrevention: "inherited",
+          softDeleteRetentionSeconds: 604_800,
+        }),
+      );
+      expect(cleared.lifecycle).toBeUndefined();
+      const liveCleared = yield* storage.getBuckets({
+        bucket: created.bucketName,
+        projection: "full",
+      });
+      expect(liveCleared.lifecycle?.rule ?? []).toEqual([]);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.bucketName)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 180_000 },
+);

@@ -76,7 +76,7 @@ test.provider(
               url: "https://github.com/alchemy-run/does-not-exist",
               branch: "main",
             },
-            repositoryAccess: { kind: "PAT", token: "ghp_invalid" },
+            repositoryAccess: { kind: "PAT", token: Redacted.make("ghp_invalid") },
           },
         })
         .pipe(Effect.flip);

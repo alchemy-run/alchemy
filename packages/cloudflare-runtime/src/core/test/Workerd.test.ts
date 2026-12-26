@@ -2,6 +2,7 @@ import * as NodeNet from "node:net";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, layer } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -15,6 +16,12 @@ import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import type { Config } from "../workerd/Config.ts";
 import { bin as workerdBin } from "../workerd/internal/workerd.ts";
 import * as Workerd from "../workerd/Workerd.ts";
+
+/** Run `effect` with `env` as its configuration, as Workerd reads its settings through `Config`. */
+const withEnv =
+  (env: Record<string, string>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env));
 
 const services = Layer.provide(Workerd.WorkerdLive, NodeServices.layer);
 
@@ -98,6 +105,74 @@ layer(services, { excludeTestServices: true })((it) => {
         },
       });
     }),
+  );
+
+  // A stand-in for workerd that never reads its stdin: this Node binary,
+  // preloading `script`. It runs wherever the tests do, Windows included.
+  const standIn = Effect.fn(function* (script: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const preload = path.join(dir, "preload.cjs");
+    yield* fs.writeFileString(preload, script);
+    return {
+      bin: process.execPath,
+      env: { NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"` },
+    };
+  });
+
+  // Larger than a pipe's buffer, so the write is still pending when workerd goes away.
+  const largeConfig: Config = {
+    sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
+    services: [
+      {
+        name: "test",
+        worker: {
+          compatibilityDate: "2026-03-10",
+          modules: [
+            {
+              name: "main.js",
+              esModule: `export default { fetch: () => new Response(${JSON.stringify("x".repeat(1 << 20))}) };`,
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  it.effect(
+    "reports why workerd exited before reading its config",
+    () =>
+      Effect.gen(function* () {
+        const options = yield* standIn(
+          `process.stderr.write("config rejected\\n"); process.exit(1);`,
+        );
+        const workerd = yield* Workerd.Workerd;
+        const error = yield* workerd.serve(largeConfig, undefined, options).pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "SystemError",
+          subtag: "WorkerdStartFailed",
+          detail: { stderr: "config rejected", exitCode: 1 },
+        });
+      }).pipe(Effect.provide(NodeServices.layer)),
+    { timeout: 30_000 },
+  );
+
+  it.effect(
+    "an interrupted start leaves no unhandled stdin error",
+    () =>
+      Effect.gen(function* () {
+        // Blocks without reading stdin until the scope kills it.
+        const options = yield* standIn(
+          `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);`,
+        );
+        const workerd = yield* Workerd.Workerd;
+        const error = yield* workerd
+          .serve(largeConfig, undefined, options)
+          .pipe(Effect.timeout(300), Effect.flip, Effect.scoped);
+        expect(error).toMatchObject({ _tag: "TimeoutError" });
+      }).pipe(Effect.provide(NodeServices.layer)),
+    { timeout: 30_000 },
   );
 
   // On Windows, workerd/kj does not enforce exclusive socket binding by
@@ -524,8 +599,9 @@ layer(services)("v8Flags", (it) => {
     `passes the flags in ${Workerd.V8_FLAGS_ENV} to workerd`,
     () =>
       Effect.gen(function* () {
-        vi.stubEnv(Workerd.V8_FLAGS_ENV, "--expose-gc");
-        expect(yield* serveGcProbe()).toBe("function");
+        expect(yield* serveGcProbe().pipe(withEnv({ [Workerd.V8_FLAGS_ENV]: "--expose-gc" }))).toBe(
+          "function",
+        );
       }),
     { timeout: 30_000 },
   );
@@ -538,8 +614,11 @@ layer(services)("v8Flags", (it) => {
       `prefers config flag ${configFlag} over environment flag ${envFlag}`,
       () =>
         Effect.gen(function* () {
-          vi.stubEnv(Workerd.V8_FLAGS_ENV, envFlag);
-          expect(yield* serveGcProbe({ v8Flags: [configFlag] })).toBe(expected);
+          expect(
+            yield* serveGcProbe({ v8Flags: [configFlag] }).pipe(
+              withEnv({ [Workerd.V8_FLAGS_ENV]: envFlag }),
+            ),
+          ).toBe(expected);
         }),
       { timeout: 30_000 },
     );
@@ -583,13 +662,9 @@ layer(services)("bin and env", (it) => {
           `#!/bin/sh\nprintf env > ${JSON.stringify(marker)}\nexec ${JSON.stringify(workerdBin)} "$@"\n`,
         );
         yield* fs.chmod(bin, 0o755);
-        vi.stubEnv(Workerd.PATH_ENV, bin);
-        yield* serveGcProbe();
+        yield* serveGcProbe().pipe(withEnv({ [Workerd.PATH_ENV]: bin }));
         expect(yield* fs.readFileString(marker)).toBe("env");
-      }).pipe(
-        Effect.provide(NodeServices.layer),
-        Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
-      ),
+      }).pipe(Effect.provide(NodeServices.layer)),
     { timeout: 30_000 },
   );
 });

@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as appsync from "@distilled.cloud/aws/appsync";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -64,7 +65,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-GraphQL-API", {
-            value: AWS.AppSync.GraphqlApi.lookup({ name }).apiId,
+            value: Redacted.make(AWS.AppSync.GraphqlApi.lookup({ name }).apiId),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -87,7 +88,7 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-GraphQL-API-consumer", {
-              value: AWS.AppSync.GraphqlApi.lookup({ apiId: attrs.apiId }).apiId,
+              value: Redacted.make(AWS.AppSync.GraphqlApi.lookup({ apiId: attrs.apiId }).apiId),
             });
           }),
         ),

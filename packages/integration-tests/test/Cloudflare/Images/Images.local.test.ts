@@ -194,3 +194,62 @@ test.provider(
     timeout: 180_000,
   },
 );
+
+/**
+ * A Worker with SPA assets serves its assets ahead of the Worker, but a
+ * hosted image's variant URL is not an asset: loading it gets the image,
+ * not the SPA shell.
+ */
+test.provider(
+  "variant URLs are served ahead of SPA assets",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const worker = yield* Cloudflare.Worker("images-spa-worker", {
+            main: fixtureMain,
+            assets: {
+              directory: pathe.resolve(import.meta.dirname, "fixtures/spa"),
+              notFoundHandling: "single-page-application",
+              runWorkerFirst: ["/upload"],
+            },
+            env: { IMAGES: Cloudflare.Images.Images("IMAGES") },
+          });
+          return { url: worker.url.as<string>() };
+        }),
+      );
+
+      const uploadRes = yield* postBytesReady(`${deployed.url}/upload?id=spa-red`, PNG_RED_8X4);
+      const image = (yield* uploadRes.json) as unknown as { variants: string[] };
+      expect(image.variants).toEqual([`${deployed.url}/__cf_local/imagedelivery/spa-red/public`]);
+
+      // A browser navigation, which the SPA fallback answers for any path
+      // that is not an asset
+      const client = yield* HttpClient.HttpClient;
+      const shell = yield* client.get(`${deployed.url}/some/route`, {
+        headers: { "sec-fetch-mode": "navigate" },
+      });
+      expect(yield* shell.text).toContain("SPA shell");
+
+      const variantRes = yield* client.get(image.variants[0]!, {
+        headers: { "sec-fetch-mode": "navigate" },
+      });
+      expect(variantRes.status).toBe(200);
+      expect(Array.from(new Uint8Array(yield* variantRes.arrayBuffer))).toEqual(
+        Array.from(PNG_RED_8X4),
+      );
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:images",
+      "provider:cloudflare:worker",
+      "local",
+    ],
+    timeout: 180_000,
+  },
+);

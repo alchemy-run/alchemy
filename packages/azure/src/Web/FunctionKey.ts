@@ -4,6 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -14,9 +16,10 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, reveal, siteWhere } from "./common.ts";
+import { lower, siteWhere } from "./common.ts";
 
 export interface FunctionKeyProps {
   /** Resource group of the function app. Changing it replaces the key. */
@@ -42,7 +45,7 @@ export interface FunctionKeyProps {
    * Key value (at least 32 characters). If omitted, Azure generates one and
    * keeps it across deploys.
    */
-  value?: string | Redacted.Redacted<string>;
+  value?: Redacted.Redacted<string>;
 }
 
 export interface FunctionKey extends Resource<
@@ -114,7 +117,7 @@ const readKey = (
     slot === undefined
       ? web.ListWebAppFunctionKeys(where)
       : web.ListWebAppFunctionKeysSlot({ ...where, slot }),
-  ).pipe(Effect.map((keys) => reveal(keys?.[keyName])));
+  ).pipe(Effect.map((keys) => keys?.[keyName]));
 };
 
 export const FunctionKeyProvider = () =>
@@ -127,7 +130,8 @@ export const FunctionKeyProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.functionAppName) !== lower(output.functionAppName) ||
@@ -169,7 +173,7 @@ export const FunctionKeyProvider = () =>
         functionAppName,
         slot,
         resourceGroup,
-        value: Redacted.make(value),
+        value,
       };
       // Function keys carry no tags; only a key this stack recorded is ours.
       return output !== undefined ? attrs : Unowned(attrs);
@@ -180,7 +184,7 @@ export const FunctionKeyProvider = () =>
       yield* ensureRegistered(subscriptionId, "Microsoft.Web");
       const { resourceGroup, functionAppName, functionName, slot } = news;
       const keyName = news.name ?? output?.keyName ?? (yield* createKeyName(id));
-      const desired = reveal(news.value);
+      const desired = news.value;
       const read = readKey(
         subscriptionId,
         resourceGroup,
@@ -195,12 +199,16 @@ export const FunctionKeyProvider = () =>
 
       // Ensure + sync the value. Without an explicit value the generated
       // one is kept.
-      if (observed === undefined || (desired !== undefined && observed !== desired)) {
+      if (observed === undefined || (desired !== undefined && !sameValue(observed, desired))) {
         const request = {
           ...siteWhere(subscriptionId, resourceGroup, functionAppName),
           functionName,
           keyName,
-          properties: { name: keyName, value: desired },
+          // The API takes the key value as a plain string.
+          properties: {
+            name: keyName,
+            value: reveal(desired),
+          },
         };
         yield* slot === undefined
           ? web.WebAppsCreateOrUpdateFunctionSecret(request)
@@ -211,7 +219,8 @@ export const FunctionKeyProvider = () =>
       const value = yield* waitForProvisioned(
         `function key ${keyName}`,
         read,
-        (current) => (desired === undefined || current === desired ? undefined : "InProgress"),
+        (current) =>
+          desired === undefined || sameValue(current, desired) ? undefined : "InProgress",
         { interval: "3 seconds", times: 20 },
       );
       return {
@@ -220,7 +229,7 @@ export const FunctionKeyProvider = () =>
         functionAppName,
         slot,
         resourceGroup,
-        value: Redacted.make(value),
+        value,
       };
     }),
 

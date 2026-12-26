@@ -8,6 +8,7 @@ import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { expectDeployFails, missingName } from "../../lookup.ts";
@@ -131,7 +132,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-bucket", {
-            value: AWS.S3.Bucket.lookup({ bucketName }).bucketArn,
+            value: Redacted.make(AWS.S3.Bucket.lookup({ bucketName }).bucketArn),
           }),
         ),
         ["LookupNotFoundError", bucketName],
@@ -153,7 +154,7 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-bucket-consumer", {
-              value: AWS.S3.Bucket.lookup({ bucketName }).bucketArn,
+              value: Redacted.make(AWS.S3.Bucket.lookup({ bucketName }).bucketArn),
             });
           }),
         ),

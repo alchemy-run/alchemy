@@ -56,15 +56,13 @@ test.provider(
       // it) which would fail the fresh deploy with OwnedBySomeoneElse.
       // Sweep any target with our deterministic hostname out-of-band.
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const orphans = yield* zeroTrust.listAccessInfrastructureTargets
-        .items({ accountId, hostname })
-        .pipe(
-          Stream.filter((t) => t.hostname === hostname),
-          Stream.runCollect,
-        );
+      const orphans = yield* zeroTrust.listAccessTargets.items({ accountId, hostname }).pipe(
+        Stream.filter((t) => t.hostname === hostname),
+        Stream.runCollect,
+      );
       yield* Effect.forEach(Array.from(orphans), (t) =>
         zeroTrust
-          .deleteAccessInfrastructureTarget({ accountId, targetId: t.id })
+          .deleteAccessTarget({ accountId, targetId: t.id })
           .pipe(Effect.catchTag("TargetNotFound", () => Effect.void)),
       );
 

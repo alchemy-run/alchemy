@@ -1,4 +1,6 @@
 import * as planetscale from "@distilled.cloud/planetscale";
+import type { ScopedPlanStatusSession } from "alchemy/Report";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { pollUntil, waitForBranchReady } from "../Util.ts";
@@ -203,26 +205,39 @@ export const waitForPendingPostgresChanges = Effect.fn(function* (
   database: string,
   branch: string,
   changeId?: string,
+  session?: ScopedPlanStatusSession,
 ) {
+  const isTerminal = (state: string) => state === "completed" || state === "canceled";
+  const isDone = (page: planetscale.PaginatedPostgresClusterResizeRequest) => {
+    if (changeId) {
+      const change = page.data.find((change) => change.id === changeId);
+      return change ? isTerminal(change.state) : false;
+    }
+
+    return page.data.every((change) => isTerminal(change.state));
+  };
+
+  const startedAt = yield* Clock.currentTimeMillis;
   yield* pollUntil(
     `changes for branch "${branch}"`,
-    planetscale.listBranchChangeRequests({
-      organization,
-      database,
-      branch,
-      page: 1,
-      per_page: 25,
-    }),
-    (page) => {
-      const isTerminal = (state: string) => state === "completed" || state === "canceled";
-
-      if (changeId) {
-        const change = page.data.find((change) => change.id === changeId);
-        return change ? isTerminal(change.state) : false;
+    Effect.gen(function* () {
+      const page = yield* planetscale.listBranchChangeRequests({
+        organization,
+        database,
+        branch,
+        page: 1,
+        per_page: 25,
+      });
+      if (session && !isDone(page)) {
+        const now = yield* Clock.currentTimeMillis;
+        const seconds = Math.floor((now - startedAt) / 1000);
+        yield* session.note(
+          `Waiting for pending changes on branch "${branch}"... (${seconds} seconds elapsed)`,
+        );
       }
-
-      return page.data.every((change) => isTerminal(change.state));
-    },
+      return page;
+    }),
+    isDone,
     changeRequestSchedule,
   );
 });

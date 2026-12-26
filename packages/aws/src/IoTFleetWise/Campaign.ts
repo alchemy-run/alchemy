@@ -52,7 +52,7 @@ export interface ConditionBasedCollectionScheme {
    * The logical expression that triggers collection, e.g.
    * `$variable.\`Vehicle.OutsideAirTemperature\` >= 105.0`.
    */
-  expression: string | Redacted.Redacted<string>;
+  expression: Redacted.Redacted<string>;
   /**
    * Minimum time between two triggers, e.g. `"1 second"`. A bare number
    * is milliseconds. Sent to FleetWise as whole milliseconds
@@ -136,7 +136,7 @@ export interface SignalFetchInformation {
    */
   conditionLanguageVersion?: number;
   /** The actions (expressions) evaluated when the fetch triggers. */
-  actions: (string | Redacted.Redacted<string>)[];
+  actions: Redacted.Redacted<string>[];
 }
 
 const toWireCollectionScheme = (scheme: CollectionScheme): iotfleetwise.CollectionScheme =>
@@ -351,7 +351,7 @@ export interface CampaignLookup {
  *   targetArn: fleet.fleetArn,
  *   collectionScheme: {
  *     conditionBasedCollectionScheme: {
- *       expression: "$variable.`Vehicle.Speed` > 120.0",
+ *       expression: Redacted.make("$variable.`Vehicle.Speed` > 120.0"),
  *       minimumTriggerInterval: "5 seconds",
  *       triggerMode: "RISING_EDGE",
  *     },

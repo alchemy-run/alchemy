@@ -1,0 +1,122 @@
+---
+title: "Part 7: Remember what a session did"
+description: Keep typed state beside each session's transcript with AI.ThreadState. Count the answers a session posts, stop it after three, and read the count from the Worker.
+sidebar:
+  order: 7
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+The board holds what everyone sees about an issue: its title, its replies, its label. A session also has things only it needs to know, like how many answers it has posted. That goes in [thread state](/ai/thread-state), which each session keeps beside its transcript. This part counts a session's answers and stops it after three, so a long thread is left to a maintainer.
+
+## Declare the state
+
+A state has a name, a schema, and the value a new session starts with:
+
+```typescript title="src/Answered.state.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Schema from "effect/Schema";
+
+export class Answered extends AI.ThreadState("answered", {
+  schema: Schema.Struct({ count: Schema.Number }),
+  initial: { count: 0 },
+}) {}
+```
+
+Every session has its own count. Nothing is created ahead of time: a session that never wrote it has `initial`.
+
+## Count each answer
+
+A tool call belongs to one session, so `Answered.update` changes that session's count. No key is passed:
+
+```diff lang="typescript" title="src/PostAnswer.tool.ts"
+import { Repo } from "./Repo.ts";
++import { Answered } from "./Answered.state.ts";
+
+      const posted = yield* comment({
+        issue_number: Number(issue),
+        body: `${markdown}\n\n${MARKER}`,
+      }).pipe(Effect.orDie);
++      yield* Answered.update((answered) => ({ count: answered.count + 1 }));
+      return { url: posted.html_url };
+```
+
+`update` changes the value from the one stored now, so two answers in one turn both count.
+
+## Stop after three answers
+
+Yielding `Answered` reads the count. The tool refuses a fourth answer with an error of its own:
+
+```diff lang="typescript" title="src/PostAnswer.tool.ts"
+export const MARKER = "<!-- ai-issues -->";
+
++export class TooManyAnswers extends Schema.TaggedError<TooManyAnswers>()("TooManyAnswers", {
++  count: Schema.Number,
++}) {}
++
+export class PostAnswer extends AI.Tool<PostAnswer>()("post_answer", {
+  description: "Post your answer on the issue as a comment, in Markdown.",
+  parameters: Schema.Struct({ issue: Schema.String, markdown: Schema.String }),
+  success: Schema.Struct({ url: Schema.String }),
++  failure: TooManyAnswers,
+}) {}
+
+    return Effect.fn(function* ({ issue, markdown }) {
++      const { count } = yield* Answered;
++      if (count >= 3) return yield* new TooManyAnswers({ count });
+      const posted = yield* comment({
+```
+
+The model reads `TooManyAnswers` as the tool's error, and nothing is posted.
+
+## Tell the session what the error means
+
+```diff lang="typescript" title="src/Triage.process.ts"
+import { PostAnswer } from "./PostAnswer.tool.ts";
+
+  Later messages are replies on the issue. Answer each the same way, and
+  send ${() => Board.LabelIssue} again when a reply changes what kind of issue it is.
++
++  When ${PostAnswer} says you have answered too often, stop answering: a
++  maintainer takes the issue from there.
+```
+
+## Read the count from the Worker
+
+Outside a tool call, name the session. `state` reads it in the session's own object, where its tools wrote it:
+
+```diff lang="typescript" title="src/Worker.ts"
++import { Answered } from "./Answered.state.ts";
+import { IssueDetail } from "./Board/IssueDetail.view.ts";
+
+        const [, area, number] = new URL(request.url, "http://board").pathname.split("/");
++        if (area === "answered" && number !== undefined) {
++          return yield* HttpServerResponse.json(yield* triage.get(number).state(Answered));
++        }
+```
+
+`set` and `update` work from here too: a maintainer's tool could reset the count to let a session answer again.
+
+<PackageManagers run="alchemy deploy" />
+
+## Try it
+
+Open an issue, then reply to it three times. Each reply gets an answer:
+
+```sh
+gh issue create -R my-org/issue-board --title "How do I run the tests?" --body "Which command?"
+gh issue comment 3 -R my-org/issue-board --body "That didn't work."
+
+curl "$URL/answered/3"
+# {"count":3}
+```
+
+Reply a fourth time. The session's `post_answer` call fails with `TooManyAnswers`, and no comment appears.
+
+## What you have
+
+- A count each session keeps beside its transcript, in its own Durable Object.
+- A tool that reads and changes it for the session that called it.
+- The Worker reading it for any issue, by the session's key.
+
+The model never sees thread state unless a tool returns it. It outlives an evicted object, and goes away when the session is deleted. See [Thread state](/ai/thread-state) for forking a conversation with its state on Pi.

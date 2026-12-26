@@ -56,7 +56,7 @@ export const waitForMetadata = (
     within,
     description: `Metadata ready on ${indexName}: ${JSON.stringify(expected)}`,
     effect: vectorize
-      .listIndexMetadataIndexes({ accountId, indexName })
+      .listMetadataIndexes({ accountId, indexName })
       .pipe(Effect.timeout("10 seconds")),
     predicate: (metadata) =>
       expected.every(

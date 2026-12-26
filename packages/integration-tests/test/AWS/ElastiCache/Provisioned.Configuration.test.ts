@@ -48,7 +48,6 @@ test.provider.skipIf(!!process.env.FAST)(
                 phase === "one" ? net.securityGroupId : replacementSecurityGroup.groupId,
               ],
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
               tags:
                 phase === "one"
                   ? {

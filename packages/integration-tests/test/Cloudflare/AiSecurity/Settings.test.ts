@@ -47,7 +47,7 @@ const getSettings = (zoneId: string) =>
 // Normalize the setting to a known baseline so each run starts from the
 // same cloud state regardless of what a previous run left behind.
 const setBaseline = (zoneId: string, enabled: boolean) =>
-  aiSecurity.putAiSecurity({ zoneId, enabled }).pipe(
+  aiSecurity.updateAiSecurity({ zoneId, enabled }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

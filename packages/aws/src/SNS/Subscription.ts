@@ -149,6 +149,12 @@ export const SubscriptionProvider = () =>
       return rows.filter((row): row is NonNullable<typeof row> => row !== undefined);
     }),
     diff: Effect.fn(function* ({ news, olds }) {
+      // A topic's and an endpoint's ARN are stable across their updates, so an
+      // unresolved one means that resource is being replaced: the
+      // subscription moves with it.
+      if ("topicArn" in news && (!isResolved(news.topicArn) || !isResolved(news.endpoint))) {
+        return { action: "replace" } as const;
+      }
       if (!isResolved(news)) return undefined;
       if (news.protocol !== olds.protocol) {
         return { action: "replace" } as const;

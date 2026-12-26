@@ -1,3 +1,4 @@
+import { readEnvString } from "alchemy/RuntimeContext";
 import type * as lambda from "aws-lambda";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -249,8 +250,9 @@ export const withInvocationDeadline: {
       const graceMs =
         options?.interrupt === false
           ? 0
-          : // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the Lambda runtime's env, read per invocation; a ConfigProvider snapshot would miss it
-            readTimeoutGrace(process.env[TIMEOUT_GRACE_ENV]);
+          : // Read per invocation, from the environment itself: the runtime's
+            // ConfigProvider snapshot would miss it.
+            readTimeoutGrace(yield* readEnvString(TIMEOUT_GRACE_ENV));
       const budgetMs = remainingMs - graceMs;
       // Leave room for the interrupt to land before the backstop; with no
       // grace the backstop carves its margin out of the budget, as before.

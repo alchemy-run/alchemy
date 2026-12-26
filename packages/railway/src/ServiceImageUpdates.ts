@@ -108,7 +108,7 @@ export const validateImageUpdates = (desired: unknown) =>
     Effect.mapError(
       (error) =>
         new ServiceImageUpdatesInvalid({
-          message: `Railway.Service \`imageUpdates\` is not a policy Railway accepts: ${error.message}`,
+          message: `\`imageUpdates\` is not an image update policy Railway accepts: ${error.message}`,
         }),
     ),
   );

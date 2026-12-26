@@ -7,7 +7,7 @@ import { UserPoolAuth, type UserPoolAuthClient } from "./UserPoolAuth.ts";
 import type { UserPoolClient } from "./UserPoolClient.ts";
 
 /** The injected identifier field, in the distilled wire type (Cognito marks
- * `ClientId` sensitive, so the field accepts `string | Redacted<string>`). */
+ * `ClientId` sensitive, so it is `Redacted` on the app client too). */
 type ClientIdField = Pick<cip.SignUpRequest, "ClientId">;
 
 /**

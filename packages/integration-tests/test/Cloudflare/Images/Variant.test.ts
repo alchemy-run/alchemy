@@ -24,9 +24,9 @@ const getVariant = (
   // eventually consistent, so an immediate read after a create/PATCH can
   // return stale options; keep polling until the observed variant satisfies
   // this before asserting on it.
-  until?: (res: images.GetV1VariantResponse) => boolean,
+  until?: (res: images.GetVariantResponse) => boolean,
 ) =>
-  images.getV1Variant({ accountId, variantId }).pipe(
+  images.getVariant({ accountId, variantId }).pipe(
     Effect.flatMap((res) =>
       !until || until(res) ? Effect.succeed(res) : Effect.fail({ _tag: "VariantStale" as const }),
     ),
@@ -49,7 +49,7 @@ const getVariant = (
 // Poll until the variant is gone — a missing variant surfaces as the typed
 // `VariantNotFound`, which is the success condition here.
 const expectGone = (accountId: string, variantId: string) =>
-  images.getV1Variant({ accountId, variantId }).pipe(
+  images.getVariant({ accountId, variantId }).pipe(
     Effect.flatMap(() => Effect.fail({ _tag: "VariantNotDeleted" } as const)),
     Effect.catchTag("VariantNotFound", () => Effect.void),
     Effect.retry({

@@ -111,8 +111,20 @@ output is the harness's/deployer's concern).
   publish-time prebundle needed here).
 - **Worker shim** — module-level `env` from `cloudflare:workers`; static
   assets, prerendered pages, and `version.json` served via the assets-binding
-  fetch; trailing-slash redirects for prerendered pages; everything else
-  through `server.respond` with `platform = { env, ctx, caches, cf }`.
+  fetch (error responses marked `cache-control: no-store` so `_headers`
+  caching rules don't pin them); trailing-slash redirects for prerendered
+  pages; everything else through `server.respond` with
+  `platform = { env, ctx, caches, cf }`. Upstream no longer passes
+  `platform`; this shim keeps it so apps using `platform.env` keep working.
+- **`cloudflare:workers` in Node** — the adapter's `vite.plugins` resolve
+  `cloudflare:workers` to a stub (`src/WorkersModule.ts`, port of upstream's
+  `virtual-cloudflare-workers.js`) for kit's dev SSR, analysis, and
+  prerendering. In dev its `env` is the platform proxy's (plus `dev.env`
+  literals); outside dev any access throws, like upstream. After the build,
+  `adapt()` rewrites the stub imports in kit's server output back to
+  `cloudflare:workers` for workerd. The stub reads a registry keyed per
+  adapter, so several dev servers in one process each see their own
+  bindings.
   Upstream's `worktop/cfw.cache` dependency is replaced with an inline
   pragma-cache over `caches.default` (same lookup/save semantics, incl. the
   `private=Set-Cookie` handling).
@@ -298,7 +310,10 @@ through the platform proxy, while literal `props.env` values (strings;
   re-bundle's only expected externals are `cloudflare:*` and `node:*`).
 - **`_headers` / `_redirects`** are read from the project root and merged with
   kit's generated rules (immutable-cache + noindex for the app dir,
-  prerendered redirects).
+  prerendered redirects). Copies in kit's `static/` directory are an error,
+  as upstream. Prerendered redirect paths are URL-encoded the way Cloudflare
+  matches them, and paths containing `*` or `:name` placeholders are skipped
+  with a warning (the prerendered redirect page is served instead).
 - **Lightly-tested corners** (as upstream): service workers and
   `instrumentation.server.js` entry wrapping (supported via
   `builder.instrument`, not covered by the fixture).
@@ -319,4 +334,27 @@ through the platform proxy, while literal `props.env` values (strings;
 
 ## Upstream references
 
-- SvelteKit: [`f36b3a4cd307bd8c89e03fa191becc175e7b3077`](https://github.com/sveltejs/kit/tree/f36b3a4cd307bd8c89e03fa191becc175e7b3077)
+- SvelteKit: [`@sveltejs/kit@3.5.3`](https://github.com/sveltejs/kit/tree/b7148c5cafb8540304dee66bd9c8032f4990afa5)
+  (`b7148c5cafb8540304dee66bd9c8032f4990afa5`, `@sveltejs/adapter-cloudflare@10.0.1`).
+  Kit `>=3.0.0` stays supported: every builder API the adapter calls exists
+  since 3.0, and `adapter.vite` since 3.0.
+
+Deliberately not ported from adapter-cloudflare 9–10:
+
+- **`@cloudflare/vite-plugin` / `cloudflare.config.ts`** (dev and `vite
+  preview` in workerd, the build-output config, `persistState`,
+  `remoteBindings`, `worker: false` static-only deploys, Wrangler vars synced
+  into `process.env`, the platform-proxy restart on config or secret
+  changes): wrangler-specific. Dev here runs kit's Node SSR over
+  cloudflare-runtime's platform proxy, and alchemy owns the Worker config.
+- **Dropping `platform` from `server.respond`**: kept, so apps on either
+  style work.
+- **The `paths.assets` error**: upstream added it because its preview now
+  runs in workerd; nothing here depends on it.
+- **`.wasm` imports** (`plugin_wasm`/`restore_wasm_imports`): Node can't
+  import `.wasm` as a `WebAssembly.Module` in dev or prerendering; not ported
+  yet.
+- **Copying the server output next to the Worker entry**
+  (`builder.writeServer` + `generateServerInstance({ serverDirectory })`,
+  static instrumentation imports): upstream does it for the build-output
+  layout; the rolldown pass bundles `output/server` in place.

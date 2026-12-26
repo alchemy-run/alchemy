@@ -86,7 +86,7 @@ export const makeReadD1MetadataClient = ({
   getDatabase: (databaseId) =>
     authorize(
       Effect.gen(function* () {
-        const db = yield* d1.getDatabase({ accountId: yield* accountId, databaseId });
+        const db = yield* d1.getD1({ accountId: yield* accountId, databaseId });
         return toD1Database(db);
       }).pipe(Effect.catchTag("DatabaseNotFound", () => Effect.succeed(undefined))),
     ),
@@ -94,7 +94,7 @@ export const makeReadD1MetadataClient = ({
     authorize(
       Effect.gen(function* () {
         const dbs = yield* Stream.runCollect(
-          d1.listDatabases.items({ accountId: yield* accountId, name: options?.name }),
+          d1.listD1.items({ accountId: yield* accountId, name: options?.name }),
         );
         // As the D1 `Database` resource reads its list: a database has an id.
         return Array.from(dbs)

@@ -4,6 +4,7 @@ import * as Sandbox from "alchemy/Sandbox";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64Url } from "effect/encoding";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -131,13 +132,6 @@ const timeoutMillis = (timeout: Duration.Input | undefined) =>
 
 const decoder = new TextDecoder();
 
-/** Base64url without padding, as the gateway reads `rvt-input`. */
-const base64Url = (bytes: Uint8Array) => {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-};
-
 interface OutputPage {
   readonly events: ReadonlyArray<{
     readonly stream: "stdout" | "stderr";
@@ -165,7 +159,7 @@ const outputOf = <E>(read: (after: number | bigint | undefined) => Effect.Effect
 const makeHandle = (target: Target | undefined, template: SandboxTemplate, key: string) => {
   // The VM's create input: the template's config, read by the gateway when
   // it creates the actor and ignored after.
-  const input = base64Url(
+  const input = Base64Url.encode(
     encodeCbor({
       config: {
         software: template.props.software,
@@ -513,11 +507,11 @@ export const CreateSandbox = (
           Output.isOutput(value) ? value : Output.literal(value),
         )
         .pipe(Effect.flatMap((bound) => ctx.get<T>(bound)));
-    const token = yield* bind<Redacted.Redacted<string> | string>("TOKEN", services.token);
+    const token = yield* bind<Redacted.Redacted<string>>("TOKEN", services.token);
     const target: Target = {
       endpoint: (yield* bind<string>("ENDPOINT", services.endpoint)) ?? "",
       namespace: (yield* bind<string>("NAMESPACE", services.namespace)) ?? "",
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : Redacted.value(token),
     };
     return { getOrCreate: (key) => makeHandle(target, template, key) } satisfies SandboxClient;
   });

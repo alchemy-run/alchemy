@@ -1,10 +1,10 @@
-import type * as preview from "@distilled.cloud/aws/unstable/sagemaker";
+import type * as sagemaker from "@distilled.cloud/aws/sagemaker";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import type { ModelMonitorConfig } from "./ModelMonitorConfig.ts";
 
 export interface ListModelMonitorExecutionsRequest extends Omit<
-  preview.ListModelMonitorExecutionsRequest,
+  sagemaker.ListModelMonitorExecutionsRequest,
   "ModelMonitorConfigNameOrArn"
 > {}
 
@@ -37,8 +37,8 @@ export interface ListModelMonitorExecutions extends Binding.Service<
     (
       request?: ListModelMonitorExecutionsRequest,
     ) => Effect.Effect<
-      preview.ListModelMonitorExecutionsResponse,
-      preview.ListModelMonitorExecutionsError
+      sagemaker.ListModelMonitorExecutionsResponse,
+      sagemaker.ListModelMonitorExecutionsError
     >
   >
 > {}

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
 import { describe, expect, it } from "vitest";
 import { createMiniflareFromRolldown } from "../../../../cloudflare-test-tools/src/miniflare/miniflare.ts";
@@ -50,6 +51,51 @@ describe("module rules", () => {
       data: "[object ArrayBuffer]",
     });
   });
+
+  // Git for Windows checks symlinks out as plain files by default.
+  it.skipIf(process.platform === "win32")(
+    "matches a symlink by the path it is imported as",
+    async () => {
+      const types = await readFile(
+        new URL("./fixtures/module-rules-symlink/types.d.ts", import.meta.url),
+        "utf8",
+      );
+      const txt = { type: "Text" as const, test: (path: string) => path.endsWith(".txt") };
+      for (const moduleRules of [undefined, [txt]]) {
+        const built = await buildFixture({
+          fixture: "module-rules-symlink/index.ts",
+          pluginOptions: { compatibilityDate: "2025-07-01", moduleRules },
+        });
+        await using miniflare = await createMiniflareFromRolldown(built.output, {
+          compatibilityDate: "2025-07-01",
+        });
+        expect(await miniflare.fetchText("/")).toBe(types);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "matches a file under a symlinked directory by its real path",
+    async () => {
+      const real = (name: string) =>
+        fileURLToPath(new URL(`./fixtures/module-rules-symlink-dir/real/${name}`, import.meta.url));
+      const built = await buildFixture({
+        fixture: "module-rules-symlink-dir/index.ts",
+        pluginOptions: {
+          compatibilityDate: "2025-07-01",
+          moduleRules: [
+            { type: "Text", test: (path: string) => path === real("note.md") },
+            // Wins over the built-in `.txt` rule on the path as imported.
+            { type: "Data", test: (path: string) => path === real("data.txt") },
+          ],
+        },
+      });
+      await using miniflare = await createMiniflareFromRolldown(built.output, {
+        compatibilityDate: "2025-07-01",
+      });
+      expect(await miniflare.fetchText("/")).toBe(`${await readFile(real("note.md"), "utf8")}Data`);
+    },
+  );
 
   it("leaves an unmatched extension to rolldown", async () => {
     await expect(buildFixture({ fixture })).rejects.toThrow(/font\.ttf/);

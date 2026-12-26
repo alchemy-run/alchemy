@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as firehose from "@distilled.cloud/aws/firehose";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -65,8 +67,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-delivery-stream", {
-            value: AWS.Firehose.DeliveryStream.lookup({ deliveryStreamName: name })
-              .deliveryStreamArn,
+            value: AWS.Firehose.DeliveryStream.lookup({
+              deliveryStreamName: name,
+            }).deliveryStreamArn.pipe(Output.map(Redacted.make)),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -94,9 +97,11 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-delivery-stream-consumer", {
-              value: AWS.Firehose.DeliveryStream.lookup({
-                deliveryStreamName: attrs.deliveryStreamName,
-              }).deliveryStreamArn,
+              value: Redacted.make(
+                AWS.Firehose.DeliveryStream.lookup({
+                  deliveryStreamName: attrs.deliveryStreamName,
+                }).deliveryStreamArn,
+              ),
             });
           }),
         ),

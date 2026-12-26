@@ -76,6 +76,7 @@ const BROWSER_ENVIRONMENT_VARIABLES = new Set([
  */
 export function getBrowserEnvironment(
   fallbackHome: string,
+  // oxlint-disable-next-line node/no-process-env -- Chrome's environment is chosen from this process's whole environment, outside Effect
   source: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {

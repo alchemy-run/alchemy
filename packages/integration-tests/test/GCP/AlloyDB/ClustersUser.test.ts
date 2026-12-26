@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as alloydb from "@distilled.cloud/gcp/alloydb_v1";
 import { Action } from "alchemy/Action";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -60,7 +61,7 @@ test.provider.skipIf(!runLifecycle)(
             pscConfig: { pscEnabled: true },
             displayName: "alchemy-test-user-cluster",
             labels: { env: "test" },
-            initialUser: { user: "postgres", password: "AlchemyTest1" },
+            initialUser: { user: "postgres", password: Redacted.make("AlchemyTest1") },
             automatedBackupPolicy: { enabled: false },
             continuousBackupConfig: { enabled: false },
           });
@@ -71,7 +72,7 @@ test.provider.skipIf(!runLifecycle)(
           });
           const user = yield* GCP.AlloyDB.ClustersUser("AppUser", {
             cluster: instance.clusterName,
-            password: "AlchemyUser1",
+            password: Redacted.make("AlchemyUser1"),
             databaseRoles: ["alloydbsuperuser"],
           });
           const Probe = Action(
@@ -139,7 +140,7 @@ test.provider.skipIf(!runLifecycle)(
           const user = yield* GCP.AlloyDB.ClustersUser("AppUser", {
             cluster: instance.clusterName,
             userId: created.user.userId,
-            password: "AlchemyUser2",
+            password: Redacted.make("AlchemyUser2"),
             databaseRoles: ["alloydbsuperuser", "pg_monitor"],
           });
           return { cluster, instance, user };

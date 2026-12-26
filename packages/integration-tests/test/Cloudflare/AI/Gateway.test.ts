@@ -45,7 +45,7 @@ test.provider(
       expect(gateway.rateLimitingLimit).toEqual(null);
       expect(gateway.rateLimitingTechnique).toEqual("fixed");
 
-      const actualGateway = yield* aiGateway.getAiGateway({ accountId, id: gateway.gatewayId });
+      const actualGateway = yield* aiGateway.getGateway({ accountId, id: gateway.gatewayId });
       expect(actualGateway.id).toEqual(gateway.gatewayId);
 
       yield* stack.destroy();
@@ -76,7 +76,7 @@ test.provider(
         }),
       );
 
-      const actualGateway = yield* aiGateway.getAiGateway({ accountId, id: gateway.gatewayId });
+      const actualGateway = yield* aiGateway.getGateway({ accountId, id: gateway.gatewayId });
       expect(actualGateway.id).toEqual(gateway.gatewayId);
       expect(actualGateway.cacheTtl).toEqual(60);
       expect(actualGateway.rateLimitingLimit).toEqual(100);
@@ -94,7 +94,7 @@ test.provider(
         }),
       );
 
-      const actualUpdatedGateway = yield* aiGateway.getAiGateway({
+      const actualUpdatedGateway = yield* aiGateway.getGateway({
         accountId,
         id: updatedGateway.gatewayId,
       });
@@ -139,7 +139,7 @@ test.provider(
       expect(gateway.spendLimits?.rules?.[0]?.limit).toEqual(5);
       expect(gateway.spendLimits?.rules?.[0]?.window).toEqual(86_400);
 
-      const live = yield* aiGateway.getAiGateway({ accountId, id: gateway.gatewayId });
+      const live = yield* aiGateway.getGateway({ accountId, id: gateway.gatewayId });
       expect(live.spendLimits?.enabled).toEqual(true);
       expect(live.spendLimits?.rules?.[0]?.limit).toEqual(5);
       expect(live.spendLimits?.rules?.[0]?.window).toEqual(86_400);
@@ -173,7 +173,7 @@ test.provider(
       );
       expect(updated.spendLimits?.rules?.[0]?.limit).toEqual(0.5);
 
-      const liveUpdated = yield* aiGateway.getAiGateway({ accountId, id: gateway.gatewayId });
+      const liveUpdated = yield* aiGateway.getGateway({ accountId, id: gateway.gatewayId });
       expect(liveUpdated.spendLimits?.rules?.[0]?.limit).toEqual(0.5);
       expect(liveUpdated.spendLimits?.rules?.[0]?.window).toEqual(3_600);
 
@@ -199,7 +199,7 @@ test.provider(
         });
       const liveMode = (gatewayId: string) =>
         aiGateway
-          .getAiGateway({ accountId, id: gatewayId })
+          .getGateway({ accountId, id: gatewayId })
           .pipe(Effect.map((live) => live.workersAiBillingMode));
 
       const gateway = yield* stack.deploy(program({ workersAiBillingMode: "postpaid" }));
@@ -306,7 +306,7 @@ test.provider(
 );
 
 const waitForGatewayToBeDeleted = Effect.fn(function* (gatewayId: string, accountId: string) {
-  yield* aiGateway.getAiGateway({ accountId, id: gatewayId }).pipe(
+  yield* aiGateway.getGateway({ accountId, id: gatewayId }).pipe(
     Effect.flatMap(() => Effect.fail(new GatewayStillExists())),
     Effect.retry({
       while: (e): e is GatewayStillExists => e instanceof GatewayStillExists,

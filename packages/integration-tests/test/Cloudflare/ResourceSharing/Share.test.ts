@@ -59,7 +59,7 @@ test.provider(
       yield* stack.destroy();
 
       // Read access works — list the account's sent shares.
-      const shares = yield* resourceSharing.listResourceSharings({
+      const shares = yield* resourceSharing.listResourceSharing({
         accountId,
         kind: "sent",
       });

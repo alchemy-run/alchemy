@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as mtls from "@distilled.cloud/cloudflare/mtls-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -68,7 +68,7 @@ test.provider(
       expect(out.ca).toBe(false);
 
       // The Worker's binding names the looked-up certificate.
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: out.workerName,
       });
@@ -80,7 +80,7 @@ test.provider(
 
       // Destroy removes the Worker and leaves the certificate alone.
       yield* stack.destroy();
-      const survivor = yield* mtls.getMtlsCertificate({ accountId, mtlsCertificateId });
+      const survivor = yield* ssl.getMtlsCertificate({ accountId, mtlsCertificateId });
       expect(survivor.name).toBe(name);
     }),
   { tags, timeout: 180_000 },

@@ -3,10 +3,12 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -38,7 +40,7 @@ export interface AlertRuleActionProps {
    * Callback URL of the playbook's Microsoft Sentinel alert trigger
    * (from `listCallbackUrl`). Write-only; it embeds a SAS signature.
    */
-  triggerUri: string | Redacted.Redacted<string>;
+  triggerUri: Redacted.Redacted<string>;
 }
 
 export interface AlertRuleAction extends Resource<
@@ -137,9 +139,6 @@ export const AlertRuleAction = GroupedResource<AlertRuleAction>(
   "Azure.SecurityInsights.AlertRuleAction",
 );
 
-const reveal = (value: string | Redacted.Redacted<string>) =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 const getAction = (
   subscriptionId: string,
   resourceGroupName: string,
@@ -184,7 +183,8 @@ export const AlertRuleActionProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameText(news.resourceGroup, output.resourceGroup) ||
         !sameText(news.workspace, output.workspace) ||
@@ -221,7 +221,7 @@ export const AlertRuleActionProvider = () =>
       const { resourceGroup, workspace, ruleId } = news;
       const actionId =
         news.actionId ?? output?.actionId ?? (yield* deterministicGuid(id, instanceId));
-      const triggerUri = reveal(news.triggerUri);
+      const triggerUri = news.triggerUri;
 
       let observed = yield* getAction(subscriptionId, resourceGroup, workspace, ruleId, actionId);
       // The trigger URI is write-only: olds is the only hint it changed.
@@ -229,7 +229,7 @@ export const AlertRuleActionProvider = () =>
         observed === undefined ||
         !sameText(observed.properties?.logicAppResourceId, news.logicAppResourceId) ||
         olds === undefined ||
-        reveal(olds.triggerUri) !== triggerUri
+        !sameValue(olds.triggerUri, triggerUri)
       ) {
         observed = yield* securityinsights.ActionsCreateOrUpdate({
           subscriptionId,
@@ -240,7 +240,7 @@ export const AlertRuleActionProvider = () =>
           etag: observed?.etag,
           properties: {
             logicAppResourceId: news.logicAppResourceId,
-            triggerUri,
+            triggerUri: news.triggerUri,
           },
         });
       }

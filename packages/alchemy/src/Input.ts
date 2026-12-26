@@ -1,5 +1,4 @@
 import type { Config } from "effect/Config";
-import type { Effect } from "effect/Effect";
 import type * as S from "effect/Schema";
 import type { Primitive } from ".//Util/data.ts";
 import type { Output } from "./Output.ts";
@@ -8,16 +7,17 @@ export type Function = (...args: any[]) => any;
 export type Constructor = new (...args: any[]) => any;
 type PolicyLike = { kind: "alchemy/Policy" };
 
+/**
+ * A prop value: the value itself, an `Output`, or a `Config`, at any depth.
+ * The engine resolves these before the provider sees them. A plan-time
+ * Effect is not an Input: yield it first, or lift it with
+ * `Output.fromEffect(effect)` when the value must stay lazy (for example a
+ * stage-dependent field in a class-form resource's props).
+ */
 export type Input<T> =
   | T
   | Output<T>
   | Config<T>
-  // TODO(sam): extract Requirements in Resource, then type this as
-  // `Effect<T, never, Req>`. Until then `any` leaks into every Effect-valued
-  // Input, so sites that pipe one disable
-  // `effecttsgo/any-unknown-in-error-context` (or go through `isEffectOf` /
-  // `yieldDeclared` in Util/effect.ts).
-  | Effect<T, any, any>
   | (T extends S.Schema<any>
       ? never
       : | Output<T, any>

@@ -1,4 +1,4 @@
-import type * as d1 from "@distilled.cloud/cloudflare/d1";
+import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -24,11 +24,11 @@ export interface WriteD1Client extends ReadD1MetadataClient {
   createDatabase(
     name: string,
     options?: CreateDatabaseOptions,
-  ): Effect.Effect<D1Database, d1.CreateDatabaseError | SecretError, RuntimeContext>;
+  ): Effect.Effect<D1Database, d1.CreateD1Error | SecretError, RuntimeContext>;
   /** Delete a database and its data. Deleting a missing database succeeds. */
   deleteDatabase(
     databaseId: string,
-  ): Effect.Effect<void, d1.DeleteDatabaseError | SecretError, RuntimeContext>;
+  ): Effect.Effect<void, d1.DeleteD1Error | SecretError, RuntimeContext>;
   /**
    * Replace a database's contents with a copy of another's schema and data:
    * an export of the source, imported into the target, as the `Database`
@@ -39,7 +39,7 @@ export interface WriteD1Client extends ReadD1MetadataClient {
     targetDatabaseId: string;
   }): Effect.Effect<
     void,
-    d1.ExportDatabaseError | d1.ImportDatabaseError | D1ImportError | SecretError,
+    d1.ExportD1Error | d1.ImportD1Error | D1ImportError | SecretError,
     RuntimeContext
   >;
 }
@@ -59,8 +59,8 @@ export interface WriteD1Client extends ReadD1MetadataClient {
  *   const d1 = yield* Cloudflare.D1.WriteD1();
  *   return {
  *     fetch: Effect.gen(function* () {
- *       const db = yield* d1.createDatabase("scratch");
- *       yield* d1.deleteDatabase(db.id);
+ *       const db = yield* d1.createD1("scratch");
+ *       yield* d1.deleteD1(db.id);
  *       return HttpServerResponse.text(db.id);
  *     }),
  *   };

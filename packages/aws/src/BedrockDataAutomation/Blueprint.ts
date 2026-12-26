@@ -5,10 +5,12 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readBdaTags, syncBdaTags, toBdaTagList, unredact } from "./internal.ts";
+import { readBdaTags, syncBdaTags, toBdaTagList } from "./internal.ts";
 
 export interface BlueprintProps {
   /**
@@ -16,7 +18,7 @@ export interface BlueprintProps {
    * characters. Changing the name replaces the blueprint.
    * @default ${app}-${stage}-${id}
    */
-  blueprintName?: string;
+  blueprintName?: Redacted.Redacted<string>;
   /**
    * The modality the blueprint extracts custom output from: `DOCUMENT`,
    * `IMAGE`, `AUDIO`, or `VIDEO`. Changing the type replaces the blueprint.
@@ -27,7 +29,7 @@ export interface BlueprintProps {
    * blueprint extracts. See the Bedrock Data Automation blueprint schema
    * reference for the expected document shape.
    */
-  schema: string;
+  schema: Redacted.Redacted<string>;
   /**
    * The stage of the blueprint: `DEVELOPMENT` or `LIVE`. Stages are distinct
    * addressable copies, so changing the stage replaces the blueprint.
@@ -56,7 +58,7 @@ export interface Blueprint extends Resource<
     /**
      * Name of the blueprint.
      */
-    blueprintName: string;
+    blueprintName: Redacted.Redacted<string>;
     /**
      * The stage (`DEVELOPMENT` or `LIVE`) of the blueprint.
      */
@@ -83,7 +85,7 @@ export type BlueprintLookup =
     }
   | {
       /** The name of the existing blueprint. */
-      blueprintName: string;
+      blueprintName: Redacted.Redacted<string>;
     };
 
 /**
@@ -99,19 +101,21 @@ export type BlueprintLookup =
  *
  * const blueprint = yield* BDA.Blueprint("InvoiceBlueprint", {
  *   type: "DOCUMENT",
- *   schema: JSON.stringify({
- *     $schema: "http://json-schema.org/draft-07/schema#",
- *     description: "Extract invoice fields",
- *     class: "invoice",
- *     type: "object",
- *     properties: {
- *       invoice_number: {
- *         type: "string",
- *         inferenceType: "explicit",
- *         instruction: "The invoice number",
+ *   schema: Redacted.make(
+ *     JSON.stringify({
+ *       $schema: "http://json-schema.org/draft-07/schema#",
+ *       description: "Extract invoice fields",
+ *       class: "invoice",
+ *       type: "object",
+ *       properties: {
+ *         invoice_number: {
+ *           type: "string",
+ *           inferenceType: "explicit",
+ *           instruction: "The invoice number",
+ *         },
  *       },
- *     },
- *   }),
+ *     }),
+ *   ),
  * });
  * ```
  *
@@ -132,7 +136,7 @@ export type BlueprintLookup =
  *
  * **Example:** Reference an existing blueprint
  * ```typescript
- * const invoice = AWS.BedrockDataAutomation.Blueprint.lookup({ blueprintName: "invoice" });
+ * const invoice = AWS.BedrockDataAutomation.Blueprint.lookup({ blueprintName: Redacted.make("invoice") });
  * ```
  *
  * @resource
@@ -147,12 +151,14 @@ export const BlueprintProvider = () =>
         id: string,
         props: Pick<BlueprintProps, "blueprintName">,
       ) {
-        return props.blueprintName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
+        return (
+          props.blueprintName ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }))
+        );
       });
 
       const toAttributes = (blueprint: bda.Blueprint) => ({
         blueprintArn: blueprint.blueprintArn,
-        blueprintName: unredact(blueprint.blueprintName),
+        blueprintName: blueprint.blueprintName,
         blueprintStage: blueprint.blueprintStage ?? "LIVE",
         type: blueprint.type as string,
       });
@@ -167,13 +173,11 @@ export const BlueprintProvider = () =>
         );
       });
 
-      const findBlueprintArn = Effect.fn(function* (name: string) {
+      const findBlueprintArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summaries = yield* bda.listBlueprints
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);
-        return Array.from(summaries).find(
-          (s) => s.blueprintName !== undefined && unredact(s.blueprintName) === name,
-        )?.blueprintArn;
+        return Array.from(summaries).find((s) => sameValue(s.blueprintName, name))?.blueprintArn;
       });
 
       return Blueprint.Provider.of({
@@ -222,7 +226,7 @@ export const BlueprintProvider = () =>
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
           if (
-            oldName !== newName ||
+            !sameValue(oldName, newName) ||
             olds?.type !== news.type ||
             olds?.blueprintStage !== news.blueprintStage
           ) {
@@ -276,7 +280,7 @@ export const BlueprintProvider = () =>
           const kmsDrift =
             news.encryptionConfiguration !== undefined &&
             live.kmsKeyId !== news.encryptionConfiguration.kmsKeyId;
-          if (unredact(live.schema) !== news.schema || kmsDrift) {
+          if (!sameValue(live.schema, news.schema) || kmsDrift) {
             live = yield* bda
               .updateBlueprint({
                 blueprintArn: live.blueprintArn,
@@ -290,7 +294,7 @@ export const BlueprintProvider = () =>
           // 3b. SYNC TAGS against observed cloud tags.
           yield* syncBdaTags(live.blueprintArn, desiredTags);
 
-          yield* session.note(blueprintName);
+          yield* session.note(live.blueprintArn);
           return toAttributes(live);
         }),
 

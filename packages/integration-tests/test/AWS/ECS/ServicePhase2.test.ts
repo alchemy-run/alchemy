@@ -76,7 +76,7 @@ test.provider.skipIf(!!process.env.FAST)(
             clusterName: "alchemy-test-ecs-phase2",
           });
           const parameter = yield* AWS.SSM.Parameter("Phase2Param", {
-            value: "phase2-parameter-value",
+            value: Redacted.make("phase2-parameter-value"),
           });
           const secret = yield* AWS.SecretsManager.Secret("Phase2Secret", {
             secretString: Redacted.make("phase2-secret-value"),

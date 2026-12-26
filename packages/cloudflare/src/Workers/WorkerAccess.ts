@@ -24,7 +24,12 @@ import type { Application, ApplicationProps } from "../Access/Application.ts";
  * Removing the prop (or the Worker) un-enrolls it on the application's
  * next reconcile.
  */
-export type WorkerAccessConfig = Application | WorkerAccessApplication;
+export type WorkerAccessConfig =
+  | Application
+  // The module-scope declaration (`const App = Access.Application(...)`),
+  // yielded when the Worker is.
+  | Effect.Effect<Application, never, any>
+  | WorkerAccessApplication;
 
 /**
  * A dedicated Access application owned by this Worker — per-Worker

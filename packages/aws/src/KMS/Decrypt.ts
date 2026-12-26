@@ -27,9 +27,8 @@ export interface DecryptRequest extends Omit<kms.DecryptRequest, "KeyId"> {}
  * const decrypt = yield* AWS.KMS.Decrypt(key);
  *
  * const response = yield* decrypt({ CiphertextBlob: ciphertext });
- * const plaintext = Redacted.isRedacted(response.Plaintext)
- *   ? Redacted.value(response.Plaintext)
- *   : response.Plaintext; // Uint8Array
+ * const plaintext =
+ *   response.Plaintext === undefined ? undefined : Redacted.value(response.Plaintext); // Uint8Array
  * ```
  *
  * **Example:** Decrypt with an Encryption Context

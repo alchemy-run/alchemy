@@ -33,7 +33,7 @@ class ProviderConfigStillExists extends Data.TaggedError("ProviderConfigStillExi
 // A missing parent gateway returns an empty list, so this also covers
 // post-destroy verification.
 const expectGone = (accountId: string, gatewayId: string, providerConfigId: string) =>
-  aiGateway.listProviderConfigs({ accountId, gatewayId, perPage: 50 }).pipe(
+  aiGateway.listGatewayProviders({ accountId, gatewayId, perPage: 50 }).pipe(
     Effect.flatMap((page) =>
       page.result.some((c) => c.id === providerConfigId)
         ? Effect.fail(new ProviderConfigStillExists())
@@ -92,7 +92,7 @@ test.provider(
       expect(initial.config.rateLimit).toBeUndefined();
 
       // Verify out-of-band via the API.
-      const live = yield* aiGateway.listProviderConfigs({
+      const live = yield* aiGateway.listGatewayProviders({
         accountId,
         gatewayId: LIFECYCLE_GATEWAY_ID,
         perPage: 50,

@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import {
   DEFAULT_LOCATION,
   DlpNotResolved,
   encodeDescription,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationParentsOf,
@@ -358,8 +358,8 @@ export const OrganizationsLocationsJobTriggerProvider = () =>
       const displayChanged = !sameText(current.displayName, displayName);
       const descriptionChanged = !sameText(current.description, description);
       const statusChanged = !sameText(current.status, status);
-      const triggersChanged = fingerprint(current.triggers) !== fingerprint(triggers);
-      const jobChanged = fingerprint(current.inspectJob) !== fingerprint(inspectJob);
+      const triggersChanged = stablePrunedJson(current.triggers) !== stablePrunedJson(triggers);
+      const jobChanged = stablePrunedJson(current.inspectJob) !== stablePrunedJson(inspectJob);
       const updateMask = updateMaskOf(
         displayChanged ? "displayName" : undefined,
         descriptionChanged ? "description" : undefined,

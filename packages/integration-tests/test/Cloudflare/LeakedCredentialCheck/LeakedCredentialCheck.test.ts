@@ -45,7 +45,7 @@ const getCheck = (zoneId: string) =>
   );
 
 const setBaseline = (zoneId: string, enabled: boolean) =>
-  lcc.createLeakedCredentialCheck({ zoneId, enabled }).pipe(
+  lcc.updateLeakedCredentialCheck({ zoneId, enabled }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

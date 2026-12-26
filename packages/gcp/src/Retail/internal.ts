@@ -1,5 +1,6 @@
 import * as retail from "@distilled.cloud/gcp/retail_v2";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -121,35 +122,13 @@ export const toPhysical = (
     );
   });
 
-export const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-export const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
-export const sameJson = (left: unknown, right: unknown) => fingerprint(left) === fingerprint(right);
+export const sameJson = (left: unknown, right: unknown) =>
+  stablePrunedJson(left) === stablePrunedJson(right);
 
 export const sameStringList = (
   left: readonly string[] | undefined,
   right: readonly string[] | undefined,
-) => fingerprint([...(left ?? [])].sort()) === fingerprint([...(right ?? [])].sort());
+) => stablePrunedJson([...(left ?? [])].sort()) === stablePrunedJson([...(right ?? [])].sort());
 
 export const sameText = (left: string | undefined, right: string | undefined) =>
   (left ?? "") === (right ?? "");
@@ -191,7 +170,7 @@ export const collectPages = <Page, Item, E, R>(
     Effect.map((chunk) => Array.from(chunk) as Item[]),
   );
 
-/** Locations `list` scans: `global`, the pre-`GCP.Region` default, and the stack region. */
+/** Locations `list` scans: `global`, the pre-`GCP.region` default, and the stack region. */
 export const listLocations = (region: string): string[] => [
   ...new Set(["global", "us-central1", region]),
 ];

@@ -115,7 +115,7 @@ export const SmartTieredCacheProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          cache.getSmartTieredCache({ zoneId }).pipe(
+          cache.getSettingsSmartTieredCache({ zoneId }).pipe(
             Effect.map((observed) => toAttributes(zoneId, observed, observed.value)),
             // Smart Tiered Cache is an Enterprise feature. When enumerating
             // every zone in the account, zones that aren't entitled reject the
@@ -144,7 +144,7 @@ export const SmartTieredCacheProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* cache.getSmartTieredCache({ zoneId }).pipe(
+      const observed = yield* cache.getSettingsSmartTieredCache({ zoneId }).pipe(
         // Zone deleted out-of-band — the setting is gone with it.
         Effect.catchTag("InvalidRoute", () => Effect.undefined),
       );
@@ -162,7 +162,7 @@ export const SmartTieredCacheProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the setting always exists; read its live value.
-      const observed = yield* cache.getSmartTieredCache({ zoneId });
+      const observed = yield* cache.getSettingsSmartTieredCache({ zoneId });
 
       // 2. Capture — the pre-management value, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -175,7 +175,7 @@ export const SmartTieredCacheProvider = () =>
       if (observed.value === desired) {
         return toAttributes(zoneId, observed, initialValue);
       }
-      const patched = yield* cache.patchSmartTieredCache({
+      const patched = yield* cache.editSettingsSmartTieredCache({
         zoneId,
         value: desired,
       });
@@ -186,21 +186,21 @@ export const SmartTieredCacheProvider = () =>
       const { zoneId, initialValue } = output;
       // Observe — if the zone itself is gone, so is the setting.
       const observed = yield* cache
-        .getSmartTieredCache({ zoneId })
+        .getSettingsSmartTieredCache({ zoneId })
         .pipe(Effect.catchTag("InvalidRoute", () => Effect.undefined));
       if (observed === undefined) return;
       // Restore the pre-management value; skip the call when it already
       // matches (idempotent re-delete after a crashed run).
       if (observed.value === initialValue) return;
       yield* cache
-        .patchSmartTieredCache({ zoneId, value: initialValue })
+        .editSettingsSmartTieredCache({ zoneId, value: initialValue })
         .pipe(Effect.catchTag("InvalidRoute", () => Effect.void));
     }),
   });
 
 const toAttributes = (
   zoneId: string,
-  setting: cache.GetSmartTieredCacheResponse | cache.PatchSmartTieredCacheResponse,
+  setting: cache.GetSettingsSmartTieredCacheResponse | cache.EditSettingsSmartTieredCacheResponse,
   initialValue: string,
 ): SmartTieredCacheAttributes => ({
   zoneId,

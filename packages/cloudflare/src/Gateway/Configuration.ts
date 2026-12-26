@@ -252,12 +252,11 @@ export const ConfigurationProvider = () =>
       if (!dirty) {
         return toAttributes(accountId, observed, initialSettings);
       }
-      yield* zeroTrust.patchGatewayConfiguration({
+      yield* zeroTrust.editGatewayConfiguration({
         accountId,
-        settings: pickBlocks(
-          desired,
-          managed,
-        ) as zeroTrust.PatchGatewayConfigurationRequest["settings"],
+        settings: pickBlocks(desired, managed) as
+          | zeroTrust.EditGatewayConfigurationRequestSettings
+          | undefined,
       });
 
       // 4. Return — re-read so attrs reflect post-sync truth.
@@ -290,9 +289,9 @@ export const ConfigurationProvider = () =>
         restore[key] = initial;
       }
       if (Object.keys(restore).length === 0) return;
-      yield* zeroTrust.patchGatewayConfiguration({
+      yield* zeroTrust.editGatewayConfiguration({
         accountId,
-        settings: restore as zeroTrust.PatchGatewayConfigurationRequest["settings"],
+        settings: restore as zeroTrust.EditGatewayConfigurationRequestSettings | undefined,
       });
     }),
   });

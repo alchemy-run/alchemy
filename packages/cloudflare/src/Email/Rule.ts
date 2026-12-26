@@ -140,7 +140,7 @@ export const RuleProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          emailRouting.listRules.pages({ zoneId: zone.id }).pipe(
+          emailRouting.listRulesForZone.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -405,7 +405,7 @@ const observeById = (zoneId: string, ruleId: string) =>
  * identity, so a match is the same logical rule.
  */
 const findByMatchers = (zoneId: string, matchers: Matcher[]) =>
-  emailRouting.listRules.items({ zoneId }).pipe(
+  emailRouting.listRulesForZone.items({ zoneId }).pipe(
     Stream.filter(
       (rule) => !isCatchAllRule(rule) && matchersEqual(normalize(rule, zoneId).matchers, matchers),
     ),

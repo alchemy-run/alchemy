@@ -9,12 +9,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-// The Account API marks contact fields sensitive at the wire level, so
-// distilled returns them as `string | Redacted<string>`. The fixture never
-// echoes the PII itself — only presence/shape — so unwrap locally.
-const unwrap = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 export class AccountTestFunction extends Lambda.Function<Lambda.Function>()(
   "AccountTestFunction",
 ) {}
@@ -60,7 +54,7 @@ export default AccountTestFunction.make(
               ok: true as const,
               accountId: r.AccountId ?? null,
               accountState: r.AccountState ?? null,
-              hasAccountName: (unwrap(r.AccountName) ?? "").length > 0,
+              hasAccountName: (r.AccountName?.pipe(Redacted.value) ?? "").length > 0,
             })),
             Effect.catchTag("AccessDeniedException", (e) =>
               Effect.succeed({ ok: false as const, tag: e._tag }),
@@ -73,8 +67,9 @@ export default AccountTestFunction.make(
           const result = yield* getContactInformation().pipe(
             Effect.map((r) => ({
               ok: true as const,
-              hasFullName: (unwrap(r.ContactInformation?.FullName) ?? "").length > 0,
-              hasCountryCode: (unwrap(r.ContactInformation?.CountryCode) ?? "").length > 0,
+              hasFullName: (r.ContactInformation?.FullName?.pipe(Redacted.value) ?? "").length > 0,
+              hasCountryCode:
+                (r.ContactInformation?.CountryCode?.pipe(Redacted.value) ?? "").length > 0,
             })),
             Effect.catchTag(["AccessDeniedException", "ResourceNotFoundException"], (e) =>
               Effect.succeed({ ok: false as const, tag: e._tag }),

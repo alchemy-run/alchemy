@@ -86,7 +86,7 @@ test.provider(
       const { accountId } = yield* yield* CloudflareEnvironment;
       // The namespace was created moments ago. The Worker's write landed,
       // yet the KV values API can still answer `namespace not found` for it.
-      const value = yield* kv.getNamespaceValue({ accountId, namespaceId, keyName: "key2" }).pipe(
+      const value = yield* kv.getKey({ accountId, namespaceId, keyName: "key2" }).pipe(
         Effect.retry({
           while: (e) => e._tag === "NamespaceNotFound",
           schedule: Schedule.spaced("3 seconds"),

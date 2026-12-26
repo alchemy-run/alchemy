@@ -22,6 +22,7 @@ import {
   waitForProvisioned,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import {
   parentOwned,
   waitNetworkGone,
@@ -300,7 +301,15 @@ export const networkProvider =
         news: unknown;
         output: Res["Attributes"] | undefined;
       }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        if (!isResolved(news)) {
+          return replaceOnMove(
+            news as object,
+            output as { resourceGroup?: string; location?: string },
+            spec.tracked ? ["resourceGroup", "location"] : ["resourceGroup"],
+            spec.deleteFirst ? { deleteFirst: true } : {},
+          );
+        }
         const n = news as Record<string, unknown>;
         const o = output as Record<string, unknown>;
         const changed =

@@ -41,7 +41,7 @@ test.provider.skipIf(!!process.env.FAST)(
       );
 
       const change = yield* route53.changeResourceRecordSets({
-        HostedZoneId: zone.id.replace(/^\/hostedzone\//, ""),
+        HostedZoneId: zone.hostedZoneId.replace(/^\/hostedzone\//, ""),
         ChangeBatch: {
           Comment: "ACM Route53 change ID regression test",
           Changes: [
@@ -315,7 +315,7 @@ test.provider.skipIf(!!process.env.FAST)(
           const certificate = yield* Certificate("WildcardCertificate", {
             domainName: wildcardDomain,
             subjectAlternativeNames: [wildcardDomain, `*.${wildcardDomain}`],
-            hostedZoneId: zone.id,
+            hostedZoneId: zone.hostedZoneId,
           });
           return { zone, certificate };
         }),
@@ -335,7 +335,7 @@ test.provider.skipIf(!!process.env.FAST)(
       expect(new Set(options.map((option) => option.ResourceRecord?.Name)).size).toBe(1);
 
       const records = yield* route53.listResourceRecordSets({
-        HostedZoneId: zone.id.replace(/^\/hostedzone\//, ""),
+        HostedZoneId: zone.hostedZoneId.replace(/^\/hostedzone\//, ""),
       });
       expect(
         (records.ResourceRecordSets ?? []).filter((record) => record.Type === "CNAME"),

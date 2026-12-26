@@ -194,8 +194,9 @@ export default class Worker extends Cloudflare.Worker<Worker>()(
 A Worker has no Azure identity, so Alchemy creates one for it: a
 Microsoft Entra application (`<host>AzureIdentity`) and its service
 principal. Each binding assigns its role to that service principal, as one
-`Azure.Authorization.RoleAssignment` per grant. A Worker can't prove who
-it is, so the application gets a client secret.
+`Azure.Authorization.RoleAssignment` per grant. The Worker proves who it
+is with a Workers OIDC token, so the application gets a federated
+identity credential instead of a client secret (see below).
 
 ## Hosts on AWS and Google Cloud
 
@@ -234,6 +235,7 @@ providers: Layer.mergeAll(Azure.providers(), AWS.providers()),
 | --- | --- | --- |
 | Lambda, ECS, EC2, App Runner, Batch, an EKS pod | `sts:GetWebIdentityToken` for the host's IAM role | issuer: the AWS account's outbound federation issuer, subject: the role ARN |
 | Cloud Run, Cloud Functions | a Google ID token from the metadata server | issuer: `https://accounts.google.com`, subject: the service account's unique ID |
+| Cloudflare Worker | a Workers OIDC token from an `oidc_token` binding (RS256) | issuer: `https://oidc.cloudflare.com/accounts/<account>`, subject: `worker:<Worker ID>` |
 
 For an AWS host, Alchemy also turns on IAM outbound identity federation
 for the account (`AWS.IAM.OutboundWebIdentityFederation`) and lets the
@@ -242,7 +244,8 @@ one setting for the whole account, so destroying the stack leaves it on.
 
 A Fly Machine's token names the Machine, not the App, and a federated
 credential must match its subject exactly, so a Fly Service gets a client
-secret like a Worker. So does a GKE pod, which has no ID token of its own.
+secret. So does a GKE pod, which has no ID token of its own, and a Worker
+running locally under `alchemy dev`.
 
 ## Deploy a mixed stack
 

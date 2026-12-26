@@ -38,7 +38,7 @@ export type InstancesBackupProps = {
    * Ignored when `instance` is a full resource name. Immutable —
    * changing it replaces the backup. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**

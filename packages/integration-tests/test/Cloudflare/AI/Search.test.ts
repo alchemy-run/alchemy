@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
@@ -42,7 +42,7 @@ const _envSame: _EnvSearch extends _EnvInstance ? true : never = true;
 void _envSame;
 
 const getInstance = (accountId: string, id: string, namespace = "default") =>
-  aisearch.readNamespaceInstance({ accountId, namespace, id }).pipe(
+  aiSearch.getNamespaceInstance({ accountId, namespace, id }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),

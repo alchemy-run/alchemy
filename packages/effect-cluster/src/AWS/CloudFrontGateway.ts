@@ -14,6 +14,12 @@ export interface CloudFrontGatewayOptions {
    */
   readonly originKeepaliveTimeout?: Duration.Input;
   /**
+   * How long the internal load balancer waits for in-flight calls when a
+   * runner leaves the target group. AWS accepts 0 to 3600 seconds.
+   * @default "300 seconds" on a new target group
+   */
+  readonly deregistrationDelay?: Duration.Input;
+  /**
    * The edge locations that serve the gateway.
    * @default "PriceClass_All"
    */

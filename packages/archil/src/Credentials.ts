@@ -9,7 +9,7 @@ import { lazyCredentials, orDieCredentialsUnavailable } from "alchemy/Auth/Resol
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { ARCHIL_AUTH_PROVIDER_NAME, type ArchilResolvedCredentials } from "./AuthProvider.ts";
 
 export {
@@ -71,17 +71,17 @@ const make = (
  *
  * @example
  * ```ts
- * Effect.provide(Archil.fromApiKey({ apiKey: "key-...", region: "aws-us-east-1" }))
+ * Effect.provide(Archil.fromApiKey({ apiKey: Redacted.make("key-..."), region: "aws-us-east-1" }))
  * ```
  */
 export const fromApiKey = (input: {
-  apiKey: string | Redacted.Redacted<string>;
+  apiKey: Redacted.Redacted<string>;
   region?: string;
   organization?: string;
 }) =>
   Effect.succeed<ArchilResolvedCredentials>({
     type: "apiKey",
-    apiKey: typeof input.apiKey === "string" ? Redacted.make(input.apiKey) : input.apiKey,
+    apiKey: input.apiKey,
     region: input.region ?? DEFAULT_REGION,
     organization: input.organization,
     source: { type: "stored" },

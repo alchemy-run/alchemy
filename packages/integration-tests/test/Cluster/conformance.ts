@@ -3,11 +3,61 @@
  * calls the entities through their gateway. Every host's suite runs them.
  */
 import { expect } from "@alchemy.run/test";
+import type { ScratchStack } from "@alchemy.run/test/Core";
+import * as State from "alchemy/State";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { testToken } from "./fixtures/turnstile.ts";
+
+// Only the deployment sees this provider. The runner must get its own copy
+// through the host's bindings, not a default in the entity's implementation.
+export const hostedConfig = ConfigProvider.layerAdd(
+  ConfigProvider.fromUnknown({ TEST_TOKEN: testToken }),
+  { asPrimary: true },
+);
+
+type TestStack = Pick<ScratchStack, "name" | "stage" | "state">;
+
+/** Hosts that take secrets inline must retain the wrapper on their own resource inputs. */
+export const checkRunnerState = (
+  stack: TestStack,
+  resources: readonly string[],
+  property: "env" | "environment" = "env",
+) =>
+  Effect.gen(function* () {
+    const state = yield* Effect.flatten(State.State);
+    for (const fqn of resources) {
+      const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn });
+      const env = State.isResourceState(row) ? row.props?.[property] : undefined;
+      for (const key of [
+        "TEST_TOKEN",
+        "CLUSTER_DATABASE_URL",
+        "CLUSTER_GATEWAY_TOKEN",
+        "CLUSTER_Counter_TOKEN",
+      ]) {
+        expect(Redacted.isRedacted(env?.[key]), `${fqn}.${property}.${key}`).toBe(true);
+      }
+    }
+  }).pipe(Effect.provide(stack.state));
+
+export const checkHostedState = (stack: TestStack, pool: string) =>
+  Effect.gen(function* () {
+    const state = yield* Effect.flatten(State.State);
+    const at = { stack: stack.name, stage: stack.stage };
+    const entity = yield* state.get({ ...at, fqn: "Turnstile" });
+    const runners = yield* state.get({ ...at, fqn: pool });
+    expect(
+      State.isResourceState(entity) && Redacted.isRedacted(entity.props?.env?.TEST_TOKEN),
+    ).toBe(true);
+    expect(
+      State.isResourceState(runners) && Redacted.isRedacted(runners.attr?.env?.TEST_TOKEN),
+    ).toBe(true);
+  }).pipe(Effect.provide(stack.state));
 
 class NotReady extends Data.TaggedError("NotReady")<{ readonly detail: string }> {
   /** What the route answered, so a failed case says why. */
@@ -50,11 +100,13 @@ type TestFn = (name: string, effect: Effect.Effect<void, unknown, any>, options?
 export const conformanceTests = (
   test: TestFn,
   {
+    stack,
     baseUrl,
     kind,
     external = true,
     deliverWithinMillis = 15_000,
   }: {
+    stack: TestStack;
     baseUrl: () => string;
     /** Whether the host under test runs in a real cloud or on this machine. */
     kind: "live" | "local";
@@ -68,6 +120,15 @@ export const conformanceTests = (
   },
 ) => {
   const options = { timeout: 120_000, tags: [kind] };
+
+  test(
+    "hosted configuration stays redacted in state and reaches the runner unchanged",
+    Effect.gen(function* () {
+      yield* checkHostedState(stack, "Default");
+      expect(yield* get(`${baseUrl()}/configuration/conf-config`)).toEqual({ matches: true });
+    }),
+    options,
+  );
 
   test(
     "messages to one entity run in order against its state",

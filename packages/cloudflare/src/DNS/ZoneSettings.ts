@@ -284,7 +284,7 @@ export const ZoneDnsSettingsProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          dns.getSettingZone({ zoneId }).pipe(
+          dns.getSettingsForZone({ zoneId }).pipe(
             Effect.map((observed) => {
               const snapshot = toSnapshot(observed);
               const attributes: ZoneDnsSettingsAttributes = {
@@ -321,7 +321,7 @@ export const ZoneDnsSettingsProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (typeof olds?.zoneId === "string" ? olds.zoneId : undefined);
       if (!zoneId) return undefined;
-      const observed = yield* dns.getSettingZone({ zoneId }).pipe(
+      const observed = yield* dns.getSettingsForZone({ zoneId }).pipe(
         // Zone deleted out-of-band — its settings are gone with it.
         Effect.catchTag("InvalidRoute", () => Effect.undefined),
       );
@@ -344,7 +344,7 @@ export const ZoneDnsSettingsProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the settings object always exists for a live zone.
-      const observed = yield* dns.getSettingZone({ zoneId });
+      const observed = yield* dns.getSettingsForZone({ zoneId });
       let snapshot = toSnapshot(observed);
 
       // 2. Capture — the pre-management snapshot, restored on destroy.
@@ -359,7 +359,7 @@ export const ZoneDnsSettingsProvider = () =>
       //    differs from the desired one; skip the API on no delta.
       const delta = computeDelta(news, snapshot);
       if (delta !== undefined) {
-        const patched = yield* dns.patchSettingZone({ zoneId, ...delta });
+        const patched = yield* dns.editSettingsForZone({ zoneId, ...delta });
         snapshot = toSnapshot(patched);
       }
 
@@ -375,7 +375,7 @@ export const ZoneDnsSettingsProvider = () =>
       const { zoneId, initialSettings, managedKeys } = output;
       // Observe — if the zone itself is gone, so are its settings.
       const observed = yield* dns
-        .getSettingZone({ zoneId })
+        .getSettingsForZone({ zoneId })
         .pipe(Effect.catchTag("InvalidRoute", () => Effect.undefined));
       if (observed === undefined) return;
       const snapshot = toSnapshot(observed);
@@ -384,7 +384,7 @@ export const ZoneDnsSettingsProvider = () =>
       const restore = computeRestore(managedKeys, initialSettings, snapshot);
       if (restore === undefined) return;
       yield* dns
-        .patchSettingZone({ zoneId, ...restore })
+        .editSettingsForZone({ zoneId, ...restore })
         .pipe(Effect.catchTag("InvalidRoute", () => Effect.void));
     }),
   });
@@ -393,9 +393,9 @@ export const ZoneDnsSettingsProvider = () =>
 // Snapshot + diff helpers
 // ---------------------------------------------------------------------------
 
-type SettingsResponse = dns.GetSettingZoneResponse | dns.PatchSettingZoneResponse;
+type SettingsResponse = dns.GetSettingsForZoneResponse | dns.EditSettingsForZoneResponse;
 
-type PatchBody = Omit<dns.PatchSettingZoneRequest, "zoneId">;
+type PatchBody = Omit<dns.EditSettingsForZoneRequest, "zoneId">;
 
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 

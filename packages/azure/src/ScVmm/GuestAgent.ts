@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -14,7 +15,7 @@ import {
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
-import { isMachineStackOwned, reveal, SCVMM_NAMESPACE, sameId } from "./Common.ts";
+import { isMachineStackOwned, SCVMM_NAMESPACE, sameId } from "./Common.ts";
 
 export interface GuestAgentProps {
   /**
@@ -33,7 +34,7 @@ export interface GuestAgentProps {
    * Changing it replaces the agent.
    * @default no credentials are sent
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * HTTPS proxy URL the agent uses to reach Azure. Changing it replaces the agent.
    * @default no proxy
@@ -160,7 +161,7 @@ export const GuestAgentProvider = () =>
         !sameId(news.machineId, output.machineId) ||
         (olds !== undefined &&
           (news.username !== olds.username ||
-            reveal(news.password) !== reveal(olds.password) ||
+            !sameValue(news.password, olds.password) ||
             news.httpsProxy !== olds.httpsProxy ||
             !sameId(news.privateLinkScopeResourceId, olds.privateLinkScopeResourceId)))
       ) {

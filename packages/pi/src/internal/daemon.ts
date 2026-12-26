@@ -13,8 +13,10 @@
  */
 import type { SandboxHandle as DaemonSandbox } from "@alchemy.run/ai/Sandbox";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -44,16 +46,6 @@ const STOP = `[ -f "$0.pid" ] && kill "$(cat "$0.pid")" 2>/dev/null; true`;
 
 /** Bytes per `SEND`: its base64 stays far below the 128 KiB Linux allows one argument. */
 const SEND_BYTES = 30 * 1024;
-
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 
 const concat = (chunks: ReadonlyArray<Uint8Array>) => {
   const out = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
@@ -117,7 +109,7 @@ export const openDaemon =
           const bytes = concat(queue);
           queue = [];
           for (let offset = 0; offset < bytes.length && !closed; offset += SEND_BYTES) {
-            const chunk = toBase64(bytes.subarray(offset, offset + SEND_BYTES));
+            const chunk = Base64.encode(bytes.subarray(offset, offset + SEND_BYTES));
             const result = await run(
               sandbox.exec(["sh", "-c", SEND, fifo, chunk], { timeout: "30 seconds" }),
             );
@@ -141,7 +133,7 @@ export const openDaemon =
       text = lines.pop() ?? "";
       for (const line of lines) {
         const encoded = /^pi:([A-Za-z0-9+/=]+)\r?$/.exec(line)?.[1];
-        if (encoded !== undefined) handlers.onData(fromBase64(encoded));
+        if (encoded !== undefined) handlers.onData(base64ToBytes(encoded));
         else if (!ready && line.startsWith("pi-ready")) {
           ready = true;
           void send();

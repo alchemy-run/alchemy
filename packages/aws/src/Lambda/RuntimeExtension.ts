@@ -24,6 +24,7 @@
  * https://docs.aws.amazon.com/lambda/latest/dg/runtimes-extensions-api.html
  */
 export const registerLambdaExtension = async (): Promise<void> => {
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: runs in the Lambda entry before any Effect runtime exists
   const api = process.env.AWS_LAMBDA_RUNTIME_API;
   if (!api) return;
   const base = `http://${api}/2020-01-01/extension`;

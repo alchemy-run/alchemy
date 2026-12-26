@@ -44,8 +44,9 @@ export interface EventarcEventSourceProps {
    */
   location?: string;
   /**
-   * Payload encoding for events that support more than one, e.g.
-   * `application/json` or `application/protobuf` for Firestore events.
+   * Payload encoding, for event types that support more than one.
+   * Firestore events support only `application/protobuf`: Eventarc rejects
+   * `application/json` for them.
    * @default `application/protobuf` for Firestore events, otherwise the
    * event type's default
    */

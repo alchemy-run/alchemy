@@ -18,9 +18,23 @@ import {
   type CallbackRecurrence,
   type CallbackScheduleOptions,
   type CallbackStatus,
+  type Wake,
+  type WakeFactory,
 } from "../../Callback.ts";
 import { RuntimeContext } from "../../RuntimeContext.ts";
-import { ensureAlarmTables, reconcileDurableObjectAlarm } from "./DurableObjectAlarmStorage.ts";
+import {
+  earliestJob,
+  ensureAlarmTables,
+  WAKE_AHEAD_MS,
+  hasNoLegacyEvents,
+  instanceStarting,
+  reconcileDurableObjectAlarm,
+  sawNoLegacyEvents,
+  wakeAsked,
+  wakeOwed,
+  wakesRunning,
+  withoutWakes,
+} from "./DurableObjectAlarmStorage.ts";
 import {
   fromDurableObjectState,
   type NativeDurableObjectState,
@@ -90,6 +104,8 @@ interface RegisteredCallback {
 }
 interface CallbackRegistry {
   readonly callbacks: Map<string, RegisteredCallback>;
+  /** Handlers each alarm runs first (see `Wake`): they find their own work. */
+  readonly wakes: Map<string, Effect.Effect<unknown, unknown, InvocationServices>>;
   open: boolean;
 }
 type AlarmRow = {
@@ -160,7 +176,13 @@ const reportParking = (pass: AlarmPass) =>
       }
     }
   });
-// Keyed by the native state's identity, whichever declaration types it.
+/**
+ * Each instance's registered callbacks and wakes, by its native state: the
+ * factories and the alarm dispatch are handed the state, not each other.
+ * Handlers are closures, so they are registered again by every instance and
+ * live only in memory; the jobs they run are rows in storage. Keyed by the
+ * state's identity, whichever declaration types it.
+ */
 const registries = new WeakMap<object, CallbackRegistry>();
 
 /**
@@ -174,10 +196,12 @@ export const outsideAlarmPass = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 /** @internal */
 export const initializeAlarmCallbacks = (state: cf.DurableObjectState) => {
-  const registry: CallbackRegistry = { callbacks: new Map(), open: true };
+  const registry: CallbackRegistry = { callbacks: new Map(), wakes: new Map(), open: true };
   registries.set(state, registry);
+  instanceStarting(state.storage);
   return () => {
     registry.open = false;
+    if (registry.wakes.size === 0) withoutWakes(state.storage);
   };
 };
 
@@ -199,6 +223,65 @@ export const makeDurableObjectCallbackFactory = (
   const state = fromDurableObjectState(raw as unknown as NativeDurableObjectState);
   return (name, handler, retry) => makeAlarmCallback(state, stateTag, random, name, handler, retry);
 };
+
+/**
+ * The wake factory of one Durable Object instance (see `Wake`): a wake sets
+ * the native alarm for now, and each alarm runs every wake's handler before
+ * its due jobs. No job row is written, claimed or deleted.
+ *
+ * @internal
+ */
+export const makeDurableObjectWakeFactory =
+  (raw: cf.DurableObjectState, stateTag: Context.Key<any, any>): WakeFactory =>
+  <R>(name: string, handler: Effect.Effect<unknown, never, R>) =>
+    Effect.gen(function* () {
+      const context = (yield* Effect.context<Exclude<R, Scope.Scope>>()).pipe(
+        Context.omit(
+          ActiveStorageTransactions,
+          CurrentAlarmPass,
+          stateTag,
+          RuntimeContext,
+          Scope.Scope,
+          Tracer.ParentSpan,
+          Tracer.Tracer,
+          Logger.CurrentLoggers,
+        ),
+      );
+      const registry = registries.get(raw);
+      if (!registry?.open || !name || registry.wakes.has(name)) {
+        return yield* Effect.die(
+          new CallbackError({
+            callback: name,
+            message: !registry?.open
+              ? "Alarm callbacks must be registered during Durable Object instance initialization"
+              : "Wake names must be non-empty and unique within an instance",
+          }),
+        );
+      }
+      yield* Effect.sync(() =>
+        registry.wakes.set(
+          name,
+          Effect.gen(function* () {
+            const invocation = yield* Effect.context<InvocationServices>();
+            return yield* handler.pipe(
+              Effect.scoped,
+              Effect.provide(Context.merge(invocation, context) as Context.Context<R>),
+            );
+          }),
+        ),
+      );
+      const storage = raw.storage;
+      const wake: Wake["wake"] = Effect.gen(function* () {
+        wakeAsked(storage);
+        const at = (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS;
+        yield* Effect.tryPromise({
+          try: () => storage.setAlarm(at),
+          catch: (cause) =>
+            new CallbackError({ callback: name, message: "Could not arm the alarm", cause }),
+        });
+      });
+      return { wake } satisfies Wake;
+    });
 
 const makeAlarmCallback = <Payload, E, R>(
   state: WorkerdDurableObjectState,
@@ -434,6 +517,18 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
     const registry = registries.get(state);
     if (!registry) return;
     const raw = state.storage;
+    // Wakes first: each finds its own work. One asked for while they run is
+    // owed again, and the alarm is re-armed for it below.
+    if (registry.wakes.size > 0) {
+      wakesRunning(raw);
+      for (const handler of registry.wakes.values()) {
+        const exit = yield* Effect.exit(handler);
+        if (Exit.isFailure(exit)) {
+          if (Cause.hasInterrupts(exit.cause)) return yield* Effect.failCause(exit.cause);
+          yield* Effect.logError("Durable Object wake failed", exit.cause);
+        }
+      }
+    }
     if (registry.callbacks.size === 0) {
       const hasJobs = yield* Effect.sync(
         () =>
@@ -443,14 +538,22 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
             )
             .toArray().length > 0,
       );
-      if (!hasJobs) return;
+      if (!hasJobs) {
+        // No jobs to re-arm for: only a wake requested while the wakes ran.
+        if (wakeOwed(raw)) {
+          const at = (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS;
+          yield* Effect.promise(() => raw.setAlarm(at));
+        }
+        return;
+      }
     }
     const storage = fromDurableObjectStorage(raw);
     yield* ensureAlarmTables(raw);
-    if (!hasLegacyHandler) {
+    if (!hasLegacyHandler && !hasNoLegacyEvents(raw)) {
       const legacy = yield* Effect.sync(() =>
         raw.sql.exec("SELECT id FROM alchemy_scheduled_events LIMIT 1").toArray(),
       );
+      if (legacy.length === 0) sawNoLegacyEvents(raw);
       if (legacy.length > 0) {
         return yield* new CallbackError({
           callback: "scheduleEvent",
@@ -468,7 +571,24 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
         )
         .toArray(),
     );
-    for (const job of due) {
+    // A pass of wakes alone: no job ran, so nothing was written to re-arm
+    // inside a transaction for. Arm for a wake asked for while they ran, or
+    // the earliest job stored; with neither, the alarm that ran this pass is
+    // cleared once it returns.
+    if (due.length === 0) {
+      const next = wakeOwed(raw) ? now : yield* Effect.sync(() => earliestJob(raw));
+      if (next !== null) {
+        const at = Math.max(next, (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS);
+        yield* Effect.promise(() => raw.setAlarm(at));
+      }
+      return;
+    }
+    // Whether the last job's own transaction re-armed the alarm: the pass then
+    // ends without another.
+    let rearmed = false;
+    for (const [index, job] of due.entries()) {
+      rearmed = false;
+      const last = index === due.length - 1;
       const callback = registry.callbacks.get(job.callback);
       const retry = callback?.retry ?? defaultRetryPolicy;
       const claimed = yield* storage.transaction(
@@ -562,9 +682,13 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
                 job.version,
               ),
             );
-            yield* reconcileDurableObjectAlarm(raw);
+            // The alarm is re-armed once a pass: by its last job, or after it.
+            // Until then it is no later than this job's new `run_at`: the claim
+            // armed it.
+            if (last) yield* reconcileDurableObjectAlarm(raw);
           }),
         );
+        rearmed = last;
         yield* Effect.logError("Durable Object alarm callback failed", result.cause);
       } else {
         const stored = claimed.recurrence;
@@ -619,11 +743,16 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
                     job.version,
                   ),
             );
-            yield* reconcileDurableObjectAlarm(raw);
+            // Re-armed once a pass: by its last job, or after it. Removing or
+            // postponing a job only moves the earliest wake later, so an
+            // instance that dies first wakes early, finds nothing due, and
+            // re-arms then.
+            if (last) yield* reconcileDurableObjectAlarm(raw);
           }),
         );
+        rearmed = last;
       }
       yield* reportParking(pass);
     }
-    yield* storage.transaction(reconcileDurableObjectAlarm(raw));
+    if (!rearmed) yield* storage.transaction(reconcileDurableObjectAlarm(raw));
   });

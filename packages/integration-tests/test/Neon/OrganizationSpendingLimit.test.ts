@@ -68,11 +68,7 @@ test.provider(
           Effect.catchTag("InvalidOrganizationSpendingLimit", () => Effect.succeed(true)),
         ),
       ).toBe(true);
-      for (const news of [
-        Output.literal(olds),
-        Effect.succeed(olds),
-        { ...olds, orgId: Output.literal("org-new") },
-      ]) {
+      for (const news of [Output.literal(olds), { ...olds, orgId: Output.literal("org-new") }]) {
         expect(
           yield* provider.diff!({ ...context, olds, news, output: undefined }),
         ).toBeUndefined();

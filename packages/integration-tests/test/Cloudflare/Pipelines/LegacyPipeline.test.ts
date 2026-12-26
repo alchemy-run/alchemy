@@ -65,7 +65,7 @@ const r2Credentials = Effect.gen(function* () {
 });
 
 const getLegacyPipeline = (accountId: string, pipelineName: string) =>
-  pipelines.getPipeline({ accountId, pipelineName }).pipe(Effect.retry(forbiddenBlips));
+  pipelines.getPipelineLegacy({ accountId, pipelineName }).pipe(Effect.retry(forbiddenBlips));
 
 const expectLegacyPipelineGone = (accountId: string, pipelineName: string) =>
   getLegacyPipeline(accountId, pipelineName).pipe(
@@ -145,7 +145,7 @@ test.provider(
       );
 
       const settings = yield* workers
-        .getScriptScriptAndVersionSetting({
+        .getLegacyScriptAndVersionSettings({
           accountId,
           scriptName: worker.workerName,
         })

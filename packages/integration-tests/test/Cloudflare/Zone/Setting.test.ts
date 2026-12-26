@@ -32,7 +32,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getSetting = (zoneId: string, settingId: string) =>
-  zones.getSetting({ zoneId, settingId }).pipe(
+  zones.getSettings({ zoneId, settingId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -43,8 +43,8 @@ const getSetting = (zoneId: string, settingId: string) =>
 // Normalize a setting to a known baseline so each run starts from the same
 // cloud state regardless of what a previous (possibly interrupted) run left
 // behind.
-const setBaseline = (zoneId: string, settingId: string, value: unknown) =>
-  zones.patchSetting({ zoneId, settingId, value }).pipe(
+const setBaseline = (zoneId: string, settingId: string, value: zones.SettingValueInput) =>
+  zones.editSettings({ zoneId, settingId, value }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -52,7 +52,7 @@ const setBaseline = (zoneId: string, settingId: string, value: unknown) =>
     }),
   );
 
-const valueOf = (setting: zones.GetSettingResponse): unknown =>
+const valueOf = (setting: zones.GetSettingsResponse): unknown =>
   (setting as { value?: unknown }).value;
 
 test.provider(

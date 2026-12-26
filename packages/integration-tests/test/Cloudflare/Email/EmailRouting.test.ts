@@ -32,7 +32,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getEmailRouting = (zoneId: string) =>
-  emailRouting.getEmailRouting({ zoneId }).pipe(
+  emailRouting.getSettings({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -122,7 +122,7 @@ describe.sequential.skipIf(!emailRoutingScoped)(
           yield* stack.destroy();
           yield* setEnabled(zoneId, before.enabled);
           yield* emailRouting
-            .edit({ zoneId, supportSubaddress: before.supportSubaddress ?? false })
+            .editSettings({ zoneId, supportSubaddress: before.supportSubaddress ?? false })
             .pipe(
               Effect.retry({
                 while: (e) => e._tag === "Forbidden",

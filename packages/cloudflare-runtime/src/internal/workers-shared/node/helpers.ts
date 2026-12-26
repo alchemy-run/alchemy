@@ -81,10 +81,13 @@ const readAssetsIgnoreFile = Effect.fn(function* (filePath: string) {
 /**
  * Create a function for filtering out ignored assets.
  *
- * The generated function takes an asset path, relative to the asset directory,
- * and returns true if the asset should not be ignored.
+ * The generated filter returns true if a path relative to the asset directory
+ * should be ignored.
  */
-export const createAssetsIgnoreFunction = Effect.fn(function* (dir: string) {
+export const createAssetsIgnoreFunction = Effect.fn(function* (
+  dir: string,
+  fallbackPatterns: ReadonlyArray<string> = [],
+) {
   const path = yield* Path.Path;
   const cfAssetIgnorePath = path.join(dir, CF_ASSETS_IGNORE_FILENAME);
 
@@ -98,7 +101,9 @@ export const createAssetsIgnoreFunction = Effect.fn(function* (dir: string) {
 
   const assetsIgnore = yield* readAssetsIgnoreFile(cfAssetIgnorePath);
   if (assetsIgnore !== undefined) {
-    ignorePatterns.push(...assetsIgnore.split("\n"));
+    ignorePatterns.push(...assetsIgnore.split(/\r?\n/));
+  } else {
+    ignorePatterns.push(...fallbackPatterns);
   }
 
   return {

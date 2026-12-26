@@ -183,7 +183,7 @@ export const SnippetRulesProvider = () =>
       // matches the desired state.
       const observed = yield* listObservedRules(zoneId);
       if (!rulesEqual(desired, observed)) {
-        yield* snippets.putRule({ zoneId, rules: desired });
+        yield* snippets.updateRule({ zoneId, rules: desired });
       }
 
       // Re-read so attributes reflect Cloudflare's canonical view.

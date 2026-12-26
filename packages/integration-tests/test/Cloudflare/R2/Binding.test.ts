@@ -310,7 +310,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
         );
         expect(gone).toBe(true);
         for (const scriptName of output.value.workerNames) {
-          const absent = yield* workers.getScriptSetting({ accountId, scriptName }).pipe(
+          const absent = yield* workers.getLegacyScriptSettings({ accountId, scriptName }).pipe(
             Effect.as(false),
             Effect.catchTag("WorkerNotFound", () => Effect.succeed(true)),
           );

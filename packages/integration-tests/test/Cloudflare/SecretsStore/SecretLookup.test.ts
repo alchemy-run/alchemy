@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as secretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as secretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -85,7 +85,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the secret alone.
       yield* stack.destroy();
-      const survivor = yield* secretsStore.getStoreSecret({ accountId, storeId, secretId });
+      const survivor = yield* secretsStore.getSecret({ accountId, storeId, secretId });
       expect(survivor.name).toBe(secretName);
     }),
   { tags, timeout: 240_000 },

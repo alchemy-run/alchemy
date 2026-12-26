@@ -1,6 +1,7 @@
 import { Credentials, fromClientSecret } from "@distilled.cloud/azure";
 import { ConfigError } from "@distilled.cloud/core/errors";
 import * as Graph from "@distilled.cloud/microsoft-graph/Credentials";
+import { TokenAcquisitionFailed } from "@distilled.cloud/microsoft-graph/Errors";
 import type { AuthError, NeedsReauth } from "alchemy/Auth/AuthProvider";
 import { resolveProviderConfig } from "alchemy/Auth/Resolve";
 import * as Context from "effect/Context";
@@ -16,8 +17,11 @@ export {
   Credentials,
   CredentialsFromEnv,
   DEFAULT_API_BASE_URL,
+  fromClientAssertion,
   fromClientSecret,
   fromManagedIdentity,
+  fromStaticToken,
+  fromWorkloadIdentity,
   type Config as CredentialsConfig,
 } from "@distilled.cloud/azure";
 
@@ -124,5 +128,29 @@ export const graphFromAuthProvider = () =>
       // Token failures stay typed; a profile that can't be resolved is a
       // defect, as in `fromAuthProvider`.
       return Effect.flatten(config).pipe(Effect.catchTag("ConfigError", Effect.die));
+    }),
+  );
+
+/**
+ * The `Credentials` layer for `@distilled.cloud/microsoft-graph`, minted from
+ * the Azure `Credentials` in context: a Graph token is the identity's token
+ * for `https://graph.microsoft.com/.default`. `Azure.providers()` uses it when
+ * the caller provides their own Azure `Credentials` (workload identity, a
+ * federated client assertion, managed identity), so the `Azure.Entra`
+ * resources run under the same identity without a profile.
+ */
+export const graphFromCredentials = () =>
+  Layer.effect(
+    Graph.Credentials,
+    Effect.gen(function* () {
+      const credentials = yield* Credentials;
+      return credentials.pipe(
+        Effect.flatMap((config) => config.token(Graph.GRAPH_SCOPE)),
+        Effect.map((bearerToken): Graph.Config => ({
+          bearerToken,
+          apiBaseUrl: Graph.DEFAULT_API_BASE_URL,
+        })),
+        Effect.mapError((e) => new TokenAcquisitionFailed({ message: e.message })),
+      );
     }),
   );

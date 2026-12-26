@@ -35,8 +35,7 @@ const respond = (effect: Effect.Effect<unknown, unknown, RuntimeContext>) =>
   );
 
 /** A credential as `{ redacted: value }`, so the test sees the binding returned it `Redacted`. */
-const exposeRedacted = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? { redacted: Redacted.value(value) } : value;
+const exposeRedacted = (value: Redacted.Redacted<string>) => ({ redacted: Redacted.value(value) });
 
 const list = (value: string | null) => (value ? value.split(",") : undefined);
 

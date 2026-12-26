@@ -61,13 +61,24 @@ export interface Contributions {
    */
   readonly testServices?: Lazy<TestServices>;
   /**
-   * Environment variables `alchemy dev` sets on itself before it starts, so
-   * its sidecars and the processes they launch inherit them, e.g. a local
-   * emulator's CA bundle. A variable that is already set wins.
+   * What the provider adds to `alchemy dev`'s local runtimes (see
+   * {@link LocalDev}). Every provider's contributions are merged.
    */
-  readonly devEnv?: Lazy<
-    Effect.Effect<Readonly<Record<string, string>>, never, FileSystem.FileSystem | Path.Path>
-  >;
+  readonly localDev?: Lazy<Effect.Effect<LocalDev, never, FileSystem.FileSystem | Path.Path>>;
+}
+
+/** What a provider adds to `alchemy dev`'s local runtimes. */
+export interface LocalDev {
+  /**
+   * Paths of PEM files holding CA certificates to trust, e.g. a local emulator's
+   * CA. Local Workers and the processes `Command.Dev` starts trust every
+   * provider's files together, plus the caller's `NODE_EXTRA_CA_CERTS`.
+   *
+   * A file may not exist yet, since a provider can create its CA during the
+   * first apply. It is read each time a Worker's runtime starts and each time
+   * `Command.Dev` spawns a process.
+   */
+  readonly caCertificateFiles?: ReadonlyArray<string>;
 }
 
 /**
@@ -592,15 +603,19 @@ export const load = Effect.fn("Contributions.load")(function* (cwd?: string) {
   return yield* cached;
 });
 
-/** The environment every provider contributes to `alchemy dev` (see {@link Contributions.devEnv}). */
-export const devEnv = Effect.fn("Contributions.devEnv")(function* () {
-  const env: Record<string, string> = {};
+/**
+ * Every provider's {@link Contributions.localDev}, merged: the CA certificate
+ * files of all of them, each listed once.
+ */
+export const localDev = Effect.fn("Contributions.localDev")(function* () {
+  const caCertificateFiles = new Set<string>();
   for (const provider of yield* load()) {
-    if (provider.devEnv === undefined) continue;
-    const contribute = yield* resolve(provider, "devEnv", provider.devEnv);
-    Object.assign(env, yield* contribute);
+    if (provider.localDev === undefined) continue;
+    const contribute = yield* resolve(provider, "localDev", provider.localDev);
+    const contributed = yield* contribute;
+    for (const file of contributed.caCertificateFiles ?? []) caCertificateFiles.add(file);
   }
-  return env;
+  return { caCertificateFiles: [...caCertificateFiles] } satisfies Required<LocalDev>;
 });
 
 /** Every provider's state stores, by `--backend` name, with their provider. */

@@ -3,6 +3,7 @@ import { AiError, LanguageModel, Response, Tool } from "effect/ai";
 import { toCodecOpenAI } from "effect/ai/OpenAiStructuredOutput";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Sse from "effect/encoding/Sse";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -367,9 +368,7 @@ const requestBody = (
             const url = yield* Effect.sync(() => {
               if (part.data instanceof URL) return part.data.toString();
               if (part.data instanceof Uint8Array) {
-                let binary = "";
-                for (const byte of part.data) binary += String.fromCharCode(byte);
-                return `data:${part.mediaType};base64,${btoa(binary)}`;
+                return `data:${part.mediaType};base64,${Base64.encode(part.data)}`;
               }
               return /^(data:|https?:)/.test(part.data)
                 ? part.data

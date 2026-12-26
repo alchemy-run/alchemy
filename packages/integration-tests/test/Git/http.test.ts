@@ -37,6 +37,8 @@ const FakeHandlers = Layer.succeed(Git.Handlers, {
     delete: unexpected,
     fork: unexpected,
     compact: unexpected,
+    gc: unexpected,
+    gcStatus: unexpected,
     import: unexpected,
   },
   refs: {

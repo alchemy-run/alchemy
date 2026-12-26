@@ -80,7 +80,7 @@ describe.sequential(
 
         // Restore the captured state.
         if (before.enabled) {
-          yield* emailAuth.patchDmarcReport({ zoneId, enabled: true });
+          yield* emailAuth.editDmarcReport({ zoneId, enabled: true });
         }
       }).pipe(logLevel),
     );

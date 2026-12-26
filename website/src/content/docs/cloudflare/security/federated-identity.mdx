@@ -1,0 +1,422 @@
+---
+title: Federated identity
+description: How a Cloudflare Worker reaches AWS, GCP and Azure with the OIDC tokens Cloudflare signs for it, through Alchemy bindings or a federated credential binding, instead of a stored key.
+---
+import Sequence from "../../../../components/diagrams/Sequence.astro";
+
+A Worker often needs a resource on another cloud: an S3 bucket, a
+Pub/Sub topic, a Key Vault secret. Cloudflare signs an identity for
+every deployed Worker, so AWS, GCP and Azure can trust the Worker
+directly. There is no access key, service account key or client secret
+to create, store or rotate.
+
+There are two ways to use that identity. An Effect Worker binds the
+other cloud's resource the way a Lambda or Cloud Run service would, and
+Alchemy sets up the trust. An async Worker takes a **federated
+credential** binding, and Cloudflare signs the Worker's AWS requests
+itself.
+
+## Workers sign their own identity
+
+A Worker with an `oidc_token` binding can ask Cloudflare for a signed
+token that says which Worker it is. The token is signed by your
+account's issuer and names the Worker in its subject:
+
+```json
+{
+  "iss": "https://oidc.cloudflare.com/accounts/<account id>",
+  "aud": "sts.amazonaws.com",
+  "sub": "worker:<worker id>"
+}
+```
+
+The subject is the Worker's ID, not its name. A Worker that is deleted
+and created again under the same name gets a new ID, so it doesn't
+inherit the old one's access.
+
+A binding issues tokens for one audience, fixed when the Worker is
+deployed. Alchemy adds one binding per cloud the Worker calls.
+
+## Call AWS
+
+Bind an S3 bucket to a Worker:
+
+```typescript title="src/api.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Uploads = AWS.S3.Bucket("Uploads");
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const putObject = yield* AWS.S3.PutObject(yield* Uploads);
+    return {
+      fetch: putObject({ Key: "hello.txt", Body: "hello" }).pipe(
+        Effect.as(HttpServerResponse.text("stored")),
+        Effect.orDie,
+      ),
+    };
+  }).pipe(Effect.provide(AWS.S3.PutObjectHttp)),
+) {}
+```
+
+The binding registers your account's issuer as an IAM OIDC provider, and
+creates a role that holds `s3:PutObject` on that one bucket. The role
+trusts tokens whose subject is this Worker, and no other Worker in the
+account can assume it:
+
+```json
+{
+  "Effect": "Allow",
+  "Principal": {
+    "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.cloudflare.com/accounts/<account id>"
+  },
+  "Action": "sts:AssumeRoleWithWebIdentity",
+  "Condition": {
+    "StringEquals": {
+      "oidc.cloudflare.com/accounts/<account id>:aud": "sts.amazonaws.com",
+      "oidc.cloudflare.com/accounts/<account id>:sub": "worker:<worker id>"
+    }
+  }
+}
+```
+
+While it runs, the Worker asks its binding for a token and trades it
+for the role's credentials:
+
+<Sequence
+  actors={[
+    { id: "api", label: "Api", type: "Worker" },
+    { id: "oidc", label: "oidc_token", type: "Cloudflare" },
+    { id: "sts", label: "AWS STS" },
+    { id: "bucket", label: "Uploads", type: "S3 bucket", tone: "accent" },
+  ]}
+  steps={[
+    { from: "api", to: "oidc", label: "getToken()" },
+    { from: "oidc", to: "api", label: "signed token", dashed: true },
+    { from: "api", to: "sts", label: "AssumeRoleWithWebIdentity" },
+    { from: "sts", to: "api", label: "role credentials · 1 hour", dashed: true },
+    { from: "api", to: "bucket", label: "PutObject" },
+  ]}
+  caption="The Worker asks Cloudflare who it is, and AWS checks Cloudflare's signature and the Worker ID in the subject. Shortly before the credentials expire, the Worker gets a fresh token and assumes the role again."
+/>
+
+IAM allows one OIDC provider per issuer in an account, so every stack
+that binds a Worker from the same Cloudflare account shares it.
+Destroying a stack leaves the provider in place.
+
+## Call GCP
+
+Bind a Pub/Sub topic the same way:
+
+```typescript title="src/api.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as GCP from "@alchemy.run/gcp";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Events = GCP.PubSub.Topic("Events", {});
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+  Effect.gen(function* () {
+    const events = yield* GCP.PubSub.WriteTopic(yield* Events);
+    return {
+      fetch: events.publish({ data: "hello" }).pipe(
+        Effect.as(HttpServerResponse.text("published")),
+        Effect.orDie,
+      ),
+    };
+  }).pipe(Effect.provide(GCP.PubSub.WriteTopicHttp)),
+) {}
+```
+
+The binding creates a service account that holds the publisher role on
+the topic. The stack gets a workload identity pool whose provider trusts
+your account's issuer, and the service account lets this one Worker
+impersonate it:
+
+```
+principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/<pool>/subject/worker:<worker id>
+```
+
+While it runs, the Worker sends its token to Google STS for a federated
+token, and trades that for the service account's access token, which
+lasts an hour. Every Worker in the stack shares the pool, and the stack
+destroys it.
+
+## Call Azure
+
+Bind a Key Vault secret:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
+
+export const Vault = Azure.KeyVault.Vault("Vault", { softDeleteRetentionInDays: 7 });
+
+export const Greeting = Effect.gen(function* () {
+  const vault = yield* Vault;
+  return yield* Azure.KeyVault.Secret("Greeting", {
+    vault: vault.vaultName,
+    value: Redacted.make("from-key-vault"),
+  });
+});
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+  Effect.gen(function* () {
+    const secret = yield* Azure.KeyVault.SecretRead(yield* Greeting);
+    return {
+      fetch: secret.get().pipe(
+        Effect.map((value) => HttpServerResponse.text(Redacted.value(value))),
+        Effect.orDie,
+      ),
+    };
+  }).pipe(Effect.provide(Azure.KeyVault.SecretReadHttp)),
+) {}
+```
+
+The binding creates a Microsoft Entra application for the Worker and
+assigns the secret's read role to its service principal. The application
+gets a federated identity credential that names your account's issuer
+and this Worker's subject, so Entra accepts the Worker's token in place
+of a client secret. See
+[Bind from a host outside Azure](/azure/security/identity#bind-from-a-host-outside-azure).
+
+## Deploy both clouds in one Stack
+
+Merge the providers of each cloud the Worker calls:
+
+```typescript title="alchemy.run.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(AWS.providers(), Cloudflare.providers()),
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+## Let Cloudflare hold the credentials
+
+An async Worker has no Alchemy bindings to do the exchange. Give it a
+**federated credential** binding instead. Cloudflare exchanges the
+Worker's token for AWS credentials outside your code, and signs each
+request the Worker sends through the binding. The token and the
+credentials never reach the Worker.
+
+Declare the binding in the Worker's `env`, with the role to assume:
+
+```typescript title="src/Api.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import { ApiRole } from "./ApiRole.ts";
+
+export const Api = Effect.gen(function* () {
+  const role = yield* ApiRole;
+  return yield* Cloudflare.Worker("Api", {
+    main: "./src/worker.ts",
+    env: {
+      AWS: Cloudflare.Workers.FederatedCredential("AWS", {
+        provider: "aws",
+        roleArn: role.roleArn,
+        region: "us-east-1",
+      }),
+    },
+  });
+});
+
+export type ApiEnv = Cloudflare.InferEnv<typeof Api>;
+```
+
+In the Worker, `env.AWS.fetch` takes an AWS URL and returns the signed
+request's response:
+
+```typescript title="src/worker.ts"
+import type { ApiEnv } from "./Api.ts";
+
+export default {
+  fetch: (request: Request, env: ApiEnv) =>
+    env.AWS.fetch("https://my-bucket.s3.us-east-1.amazonaws.com/hello.txt", {
+      method: "PUT",
+      body: "hello",
+    }),
+};
+```
+
+<Sequence
+  actors={[
+    { id: "api", label: "Api", type: "Worker" },
+    { id: "cred", label: "env.AWS", type: "Cloudflare" },
+    { id: "sts", label: "AWS STS" },
+    { id: "bucket", label: "my-bucket", type: "S3 bucket", tone: "accent" },
+  ]}
+  steps={[
+    { from: "api", to: "cred", label: "fetch(PUT hello.txt)" },
+    { from: "cred", to: "sts", label: "AssumeRoleWithWebIdentity" },
+    { from: "sts", to: "cred", label: "credentials · 15 min", dashed: true },
+    { from: "cred", to: "bucket", label: "signed PUT" },
+    { from: "bucket", to: "api", label: "response", dashed: true },
+  ]}
+  caption="The exchange happens inside Cloudflare. The Worker sends a plain request and gets the response back, and never holds a token or a credential."
+/>
+
+## Trust the Worker's credential binding
+
+The binding doesn't create the role. Declare it with `AWS.IAM.Role`,
+with a trust policy for this one Worker:
+
+```typescript title="src/ApiRole.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import * as Effect from "effect/Effect";
+
+export const ApiRole = Effect.gen(function* () {
+  const api = yield* Cloudflare.Worker.ref("Api");
+  const bucket = yield* AWS.S3.Bucket("Uploads");
+  const issuer = Output.interpolate`oidc.cloudflare.com/accounts/${api.accountId}/federated`;
+
+  const provider = yield* AWS.IAM.OpenIDConnectProvider("CloudflareFederated", {
+    url: Output.interpolate`https://${issuer}`,
+    clientIDList: ["sts.amazonaws.com"],
+  }).pipe(RemovalPolicy.retain());
+
+  return yield* AWS.IAM.Role("ApiRole", {
+    assumeRolePolicyDocument: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { Federated: provider.openIDConnectProviderArn },
+          Action: ["sts:AssumeRoleWithWebIdentity"],
+          Condition: Output.all(issuer, api.workerId).pipe(
+            Output.map(([issuer, workerId]) => ({
+              StringEquals: {
+                [`${issuer}:aud`]: "sts.amazonaws.com",
+                [`${issuer}:sub`]: `worker:${workerId}`,
+              },
+              Bool: { "sts:RoleAuthorizedByIdp": "true" },
+            })),
+          ),
+        },
+      ],
+    },
+    inlinePolicies: {
+      objects: {
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: ["s3:GetObject", "s3:PutObject"],
+            Resource: [Output.interpolate`${bucket.bucketArn}/*`],
+          },
+        ],
+      },
+    },
+  });
+});
+```
+
+The role's trust names the Worker's id, and the Worker names the role.
+`Cloudflare.Worker.ref("Api")` reads the Worker by its id before it is
+declared, so the two deploy together: the Worker is created, the role
+trusts its id, and the Worker is then uploaded with the role's ARN.
+
+The Stack needs both clouds' providers:
+
+```typescript title="alchemy.run.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Api } from "./src/Api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(AWS.providers(), Cloudflare.providers()),
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+A credential binding's tokens come from a second issuer, which ends in
+`/federated`. A role that trusts only that issuer can't be assumed with
+a token from an `oidc_token` binding, so Worker code can never assume it
+directly. `sts:RoleAuthorizedByIdp` goes further: AWS accepts a token
+only when it names this role.
+
+The provider is shared by every stack in the AWS account, so
+`RemovalPolicy.retain()` keeps it when this stack is destroyed.
+
+## What a credential binding can call
+
+The binding sends requests only to HTTPS URLs on AWS's own domains
+(`*.amazonaws.com`, `*.api.aws`, `*.on.aws`), and never to STS. It
+can't create presigned URLs. A request with a body to a service other
+than S3 needs an `X-Amz-Content-Sha256` header.
+
+The binding also has a `handle` method, for an AWS SDK v3 client's
+`requestHandler`. See
+[Cloudflare's AWS guide](https://developers.cloudflare.com/workers/configuration/federated-credentials/aws/)
+for the SDK setup and the full list of limits.
+
+## Under alchemy dev
+
+A Worker running locally under `alchemy dev` can't get tokens. A
+Worker with AWS, GCP or Azure bindings gets a key instead, for an
+identity that may do only what that Worker needs. The binding code is
+the same.
+
+A Worker with a federated credential binding doesn't start locally.
+Deploy it to a stage of your own to try it.
+
+## New grants take a few minutes
+
+AWS usually accepts a new role's trust within seconds. A GCP grant to a
+federated principal can take a few minutes to land, and until it does
+calls fail with a permission error. Retry the first call after a
+deploy.
+
+## Where next
+
+- [Identity Federation](/infrastructure-as-effects/identity-federation)
+  — how federation works across every cloud Alchemy supports.
+- [AWS federated identity](/aws/security/federated-identity),
+  [GCP federated identity](/gcp/security/federated-identity) and
+  [Azure managed identity & bindings](/azure/security/identity) — the
+  same trust from the target cloud's side.
+- [Secrets & env](/cloudflare/security/secrets-env) — values a Worker
+  does have to hold.
+
+Reference:
+
+- [FederatedCredential API reference](/providers/cloudflare/workers#federatedcredential)

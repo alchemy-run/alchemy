@@ -2,6 +2,7 @@ import * as gkeonprem from "@distilled.cloud/gcp/gkeonprem_v1";
 import type { GcpOpContext } from "@distilled.cloud/gcp/Protocol";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -187,29 +188,6 @@ export const desiredAnnotations = (
   ...ownership,
 });
 
-export const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-export const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
 const pickDefined = (observed: unknown, desired: unknown): unknown => {
   if (desired === undefined || desired === null) return undefined;
   if (Array.isArray(desired)) {
@@ -231,7 +209,7 @@ const pickDefined = (observed: unknown, desired: unknown): unknown => {
 
 export const differs = (observed: unknown, desired: unknown): boolean => {
   if (desired === undefined) return false;
-  return fingerprint(pickDefined(observed, desired)) !== fingerprint(desired);
+  return stablePrunedJson(pickDefined(observed, desired)) !== stablePrunedJson(desired);
 };
 
 export const fieldMask = (fields: Array<string | false | undefined>) =>

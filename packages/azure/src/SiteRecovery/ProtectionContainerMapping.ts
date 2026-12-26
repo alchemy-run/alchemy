@@ -11,6 +11,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -105,7 +106,7 @@ export interface ProtectionContainerMapping extends Resource<
     /** Mapping health, e.g. `Normal`. */
     health: string | undefined;
     /** Provider-specific settings as observed in Azure. */
-    providerSpecificDetails: Record<string, unknown>;
+    providerSpecificDetails: Partial<asr.ProtectionContainerMappingProviderSpecificDetails>;
   },
   never,
   Providers
@@ -196,8 +197,10 @@ interface Where {
 const getMapping = (where: Where) =>
   orUndefinedIfNotFound(asr.GetReplicationProtectionContainerMapping(where));
 
-const detailsOf = (observed: Observed) =>
-  (observed.properties?.providerSpecificDetails ?? {}) as Record<string, unknown>;
+const detailsOf = (
+  observed: Observed,
+): Partial<asr.ProtectionContainerMappingProviderSpecificDetails> =>
+  observed.properties?.providerSpecificDetails ?? {};
 
 const DEFAULT_INPUT: ProtectionContainerMappingProviderInput = {
   instanceType: "A2A",
@@ -252,7 +255,8 @@ export const ProtectionContainerMappingProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.vault, output.vault) ||

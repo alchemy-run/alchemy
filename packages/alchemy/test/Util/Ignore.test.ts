@@ -434,6 +434,33 @@ describe("Ignore rules (in-memory trees)", { tags: ["unit", "local"] }, () => {
       }),
     );
 
+    // Git reads a deeper `.gitignore` after an outer one, so its rules win
+    // for the paths they match (#4525).
+    it.effect("a deeper rule set overrides an outer one, as git does", () =>
+      Effect.gen(function* () {
+        const rules = combineIgnoreRules("gitignore", [
+          parseIgnoreRules("dist/\n*.log\n!debug.log\n", "gitignore", { prefix: "app" }),
+          parseIgnoreRules("!keep.log\n!dist/out.js\ndebug.log\n", "gitignore"),
+        ]);
+        // A deeper `!` re-includes what the outer file excludes.
+        expect(rules.ignores("keep.log")).toBe(false);
+        expect(rules.ignores("other.log")).toBe(true);
+        // A deeper exclusion wins over the outer `!`.
+        expect(rules.ignores("debug.log")).toBe(true);
+        // Nothing below an excluded directory comes back.
+        expect(rules.ignores("dist/out.js")).toBe(true);
+        expect(rules.prunes("dist")).toBe(true);
+
+        // Combined again (as a nested walk would be), the order still holds.
+        const nested = combineIgnoreRules("gitignore", [
+          rules,
+          parseIgnoreRules("keep.log\n", "gitignore", { prefix: "" }),
+        ]);
+        expect(nested.ignores("keep.log")).toBe(true);
+        expect(nested.ignores("other.log")).toBe(true);
+      }),
+    );
+
     // A project inside an ignored folder (a staging dir, a generated
     // workspace) still lists its own files: only directories below the
     // walk root can exclude their contents.

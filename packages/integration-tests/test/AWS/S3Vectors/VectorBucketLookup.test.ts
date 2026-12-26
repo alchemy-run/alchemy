@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as s3vectors from "@distilled.cloud/aws/s3vectors";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -61,9 +63,14 @@ test.provider(
           .vectorBucketArn,
       };
       for (const [id, value] of Object.entries(lookups)) {
-        yield* expectDeployFails(stack.deploy(AWS.SSM.Parameter(id, { value })), [
-          "LookupNotFoundError",
-        ]);
+        yield* expectDeployFails(
+          stack.deploy(
+            AWS.SSM.Parameter(id, {
+              value: Output.interpolate`${value}`.pipe(Output.map(Redacted.make)),
+            }),
+          ),
+          ["LookupNotFoundError"],
+        );
       }
       yield* stack.destroy();
     }),
@@ -82,8 +89,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-vector-bucket-consumer", {
-              value: AWS.S3Vectors.VectorBucket.lookup({ vectorBucketName: attrs.vectorBucketName })
-                .vectorBucketArn,
+              value: AWS.S3Vectors.VectorBucket.lookup({
+                vectorBucketName: attrs.vectorBucketName,
+              }).vectorBucketArn.pipe(Output.map(Redacted.make)),
             });
           }),
         ),

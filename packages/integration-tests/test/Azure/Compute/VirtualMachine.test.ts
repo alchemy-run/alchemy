@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { withPublicIps, withVcpus } from "../gates.ts";
 import { virtualMachines } from "../limits.ts";
 import { AsyncVm, AsyncVmContainer } from "./fixtures/async-stack.ts";
@@ -331,4 +332,20 @@ test.provider(
       ).toEqual([]);
     }).pipe(withVcpus(1), withPublicIps(1), logLevel),
   { tags, timeout: 1_800_000 },
+);
+
+test.provider(
+  "a VM's hosted program updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change", import.meta.url),
+        resource: "SourceChangeVm",
+      });
+      expect(updated.vmId).toBe(created.vmId);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(withVcpus(1), withPublicIps(1), logLevel),
+  { tags: ["provider:azure", "provider:azure:compute", "live"], timeout: 900_000 },
 );

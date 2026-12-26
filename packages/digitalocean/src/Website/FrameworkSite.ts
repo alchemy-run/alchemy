@@ -14,7 +14,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { App, type AppInstanceSize, type AppProps } from "../App.ts";
 
 /** Port the site's server listens on inside the App container. */
@@ -97,20 +97,6 @@ export class FrameworkSiteError extends Data.TaggedError(
   readonly cause?: unknown;
 }> {}
 
-export const unwrapEnv = (
-  env:
-    | Record<string, string | Redacted.Redacted<string> | Output.Output<string | undefined>>
-    | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined =>
-  env === undefined
-    ? undefined
-    : Object.fromEntries(
-        Object.entries(env).map(([key, value]) => [
-          key,
-          Redacted.isRedacted(value) ? Redacted.value(value) : value,
-        ]),
-      );
-
 /** The App props every website shares. */
 export const appProps = (
   props: Pick<FrameworkSiteProps, "region" | "instanceSizeSlug" | "instanceCount" | "registry">,
@@ -161,7 +147,7 @@ const runFrameworkSite = Effect.fn("DigitalOcean.Website.FrameworkSite")(functio
     framework: config.framework,
     target: config.target,
     root: props.rootDir,
-    env: unwrapEnv(props.env),
+    env: props.env,
     options: config.options,
     memo: props.memo,
     dev: props.dev,
@@ -223,7 +209,7 @@ const runFrameworkSite = Effect.fn("DigitalOcean.Website.FrameworkSite")(functio
     main: main as unknown as string,
     extraFiles: extraFiles as unknown as Array<{ source: string; dest: string }>,
     packages: packages.length > 0 ? Object.fromEntries(packages) : undefined,
-    env: { ...unwrapEnv(props.env), PORT: String(port) },
+    env: { ...props.env, PORT: String(port) },
   });
   return { url: app.url, app } satisfies Website;
 });

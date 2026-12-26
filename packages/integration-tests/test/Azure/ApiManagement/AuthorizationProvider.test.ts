@@ -5,7 +5,6 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { reveal } from "../secret.ts";
 import {
   consumptionService,
   logLevel,
@@ -68,9 +67,9 @@ const program = (provider?: { name: string; displayName: string; resourceUri: st
           identityProvider: "aad",
           grantTypes: {
             clientCredentials: {
-              resourceUri: provider.resourceUri,
-              scopes: `${provider.resourceUri}/.default`,
-              loginUri: "https://login.windows.net",
+              resourceUri: Redacted.make(provider.resourceUri),
+              scopes: Redacted.make(`${provider.resourceUri}/.default`),
+              loginUri: Redacted.make("https://login.windows.net"),
               tenantId: Redacted.make("00000000-0000-4000-8000-000000000022"),
             },
           },
@@ -100,7 +99,9 @@ test.provider(
       expect(observed.properties?.displayName).toEqual("Entra");
       expect(observed.properties?.identityProvider).toEqual("aad");
       expect(
-        reveal(observed.properties?.oauth2?.grantTypes?.clientCredentials?.resourceUri),
+        observed.properties?.oauth2?.grantTypes?.clientCredentials?.resourceUri?.pipe(
+          Redacted.value,
+        ),
       ).toEqual(GRAPH);
 
       // In-place update: display name and grant parameters.
@@ -114,7 +115,9 @@ test.provider(
       const updated = yield* getProvider(rg, svc, "alchemy-entra");
       expect(updated.properties?.displayName).toEqual("Entra ID");
       expect(
-        reveal(updated.properties?.oauth2?.grantTypes?.clientCredentials?.resourceUri),
+        updated.properties?.oauth2?.grantTypes?.clientCredentials?.resourceUri?.pipe(
+          Redacted.value,
+        ),
       ).toEqual(VAULT);
 
       // Replacement: a new identifier creates a new provider and deletes the old.

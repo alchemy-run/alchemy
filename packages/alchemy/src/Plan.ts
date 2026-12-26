@@ -961,6 +961,7 @@ const makePlan = <A>(
                 instanceId: oldState.instanceId,
                 news: props,
                 output: oldState.attr,
+                force: !!options.force,
                 oldBindings,
                 newBindings,
               })
@@ -2039,6 +2040,7 @@ const makePlan = <A>(
                 instanceId: oldState.instanceId,
                 output: oldState.attr,
                 news,
+                force: !!options.force,
                 oldBindings,
                 newBindings,
               })
@@ -2258,7 +2260,7 @@ const makePlan = <A>(
     // broke the plan.
     const diffExits = yield* Effect.forEach(
       resources,
-      (resource) => Effect.exit(Effect.tap(diffResource(resource), resourcePlanned)),
+      (resource) => diffResource(resource).pipe(Effect.tap(resourcePlanned), Effect.exit),
       { concurrency: "unbounded" },
     );
     const diffFailures = diffExits.filter(Exit.isFailure);

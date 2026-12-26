@@ -50,7 +50,7 @@ test.provider(
       expect(out.projectId).toBe(projectId);
       expect(out.projectName).toBe(name);
 
-      const live = yield* pages.getProjectDeployment({
+      const live = yield* pages.getDeployment({
         accountId,
         projectName: name,
         deploymentId: out.deploymentId,
@@ -63,7 +63,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the project alone.
       yield* stack.destroy();
-      const survivor = yield* pages.getProject({ accountId, projectName: name });
+      const survivor = yield* pages.getPage({ accountId, projectName: name });
       expect(survivor.id).toBe(projectId);
     }),
   { tags, timeout: 240_000 },
