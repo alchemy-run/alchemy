@@ -12977,7 +12977,16 @@ pub(crate) fn solved(solver: &str, script: String) -> Option<String> {
     // Nothing is taken for a number of another kind, or for a number at all where it is a
     // truth: some solvers do that unasked and some do not, and what a question that mixes them
     // says is not what was meant. Every one of them says then that it cannot read it.
-    let script = format!("(set-option :int-real-coercions false)\n{script}");
+    //
+    // It is said after the options the script starts with: a solver that has begun takes no
+    // more of some of those, and this one has it begin.
+    let options: usize = script
+        .split_inclusive('\n')
+        .take_while(|line| line.starts_with("(set-option "))
+        .map(str::len)
+        .sum();
+    let (options, asked) = script.split_at(options);
+    let script = format!("{options}(set-option :int-real-coercions false)\n{asked}");
     let said = read_by(solver, script)?;
     for line in said.lines() {
         // No model of a question that cannot hold is asked for as a matter of course.
