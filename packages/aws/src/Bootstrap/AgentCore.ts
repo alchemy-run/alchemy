@@ -70,7 +70,7 @@ export const bootstrap = (entrypoint: unknown): Promise<void> => {
           host: (context) => Effect.sync(() => void (hosted = context)),
         }),
       );
-      if (Option.isSome(Context.getOption(built, entrypointTag))) return built;
+      if (built.pipe(Context.getOption(entrypointTag), Option.isSome)) return built;
       if (hosted !== undefined) return Context.merge(built, hosted);
       return yield* Effect.die(
         new Error("The program's default export is neither a runtime nor a Layer that holds one."),

@@ -16,7 +16,7 @@ use std::time::Instant;
 pub struct Walk;
 
 /// The sequence that led somewhere, as the labels of its steps.
-type Trace = Vec<Arc<str>>;
+pub type Trace = Vec<Arc<str>>;
 
 /// What one walk came across: each rule, and the sequence that led to it.
 struct Found {
@@ -39,6 +39,64 @@ impl Picks {
         self.0 ^= self.0 >> 27;
         (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % of
     }
+}
+
+/// How long a walk of `swarm` goes on: the commands a caller sends in it, at most.
+pub const LONGEST: u32 = 10;
+/// How many walks share one choice of what is sent.
+const TOGETHER: u64 = 16;
+
+/// Look for sequences longer than a search of every one has room for: many walks, every few
+/// of them with a few of the commands and of the values, picked at random. For each rule not
+/// settled that some walk broke, or reached, the shortest sequence that did.
+///
+/// The same model gets the same walks, so a report says the same every time.
+pub fn swarm(model: &Model, walks: u64) -> Vec<(usize, Trace)> {
+    let whole = Search::new(model);
+    let settled = |at: usize| model.settled.get(at).copied().unwrap_or(false);
+    let rules = whole.rules.len();
+    let first = rules;
+    let found: Vec<(usize, Trace)> = (0..walks / TOGETHER)
+        .into_par_iter()
+        .flat_map_iter(|group| {
+            let mut picks = Picks((group + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
+            let search = whole.some(|of| picks.below(of));
+            let mut all: Vec<(usize, Trace)> = Vec::new();
+            for at in 0..TOGETHER {
+                let found = walk(&search, model, group * TOGETHER + at);
+                all.extend(
+                    found
+                        .broken
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(at, trace)| Some((at, trace?))),
+                );
+                // The rules aggregates declare come after the model's, in a report's order.
+                let declared = model
+                    .checks
+                    .iter()
+                    .zip(found.strayed)
+                    .filter(|(check, _)| check.lifted.is_none() && !check.helper);
+                all.extend(
+                    declared
+                        .enumerate()
+                        .filter_map(|(at, (_, trace))| Some((first + at, trace?))),
+                );
+            }
+            all.retain(|(at, _)| !settled(*at));
+            all
+        })
+        .collect();
+    let mut shortest: Vec<(usize, Trace)> = Vec::new();
+    for (at, trace) in found {
+        match shortest.iter_mut().find(|(known, _)| *known == at) {
+            Some((_, known)) if known.len() <= trace.len() => {}
+            Some((_, known)) => *known = trace,
+            None => shortest.push((at, trace)),
+        }
+    }
+    shortest.sort_by_key(|(at, _)| *at);
+    shortest
 }
 
 fn walk(search: &Search, model: &Model, seed: u64) -> Found {

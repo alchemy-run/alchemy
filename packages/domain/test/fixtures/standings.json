@@ -99,7 +99,8 @@
     "TicketDoneWasDrawn": "proved, given exact-numbers",
     "TicketDoneIsWhatWasDrawn": "proved, given exact-numbers",
     "TicketEndsOnce": "proved",
-    "TicketAskedOfAStore": "checked (not-inductive): FinishTicket is not shown to keep it",
+    "TicketAskedOfAStore": "proved, given exact-numbers",
+    "models reached": 3333,
     "taken for granted": [
       "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so"
     ]
@@ -189,6 +190,13 @@
     "Face.LabelSaysDial": "proved",
     "Face.LabelIsShort": "checked (not-followed): the proof is not followed through the rule: line 36, `.length` is something only a search runs",
     "Face.LabelIsOnlyTheWord": "broken"
+  },
+  "Fare.Fares": {
+    "DoneMeansATillWasOpened": "proved",
+    "DoneWasDrawn": "proved",
+    "DoneIsWhatWasDrawn": "proved",
+    "AFareIsFinished": "reached",
+    "models reached": 12938
   },
   "Feedback.Wallets": {
     "Wallet.NeverOverdrawn": "proved, assuming HeldIsNotAboveBalance",
@@ -658,7 +666,8 @@
     "TicketDoneWasDrawn": "proved, given exact-numbers",
     "TicketDoneIsWhatWasDrawn": "proved, given exact-numbers",
     "TicketEndsOnce": "proved",
-    "TicketAskedOfAStore": "checked (not-inductive): FinishTicket is not shown to keep it",
+    "TicketAskedOfAStore": "proved, given exact-numbers",
+    "models reached": 8526,
     "taken for granted": [
       "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so"
     ]

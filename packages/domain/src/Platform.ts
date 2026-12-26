@@ -385,9 +385,9 @@ export type StoredResultRow = StoredResult | ReceiptRow;
 
 const HEX_FINGERPRINT = /^[0-9a-f]{64}$/;
 
-const hexToBase64Url = (hex: string) => Base64Url.encode(Result.getOrThrow(Hex.decode(hex)));
+const hexToBase64Url = (hex: string) => Hex.decode(hex).pipe(Result.getOrThrow, Base64Url.encode);
 
-const base64UrlToHex = (text: string) => Hex.encode(Result.getOrThrow(Base64Url.decode(text)));
+const base64UrlToHex = (text: string) => Base64Url.decode(text).pipe(Result.getOrThrow, Hex.encode);
 
 /** A result as a row. A rejection keeps its form: it is decided again on a resend. */
 export const resultRow = (result: StoredResult): StoredResultRow => {

@@ -283,8 +283,9 @@ export const effect = <
           if (!Predicate.isFunction(value)) return value;
           return (...args: any[]) =>
             prop === "tail"
-              ? Stream.unwrap(
-                  Effect.map(callingProvider, (provider) => (provider as any)[prop](...args)),
+              ? callingProvider.pipe(
+                  Effect.map((provider) => (provider as any)[prop](...args)),
+                  Stream.unwrap,
                 )
               : // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- forwards any provider lifecycle method by name
                 Effect.flatMap(callingProvider, (provider) => (provider as any)[prop](...args));
@@ -361,9 +362,10 @@ const stackKey = (stack: { readonly name: string; readonly stage: string }) =>
   `${stack.name}\u0000${stack.stage}`;
 
 const layerFallback = <I, S>(service: Context.Key<I, S>, defaultValue: NoInfer<S>) =>
-  Layer.effect(
-    service,
-    Effect.serviceOption(service).pipe(Effect.map(Option.getOrElse(() => defaultValue))),
+  service.pipe(
+    Effect.serviceOption,
+    Effect.map(Option.getOrElse(() => defaultValue)),
+    Layer.effect(service),
   );
 
 /**

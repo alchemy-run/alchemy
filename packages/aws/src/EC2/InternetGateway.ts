@@ -526,29 +526,27 @@ export const InternetGatewayProvider = () =>
           // theirs for 5-20 minutes after the owner is gone. Ride that
           // window out on the same budget the subnet delete uses, reaping
           // detached Lambda ENIs between attempts to accelerate the release.
-          if (attachments.length > 0) {
-            for (const attachment of attachments) {
-              yield* retryWhileLingeringEnis(
-                ec2
-                  .detachInternetGateway({
-                    InternetGatewayId: internetGatewayId,
-                    VpcId: attachment.VpcId!,
-                  })
-                  .pipe(
-                    Effect.tapError(Effect.logDebug),
-                    Effect.catchTags({
-                      "Gateway.NotAttached": () => Effect.void,
-                      "InvalidInternetGatewayID.NotFound": () => Effect.void,
-                    }),
-                  ),
-                {
-                  scope: { name: "vpc-id", value: attachment.VpcId! },
-                  isDependencyViolation: (e) => e._tag === "DependencyViolation",
-                  session,
-                },
-              );
-              yield* session.note(`Detached from VPC: ${attachment.VpcId}`);
-            }
+          for (const attachment of attachments) {
+            yield* retryWhileLingeringEnis(
+              ec2
+                .detachInternetGateway({
+                  InternetGatewayId: internetGatewayId,
+                  VpcId: attachment.VpcId!,
+                })
+                .pipe(
+                  Effect.tapError(Effect.logDebug),
+                  Effect.catchTags({
+                    "Gateway.NotAttached": () => Effect.void,
+                    "InvalidInternetGatewayID.NotFound": () => Effect.void,
+                  }),
+                ),
+              {
+                scope: { name: "vpc-id", value: attachment.VpcId! },
+                isDependencyViolation: (e) => e._tag === "DependencyViolation",
+                session,
+              },
+            );
+            yield* session.note(`Detached from VPC: ${attachment.VpcId}`);
           }
 
           // 2. Delete the internet gateway

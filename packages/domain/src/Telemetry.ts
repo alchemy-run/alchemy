@@ -100,7 +100,10 @@ export class Correlation extends Context.Service<Correlation, { readonly id: str
 
 /** The correlation id for a new command: the one it was caused by, else its own id. @internal */
 export const correlationFor = (commandId: string): Effect.Effect<string> =>
-  Effect.map(Effect.serviceOption(Correlation), (c) => (Option.isSome(c) ? c.value.id : commandId));
+  Correlation.pipe(
+    Effect.serviceOption,
+    Effect.map((c) => (Option.isSome(c) ? c.value.id : commandId)),
+  );
 
 // ---------------------------------------------------------------- metrics
 
@@ -152,7 +155,7 @@ export const record = <M extends Metric.Metric<number, any>>(
   metric: M,
   attributes: Record<string, string>,
   value = 1,
-) => Metric.update(Metric.withAttributes(metric, attributes), value);
+) => metric.pipe(Metric.withAttributes(attributes), Metric.update(value));
 
 /** The outcome of an exit, for metrics and spans: ok, the failure's tag, or defect. @internal */
 export const outcomeOf = (failure: unknown): string =>
