@@ -174,6 +174,8 @@ export interface Update<R extends ResourceLike = ResourceLike> extends ApplyNode
   action: "update" | "adopted";
   /** True while this is the first reconcile after a cold adoption. */
   adopting?: boolean;
+  /** The provider's explanation for this update, if supplied by {@link UpdateDiff.reason}. */
+  providerReason?: string;
   /** What the provider's diff says this update destroys ({@link UpdateDiff.deletes}). */
   deletes?: DeletedItem[];
   props: R["Props"];
@@ -2094,6 +2096,13 @@ const makePlan = <A>(
             Effect.map((diff) => (replace && diff.action !== "replace" ? replace : diff)),
           );
 
+      const updateDetails = {
+        deletes: diff.action === "update" ? diff.deletes : undefined,
+        ...(diff.action === "update" && diff.reason !== undefined
+          ? { providerReason: diff.reason }
+          : {}),
+      };
+
       if (oldState.status === "creating") {
         if (diff.action === "noop") {
           // we're in the creating state and props are un-changed
@@ -2133,7 +2142,7 @@ const makePlan = <A>(
             action: "update",
             props: applyProps,
             state: oldState,
-            deletes: diff.action === "update" ? diff.deletes : undefined,
+            ...updateDetails,
           });
         } else {
           // we started to update a resource but now believe we should replace it
@@ -2202,7 +2211,7 @@ const makePlan = <A>(
             action: "update",
             props: applyProps,
             state: oldState,
-            deletes: diff.deletes,
+            ...updateDetails,
           });
         } else {
           // Cleanup is still pending, but the current "new" resource has already
@@ -2235,7 +2244,7 @@ const makePlan = <A>(
           adopting: forceUpdateAfterAdoption,
           props: applyProps,
           state: oldState,
-          deletes: diff.deletes,
+          ...updateDetails,
         });
       } else if (diff.action === "replace") {
         return Node<Replace>({
