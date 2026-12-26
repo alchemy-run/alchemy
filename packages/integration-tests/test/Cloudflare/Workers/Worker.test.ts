@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { inspect } from "node:util";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import * as R2 from "@alchemy.run/cloudflare/R2";
@@ -28,6 +29,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -2302,6 +2304,81 @@ export default { fetch() { return new Response("${version}"); } };
 
           yield* stack.destroy();
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 240_000 },
+    );
+
+    // The SDK logs each call's input at debug level. Secrets went into the
+    // upload in plain text, so `--log-level debug` printed them.
+    test.provider(
+      "debug logs of a Worker and a Preview upload hold no secret",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          yield* stack.destroy();
+
+          const secret = "worker-debug-log-secret";
+          const key = Buffer.from("worker-debug-log-signing-key").toString("base64");
+          const jwkSecret = Buffer.from("worker-debug-log-jwk").toString("base64url");
+          const usages: Array<"sign" | "verify"> = ["sign", "verify"];
+          const algorithm = { name: "HMAC", hash: "SHA-256" };
+          const script = `const data = new TextEncoder().encode("message");
+const sign = async (key) => (await crypto.subtle.sign("HMAC", key, data)).byteLength;
+export default { async fetch(_request, env) { return Response.json({ API_KEY: env.API_KEY, raw: await sign(env.RAW), jwk: await sign(env.JWK) }); } };`;
+          const env = {
+            API_KEY: Redacted.make(secret),
+            RAW: Cloudflare.Workers.SecretKey("RAW", {
+              format: "raw",
+              algorithm,
+              usages,
+              keyBase64: Redacted.make(key),
+            }),
+            JWK: Cloudflare.Workers.SecretKey("JWK", {
+              format: "jwk",
+              algorithm,
+              usages,
+              keyJwk: Redacted.make({ kty: "oct", alg: "HS256", k: jwkSecret }),
+            }),
+          };
+
+          const logged: string[] = [];
+          const logger = Logger.make(({ message }) => {
+            logged.push(inspect(message, { depth: Number.POSITIVE_INFINITY }));
+          });
+          const { parent, preview } = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const parent = yield* Cloudflare.Worker("DebugLogWorker", { script, env });
+                const preview = yield* Cloudflare.Worker("DebugLogPreview", {
+                  script,
+                  env,
+                  preview: { of: parent },
+                });
+                return { parent, preview };
+              }),
+            )
+            .pipe(
+              Effect.provideService(MinimumLogLevel, "Debug"),
+              Effect.provide(Logger.layer([logger])),
+            );
+
+          // Both uploads were logged with their bindings, and neither value.
+          expect(logged.filter((line) => line.includes("API_KEY")).length).toBeGreaterThan(1);
+          for (const value of [secret, key, jwkSecret]) {
+            expect(logged.some((line) => line.includes(value))).toBe(false);
+          }
+
+          // Both still received the values.
+          for (const url of [parent.url!, preview.url!]) {
+            const body = yield* requestWorker(HttpClientRequest.get(url)).pipe(
+              Effect.flatMap((response) => response.json),
+              Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 10 }),
+            );
+            expect(body).toEqual({ API_KEY: secret, raw: 32, jwk: 32 });
+          }
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(parent.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 240_000 },
     );

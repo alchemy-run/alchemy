@@ -614,7 +614,7 @@ describe.concurrent("IpAssignment", () => {
           expect(result.failure._tag).toEqual("BadRequest");
         } else {
           const ip = result.success.ip;
-          if (ip !== undefined && ip.length > 0) {
+          if (ip != null && ip.length > 0) {
             yield* machines
               .deleteAppIPAssignment({
                 app_name: app.appName,

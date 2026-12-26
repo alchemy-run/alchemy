@@ -79,10 +79,14 @@ test.provider(
           until: (id) => id !== null,
           times: 20,
         }),
+        // Polar refuses a second customer with this external id.
+        Effect.ensuring(
+          Effect.ignore(
+            HttpClient.execute(HttpClientRequest.delete(`${base}/customers?id=${created.id}`)),
+          ),
+        ),
       );
       expect(seen).toEqual(created.id);
-
-      yield* HttpClient.execute(HttpClientRequest.delete(`${base}/customers?id=${created.id}`));
     }),
   { tags, timeout: 240_000, exclusive: polarSandbox },
 );

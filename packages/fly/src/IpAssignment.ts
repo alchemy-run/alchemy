@@ -727,8 +727,8 @@ export const IpAssignmentProvider = () =>
               times: 5,
             }),
             Effect.flatMap((created) =>
-              created !== undefined && created.ip !== undefined
-                ? Effect.succeed(created)
+              created !== undefined && created.ip != null
+                ? Effect.succeed({ ...created, ip: created.ip })
                 : findCreated(),
             ),
           );
