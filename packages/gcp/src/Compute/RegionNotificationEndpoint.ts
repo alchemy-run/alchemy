@@ -90,7 +90,7 @@ export type RegionNotificationEndpoint = Resource<
     /** Full-update resend interval, if set. */
     resendInterval: compute.Duration | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     notificationEndpointId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -254,7 +254,7 @@ const toAttrs = (endpoint: compute.NotificationEndpoint, project: string) => {
     payloadName: endpoint.grpcSettings?.payloadName,
     authority: endpoint.grpcSettings?.authority,
     resendInterval: endpoint.grpcSettings?.resendInterval,
-    selfLink: endpoint.selfLink,
+    selfLink: endpoint.selfLink ?? "",
     notificationEndpointId: endpoint.id,
     creationTimestamp: endpoint.creationTimestamp,
     kind: endpoint.kind,

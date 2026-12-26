@@ -111,7 +111,7 @@ export type Snapshot = Resource<
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -264,7 +264,7 @@ const toAttrs = (snapshot: compute.Snapshot, project: string) => ({
   diskSizeGb: snapshot.diskSizeGb,
   storageBytes: snapshot.storageBytes,
   labels: userLabels(snapshot.labels),
-  selfLink: snapshot.selfLink,
+  selfLink: snapshot.selfLink ?? "",
   creationTimestamp: snapshot.creationTimestamp,
 });
 

@@ -158,7 +158,7 @@ export type Firewall = Resource<
     /** Server-assigned numeric id. */
     id: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -413,7 +413,7 @@ const toAttrs = (firewall: compute.Firewall, project: string) => ({
   targetServiceAccounts: firewall.targetServiceAccounts ?? [],
   logConfig: fromApiLogConfig(firewall.logConfig),
   id: firewall.id,
-  selfLink: firewall.selfLink,
+  selfLink: firewall.selfLink ?? "",
   creationTimestamp: firewall.creationTimestamp,
 });
 

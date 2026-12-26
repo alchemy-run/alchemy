@@ -206,14 +206,14 @@ export interface ServiceConnectionPolicyLookup {
  *   autoCreateSubnetworks: false,
  * });
  * const subnet = yield* GCP.Compute.Subnetwork("PscSubnet", {
- *   network: network.selfLink ?? network.networkName,
+ *   network: network.selfLink,
  *   ipCidrRange: "10.20.0.0/24",
  * });
  * const policy = yield* GCP.NetworkConnectivity.ServiceConnectionPolicy(
  *   "Redis",
  *   {
  *     serviceClass: "gcp-memorystore-redis",
- *     network: network.selfLink ?? network.networkName,
+ *     network: network.selfLink,
  *     pscConfig: {
  *       subnetworks: [subnet.selfLink ?? subnet.subnetworkName],
  *     },
@@ -229,7 +229,7 @@ export interface ServiceConnectionPolicyLookup {
  *   "Redis",
  *   {
  *     serviceClass: "gcp-memorystore-redis",
- *     network: network.selfLink ?? network.networkName,
+ *     network: network.selfLink,
  *     description: "redis psc v2",
  *     pscConfig: {
  *       subnetworks: [subnet.selfLink ?? subnet.subnetworkName],

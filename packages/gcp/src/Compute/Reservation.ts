@@ -163,7 +163,7 @@ export type Reservation = Resource<
     /** Parent commitment URL, if any. */
     commitment: string | undefined;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -385,7 +385,7 @@ const toAttrs = (reservation: compute.Reservation, project: string): Reservation
     shareSettings: reservation.shareSettings,
     resourcePolicies: tagRecord(reservation.resourcePolicies),
     commitment: reservation.commitment,
-    selfLink: reservation.selfLink,
+    selfLink: reservation.selfLink ?? "",
     creationTimestamp: reservation.creationTimestamp,
   };
 };

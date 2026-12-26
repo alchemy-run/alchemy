@@ -22,5 +22,7 @@ export const bootstrap = <E>(
     mode,
     fromMetadataServer(),
     mode === "server" ? "Cloud Run service" : "Cloud Run job",
+    // Cloud Run sends `SIGKILL` 10 seconds after `SIGTERM`.
+    { shutdownTimeoutMs: 10_000 },
   );
 };

@@ -87,11 +87,11 @@ export type DnsAuthorization = Resource<
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** FQDN of the CNAME record to add (`_acme-challenge.example.com`). */
-    dnsResourceRecordName: string | undefined;
+    dnsResourceRecordName: string;
     /** DNS record type. Currently always `CNAME`. */
-    dnsResourceRecordType: string | undefined;
+    dnsResourceRecordType: string;
     /** CNAME target to publish for domain validation. */
-    dnsResourceRecordData: string | undefined;
+    dnsResourceRecordData: string;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
   },
@@ -294,9 +294,9 @@ const toAttrs = (auth: certificatemanager.DnsAuthorization, project: string) => 
     type: normalizeType(auth.type, location),
     description: auth.description,
     labels: userLabels(auth.labels),
-    dnsResourceRecordName: auth.dnsResourceRecord?.name,
-    dnsResourceRecordType: auth.dnsResourceRecord?.type,
-    dnsResourceRecordData: auth.dnsResourceRecord?.data,
+    dnsResourceRecordName: auth.dnsResourceRecord?.name ?? "",
+    dnsResourceRecordType: auth.dnsResourceRecord?.type ?? "",
+    dnsResourceRecordData: auth.dnsResourceRecord?.data ?? "",
     // `updateTime` is left out on purpose: Certificate Manager advances it
     // when managed certificates using this authorization activate or renew,
     // which would read as drift on an untouched authorization.

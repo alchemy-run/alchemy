@@ -1,3 +1,4 @@
+import * as NodeHttp from "node:http";
 import {
   GCP_AUTH_PROVIDER_NAME,
   GcpAuth,
@@ -135,6 +136,105 @@ describe("environment credentials", { tags: ["unit", "provider:gcp", "local"] },
         "GOOGLE_APPLICATION_CREDENTIALS",
       ]);
     }),
+  );
+
+  // CI writes workload identity federation as an `external_account` file
+  // (google-github-actions/auth does). The exchange runs against a local
+  // stand-in for Google STS that the file's `token_url` names.
+  it.live(
+    "an external_account file in GOOGLE_APPLICATION_CREDENTIALS exchanges its subject token",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-gcp-external-" });
+        const exchanges: Array<Record<string, string>> = [];
+        const server = yield* Effect.acquireRelease(
+          Effect.callback<NodeHttp.Server>((resume) => {
+            const server = NodeHttp.createServer((request, response) => {
+              let body = "";
+              request.on("data", (chunk) => (body += chunk));
+              request.on("end", () => {
+                exchanges.push(Object.fromEntries(new URLSearchParams(body)));
+                response.setHeader("content-type", "application/json");
+                response.end(
+                  JSON.stringify({
+                    access_token: "federated-token",
+                    issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                    token_type: "Bearer",
+                    expires_in: 3600,
+                  }),
+                );
+              });
+            });
+            server.listen(0, "127.0.0.1", () => resume(Effect.succeed(server)));
+          }),
+          (server) =>
+            Effect.callback<void>((resume) => {
+              server.close(() => resume(Effect.void));
+            }),
+        );
+        const { port } = server.address() as { port: number };
+        const subjectTokenFile = path.join(dir, "oidc-token");
+        yield* fs.writeFileString(subjectTokenFile, "ci-oidc-token");
+        const credentialsFile = path.join(dir, "external-account.json");
+        const audience =
+          "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/ci/providers/github";
+        yield* fs.writeFileString(
+          credentialsFile,
+          JSON.stringify({
+            type: "external_account",
+            audience,
+            subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
+            token_url: `http://127.0.0.1:${port}/v1/token`,
+            credential_source: { file: subjectTokenFile },
+          }),
+        );
+        // The SDK's Application Default Credentials read the variable from the
+        // process, not from Alchemy's ConfigProvider.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            // oxlint-disable-next-line node/no-process-env -- distilled's ADC reads GOOGLE_APPLICATION_CREDENTIALS from the process itself
+            const previous = process.env.GOOGLE_APPLICATION_CREDENTIALS;
+            // oxlint-disable-next-line node/no-process-env -- distilled's ADC reads GOOGLE_APPLICATION_CREDENTIALS from the process itself
+            process.env.GOOGLE_APPLICATION_CREDENTIALS = credentialsFile;
+            return previous;
+          }),
+          (previous) =>
+            Effect.sync(() => {
+              // oxlint-disable-next-line node/no-process-env -- restores the variable set above
+              if (previous === undefined) delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+              // oxlint-disable-next-line node/no-process-env -- restores the variable set above
+              else process.env.GOOGLE_APPLICATION_CREDENTIALS = previous;
+            }),
+        );
+
+        const credentials = yield* Effect.gen(function* () {
+          const auth = yield* getAuthProvider<GcpAuthConfig, GcpResolvedCredentials>(
+            GCP_AUTH_PROVIDER_NAME,
+          );
+          return yield* auth.readEnvironment!;
+        }).pipe(
+          Effect.provide(
+            testLayer({
+              GOOGLE_APPLICATION_CREDENTIALS: credentialsFile,
+              GOOGLE_PROJECT_ID: "p",
+            }),
+          ),
+        );
+
+        expect(Redacted.value(credentials.accessToken)).toEqual("federated-token");
+        expect(credentials.project).toEqual("p");
+        expect(credentials.source).toEqual({ type: "env", details: "external_account" });
+        expect(credentials.expiresAt).toEqual(expect.any(Number));
+        expect(exchanges).toHaveLength(1);
+        expect(exchanges[0]).toMatchObject({
+          grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+          audience,
+          subject_token: "ci-oidc-token",
+        });
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    { exclusive: true },
   );
 });
 

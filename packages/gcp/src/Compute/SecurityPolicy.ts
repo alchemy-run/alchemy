@@ -124,7 +124,7 @@ export type SecurityPolicy = Resource<
     /** Label fingerprint for `setLabels`. */
     labelFingerprint: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     securityPolicyId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -386,7 +386,7 @@ const toAttrs = (policy: compute.SecurityPolicy, project: string) => ({
   userDefinedFields: policy.userDefinedFields ?? [],
   fingerprint: policy.fingerprint,
   labelFingerprint: policy.labelFingerprint,
-  selfLink: policy.selfLink,
+  selfLink: policy.selfLink ?? "",
   securityPolicyId: policy.id,
   creationTimestamp: policy.creationTimestamp,
   kind: policy.kind,

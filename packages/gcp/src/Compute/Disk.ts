@@ -126,7 +126,7 @@ export type Disk = Resource<
     /** Optional description. */
     description: string | undefined;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Source image, if any. */
@@ -292,7 +292,7 @@ const toAttrs = (disk: compute.Disk, project: string) => ({
   status: disk.status,
   labels: userLabels(disk.labels),
   description: disk.description,
-  selfLink: disk.selfLink,
+  selfLink: disk.selfLink ?? "",
   creationTimestamp: disk.creationTimestamp,
   sourceImage: disk.sourceImage,
   sourceSnapshot: disk.sourceSnapshot,

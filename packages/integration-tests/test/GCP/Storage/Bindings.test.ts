@@ -264,7 +264,7 @@ describe(
 
     describe("PutObject", () => {
       test.provider(
-        "uploads bytes with metadata as the host, with objectUser on the bucket only",
+        "uploads bytes with metadata and Content-Disposition as the host, with objectUser on the bucket only",
         (_stack) =>
           Effect.gen(function* () {
             const out = yield* expectProbe<{
@@ -277,6 +277,7 @@ describe(
             const written = yield* objectOf(buckets.put, "put.bin");
             expect(written?.size).toEqual(String("hello from PutObject".length));
             expect(written?.contentType).toEqual("application/octet-stream");
+            expect(written?.contentDisposition).toEqual('attachment; filename="put.bin"');
             expect(written?.metadata).toEqual({ source: "put-object" });
 
             expect(yield* bucketRoles(buckets.put)).toEqual(["roles/storage.objectUser"]);

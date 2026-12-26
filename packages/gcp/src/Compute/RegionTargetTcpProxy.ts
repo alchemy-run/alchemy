@@ -89,7 +89,7 @@ export type RegionTargetTcpProxy = Resource<
     /** Load balancing scheme, if set. */
     loadBalancingScheme: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     targetTcpProxyId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -256,7 +256,7 @@ const toAttrs = (proxy: compute.TargetTcpProxy, project: string) => {
     proxyHeader: proxy.proxyHeader,
     proxyBind: proxy.proxyBind === true,
     loadBalancingScheme: proxy.loadBalancingScheme,
-    selfLink: proxy.selfLink,
+    selfLink: proxy.selfLink ?? "",
     targetTcpProxyId: proxy.id,
     creationTimestamp: proxy.creationTimestamp,
     kind: proxy.kind,

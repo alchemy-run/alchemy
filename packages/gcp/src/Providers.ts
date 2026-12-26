@@ -2387,6 +2387,7 @@ import {
   ConsumerQuotaOverrideProvider,
 } from "./ServiceUsage/ConsumerQuotaOverride.ts";
 import { ProjectService, ProjectServiceProvider } from "./ServiceUsage/ProjectService.ts";
+import { ServiceIdentity, ServiceIdentityProvider } from "./ServiceUsage/ServiceIdentity.ts";
 import { WebResource, WebResourceProvider } from "./SiteVerification/WebResource.ts";
 import {
   Database as SpannerDatabase,
@@ -3613,6 +3614,7 @@ const makeProviders = () =>
           WorkloadIdentityPool,
           WorkloadIdentityProvider,
           ProjectService,
+          ServiceIdentity,
           ConsumerQuotaOverride,
           ProjectMetadataItem,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
@@ -4752,6 +4754,7 @@ const makeProviders = () =>
                 WorkloadIdentityPoolProvider(),
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),
+                ServiceIdentityProvider(),
                 ConsumerQuotaOverrideProvider(),
                 ProjectMetadataItemProvider(),
                 SasportalSignedCustomersDeploymentsDeviceProvider(),

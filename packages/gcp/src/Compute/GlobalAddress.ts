@@ -97,11 +97,11 @@ export type GlobalAddress = Resource<
     /** Project id. */
     project: string;
     /** Reserved IP address or start of the range. */
-    address: string | undefined;
+    address: string;
     /** Server-assigned numeric id. */
     id: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** `EXTERNAL` or `INTERNAL`. */
     addressType: string | undefined;
     /** `IPV4` or `IPV6`. */
@@ -229,9 +229,9 @@ const toName = (id: string, name: string | undefined, existing?: string) =>
 const toAttrs = (address: compute.Address, project: string) => ({
   addressName: address.name ?? "",
   project,
-  address: address.address,
+  address: address.address ?? "",
   id: address.id,
-  selfLink: address.selfLink,
+  selfLink: address.selfLink ?? "",
   // `status` and `users` are left out on purpose: both change when something
   // attaches to the address, which would read as drift on an untouched address.
   addressType: address.addressType,

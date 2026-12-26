@@ -47,6 +47,12 @@ export type ObjectProps = {
    * serves publicly readable objects with `public, max-age=3600`.
    */
   cacheControl?: string;
+  /**
+   * `Content-Disposition` served with the object, e.g.
+   * `attachment; filename="report.pdf"` to have a browser download it under
+   * that name.
+   */
+  contentDisposition?: string;
 };
 
 export type Object = Resource<
@@ -67,6 +73,8 @@ export type Object = Resource<
     contentType: string | undefined;
     /** `Cache-Control` the object is served with. */
     cacheControl: string | undefined;
+    /** `Content-Disposition` the object is served with. */
+    contentDisposition: string | undefined;
     /** Authenticated media download link. */
     mediaLink: string | undefined;
     /**
@@ -84,7 +92,7 @@ export type Object = Resource<
  * infrastructure — inline `content` or a local `file`.
  *
  * Reconcile observes the live object and uploads only when its MD5,
- * `Content-Type`, `Cache-Control`, or ownership metadata differ from the
+ * `Content-Type`, `Cache-Control`, `Content-Disposition`, or ownership metadata differ from the
  * desired state. Use {@link Files} to upload a whole directory.
  *
  * ### Uploading content
@@ -105,6 +113,16 @@ export type Object = Resource<
  *   key: "logo.svg",
  *   file: "./public/logo.svg",
  *   cacheControl: "public, max-age=31536000, immutable",
+ * });
+ * ```
+ *
+ * **Example:** A file browsers download under a given name
+ * ```typescript
+ * yield* GCP.Storage.Object("Report", {
+ *   bucketName: bucket.bucketName,
+ *   key: "reports/2026-q4.pdf",
+ *   file: "./out/report.pdf",
+ *   contentDisposition: 'attachment; filename="Q4 report.pdf"',
  * });
  * ```
  *
@@ -207,6 +225,7 @@ const toAttrs = (bucketName: string, key: string, object: storage.Storage_Object
   size: Number(object.size ?? 0),
   contentType: object.contentType,
   cacheControl: object.cacheControl,
+  contentDisposition: object.contentDisposition,
   mediaLink: object.mediaLink,
   url: publicUrl(bucketName, key),
 });
@@ -241,7 +260,8 @@ export const ObjectProvider = () =>
           const unchanged =
             md5 === output.md5Hash &&
             desiredContentType(news) === output.contentType &&
-            news.cacheControl === output.cacheControl;
+            news.cacheControl === output.cacheControl &&
+            news.contentDisposition === output.contentDisposition;
           return unchanged
             ? { action: "noop" as const }
             : { action: "update" as const, stables: ["bucketName", "key"] };
@@ -272,6 +292,7 @@ export const ObjectProvider = () =>
             current.md5Hash === md5 &&
             current.contentType === contentType &&
             current.cacheControl === news.cacheControl &&
+            current.contentDisposition === news.contentDisposition &&
             sameMetadata(tagRecord(current.metadata), ownership);
           if (current !== undefined && inSync) {
             return toAttrs(news.bucketName, news.key, current);
@@ -284,6 +305,7 @@ export const ObjectProvider = () =>
             body: bytes,
             contentType,
             cacheControl: news.cacheControl,
+            contentDisposition: news.contentDisposition,
             metadata: ownership,
           });
           return toAttrs(news.bucketName, news.key, uploaded);

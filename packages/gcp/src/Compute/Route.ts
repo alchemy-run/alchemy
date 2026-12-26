@@ -109,7 +109,7 @@ export type Route = Resource<
     /** Next hop network URL (output-only, typically subnet routes). */
     nextHopNetwork: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     id: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -330,7 +330,7 @@ const toAttrs = (route: compute.Route, project: string) => {
     nextHopVpnTunnel: route.nextHopVpnTunnel,
     nextHopIlb: route.nextHopIlb,
     nextHopNetwork: route.nextHopNetwork,
-    selfLink: route.selfLink,
+    selfLink: route.selfLink ?? "",
     id: route.id,
     creationTimestamp: route.creationTimestamp,
     routeType: route.routeType,

@@ -63,7 +63,7 @@ export type RolloutPlan = Resource<
     /** Waves in this plan. */
     waves: ReadonlyArray<RolloutPlanWave>;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -252,7 +252,7 @@ const toAttrs = (plan: compute.RolloutPlan, project: string): RolloutPlan["Attri
     description: parsed.description,
     locationScope: plan.locationScope,
     waves: plan.waves ?? [],
-    selfLink: plan.selfLink,
+    selfLink: plan.selfLink ?? "",
     creationTimestamp: plan.creationTimestamp,
   };
 };

@@ -115,7 +115,7 @@ export type VpnGateway = Resource<
     /** Server-assigned numeric id. */
     vpnGatewayId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Description. */
     description: string | undefined;
     /** Gateway interface IP family. */
@@ -295,7 +295,7 @@ const toAttrs = (gateway: compute.VpnGateway, project: string) => ({
   region: lastSegment(gateway.region ?? "").toLowerCase(),
   network: gateway.network,
   vpnGatewayId: gateway.id,
-  selfLink: gateway.selfLink,
+  selfLink: gateway.selfLink ?? "",
   description: gateway.description,
   gatewayIpVersion: gateway.gatewayIpVersion,
   stackType: gateway.stackType,

@@ -186,7 +186,7 @@ export type VpnTunnel = Resource<
     /** Server-assigned numeric id. */
     vpnTunnelId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** RFC3339 creation timestamp. */
@@ -429,7 +429,7 @@ const toAttrs = (tunnel: compute.VpnTunnel, project: string) => ({
   status: tunnel.status,
   detailedStatus: tunnel.detailedStatus,
   vpnTunnelId: tunnel.id,
-  selfLink: tunnel.selfLink,
+  selfLink: tunnel.selfLink ?? "",
   labels: userLabels(tunnel.labels),
   creationTimestamp: tunnel.creationTimestamp,
 });

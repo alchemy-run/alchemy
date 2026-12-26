@@ -325,7 +325,7 @@ export interface SpokeLookup {
  * const hub = yield* GCP.NetworkConnectivity.Hub("Mesh", {});
  * const spoke = yield* GCP.NetworkConnectivity.Spoke("AppVpcSpoke", {
  *   hub: hub.name,
- *   linkedVpcNetwork: { uri: network.selfLink! },
+ *   linkedVpcNetwork: { uri: network.selfLink },
  * });
  * ```
  *
@@ -338,7 +338,7 @@ export interface SpokeLookup {
  *   description: "app vpc",
  *   labels: { env: "prod" },
  *   linkedVpcNetwork: {
- *     uri: network.selfLink!,
+ *     uri: network.selfLink,
  *     includeExportRanges: ["10.0.0.0/8"],
  *   },
  * });
@@ -354,7 +354,7 @@ export interface SpokeLookup {
  *   description: "app vpc v2",
  *   labels: { env: "prod", role: "spoke" },
  *   linkedVpcNetwork: {
- *     uri: network.selfLink!,
+ *     uri: network.selfLink,
  *     includeExportRanges: ["10.0.0.0/8", "192.168.0.0/16"],
  *   },
  * });

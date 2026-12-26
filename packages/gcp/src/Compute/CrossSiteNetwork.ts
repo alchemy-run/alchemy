@@ -42,7 +42,7 @@ export type CrossSiteNetwork = Resource<
     /** Server-assigned numeric id. */
     crossSiteNetworkId: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Resource kind. */
@@ -183,7 +183,7 @@ const toAttrs = (
     project,
     description: parsed.description,
     crossSiteNetworkId: network.id,
-    selfLink: network.selfLink,
+    selfLink: network.selfLink ?? "",
     creationTimestamp: network.creationTimestamp,
     kind: network.kind,
   };

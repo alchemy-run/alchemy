@@ -119,7 +119,7 @@ export type TargetHttpsProxy = Resource<
     /** Authorization policy URL, if set. */
     authorizationPolicy: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     targetHttpsProxyId: string | undefined;
     /** Optimistic-locking fingerprint. */
@@ -314,7 +314,7 @@ const toAttrs = (proxy: compute.TargetHttpsProxy, project: string) => {
     proxyBind: proxy.proxyBind === true,
     serverTlsPolicy: proxy.serverTlsPolicy,
     authorizationPolicy: proxy.authorizationPolicy,
-    selfLink: proxy.selfLink,
+    selfLink: proxy.selfLink ?? "",
     targetHttpsProxyId: proxy.id,
     fingerprint: proxy.fingerprint,
     creationTimestamp: proxy.creationTimestamp,

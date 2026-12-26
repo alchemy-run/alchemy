@@ -79,7 +79,7 @@ export type MachineImage = Resource<
     /** Total storage used by the machine image, in bytes. */
     totalStorageBytes: string | undefined;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -235,7 +235,7 @@ const toAttrs = (image: compute.MachineImage, project: string) => ({
   sourceInstance: image.sourceInstance,
   storageLocations: image.storageLocations ?? [],
   totalStorageBytes: image.totalStorageBytes,
-  selfLink: image.selfLink,
+  selfLink: image.selfLink ?? "",
   creationTimestamp: image.creationTimestamp,
 });
 
