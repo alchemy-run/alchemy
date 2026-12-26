@@ -11,6 +11,7 @@ import {
   type SecretsOption,
 } from "alchemy/Secrets/Provider";
 import { UserFacingError } from "alchemy/UserFacingError";
+import { reveal } from "alchemy/Util/Redaction";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -110,7 +111,7 @@ const downloadSecrets = Effect.fn("downloadDopplerSecrets")(function* (
 
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(secrets)) {
-    if (value !== undefined) env[key] = value;
+    if (value !== undefined) env[key] = reveal(value);
   }
   return env;
 });
