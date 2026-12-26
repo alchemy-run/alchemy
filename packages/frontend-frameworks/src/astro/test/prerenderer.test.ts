@@ -18,7 +18,7 @@ describe("makeIntegrationPluginOptions (workerd prerendering)", () => {
       entry: "ssr",
       children: ["prerender"],
     });
-    expect(options.skipEnvironments).toEqual(["astro"]);
+    expect(options.skipEnvironments).toEqual(["astro", "astroImageService"]);
   });
 
   it("filters a user-supplied prerender skip during a workerd build", () => {
@@ -30,7 +30,7 @@ describe("makeIntegrationPluginOptions (workerd prerendering)", () => {
       entry: "ssr",
       children: ["prerender"],
     });
-    expect(options.skipEnvironments).toEqual(["astro", "custom"]);
+    expect(options.skipEnvironments).toEqual(["astro", "astroImageService", "custom"]);
   });
 
   it("keeps prerender skipped in dev and in node mode", () => {
@@ -41,7 +41,7 @@ describe("makeIntegrationPluginOptions (workerd prerendering)", () => {
     ] as const) {
       const options = makeIntegrationPluginOptions(undefined, args);
       expect(options.viteEnvironments).toEqual({ entry: "ssr" });
-      expect(options.skipEnvironments).toEqual(["astro", "prerender"]);
+      expect(options.skipEnvironments).toEqual(["astro", "astroImageService", "prerender"]);
     }
   });
 });
