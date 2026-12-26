@@ -105,10 +105,10 @@ export const ServeRpc = <Rpcs extends Rpc.Any, R>(
   group: RpcGroup.RpcGroup<Rpcs>,
   handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, never, R>,
 ) =>
-  servedOnce(
-    RpcServer.toHttpEffect(group).pipe(
-      Effect.provide(Layer.mergeAll(handlers, RpcSerialization.layerNdjson)),
-    ),
+  group.pipe(
+    RpcServer.toHttpEffect,
+    Effect.provide(Layer.mergeAll(handlers, RpcSerialization.layerNdjson)),
+    servedOnce,
   );
 
 /**
@@ -184,16 +184,18 @@ export const makeRpcGroupClient = <Rpcs extends Rpc.Any>(
                 >,
               )
           : (...args: unknown[]) =>
-              Effect.scoped(
+              (
+                call(method, args) as Effect.Effect<
+                  Effect.Effect<unknown, unknown>,
+                  never,
+                  Scope.Scope
+                >
+              ).pipe(
                 Effect.flatMap(
-                  call(method, args) as Effect.Effect<
-                    Effect.Effect<unknown, unknown>,
-                    never,
-                    Scope.Scope
-                  >,
                   // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- handlers are registered by name and erased; each API's own types carry them
                   (effect) => effect,
                 ),
+                Effect.scoped,
               );
       },
     },

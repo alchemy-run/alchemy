@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { LogGroup } from "./LogGroup.ts";
 
 /**
@@ -136,17 +137,17 @@ type LogEventsHandler<Req> = (
 export function consumeLogEvents<G extends LogGroup, Req = never>(
   logGroup: G,
   process: LogEventsHandler<Req>,
-): Effect.Effect<void, never, LogGroupEventSource>;
+): Effect.Effect<void, never, LogGroupEventSource | HandlerRequirements<Req>>;
 export function consumeLogEvents<G extends LogGroup, Req = never>(
   logGroup: G,
   props: LogGroupEventSourceProps,
   process: LogEventsHandler<Req>,
-): Effect.Effect<void, never, LogGroupEventSource>;
+): Effect.Effect<void, never, LogGroupEventSource | HandlerRequirements<Req>>;
 export function consumeLogEvents<G extends LogGroup, Req = never>(
   logGroup: G,
   propsOrProcess: LogGroupEventSourceProps | LogEventsHandler<Req>,
   maybeProcess?: LogEventsHandler<Req>,
-): Effect.Effect<void, never, LogGroupEventSource> {
+): Effect.Effect<void, never, LogGroupEventSource | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as LogGroupEventSourceProps, propsOrProcess]
@@ -163,4 +164,4 @@ export type LogGroupEventSourceService = <Req = never>(
   logGroup: LogGroup,
   props: LogGroupEventSourceProps,
   process: (events: Stream.Stream<LogEventRecord>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;

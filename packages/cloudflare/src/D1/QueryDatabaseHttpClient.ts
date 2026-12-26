@@ -41,7 +41,10 @@ export const makeHttpQueryDatabaseClient = (
   auth: D1Auth,
   databaseId: Effect.Effect<string>,
 ): QueryDatabaseClient =>
-  makeQueryDatabaseClientFrom(Effect.map(databaseId, (id) => makeHttpD1Database(auth, id)));
+  databaseId.pipe(
+    Effect.map((id) => makeHttpD1Database(auth, id)),
+    makeQueryDatabaseClientFrom,
+  );
 
 /**
  * Build a {@link QueryDatabaseClient} from a deferred `D1Database` — shared

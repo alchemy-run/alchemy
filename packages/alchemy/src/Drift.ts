@@ -560,13 +560,14 @@ const runDrift = (
             status: "fail",
             // The provider's own error, not the wrapper naming the resource:
             // the row already says which resource failed.
-            message: failureMessage(
-              Cause.map(cause, (error) =>
+            message: cause.pipe(
+              Cause.map((error) =>
                 Predicate.isTagged(error, "DriftResourceError") &&
                 Predicate.hasProperty(error, "cause")
                   ? error.cause
                   : error,
               ),
+              failureMessage,
             ),
           });
         }

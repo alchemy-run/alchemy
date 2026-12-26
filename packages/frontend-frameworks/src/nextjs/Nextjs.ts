@@ -199,8 +199,8 @@ export const hasDoQueueClass = (entry: FrameworkCore.OutputFile | undefined): bo
 
 /** The services the runtime layer for dev is built from. */
 const makeRuntimeLayer = () =>
-  Layer.unwrap(
-    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+  optionalEnv("CLOUDFLARE_ACCOUNT_ID").pipe(
+    Effect.map((accountId) =>
       RuntimeServices.layerRuntime({
         api: {
           // Local-only serving: the account id is only consulted when remote
@@ -210,7 +210,7 @@ const makeRuntimeLayer = () =>
         },
       }),
     ),
-  ).pipe(
+    Layer.unwrap,
     Layer.provideMerge(NodeServices.layer),
     Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
   );
