@@ -111,7 +111,7 @@ export const CdnEndpointProvider = () =>
     nuke: { skip: true },
     read: Effect.fn(function* ({ olds, output }) {
       const observed = yield* observe(olds.origin, output);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;
@@ -144,13 +144,14 @@ export const CdnEndpointProvider = () =>
       // The update's response can come back without the endpoint's id, so
       // read the endpoint back by the id we already know.
       const fresh = yield* observeById(cdn.id);
-      return toAttrs(
-        Option.getOrElse(fresh, () => ({
+      return fresh.pipe(
+        Option.getOrElse(() => ({
           ...cdn,
           ttl,
           custom_domain: news.customDomain ?? "",
           certificate_id: news.certificateId ?? "",
         })),
+        toAttrs,
       );
     }),
     delete: Effect.fn(function* ({ output }) {
@@ -158,7 +159,10 @@ export const CdnEndpointProvider = () =>
       // response omitted it); the origin still identifies the endpoint.
       const cdnEndpointId =
         output.cdnEndpointId ||
-        Option.getOrUndefined(Option.map(yield* observeByOrigin(output.origin), (cdn) => cdn.id));
+        (yield* observeByOrigin(output.origin)).pipe(
+          Option.map((cdn) => cdn.id),
+          Option.getOrUndefined,
+        );
       if (!cdnEndpointId) return;
       yield* ignoreNotFound(DO.deleteCdnEndpoint({ cdn_id: cdnEndpointId }));
     }),

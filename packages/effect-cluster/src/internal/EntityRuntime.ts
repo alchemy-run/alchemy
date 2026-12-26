@@ -498,19 +498,20 @@ export const makeEntityRuntime = Effect.fn(function* (options: EntityRuntimeOpti
     const ready = Deferred.makeUnsafe<Instance>();
     building = ready;
     // Built apart from the caller, which may stop waiting.
-    return Effect.forkDetach(
-      Effect.flatMap(buildInstance, (built) =>
+    return buildInstance.pipe(
+      Effect.flatMap((built) =>
         Effect.sync(() => {
           instance = built;
           building = undefined;
           Deferred.doneUnsafe(ready, Exit.succeed(built));
         }),
-      ).pipe(
-        // Messages stored before this object last stopped run once the
-        // instance is back.
-        Effect.andThen(Effect.suspend(() => (replayed ? Effect.void : replayStored))),
       ),
-    ).pipe(Effect.andThen(Deferred.await(ready)));
+      // Messages stored before this object last stopped run once the
+      // instance is back.
+      Effect.andThen(Effect.suspend(() => (replayed ? Effect.void : replayStored))),
+      Effect.forkDetach,
+      Effect.andThen(Deferred.await(ready)),
+    );
   });
 
   /** Write `active` to the instance's server, which runs its handler. */
@@ -904,7 +905,7 @@ export const makeEntityRuntime = Effect.fn(function* (options: EntityRuntimeOpti
       // Chunks sent while this caller is still reading the stored ones wait
       // behind them.
       const caughtUp = Deferred.makeUnsafe<void>();
-      const listen = (chunk: string) => Effect.andThen(Deferred.await(caughtUp), emit(chunk));
+      const listen = (chunk: string) => caughtUp.pipe(Deferred.await, Effect.andThen(emit(chunk)));
       // The run this caller is listening to, which it stops hearing when it leaves.
       let heard: Active | undefined;
       return Effect.gen(function* () {

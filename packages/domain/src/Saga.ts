@@ -305,9 +305,10 @@ export const make = <
     }
     static toLayer<E, Req>(build: Effect.Effect<Handler<any, any, any, any>, E, Req>) {
       const workflow = workflowOf();
-      const register = Layer.unwrap(
+      const register = build.pipe(
+        framed("Saga", name, { hosted: false }),
         // Built as a term of its own: what the saga binds is recorded under it.
-        Effect.map(build.pipe(framed("Saga", name, { hosted: false })), (handle) =>
+        Effect.map((handle) =>
           workflow.toLayer((payload, executionId) => {
             const { [CAUSE]: cause, ...rest } = payload as Record<string, unknown> & {
               readonly [CAUSE]?: typeof RunCause.Type;
@@ -319,6 +320,7 @@ export const make = <
             )(handle(rest as never) as Effect.Effect<any, any, any>);
           }),
         ),
+        Layer.unwrap,
       );
       return Implemented.at(
         "Saga",

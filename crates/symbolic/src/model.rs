@@ -510,6 +510,8 @@ pub struct Model {
     /// The aggregates, decisions and sagas that can come to something a rule still open
     /// reads: a search sends nothing to any other. Everything, left out.
     pub relevant: Option<Vec<Sym>>,
+    /// The commands callers send, each by what a report shows of it: all of them, left out.
+    pub sent: Option<Vec<String>>,
     /// The states a proof failed from: a search says whether each is reached, and what the
     /// fields of its aggregate held.
     pub watch: Vec<Watch>,
@@ -2202,6 +2204,7 @@ impl Model {
             reach: false,
             settled: Vec::new(),
             relevant: None,
+            sent: None,
             watch: Vec::new(),
         })
     }
