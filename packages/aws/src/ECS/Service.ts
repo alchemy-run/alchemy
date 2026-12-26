@@ -154,6 +154,13 @@ export interface ServiceLoadBalancerRule {
    * `priority` to resolve it (the engine never probes for free slots).
    */
   priority?: number;
+  /**
+   * Protocol version of the target group this rule forwards to. `GRPC`
+   * needs an HTTPS listener; its health check defaults to the ALB's
+   * `/AWS.ALB/healthcheck` with gRPC code 12, and `successCodes` in a
+   * `health` override are gRPC codes.
+   */
+  protocolVersion?: "HTTP1" | "HTTP2" | "GRPC";
 }
 
 /** Object form of the {@link ServiceLoadBalancerConfig.domain} prop. */
@@ -241,6 +248,16 @@ export interface ServiceLoadBalancerConfig {
    * group is a typed error ({@link ServiceHealthTargetNotFound}).
    */
   health?: Record<string, ServiceTargetHealthCheck>;
+  /**
+   * Owned-only: raw load-balancer attributes forwarded to `AWS.ELBv2.LoadBalancer`
+   * (e.g. `routing.http.drop_invalid_header_fields.enabled`, `deletion_protection.enabled`).
+   */
+  attributes?: Record<string, string>;
+  /**
+   * Owned-only: TLS security policy forwarded to composed HTTPS/TLS `AWS.ELBv2.Listener`s
+   * (e.g. `ELBSecurityPolicy-TLS13-1-2-2021-06`).
+   */
+  sslPolicy?: string;
 }
 
 /**
@@ -1945,13 +1962,15 @@ const composeManagedIngress = (
       container: string | undefined;
       forwardPort: number | undefined;
       forwardProtocol: ServiceListenerProtocol | undefined;
+      protocolVersion: ServiceLoadBalancerRule["protocolVersion"];
     }
     const tgSpecs = new Map<string, TgSpec>();
     const ensureTgSpec = (
       forward: ParsedListen | undefined,
       container: string | undefined,
+      protocolVersion?: ServiceLoadBalancerRule["protocolVersion"],
     ): string => {
-      const key = `${forward ? `${forward.port}/${forward.protocol}` : "default"}|${container ?? ""}`;
+      const key = `${forward ? `${forward.port}/${forward.protocol}` : "default"}|${container ?? ""}${protocolVersion ? `|${protocolVersion}` : ""}`;
       if (!tgSpecs.has(key)) {
         tgSpecs.set(key, {
           key,
@@ -1959,6 +1978,7 @@ const composeManagedIngress = (
             "TargetGroup",
             forward ? `${forward.port}-${forward.protocol}` : undefined,
             container,
+            protocolVersion?.toLowerCase(),
           ]
             .filter((part): part is string => part !== undefined)
             .join("-"),
@@ -1971,6 +1991,7 @@ const composeManagedIngress = (
           container,
           forwardPort: forward?.port,
           forwardProtocol: forward?.protocol,
+          protocolVersion,
         });
       }
       return key;
@@ -2020,6 +2041,7 @@ const composeManagedIngress = (
                   ? yield* parseListenSpec(id, rule.forward, "forward")
                   : undefined,
                 rule.container,
+                rule.protocolVersion,
               ),
             };
       normalized.push({
@@ -2146,6 +2168,7 @@ const composeManagedIngress = (
       // A path/successCodes override on a network target group opts its
       // health check into HTTP; otherwise NLB targets get TCP checks.
       const wantsHttpCheck = health?.path !== undefined || health?.successCodes !== undefined;
+      const isGrpcTg = spec.protocolVersion === "GRPC";
       targetGroups.set(
         spec.key,
         yield* TargetGroup(spec.logicalId, {
@@ -2153,11 +2176,14 @@ const composeManagedIngress = (
           port: spec.port as number,
           protocol: spec.protocol,
           targetType: usesAwsvpc(props) ? "ip" : "instance",
+          protocolVersion: spec.protocolVersion,
           healthCheckPath: isNetworkTg
             ? wantsHttpCheck
               ? (health?.path ?? "/")
               : undefined
-            : (health?.path ?? props.healthCheckPath ?? "/"),
+            : isGrpcTg
+              ? (health?.path ?? "/AWS.ALB/healthcheck")
+              : (health?.path ?? props.healthCheckPath ?? "/"),
           healthCheckProtocol: isNetworkTg && wantsHttpCheck ? "HTTP" : undefined,
           // Fast-converge defaults: targets go healthy in ~20s instead of
           // the AWS default ~150s, and drain in 30s instead of 300s.
@@ -2165,8 +2191,11 @@ const composeManagedIngress = (
           healthCheckTimeout: health?.timeout,
           healthyThresholdCount: health?.healthyThreshold ?? 2,
           unhealthyThresholdCount: health?.unhealthyThreshold ?? 2,
-          matcher:
-            health?.successCodes !== undefined ? { HttpCode: health.successCodes } : undefined,
+          matcher: isGrpcTg
+            ? { GrpcCode: health?.successCodes ?? "12" }
+            : health?.successCodes !== undefined
+              ? { HttpCode: health.successCodes }
+              : undefined,
           attributes: { "deregistration_delay.timeout_seconds": "30" },
           tags: props.tags,
         }),
@@ -2223,6 +2252,7 @@ const composeManagedIngress = (
         securityGroups: (props.securityGroups ?? [
           managedSg!.groupId,
         ]) as unknown as SecurityGroupId[],
+        attributes: config.attributes,
         tags: props.tags,
       });
       for (const spec of ownedListenSpecs.values()) {
@@ -2269,6 +2299,8 @@ const composeManagedIngress = (
             | "TLS",
           certificateArn:
             spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
+          sslPolicy:
+            spec.protocol === "https" || spec.protocol === "tls" ? config.sslPolicy : undefined,
           defaultActions,
         });
         ownedListeners.set(spec.port, listener);
