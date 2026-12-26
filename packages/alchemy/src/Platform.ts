@@ -597,14 +597,6 @@ export const Platform = <
       static readonly Platform = Context.Service<Platform, Platform>(`Platform<${type}<${id}>>`);
       static of = (shape: any) => shape;
       static make = (props: Props, impl: Impl) => {
-        // What this runtime's processes and tools reach, recorded while its
-        // Layers build (CapabilityGraph.ts). Every Layer built through this
-        // memo map, `Effect.provide` inside the program included, gets a
-        // frame; every service the program looks up and every binding it
-        // binds lands on the frame current at that moment.
-        // A deployed runtime records nothing: the bundler folds the flag, and
-        // the recorder is left out of the bundle.
-        const recorder = globalThis.__ALCHEMY_RUNTIME__ ? undefined : makeRecorder();
         // build the Layer once for the root Self
         const SelfLayer = Layer.effect(
           Self,
@@ -645,9 +637,21 @@ export const Platform = <
               // SIGTERM window). Request-coupled cleanup belongs in
               // handlers, where the bridge provides a per-event scope.
               const buildScope = yield* Effect.scope;
-              // Only a plan records: at runtime the same build runs unobserved.
+              // What this runtime's processes and tools reach, recorded while its
+              // Layers build (CapabilityGraph.ts). Every Layer built through this
+              // memo map, `Effect.provide` inside the program included, gets a
+              // frame; every service the program looks up and every binding it
+              // binds lands on the frame current at that moment.
+              // It lasts for one build: it holds every service the build looked up,
+              // while the class lives as long as its module, which Node never frees
+              // when `alchemy dev` reloads the stack.
+              // Only a plan records: at runtime the same build runs unobserved,
+              // and in a deployed runtime the bundler folds the flag and leaves
+              // the recorder out.
               const recording =
-                recorder !== undefined && (yield* ALCHEMY_PHASE) === "plan" ? recorder : undefined;
+                !globalThis.__ALCHEMY_RUNTIME__ && (yield* ALCHEMY_PHASE) === "plan"
+                  ? makeRecorder()
+                  : undefined;
               const recorded = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
                 recording === undefined ? effect : recording.observe(effect);
               const instance = Object.assign(
