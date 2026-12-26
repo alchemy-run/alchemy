@@ -7,7 +7,7 @@ import { Telemetry } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Guard, Phases, ReviseTools } from "./extensions.ts";
+import { Guard, Phases, Publish, ReviseTools } from "./extensions.ts";
 import { Gateway } from "./infra.ts";
 import { Fast } from "./models.ts";
 import {
@@ -22,6 +22,7 @@ import {
   Withdraw,
   WithdrawLive,
 } from "./tools.ts";
+import { rows, schema } from "./upgrade.ts";
 
 const ModelsLive = AICloudflare.Model(Fast, {
   gateway: Gateway,
@@ -61,7 +62,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
       models: [Fast],
       // `add` and `withdraw` are offered both ways: as direct calls, and from programs.
       tools: [Add, SaveNote, Withdraw, AI.Glob, Explode, Advance, Programs],
-      extensions: [Guard, Phases, ReviseTools],
+      extensions: [Guard, Phases, ReviseTools, Publish],
     }).pipe(
       Effect.provideService(Telemetry.CurrentSpanTransformer, ({ tools }) => {
         offered = tools.map(({ name, description }) => ({ name, description }));
@@ -81,6 +82,17 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
           });
           return submission.id;
         }),
+        /** Fill this object, which nothing has used yet, with the store Pi 1.5.0 wrote. */
+        restore: () =>
+          Effect.gen(function* () {
+            for (const statement of schema) yield* state.storage.sql.exec(statement);
+            for (const { table, columns, values } of rows) {
+              yield* state.storage.sql.exec(
+                `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+                ...values,
+              );
+            }
+          }),
         // Kill this instance; the next call or the alarm builds a fresh one.
         crash: () => state.abort("crash"),
         /** The conversation's phase, read from outside it. */
@@ -113,6 +125,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
           name: string,
           tools: ReadonlyArray<"add" | "save_note" | "withdraw" | "glob" | "explode" | "advance">,
           reviseTools = false,
+          publish = false,
         ) {
           const conversation = yield* harness.createConversation({
             name,
@@ -120,6 +133,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
             extensions: {
               remove: [
                 ...(reviseTools ? [] : [ReviseTools]),
+                ...(publish ? [] : [Publish]),
                 ...(tools.includes("advance") ? [] : [Phases]),
               ],
             },

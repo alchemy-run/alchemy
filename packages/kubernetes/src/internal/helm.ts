@@ -21,6 +21,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import * as YAML from "yaml";
 import type { KubernetesObjectDefinition } from "../Objects.ts";
+import { isHelmHook, isLifecycleHook } from "./helmHooks.ts";
 
 /** A Helm invocation or render failure (bad chart ref, template error, …). */
 export class HelmError extends Data.TaggedError("HelmError")<{
@@ -53,13 +54,23 @@ export interface RenderHelmChartOptions {
   includeCrds?: boolean | undefined;
 }
 
+export interface RenderedChart {
+  /** The chart's ordinary objects. */
+  objects: KubernetesObjectDefinition[];
+  /** Its install, upgrade and delete hooks, in the order Helm rendered them. */
+  hooks: KubernetesObjectDefinition[];
+}
+
 /**
- * Render a chart with `helm template --no-hooks` and parse the
+ * Render a chart with `helm template` and parse the
  * multi-document YAML output into object definitions. Every rendered object
  * must carry `apiVersion`, `kind`, and `metadata.name` (server-side apply
  * needs a name; `generateName`-only objects are rejected with a clear
- * error). Helm lifecycle hooks are excluded from the result (see
- * {@link isHelmHook}).
+ * error). Helm hooks are returned apart from the ordinary objects.
+ *
+ * Every render is an install, never `--is-upgrade`: without the cluster,
+ * charts that look up their existing password (Bitnami's) refuse to render
+ * an upgrade.
  */
 export const renderHelmChart = Effect.fn(function* (options: RenderHelmChartOptions) {
   const fs = yield* FileSystem.FileSystem;
@@ -80,11 +91,6 @@ export const renderHelmChart = Effect.fn(function* (options: RenderHelmChartOpti
         options.chart,
         "--namespace",
         options.namespace,
-        // Helm lifecycle hooks (`helm.sh/hook`) only make sense under Helm's own
-        // release events; HelmChart server-side applies the render and does not
-        // implement hook timing/weights/delete policies, so a hook (e.g. a
-        // pre-delete uninstall Job) must never enter the managed-object graph.
-        "--no-hooks",
       ];
       if (options.repo !== undefined) {
         args.push("--repo", options.repo);
@@ -155,23 +161,12 @@ export const renderHelmChart = Effect.fn(function* (options: RenderHelmChartOpti
   );
 });
 
-/**
- * Whether a rendered object is a Helm lifecycle hook (`helm.sh/hook`
- * annotation). Hooks are executed by Helm at release events (pre-install,
- * pre-delete, test, …); HelmChart has no release and no hook lifecycle, so
- * they are filtered out rather than applied as ordinary objects.
- */
-export const isHelmHook = (object: KubernetesObjectDefinition): boolean =>
-  typeof object.metadata.annotations?.["helm.sh/hook"] === "string";
-
 const causeText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
 /**
  * Parse `helm template` output (multi-document YAML) into definitions.
- * Hook-annotated objects are dropped — `renderHelmChart` already passes
- * `--no-hooks`, but the parser enforces the invariant independently of the
- * helm CLI's behavior.
+ * Hooks no deploy or destroy runs (tests, rollbacks) are dropped.
  *
  * `secrets` scrubs credentials out of parser and validation diagnostics.
  * Parsed objects stay plain; callers pass the same list to the request
@@ -181,7 +176,7 @@ export const parseRenderedManifests = (
   chart: string,
   rendered: string,
   secrets: readonly string[] = [],
-): Effect.Effect<Array<KubernetesObjectDefinition>, HelmError> =>
+): Effect.Effect<RenderedChart, HelmError> =>
   Effect.try({
     try: () => parseRenderedManifestsSync(chart, rendered, secrets),
     catch: (cause) =>
@@ -199,7 +194,7 @@ const parseRenderedManifestsSync = (
   chart: string,
   rendered: string,
   secrets: readonly string[],
-): Array<KubernetesObjectDefinition> => {
+): RenderedChart => {
   const fail = (message: string): never => {
     throw new HelmError({ message: redactJson(message, secrets) });
   };
@@ -210,7 +205,8 @@ const parseRenderedManifestsSync = (
     ? rendered.replace(/^Pulled: [^\r\n]+\r?\nDigest: [^\r\n]+\r?\n(?=---(?:\r?\n|$))/, "")
     : rendered;
   const documents = YAML.parseAllDocuments(manifests);
-  const objects: Array<KubernetesObjectDefinition> = [];
+  const objects: KubernetesObjectDefinition[] = [];
+  const hooks: KubernetesObjectDefinition[] = [];
   for (const document of documents) {
     // parseAllDocuments records syntax errors on the document instead of
     // throwing. toJS() can still throw (unresolved aliases, alias cycles).
@@ -232,14 +228,16 @@ const parseRenderedManifestsSync = (
       const snippet = redactJson(JSON.stringify(value), secrets).slice(0, 200);
       fail(`Chart '${chart}' rendered an object without apiVersion/kind: ${snippet}`);
     }
+    const definition = object as KubernetesObjectDefinition;
+    const hook = isHelmHook(definition);
+    // Test pods often use generateName, so skip them before asking for a name.
+    if (hook && !isLifecycleHook(definition)) continue;
     if (typeof object.metadata?.name !== "string") {
       fail(
         `Chart '${chart}' rendered a ${object.apiVersion}/${object.kind} without metadata.name — server-side apply requires a concrete name (generateName is not supported)`,
       );
     }
-    const definition = object as KubernetesObjectDefinition;
-    if (isHelmHook(definition)) continue;
-    objects.push(definition);
+    (hook ? hooks : objects).push(definition);
   }
-  return objects;
+  return { objects, hooks };
 };

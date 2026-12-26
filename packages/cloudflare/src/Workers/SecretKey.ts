@@ -1,7 +1,8 @@
+import type * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { reveal } from "alchemy/Util/Redaction";
+import type * as Config from "effect/Config";
 import type * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Binding from "./Binding.ts";
 import type { SecretKeyBinding } from "./SecretKeyBinding.ts";
 
@@ -51,6 +52,12 @@ export interface SecretKeyJwk {
   readonly [member: string]: unknown;
 }
 
+/** Key material: a `Redacted` value, or an Output or Config that resolves to one. */
+export type SecretKeyMaterial<A> =
+  | Redacted.Redacted<A>
+  | Output.Output<Redacted.Redacted<A>, unknown>
+  | Config.Config<Redacted.Redacted<A>>;
+
 export type SecretKeyProps = {
   /**
    * Algorithm-specific key parameters passed to WebCrypto's `importKey`,
@@ -70,21 +77,21 @@ export type SecretKeyProps = {
       format: "raw" | "pkcs8" | "spki";
       /**
        * Base64-encoded key data (raw bytes, or DER for `pkcs8`/`spki`).
-       * It is unwrapped when the binding is registered, since the
-       * Cloudflare API accepts only the plain value.
+       * Takes a `Redacted` value, or an Output or Config that resolves to
+       * one. It stays `Redacted` in the plan and in state.
        */
-      keyBase64: Redacted.Redacted<string>;
+      keyBase64: SecretKeyMaterial<string>;
       keyJwk?: never;
     }
   | {
       /** Data format of the key material — a JSON Web Key in `keyJwk`. */
       format: "jwk";
       /**
-       * Key data in JSON Web Key format. It is unwrapped when the binding
-       * is registered, since the Cloudflare API accepts only the plain
-       * value.
+       * The whole key as a JSON Web Key. Takes a `Redacted` value, or an
+       * Output or Config that resolves to one. It stays `Redacted` in the
+       * plan and in state.
        */
-      keyJwk: Redacted.Redacted<SecretKeyJwk>;
+      keyJwk: SecretKeyMaterial<SecretKeyJwk>;
       keyBase64?: never;
     }
 );
@@ -104,13 +111,18 @@ export type SecretKeyAccessor = Effect.Effect<
   RuntimeContext
 >;
 
-/** The resolved (plain, non-Redacted) binding payload carried on a {@link SecretKeyBinding}. */
+/** The payload carried on a {@link SecretKeyBinding}. The key material stays `Redacted`. */
 export interface SecretKeyPayload {
+  /** Import format of the key material. */
   format: SecretKeyFormat;
+  /** Algorithm and parameters passed to WebCrypto when importing the key. */
   algorithm: SecretKeyAlgorithm;
+  /** Operations granted on the native `CryptoKey`. */
   usages: SecretKeyUsage[];
-  keyBase64?: string;
-  keyJwk?: SecretKeyJwk;
+  /** Base64 key material, for the `raw`, `pkcs8` and `spki` formats. */
+  keyBase64?: SecretKeyMaterial<string>;
+  /** JSON Web Key, for the `jwk` format. */
+  keyJwk?: SecretKeyMaterial<SecretKeyJwk>;
 }
 
 /**
@@ -172,6 +184,35 @@ export interface SecretKeyPayload {
  * });
  * ```
  *
+ * ### Key material from a resource or Config
+ *
+ * `keyBase64` and `keyJwk` also take an Output or a Config, as long as it
+ * resolves to a `Redacted` value. A plain string is a type error.
+ *
+ * **Example:** Generate the key with Random
+ * ```typescript
+ * const random = yield* Alchemy.Random("SigningKey");
+ *
+ * const hmacKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY", {
+ *   format: "raw",
+ *   algorithm: { name: "HMAC", hash: "SHA-256" },
+ *   usages: ["sign", "verify"],
+ *   keyBase64: random.text.pipe(
+ *     Output.map((text) => Redacted.make(Base64.encode(Redacted.value(text)))),
+ *   ),
+ * });
+ * ```
+ *
+ * **Example:** Read the key from the environment
+ * ```typescript
+ * const hmacKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY", {
+ *   format: "raw",
+ *   algorithm: { name: "HMAC", hash: "SHA-256" },
+ *   usages: ["sign", "verify"],
+ *   keyBase64: Config.Redacted("HMAC_KEY_BASE64"),
+ * });
+ * ```
+ *
  * ### Declaring on a Worker's env
  * **Example:** Async (non-Effect) Worker
  * ```typescript
@@ -225,10 +266,8 @@ export const SecretKey = Binding.Service<SecretKey, SecretKeyPayload>({
     format: props.format,
     algorithm: props.algorithm,
     usages: [...props.usages],
-    // The wire shape is plain — Redacted key material is unwrapped at bind
-    // time (same convention as Redacted env values → `secret_text`).
-    keyBase64: reveal(props.keyBase64),
-    keyJwk: reveal(props.keyJwk),
+    keyBase64: props.keyBase64,
+    keyJwk: props.keyJwk,
   }),
   toWorkerBinding: (binding) => ({
     type: "secret_key",
