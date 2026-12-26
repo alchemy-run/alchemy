@@ -11692,15 +11692,15 @@ importers:
       '@alchemy.run/sql':
         specifier: workspace:*
         version: link:../sql
-      '@distilled.cloud/aws':
-        specifier: workspace:*
-        version: link:../../submodules/distilled/packages/aws
       '@distilled.cloud/core':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/core
       '@distilled.cloud/fly-io':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/fly-io
+      '@distilled.cloud/s3':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/s3
       rolldown:
         specifier: 'catalog:'
         version: 1.2.16
