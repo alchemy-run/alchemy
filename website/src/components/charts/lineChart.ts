@@ -102,14 +102,13 @@ export const renderLineChart = (spec: LineChartSpec): string => {
       );
     });
     out.push(`</g>`);
-    const [lastX, lastY] = s.points[s.points.length - 1]!;
+    const [, lastY] = s.points[s.points.length - 1]!;
     const [ex, ey] = pts[pts.length - 1]!;
     ends.push({
       x: ex,
       y: ey,
       text: `${spec.prefix ?? ""}${lastY}${spec.unit ? ` ${spec.unit}` : ""}`,
     });
-    void lastX;
   });
   for (const end of ends) {
     const clash = ends.some(

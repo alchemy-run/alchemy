@@ -98,7 +98,7 @@ export const ToolbeltProvider = () =>
     read: Effect.fn(function* ({ id, olds, output }) {
       const name = output?.name ?? olds.name ?? (yield* physicalName(id));
       const observed = yield* observe(name);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;
@@ -128,7 +128,10 @@ export const ToolbeltProvider = () =>
       if (added.length > 0) yield* DO.addToolbeltTools({ name, tools: added });
       if (removed.length > 0) yield* DO.deleteToolbeltTools({ name, tools: removed });
       const final = yield* observe(name);
-      return toAttrs(Option.getOrElse(final, () => observed.value));
+      return final.pipe(
+        Option.getOrElse(() => observed.value),
+        toAttrs,
+      );
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* ignoreNotFound(DO.deleteToolbelt({ name: output.name }));

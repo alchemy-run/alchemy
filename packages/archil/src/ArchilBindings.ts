@@ -93,7 +93,7 @@ export const ApiAccess = Effect.gen(function* () {
     const layer = Layer.mergeAll(Layer.succeed(Credentials, credentials), FetchHttpClient.layer);
     const { run, stream } = runnerOf(layer);
     // Object calls carry the same API key to the disk's S3-compatible API.
-    const s3 = runnerOf(Layer.provideMerge(Objects.layerS3(), layer));
+    const s3 = Objects.layerS3().pipe(Layer.provideMerge(layer), runnerOf);
     const objects = Object.assign(s3.run, { stream: s3.stream }) as unknown as ObjectsRunner;
     return Object.assign(run, { stream, objects }) as unknown as Authorize;
   });

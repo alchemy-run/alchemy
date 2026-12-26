@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { ServerlessCluster } from "./ServerlessCluster.ts";
 
 export type MSKRecord = import("aws-lambda").MSKRecord;
@@ -95,7 +96,7 @@ export type KafkaEventSourceService = <StreamReq = never, Req = never>(
   cluster: ServerlessCluster,
   props: KafkaEventSourceProps,
   process: (stream: Stream.Stream<MSKRecord, never, StreamReq>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Subscribe a runtime to records from one or more topics on an MSK

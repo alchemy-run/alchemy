@@ -1,6 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Destination } from "./Destination.ts";
 
 /**
@@ -42,7 +43,7 @@ export type WirelessUplinkHandlerFn<Req = never> = (
 export type DestinationEventSourceService = <Req = never>(
   destination: Destination,
   process: WirelessUplinkHandlerFn<Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting an IoT Wireless {@link Destination} to the
@@ -125,6 +126,6 @@ export const DestinationEventSource = Binding.Service<DestinationEventSource>(
 export function consumeUplinks<Req = never>(
   destination: Destination,
   process: WirelessUplinkHandlerFn<Req>,
-): Effect.Effect<void, never, DestinationEventSource> {
+): Effect.Effect<void, never, DestinationEventSource | HandlerRequirements<Req>> {
   return DestinationEventSource.use((source) => source(destination, process));
 }
