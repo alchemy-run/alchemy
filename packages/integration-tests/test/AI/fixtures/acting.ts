@@ -101,13 +101,17 @@ export const tellerRoutes = Effect.gen(function* () {
     const text = url.searchParams.get("text") ?? "";
     const session = teller.get(key);
     const asked = (
-      ask: Effect.Effect<AI.Reply, AI.HarnessError | AI.NotStarted, Alchemy.RuntimeContext>,
+      ask: Effect.Effect<
+        AI.Reply,
+        AI.HarnessError | AI.NotStarted | AI.TurnFailed,
+        Alchemy.RuntimeContext
+      >,
     ) => {
       const before = metered.length;
       return ask.pipe(
         Effect.map((reply) => ({ text: reply.text, metered: metered.slice(before) })),
         // A refusal is what a case asks about: answer with it.
-        Effect.catchTag("HarnessError", (error) =>
+        Effect.catchTag("TurnFailed", (error) =>
           Effect.succeed({ refused: error.message, metered: metered.slice(before) }),
         ),
       );

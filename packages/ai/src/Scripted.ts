@@ -129,7 +129,11 @@ export const scripted = <Service, As, R = never>(
           send: (text, options) => Effect.asVoid(turn(text, options?.requestId)),
           steer: (text, options) => Effect.asVoid(turn(text, options?.requestId)),
           prompt: (text, options) =>
-            Effect.map(turn(text, options?.requestId), (reply) => ({ text: reply })),
+            Effect.map(turn(text, options?.requestId), (reply) => ({
+              text: reply,
+              // A scripted answer always ends its turn.
+              stopReason: "end_turn" as const,
+            })),
           withdraw: () => Effect.void,
           interrupt: Effect.void,
           state: state as Session["state"],

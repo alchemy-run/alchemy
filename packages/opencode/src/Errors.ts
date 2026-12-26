@@ -7,6 +7,14 @@ import * as Data from "effect/Data";
 export class OpenCodeError extends Data.TaggedError("OpenCodeError")<{
   readonly message: string;
   readonly cause?: unknown;
+  /**
+   * Set when OpenCode ran a prompt and it did not succeed: the model
+   * `failed`, the prompt was `interrupted`, or the answer was `truncated`,
+   * still past the model's output limit after OpenCode had it go on twice.
+   */
+  readonly outcome?: "failed" | "interrupted" | "truncated";
+  /** What the model wrote of a `truncated` answer. */
+  readonly text?: string;
 }> {}
 
 /** A tool or model named in a call is not on this harness. */

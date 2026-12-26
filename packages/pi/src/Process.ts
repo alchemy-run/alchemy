@@ -1,4 +1,5 @@
 import {
+  EngineTurnFailed,
   HarnessError,
   makeHarness,
   memoryValues,
@@ -25,7 +26,15 @@ import type * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import { Harness, type Conversation, type Enabled, type Listed } from "./Harness.ts";
-import { inFlight, liveOf, NOTHING, stoppedOf, usageOf } from "./Live.ts";
+import {
+  inFlight,
+  liveOf,
+  NOTHING,
+  stopOfAnswer,
+  stopOfFailure,
+  stoppedOf,
+  usageOf,
+} from "./Live.ts";
 import { Storage } from "./Storage.ts";
 
 const failed = (error: PiError | NotOnHarness | ConversationNotFound) =>
@@ -38,6 +47,22 @@ const failed = (error: PiError | NotOnHarness | ConversationNotFound) =>
           : error.message,
     cause: error,
   });
+
+/** A message Pi settled without an answer: why, in Pi's own words where it has some. */
+const unanswered = (reason: string, detail: unknown) => {
+  const stopReason = stopOfFailure(reason);
+  return new EngineTurnFailed({
+    stopReason,
+    message:
+      stopReason === "cancelled"
+        ? "The turn was interrupted."
+        : stopReason === "max_turn_requests"
+          ? `The turn ran out of tool rounds${typeof detail === "string" ? ` (${detail})` : ""}.`
+          : typeof detail === "string"
+            ? detail
+            : `Pi ended the turn without an answer (${reason}).`,
+  });
+};
 
 /** The text of a message's content: a string, or its text parts. */
 const textOf = (content: unknown): string =>
@@ -239,17 +264,21 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                 prompt: (text, sent) =>
                   Effect.gen(function* () {
                     const { conversation, submission } = yield* submit(text, sent);
-                    yield* Effect.mapError(submission.wait, failed);
-                    const { messages } = yield* Effect.mapError(conversation.context, failed);
-                    const answer = messages.findLast((message) => message.role === "assistant");
-                    return {
-                      text:
-                        answer?.role === "assistant"
-                          ? answer.content
-                              .flatMap((part) => (part.type === "text" ? [part.text] : []))
-                              .join("")
-                          : "",
-                    };
+                    const settled = yield* Effect.mapError(submission.wait, failed);
+                    if (settled.status === "unanswered") {
+                      return yield* unanswered(settled.reason, settled.detail);
+                    }
+                    // The entry that answered this message, whatever was said since.
+                    const [entry] = yield* conversation
+                      .entries({
+                        after: ((settled.answer ?? settled.entry) - 1) as EntryId,
+                        limit: 1,
+                      })
+                      .pipe(Effect.mapError(failed));
+                    const answer = entry?.model?.findLast(
+                      (message) => message.role === "assistant",
+                    );
+                    return { text: textOf(answer?.content), stopReason: stopOfAnswer(answer) };
                   }),
                 // Pi's abort also withdraws what is queued.
                 interrupt: whenStarted((conversation) => conversation.abort(), undefined),

@@ -49,6 +49,7 @@ const call = Effect.fn(function* (
     );
   return (yield* response.json) as {
     readonly text?: string;
+    readonly stopReason?: AI.StopReason;
     readonly messages?: string;
   };
 });
@@ -431,6 +432,54 @@ for (const harness of ["pi", "opencode"] as const) {
           expect(stopped.stopReason).toBe("cancelled");
           const first = yield* call(`${harness}/Waiter/paused-1/status`);
           expect(JSON.parse(first.messages!).stopReason).toBe("cancelled");
+        }),
+        { timeout: 180_000 },
+      );
+
+      test(
+        "a prompt whose turn is stopped fails, and says it was cancelled",
+        Effect.gen(function* () {
+          const waiting = yield* Effect.forkChild(
+            call(`${harness}/Waiter/paused-2/fail`, {
+              text: "Pause for 8 seconds.",
+              requestId: "a",
+            }),
+          );
+          yield* call(`${harness}/Waiter/paused-2/state`).pipe(
+            Effect.map(({ messages }) => JSON.parse(messages!) as AI.SessionState),
+            Effect.repeat({
+              schedule: Schedule.spaced("250 millis"),
+              until: (state) =>
+                state.live?.tools.some((tool) => tool.status === "in_progress") === true,
+              times: 60,
+            }),
+          );
+          yield* call(`${harness}/Waiter/paused-2/interrupt`);
+          const { messages } = yield* Fiber.join(waiting);
+          expect(JSON.parse(messages!)).toMatchObject({
+            _tag: "TurnFailed",
+            process: "Waiter",
+            key: "paused-2",
+            stopReason: "cancelled",
+          });
+        }),
+        { timeout: 180_000 },
+      );
+
+      test(
+        "a reply says whether the answer was cut short",
+        Effect.gen(function* () {
+          const whole = yield* call(`${harness}/Writer/whole-1/prompt`, {
+            text: "Write the word ok.",
+            requestId: "a",
+          });
+          expect(whole.stopReason).toBe("end_turn");
+          const cut = yield* call(`${harness}/Counter/cut-1/brief`, {
+            text: "Count.",
+            requestId: "a",
+          });
+          expect(cut.stopReason).toBe("max_tokens");
+          expect(cut.text).toContain("1");
         }),
         { timeout: 180_000 },
       );

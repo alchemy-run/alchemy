@@ -20,6 +20,7 @@ import {
   WhoAmILive,
 } from "../acting.ts";
 import { Pusher, PusherLive, PushLive, pushing } from "../pushing.ts";
+import { stopping } from "../stopping.ts";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
@@ -212,6 +213,11 @@ export default AgentCoreHarnessFunction.make(
             yield* session.prompt(url.searchParams.get("text")!),
           );
         }
+        if (action === "stop") {
+          return yield* HttpServerResponse.json(
+            yield* stopping(session, url.searchParams.get("text")!, url.searchParams.get("next")!),
+          );
+        }
         if (action === "history") {
           return yield* HttpServerResponse.json(yield* session.history({ take: 200 }));
         }
@@ -221,7 +227,7 @@ export default AgentCoreHarnessFunction.make(
         }
         return HttpServerResponse.text("not found", { status: 404 });
       }).pipe(
-        Effect.catchTag("HarnessError", (error) =>
+        Effect.catchTag(["TurnFailed", "HarnessError"], (error) =>
           HttpServerResponse.json({ error: error.message }, { status: 502 }),
         ),
         Effect.orDie,

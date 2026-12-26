@@ -121,7 +121,8 @@ export const recording = () => {
             steer: (text, sent) => submit(text, sent, true),
             // Nothing is ever queued: a message is stored at once.
             withdraw: () => Effect.void,
-            prompt: (text, sent) => Effect.as(submit(text, sent), { text: `echo: ${text}` }),
+            prompt: (text, sent) =>
+              Effect.as(submit(text, sent), { text: `echo: ${text}`, stopReason: "end_turn" }),
             interrupt: Effect.sync(() => {
               const session = sessions.get(name);
               if (session !== undefined) session.interrupts++;

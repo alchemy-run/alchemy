@@ -130,6 +130,15 @@ describe("what an OpenCode session's log has in flight", { tags }, () => {
       expect(ended("stop")).toEqual({ stopReason: "end_turn" });
       expect(ended("length")).toEqual({ stopReason: "max_tokens" });
       expect(ended("content-filter")).toEqual({ stopReason: "refusal" });
+      // OpenCode has a cut-off model go on twice, then gives up with an error of its own.
+      expect(
+        after(
+          event("session.step.ended", { finish: "length" }),
+          event("session.execution.failed", {
+            error: { type: "output-limit", message: "Response still truncated" },
+          }),
+        ).stopped,
+      ).toEqual({ stopReason: "max_tokens" });
     }),
   );
 

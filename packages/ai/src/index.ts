@@ -57,6 +57,7 @@ export {
   NotStarted,
   Process,
   Self,
+  TurnFailed,
   type AnyProcess,
   type InlineProcess,
   type Mentionable,

@@ -157,6 +157,21 @@ export const usageOf = (
   return used > 0 && size !== undefined ? { used, size } : undefined;
 };
 
+/** How an answer ended: whole, cut short, or refused. */
+export const stopOfAnswer = (
+  answer: { readonly stopReason: string; readonly rawStopReason?: string } | undefined,
+): "end_turn" | "max_tokens" | "refusal" =>
+  // The model ran out of the tokens one answer may have, or would not answer.
+  answer?.stopReason === "length"
+    ? "max_tokens"
+    : answer?.rawStopReason === "content-filter"
+      ? "refusal"
+      : "end_turn";
+
+/** How a run that ended without an answer ended, by the reason Pi gives. */
+export const stopOfFailure = (reason: string): "cancelled" | "max_turn_requests" | "error" =>
+  reason === "aborted" ? "cancelled" : reason === "turn_limit" ? "max_turn_requests" : "error";
+
 /** How a conversation's newest run ended. */
 export interface Stopped {
   readonly stopReason: StopReason;
@@ -174,13 +189,10 @@ export const stoppedOf = (view: ConversationView): Stopped | undefined => {
   const failed = (view.docs["pi.live"] as LiveState | undefined)?.runFailure;
   if (failed === undefined || failed.reason === "reset" || failed.reason === "nothing_to_answer") {
     if (view.entries.length === 0 && view.before === undefined) return undefined;
-    const answer = newestAnswer(view);
-    // The model ran out of the tokens one answer may have, or would not answer.
-    if (answer?.stopReason === "length") return { stopReason: "max_tokens" };
-    if (answer?.rawStopReason === "content-filter") return { stopReason: "refusal" };
-    return { stopReason: "end_turn" };
+    return { stopReason: stopOfAnswer(newestAnswer(view)) };
   }
-  if (failed.reason === "aborted") return { stopReason: "cancelled" };
-  if (failed.reason === "turn_limit") return { stopReason: "max_turn_requests" };
-  return { stopReason: "error", ...(failed.detail === undefined ? {} : { error: failed.detail }) };
+  const stopReason = stopOfFailure(failed.reason);
+  return stopReason === "error" && failed.detail !== undefined
+    ? { stopReason, error: failed.detail }
+    : { stopReason };
 };

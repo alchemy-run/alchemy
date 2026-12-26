@@ -18,6 +18,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as CodingToolTags from "../CodingTools.ts";
 import {
+  EngineTurnFailed,
   grantsOf,
   HarnessError,
   makeHarness,
@@ -27,6 +28,7 @@ import {
   type EngineSession,
   type EngineValues,
   type Harness,
+  type Reply,
   type SessionEvent,
 } from "../Harness.ts";
 import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
@@ -172,14 +174,70 @@ const pendingCalls = (events: ReadonlyArray<Event>): ReadonlyArray<Event> => {
   return [];
 };
 
+const isRunning = (event: Event) => event.type === "session.status_running";
+
+/** Whether an event ends a turn. A turn that waits for a tool of the host's has not ended. */
+const endsTurn = (event: Event): boolean =>
+  event.type === "session.status_terminated" ||
+  event.type === "session.deleted" ||
+  (event.type === "session.status_idle" && stopReason(event).type !== "requires_action");
+
+/**
+ * The answer of the newest turn that ended since the message `anchor`, or
+ * how that turn failed. A message sent while a turn was being interrupted
+ * has the end of that turn after it too: its own is the newest.
+ */
+const replyOf = (
+  events: ReadonlyArray<Event>,
+  anchor: string | undefined,
+): Effect.Effect<Reply, EngineTurnFailed> => {
+  let turn: ReadonlyArray<Event> = [];
+  let current: Array<Event> = [];
+  for (const event of events.slice(events.findIndex((event) => event.id === anchor) + 1)) {
+    current.push(event);
+    if (!endsTurn(event)) continue;
+    // A session that is terminated once its turn is over ends no other turn.
+    const ran = event.type === "session.status_idle" || current.some(isRunning);
+    if (ran || turn.length === 0) turn = current;
+    current = [];
+  }
+  const failure = (stopReason: EngineTurnFailed["stopReason"], message: string) =>
+    Effect.fail(new EngineTurnFailed({ stopReason, message: `Claude Managed Agents: ${message}` }));
+  // The service ends an interrupted turn as it does an answered one. An
+  // interrupt before the turn's message was for an idle session.
+  const interrupted = turn.findLastIndex((event) => event.type === "user.interrupt");
+  if (interrupted > turn.findLastIndex((event) => event.type === "user.message")) {
+    return failure("cancelled", "the turn was interrupted");
+  }
+  const end = turn.at(-1);
+  const reason = end === undefined ? undefined : stopReason(end).type;
+  const said = turn.findLast((event) => event.type === "agent.message");
+  const error = turn.findLast((event) => event.type === "session.error")?.error as
+    | { readonly message?: unknown }
+    | undefined;
+  // A session is also terminated once its work is complete.
+  const answered =
+    reason === "end_turn" ||
+    (end?.type === "session.status_terminated" && error === undefined && said !== undefined);
+  return answered
+    ? Effect.succeed({
+        text: said === undefined ? "" : textOf(said.content),
+        stopReason: "end_turn",
+      })
+    : failure(
+        "error",
+        str(error?.message) || `the turn ended with ${reason ?? end?.type ?? "no answer"}`,
+      );
+};
+
 /** Whether the turn that began with the event `anchor` is over. */
 const turnEnded = (events: ReadonlyArray<Event>, anchor: string | undefined): boolean => {
   const from = anchor === undefined ? 0 : events.findIndex((event) => event.id === anchor) + 1;
   for (let i = events.length - 1; i >= from; i--) {
     const event = events[i]!;
     if (event.type === "session.status_running") return false;
-    if (event.type === "session.status_terminated" || event.type === "session.deleted") return true;
-    if (event.type === "session.status_idle") return stopReason(event).type !== "requires_action";
+    if (event.type === "session.status_idle") return endsTurn(event);
+    if (endsTurn(event)) return true;
   }
   return false;
 };
@@ -293,7 +351,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
     };
 
     const ids = new Map<string, string>();
-    const driving = new Map<string, Fiber.Fiber<void, HarnessError>>();
+    const driving = new Map<string, Fiber.Fiber<ReadonlyArray<Event>, HarnessError>>();
     const requests = new Set<string>();
 
     const values: EngineValues =
@@ -424,9 +482,12 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
        * Follow the turn that began with `anchor` until it ends, answering
        * the custom tool calls it stops for. It keeps nothing: started again
        * after anything, it finds where the turn stands from the events.
+       * Gives the session's events up to the turn's end.
        */
-      const drive = (id: string, anchor: string | undefined): Effect.Effect<void, HarnessError> =>
-        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- every step is given the context it runs with
+      const drive = (
+        id: string,
+        anchor: string | undefined,
+      ): Effect.Effect<ReadonlyArray<Event>, HarnessError, RuntimeContext> =>
         Effect.gen(function* () {
           const context = yield* base;
           while (true) {
@@ -445,7 +506,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
             const calls = pendingCalls(events);
             if (calls.length === 0 && turnEnded(events, anchor)) {
               yield* Fiber.interrupt(listening);
-              return;
+              return events;
             }
             if (calls.length > 0) {
               yield* Fiber.interrupt(listening);
@@ -458,7 +519,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
             yield* Deferred.await(stopped).pipe(Effect.timeoutOption("30 seconds"));
             yield* Fiber.interrupt(listening);
           }
-        }).pipe(Effect.mapError(failed)) as Effect.Effect<void, HarnessError>;
+        }).pipe(Effect.mapError(failed));
 
       const userTexts = (events: ReadonlyArray<Event>) =>
         events
@@ -514,7 +575,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
           });
         if (sent?.requestId !== undefined && !(yield* claim(id, sent.requestId, text))) {
           // Sent before, perhaps by a host that is gone: its turn is followed from here.
-          return driving.get(name) ?? (yield* follow(undefined));
+          return { turn: driving.get(name) ?? (yield* follow(undefined)), anchor: undefined };
         }
         // The service calls the model for every round of the turn: the
         // model's middleware runs here, around handing it the message.
@@ -524,8 +585,18 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
             Effect.mapError(failed),
             throughModel(guards.get((sent?.model ?? session.model).modelName), values, id),
           );
-        return yield* follow(stored.at(-1)?.id);
+        const anchor = stored.at(-1)?.id;
+        return { turn: yield* follow(anchor), anchor };
       });
+
+      /** Store a message, without waiting for its turn. A middleware's refusal stores nothing. */
+      const store = (text: string, sent: Parameters<typeof submit>[1]) =>
+        submit(text, sent).pipe(
+          Effect.asVoid,
+          Effect.catchTag("EngineTurnFailed", ({ message }) =>
+            Effect.fail(new HarnessError({ message })),
+          ),
+        );
 
       const entries = (events: ReadonlyArray<Event>): ReadonlyArray<SessionEntry> => {
         const names = new Map<string, string>();
@@ -539,18 +610,15 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
       return {
         exists: Effect.map(lookup, (id) => id !== undefined),
         open: (opened) => ensure(opened?.model ?? session.model),
-        send: (text, sent) => Effect.asVoid(submit(text, sent)),
+        send: store,
         // The service gives a message sent mid-turn to the turn at its next step.
-        steer: (text, sent) => Effect.asVoid(submit(text, sent)),
+        steer: store,
         // Once stored, a message is the service's: it cannot be taken back.
         withdraw: () => Effect.void,
         prompt: (text, sent) =>
           Effect.gen(function* () {
-            yield* Fiber.join(yield* submit(text, sent));
-            const id = (yield* lookup)!;
-            const events = yield* listed(id).pipe(Effect.mapError(failed));
-            const said = events.findLast((event) => event.type === "agent.message");
-            return { text: said === undefined ? "" : textOf(said.content) };
+            const { turn, anchor } = yield* submit(text, sent);
+            return yield* replyOf(yield* Fiber.join(turn), anchor);
           }),
         interrupt: Effect.gen(function* () {
           const id = yield* lookup;
