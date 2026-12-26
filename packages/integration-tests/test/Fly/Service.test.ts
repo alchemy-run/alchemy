@@ -1,3 +1,4 @@
+import { fileURLToPath, pathToFileURL } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Fly from "@alchemy.run/fly";
 import { resolveOrgSlug } from "@alchemy.run/fly/Environment";
@@ -9,12 +10,18 @@ import { Query } from "@distilled.cloud/core/query";
 import { Credentials } from "@distilled.cloud/fly-io";
 import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { resolveMainPath } from "alchemy/Bundle/TempRoot";
+import * as Drift from "alchemy/Drift";
+import * as Gateway from "alchemy/Gateway";
 import * as Provider from "alchemy/Provider";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
@@ -157,8 +164,10 @@ describe.concurrent("Service", () => {
         expect(fetched.state).toEqual("started");
         expect(fetched.config?.metadata?.["alchemy.type"]).toEqual("Fly.Service");
         expect(fetched.config?.metadata?.["alchemy.stack"]).toEqual(expect.any(String));
-        expect(fetched.config?.image).toEqual(expect.stringContaining("registry.fly.io/"));
-        expect(fetched.config?.image).toEqual(expect.stringContaining(deployed.api.code.hash));
+        expect(deployed.app.internalNumericId).toEqual(expect.any(Number));
+        expect(fetched.config?.image).toEqual(
+          `registry.fly.io/${deployed.app.appName}:code-${deployed.api.code.hash}-${deployed.app.internalNumericId}`,
+        );
         expect(fetched.config?.mounts?.[0]?.path).toEqual(VOLUME_PATH);
         expect(fetched.config?.mounts?.[0]?.volume).toEqual(deployed.api.mounts[0]?.volumeId);
         expect(fetched.config?.metadata?.["alchemy.replica"]).toEqual("0");
@@ -488,7 +497,7 @@ describe.concurrent("Service", () => {
   );
 
   test.provider(
-    "a Service keeps an explicit App name longer than 30 characters",
+    "a Service keeps an explicit App name longer than 30 characters and repairs out-of-band image drift",
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
@@ -504,9 +513,56 @@ describe.concurrent("Service", () => {
         const redeployed = yield* stack.deploy(Echo({ name }));
         expect(redeployed.machineId).toEqual(owned.machineId);
 
+        // Out-of-band image drift on an unchanged code.hash repairs back to the
+        // exact Alchemy image tag rather than keeping the drifted image.
+        const app = yield* machines.getApp({ app_name: name });
+        expect(app.internal_numeric_id).toEqual(expect.any(Number));
+        const expectedImage = `registry.fly.io/${name}:code-${owned.code.hash}-${app.internal_numeric_id}`;
+        const beforeDrift = yield* machines.getMachine({
+          app_name: name,
+          machine_id: owned.machineId,
+        });
+        expect(beforeDrift.config?.image).toEqual(expectedImage);
+        yield* machines.updateMachine({
+          app_name: name,
+          machine_id: owned.machineId,
+          config: {
+            ...beforeDrift.config,
+            image:
+              "docker-hub-mirror.fly.io/library/nginx@sha256:7396be67b6f53012a5cf955fa9040619294c25ccacf11e22af5de1b572fc756e",
+          },
+        });
+        const drifted = yield* machines
+          .getMachine({ app_name: name, machine_id: owned.machineId })
+          .pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("2 seconds"),
+              times: 10,
+              until: (machine) =>
+                machine.state === "started" && machine.image_ref?.registry !== "registry.fly.io",
+            }),
+          );
+        expect(drifted.image_ref?.registry).not.toEqual("registry.fly.io");
+
+        const repaired = yield* Drift.repair({ name: stack.name, stage: stack.stage }).pipe(
+          Effect.provide(stack.state),
+        );
+        expect(repaired.resources.Echo?.action).toBe("repaired");
+        const afterRepair = yield* machines.getMachine({
+          app_name: name,
+          machine_id: owned.machineId,
+        });
+        expect(afterRepair.config?.image).toEqual(expectedImage);
+        expect(yield* getText(owned.url!)).toEqual(ECHO_BODY);
+
         yield* stack.destroy();
         expect(yield* appGone(name)).toBe(true);
-      }).pipe(logLevel),
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
     { tags: ownedTags, timeout: 300_000 },
   );
 
@@ -1619,5 +1675,64 @@ describe.concurrent("Service", () => {
         expect(yield* appGone(deployed.site.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 300_000 },
+  );
+
+  test.provider(
+    "SandboxGateway resolves its entry under a directory containing spaces",
+    (stack) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "fly-sandbox-gateway-" });
+          const spaceDir = path.join(tmp, "fly gateway space");
+          const flyPkgDir = fileURLToPath(new URL("../../../fly", import.meta.url));
+          const flySrcDir = path.join(flyPkgDir, "src");
+          yield* fs.makeDirectory(spaceDir, { recursive: true });
+          yield* fs.symlink(path.join(flyPkgDir, "node_modules"), path.join(tmp, "node_modules"));
+          yield* fs.copy(
+            path.join(flySrcDir, "SandboxGateway.ts"),
+            path.join(spaceDir, "SandboxGateway.ts"),
+          );
+          yield* fs.copy(
+            path.join(flySrcDir, "SandboxGatewayEntry.ts"),
+            path.join(spaceDir, "SandboxGatewayEntry.ts"),
+          );
+          yield* fs.symlink(path.join(flySrcDir, "Service.ts"), path.join(spaceDir, "Service.ts"));
+
+          const modUrl = pathToFileURL(path.join(spaceDir, "SandboxGateway.ts")).href;
+          const loaded = (yield* Effect.tryPromise(() => import(modUrl))) as {
+            SandboxGateway: typeof Fly.SandboxGateway;
+          };
+
+          const Box = Fly.Sprite(
+            "Box",
+            { main: import.meta.url },
+            Effect.gen(function* () {
+              yield* Gateway.Gateway;
+              return {};
+            }).pipe(Effect.provide(loaded.SandboxGateway())),
+          );
+
+          const plan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Box;
+            }),
+          );
+
+          const gatewayService = Object.values(plan.resources).find(
+            (node) => node.resource.Type === "Fly.Service",
+          );
+          const main = (gatewayService?.resource.Props as { main?: string } | undefined)?.main;
+          expect(main).toEqual(expect.any(String));
+          const resolved = yield* resolveMainPath(main ?? "");
+          const expected = yield* fs.realPath(path.join(spaceDir, "SandboxGatewayEntry.ts"));
+          expect(resolved).toEqual(expected);
+        }),
+      ).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:service", "provider:fly:sprite", "live"],
+      timeout: 30_000,
+    },
   );
 });

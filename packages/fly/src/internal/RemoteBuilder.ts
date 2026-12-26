@@ -39,18 +39,26 @@ const HEALTH_INTERVAL = Duration.seconds(5);
 const MAX_PENDING_POLLS = 240;
 /** How often, and how long, to wait for the builder's push to reach `registry.fly.io`. */
 const UPSTREAM_POLL = Duration.seconds(2);
-const MAX_UPSTREAM_POLLS = 30;
+const MAX_UPSTREAM_POLLS = 24;
+const UPSTREAM_TIMEOUT = Duration.seconds(60);
 /** Pushes of one image before giving up on it reaching the registry. */
-const MAX_PUSHES = 3;
+const MAX_PUSHES = 2;
 /**
  * A remote build that prints nothing for this long is stuck: Depot sometimes
  * hands out a BuildKit machine that accepts the build and never progresses.
  */
 const BUILD_STALL = Duration.minutes(2);
-/** Builds of one image, each on a fresh builder, before giving up. */
+/** Remote build sessions for one image before giving up. */
 const MAX_BUILDS = 3;
-/** One check that the pushed tag reached the registry. */
-const INSPECT_TIMEOUT = Duration.seconds(30);
+
+const REGISTRY_HTTP_TIMEOUT = Duration.seconds(15);
+
+const OCI_MANIFEST_ACCEPT = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+].join(", ");
 
 export class RemoteBuilderError extends Data.TaggedError("Fly.RemoteBuilderError")<{
   operation: string;
@@ -97,6 +105,75 @@ const depot = Effect.fn(function* <A>(
 const basicAuth = ({ username, password }: RegistryCredentials) =>
   Base64.encode(`${username}:${Redacted.value(password)}`);
 
+const registryAuthHeader = (registry: RegistryCredentials) => `Basic ${basicAuth(registry)}`;
+
+export const formatCodeImageTag = (codeHash: string, internalNumericId?: number): string =>
+  internalNumericId !== undefined ? `code-${codeHash}-${internalNumericId}` : `code-${codeHash}`;
+
+export const matchesCodeImageTag = (
+  tag: string,
+  codeHash: string,
+  internalNumericId?: number,
+): boolean => {
+  if (internalNumericId !== undefined) {
+    return tag === formatCodeImageTag(codeHash, internalNumericId);
+  }
+  const base = formatCodeImageTag(codeHash);
+  if (tag === base) return true;
+  return tag.startsWith(`${base}-`) && /^\d+$/.test(tag.slice(base.length + 1));
+};
+
+const parseRegistryRef = (
+  imageRef: string,
+  server: string,
+): { readonly repo: string; readonly tag: string } | undefined => {
+  const prefix = `${server}/`;
+  if (!imageRef.startsWith(prefix)) return undefined;
+  const rest = imageRef.slice(prefix.length);
+  if (rest.includes("@")) return undefined;
+  const colon = rest.lastIndexOf(":");
+  if (colon <= 0 || colon === rest.length - 1) return undefined;
+  return { repo: rest.slice(0, colon), tag: rest.slice(colon + 1) };
+};
+
+// Direct HttpClient call to Fly's OCI Distribution Registry v2 endpoint
+// (`registry.fly.io`, not part of Fly's Machines or GraphQL APIs).
+export const remoteTagExists = (
+  imageRef: string,
+  registry: RegistryCredentials,
+): Effect.Effect<boolean, RemoteBuilderError, HttpClient.HttpClient> => {
+  const parsed = parseRegistryRef(imageRef, registry.server);
+  if (parsed === undefined) return Effect.succeed(false);
+  return Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client
+      .execute(
+        HttpClientRequest.head(
+          `https://${registry.server}/v2/${parsed.repo}/manifests/${parsed.tag}`,
+        ).pipe(
+          HttpClientRequest.setHeader("Authorization", registryAuthHeader(registry)),
+          HttpClientRequest.setHeader("Accept", OCI_MANIFEST_ACCEPT),
+        ),
+      )
+      .pipe(Effect.timeout(REGISTRY_HTTP_TIMEOUT));
+    if (response.status === 200) return true;
+    if (response.status === 404) return false;
+    if (response.status === 401 || response.status === 403) {
+      return yield* new RemoteBuilderError({
+        operation: "registry",
+        message: `${registry.server} rejected credentials for ${imageRef} (HTTP ${response.status})`,
+      });
+    }
+    if (response.status === 408 || response.status === 429 || response.status >= 500) {
+      return false;
+    }
+    return yield* new RemoteBuilderError({
+      operation: "registry",
+      message: `unexpected HTTP ${response.status} checking ${imageRef} on ${registry.server}`,
+    });
+  }).pipe(Effect.catchTag(["HttpClientError", "TimeoutError"], () => Effect.succeed(false)));
+};
+
 const platformOf = (platform: string) =>
   /arm|aarch/.test(platform) ? "BUILDER_PLATFORM_ARM64" : "BUILDER_PLATFORM_AMD64";
 
@@ -122,11 +199,14 @@ const acquireConnection = Effect.fn(function* (
   });
 });
 
-/** Start (or reuse) the app's Depot remote builder; `buildToken` is Redacted. */
-const ensureDepotRemoteBuilder = Query.fn((appName: string) => {
-  const payload = Fly.ensureDepotRemoteBuilder({ input: { appName, builderScope: "app" } });
-  return { buildId: payload.buildId, buildToken: payload.buildToken };
-});
+/** Start (or reuse) a Depot remote builder; `buildToken` is Redacted. */
+const ensureDepotRemoteBuilder = (appName: string, builderScope: "organization" | "app") =>
+  Query.fn(() => {
+    const payload = Fly.ensureDepotRemoteBuilder({
+      input: { appName, builderScope },
+    });
+    return { buildId: payload.buildId, buildToken: payload.buildToken };
+  })();
 
 interface RemoteBuildInput {
   docker: Docker["Service"];
@@ -138,29 +218,43 @@ interface RemoteBuildInput {
   note?: (message: string) => Effect.Effect<void>;
 }
 
+const isRetryableBuildError = (
+  error: Effect.Error<ReturnType<typeof buildOnce>>,
+): error is RemoteBuilderError =>
+  error._tag === "Fly.RemoteBuilderError" && error.operation === "build";
+
 /**
  * Build `imageRef` from `contextDir` on a Fly remote builder and push it to
- * `registry` from there. A build that stalls is abandoned and run again on a
- * fresh builder.
+ * `registry` from there. A build that stalls is abandoned and retried in a
+ * new Depot build session.
  */
 export const buildOnRemoteBuilder = Effect.fn(function* (input: RemoteBuildInput) {
   const note = input.note ?? ((_message: string) => Effect.void);
-  return yield* buildOnce(input).pipe(
+  yield* note(`Building ${input.imageRef} on a Fly remote builder...`);
+  const attempt = yield* Ref.make(0);
+  yield* Ref.getAndUpdate(attempt, (n) => n + 1).pipe(
+    Effect.flatMap((n) => buildOnce(input, n === 0 ? "organization" : "app")),
     Effect.tapError((error) =>
-      error._tag === "Fly.RemoteBuilderError" && error.operation === "build"
-        ? note(`${error.message}; building ${input.imageRef} again on a fresh builder`)
+      isRetryableBuildError(error)
+        ? note(`${error.message}; retrying ${input.imageRef} in a new Depot build session`)
         : Effect.void,
     ),
     Effect.retry({
-      while: (error) => error._tag === "Fly.RemoteBuilderError" && error.operation === "build",
+      while: isRetryableBuildError,
       times: MAX_BUILDS - 1,
     }),
   );
 });
 
-const buildOnce = Effect.fn(function* (input: RemoteBuildInput) {
+const buildOnce = Effect.fn(function* (
+  input: RemoteBuildInput,
+  builderScope: "organization" | "app",
+) {
   const note = input.note ?? ((_message: string) => Effect.void);
-  const { buildId, buildToken: token } = yield* ensureDepotRemoteBuilder(input.appName);
+  const { buildId, buildToken: token } = yield* ensureDepotRemoteBuilder(
+    input.appName,
+    builderScope,
+  );
   if (buildId === null || token === null) {
     return yield* new RemoteBuilderError({
       operation: "ensureDepotRemoteBuilder",
@@ -257,26 +351,46 @@ const buildOnce = Effect.fn(function* (input: RemoteBuildInput) {
           }),
         }),
       );
-    const landed = input.docker
-      .run(["buildx", "imagetools", "inspect", "--raw", input.imageRef])
-      .pipe(
-        Effect.provideService(DockerEnvironment, {
-          DOCKER_AUTH_CONFIG: JSON.stringify({
-            auths: { [input.registry.server]: { auth: basicAuth(input.registry) } },
+    const landed = Effect.suspend(() => {
+      if (parseRegistryRef(input.imageRef, input.registry.server) === undefined) {
+        return Effect.fail(
+          new RemoteBuilderError({
+            operation: "registry",
+            message: `invalid registry image ref ${input.imageRef} for ${input.registry.server}`,
           }),
+        );
+      }
+      return remoteTagExists(input.imageRef, input.registry).pipe(
+        Effect.repeat({
+          schedule: Schedule.min([
+            Schedule.exponential("250 millis"),
+            Schedule.spaced(UPSTREAM_POLL),
+          ]),
+          until: (exists) => exists,
+          times: MAX_UPSTREAM_POLLS,
         }),
-        Effect.timeout(INSPECT_TIMEOUT),
-        Effect.retry({ schedule: Schedule.spaced(UPSTREAM_POLL), times: MAX_UPSTREAM_POLLS }),
-        Effect.mapError(
-          () =>
-            new RemoteBuilderError({
-              operation: "upload",
-              message: `${input.imageRef} did not reach ${input.registry.server} after ${MAX_PUSHES} pushes`,
-            }),
+        Effect.timeoutOrElse({
+          duration: UPSTREAM_TIMEOUT,
+          orElse: () => Effect.succeed(false),
+        }),
+        Effect.flatMap((exists) =>
+          exists
+            ? Effect.void
+            : Effect.fail(
+                new RemoteBuilderError({
+                  operation: "upload",
+                  message: `${input.imageRef} did not reach ${input.registry.server}`,
+                }),
+              ),
         ),
       );
+    });
+    const resetProgress = Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) => Ref.set(lastOutput, now)),
+    );
     const started = yield* Clock.currentTimeMillis;
-    yield* Effect.raceFirst(build, stalled).pipe(
+    yield* resetProgress.pipe(
+      Effect.andThen(Effect.raceFirst(build, stalled)),
       Effect.andThen(landed),
       Effect.tapError((error) =>
         error._tag === "Fly.RemoteBuilderError" && error.operation === "upload"
@@ -287,6 +401,14 @@ const buildOnce = Effect.fn(function* (input: RemoteBuildInput) {
         while: (error) => error._tag === "Fly.RemoteBuilderError" && error.operation === "upload",
         times: MAX_PUSHES - 1,
       }),
+      Effect.mapError((error) =>
+        error._tag === "Fly.RemoteBuilderError" && error.operation === "upload"
+          ? new RemoteBuilderError({
+              operation: "upload",
+              message: `${input.imageRef} did not reach ${input.registry.server} after ${MAX_PUSHES} pushes`,
+            })
+          : error,
+      ),
     );
     const waited = (yield* Clock.currentTimeMillis) - started;
     yield* note(`${input.imageRef} available on ${input.registry.server} after ${waited}ms`);
