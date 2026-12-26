@@ -6,14 +6,17 @@ import { Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { suitePartition } from "../suiteProject.ts";
+import { railwayApi } from "../limit.ts";
+import { fileProject } from "../suiteProject.ts";
 
-const { test } = Test.make({ providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayWebsiteCdnProject");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const origin = Effect.gen(function* () {
-  const { project, environment } = yield* suitePartition;
+  const { project, environment } = yield* sharedPartition;
   // A public domain must exist before Railway can enable CDN caching.
   const service = yield* Railway.Service("Origin", {
     project,

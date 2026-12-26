@@ -11,9 +11,12 @@ import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import { expectUrlContains } from "../../Cloudflare/Utils/Http.ts";
-import { suitePartition } from "../suiteProject.ts";
+import { railwayApi } from "../limit.ts";
+import { fileProject } from "../suiteProject.ts";
 
-const { test } = Test.make({ providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayWebsiteStaticSiteProject");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -50,7 +53,7 @@ test.provider(
 
       const deployed = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const site = yield* Railway.Website.StaticSite("Blog", {
             project,
             environment,
@@ -139,7 +142,7 @@ test.provider(
       });
 
       // A service the site takes over, still starting a command of its own.
-      const { environment } = yield* stack.deploy(suitePartition);
+      const { environment } = yield* sharedPartition;
       const name = `site-${environment.environmentId.slice(0, 8)}`;
       const existing = yield* createService({
         projectId: environment.projectId,
@@ -154,7 +157,7 @@ test.provider(
 
       const deployed = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           return yield* Railway.Website.StaticSite("Blog", {
             project,
             environment,

@@ -27,14 +27,17 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as pathe from "pathe";
 import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../Utils/Telemetry.ts";
+import { withSuitePartition } from "./fixtures/suite-env.ts";
 import TracedApi from "./fixtures/traced-api.ts";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { filePartition } from "./suiteProject.ts";
 
+const railwayProviders = Railway.providers();
 const { test } = Test.make({
   limit: railwayApi,
-  providers: Layer.mergeAll(Railway.providers(), Cloudflare.providers()),
+  providers: Layer.mergeAll(railwayProviders, Cloudflare.providers()),
 });
+const { sharedPartition } = filePartition(railwayProviders, "RailwayServicePartition");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -188,7 +191,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Api", {
             project,
             environment,
@@ -273,7 +276,7 @@ test.provider(
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Api", {
             project,
             environment,
@@ -314,7 +317,7 @@ test.provider(
 
       const privateUpdate = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Api", {
             project,
             environment,
@@ -343,7 +346,7 @@ test.provider(
 
       const publicUpdate = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Api", {
             project,
             environment,
@@ -428,7 +431,7 @@ test.provider(
 
       const publicWithForeignDomain = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Api", {
             project,
             environment,
@@ -445,7 +448,7 @@ test.provider(
 
       const privateWithForeignDomain = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Api", {
             project,
             environment,
@@ -497,7 +500,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const worker = yield* Railway.Service("Worker", {
             project,
             environment,
@@ -526,7 +529,7 @@ test.provider(
       // generated domain.
       const refreshed = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const worker = yield* Railway.Service("Worker", {
             project,
             environment,
@@ -574,7 +577,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const printer = yield* Railway.Service("Printer", {
             project,
             environment,
@@ -662,7 +665,7 @@ test.provider(
       // environment. A second Service with the same name attaches to it.
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const staging = yield* Railway.Environment("Staging", { project });
           const prod = yield* Railway.Service("WebProd", {
             project,
@@ -694,7 +697,7 @@ test.provider(
       // Dropping the staging Service must only delete its instance.
       yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           yield* Railway.Environment("Staging", { project });
           const prod = yield* Railway.Service("WebProd", {
             project,
@@ -740,7 +743,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Ctx", {
             project,
             environment,
@@ -774,7 +777,7 @@ test.provider(
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Ctx", {
             project,
             environment,
@@ -859,7 +862,7 @@ test.provider.skipIf(!githubEntitled)(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Api", {
             project,
             environment,
@@ -906,7 +909,7 @@ test.provider.skipIf(checksRepo === undefined)(
 
       const program = (waitForChecks: boolean | undefined) =>
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Checks", {
             project,
             environment,
@@ -998,7 +1001,7 @@ test.provider.skipIf(!registryImage || !registryUsername || !registryPassword)(
       yield* stack.destroy();
 
       const program = Effect.gen(function* () {
-        const { project, environment } = yield* suitePartition;
+        const { project, environment } = yield* sharedPartition;
         const api = yield* Railway.Service("Registry", {
           project,
           environment,
@@ -1064,7 +1067,7 @@ test.provider(
       const region = "europe-west4-drams3a";
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Region", {
             project,
             environment,
@@ -1087,7 +1090,7 @@ test.provider(
       const moved = "us-west2";
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Region", {
             project,
             environment,
@@ -1134,7 +1137,7 @@ test.provider(
       const region = "us-west2";
       const scaled = (replicas: number, limits: Railway.ServiceLimits) =>
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Scaled", {
             project,
             environment,
@@ -1214,7 +1217,7 @@ test.provider(
 
       const program = (ipv6Egress: boolean | undefined) =>
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Ipv6Egress", {
             project,
             environment,
@@ -1274,7 +1277,7 @@ test.provider(
 
       const program = (props: { builder?: Railway.ServiceBuilder; dockerfilePath?: string }) =>
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Builder", {
             project,
             environment,
@@ -1360,7 +1363,7 @@ test.provider(
         options?: { readonly drainingSeconds?: number },
       ) =>
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("ConfigFile", {
             project,
             environment,
@@ -1450,7 +1453,7 @@ test.provider(
 
       const program = (imageUpdates: Railway.ImageUpdates | undefined, autoUpdates?: boolean) =>
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("ImageUpdates", {
             project,
             environment,
@@ -1582,7 +1585,7 @@ test.provider(
           Effect.gen(function* () {
             yield* OtelCollector();
             return yield* TracedApi;
-          }),
+          }).pipe(withSuitePartition(sharedPartition)),
         )
         .pipe(withCollectorUrl(collector.url!));
 
@@ -1613,7 +1616,7 @@ test.provider(
 
       const image = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           return yield* Railway.Service("Switched", {
             project,
             environment,
@@ -1627,7 +1630,7 @@ test.provider(
 
       const hosted = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           return yield* Railway.Service("Switched", {
             project,
             environment,
@@ -1677,7 +1680,7 @@ test.provider.skipIf(triggerRepo === undefined)(
 
       const { api } = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const api = yield* Railway.Service("Triggered", {
             project,
             environment,
@@ -1736,7 +1739,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const { environment } = yield* stack.deploy(suitePartition);
+      const { environment } = yield* sharedPartition;
       const name = `adopt-${environment.environmentId.slice(0, 8)}`;
       const foreign = yield* createForeignService({
         projectId: environment.projectId,
@@ -1747,7 +1750,7 @@ test.provider(
 
       const adopted = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           return yield* Railway.Service("Adopted", {
             project,
             environment,
@@ -1783,7 +1786,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const { environment } = yield* stack.deploy(suitePartition);
+      const { environment } = yield* sharedPartition;
       const name = `adopt-dom-${environment.environmentId.slice(0, 8)}`;
       const foreign = yield* createForeignService({
         projectId: environment.projectId,
@@ -1822,7 +1825,7 @@ test.provider(
 
       const adoptedProgram = (publicDomain: boolean) =>
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           return yield* Railway.Service("AdoptedDomain", {
             project,
             environment,

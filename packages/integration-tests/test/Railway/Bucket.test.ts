@@ -17,9 +17,11 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { fileProject } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayBucketProject");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -121,7 +123,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const bucket = yield* Railway.Bucket("Data", { project, environment });
           return { project, environment, bucket };
         }),
@@ -208,7 +210,7 @@ test.provider(
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const bucket = yield* Railway.Bucket("Data", { project, environment, name: nextName });
           return { project, environment, bucket };
         }),

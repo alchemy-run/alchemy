@@ -24,12 +24,16 @@ import { expectPresignedRoundTrip } from "../S3Presign.ts";
 import { Site } from "./fixtures/bindings-shared.ts";
 import BucketApi, { Data as BucketData, OBJECT_BODY, OBJECT_KEY } from "./fixtures/bucket-api.ts";
 import RedisApi, { Cache, REDIS_VALUE } from "./fixtures/redis-api.ts";
+import { withSuitePartition } from "./fixtures/suite-env.ts";
 import { railwayApi } from "./limit.ts";
+import { fileProject } from "./suiteProject.ts";
 
+const railwayProviders = Railway.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   limit: railwayApi,
-  providers: Railway.providers(),
+  providers: railwayProviders,
 });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayBindingsProject");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -121,7 +125,7 @@ const withBucketS3 = <A, E, R>(
 
 const Stack = Alchemy.Stack(
   "RailwayBindingsFixture",
-  { providers: Railway.providers(), state: Alchemy.localState() },
+  { providers: railwayProviders, state: Alchemy.localState() },
   Effect.gen(function* () {
     const project = yield* Site;
     const cache = yield* Cache;
@@ -148,12 +152,8 @@ const Stack = Alchemy.Stack(
       bucketServiceId: bucketApi.serviceId,
       mode: "effect" as const,
     };
-  }),
+  }).pipe(withSuitePartition(sharedPartition)),
 );
-
-// Setup provisions Redis and deploys two runtime builds before tests can run.
-const stack = beforeAll(deploy(Stack), { timeout: 180_000 });
-afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 120_000 });
 
 const retryTransient = {
   while: (e: { _tag?: string; status?: number }) =>
@@ -224,6 +224,10 @@ describe(
     ],
   },
   () => {
+    // Setup provisions Redis and deploys two runtime builds before tests can run.
+    const stack = beforeAll(deploy(Stack), { timeout: 180_000 });
+    afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 120_000 });
+
     test(
       "fixture is reachable over up.railway.app",
       Effect.gen(function* () {
