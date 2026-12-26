@@ -4,8 +4,25 @@ import { describe } from "vitest";
 import { make } from "../src/Vitest.ts";
 
 const seen: Array<string> = [];
+const scopeEvents: Array<string> = [];
 
-const { afterAll, test } = make({ providers: Layer.empty });
+const providers = Layer.effectDiscard(
+  Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      scopeEvents.push("providers-closed");
+    }),
+  ),
+);
+
+const { afterAll, beforeAll, test } = make({ providers });
+
+beforeAll(
+  Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      scopeEvents.push("beforeAll-closed");
+    }),
+  ),
+);
 
 // Fails if the shared scope is already closed when the hook runs: a finalizer
 // added to a closed scope runs immediately, before `finished` is set.
@@ -46,6 +63,36 @@ describe("after scoped", () => {
     Effect.sync(() => {
       if (seen.join(",") !== "scoped") {
         throw new Error(`expected only the scoped afterAll to have run, saw: ${seen.join(",")}`);
+      }
+    }),
+  );
+});
+
+describe("per-test scope", () => {
+  test(
+    "test acquires a scoped resource",
+    Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        scopeEvents.push("test-closed");
+      }),
+    ),
+  );
+
+  test.provider("provider test acquires a scoped resource", () =>
+    Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        scopeEvents.push("provider-closed");
+      }),
+    ),
+  );
+
+  test(
+    "earlier test scopes close before the next test while beforeAll stays open",
+    Effect.sync(() => {
+      if (scopeEvents.join(",") !== "test-closed,provider-closed,providers-closed") {
+        throw new Error(
+          `expected test-closed,provider-closed,providers-closed before next test, saw: ${scopeEvents.join(",")}`,
+        );
       }
     }),
   );
