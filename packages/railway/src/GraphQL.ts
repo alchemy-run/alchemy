@@ -118,6 +118,47 @@ export const environmentVolumes = <Mapped>(
     );
   });
 
+const FINISHED_DEPLOYMENT = ["SUCCESS", "FAILED", "CRASHED", "REMOVED"];
+
+/**
+ * Wait for a database's first deployment on the volume this reconcile created.
+ *
+ * Railway deploys a service itself when it gets a volume, so `deploy` runs only
+ * when no deployment after `previousDeploymentId` appears within a minute. The
+ * wait then allows for a busy build queue, up to 45 minutes, and never cancels:
+ * a database stopped while it initializes an empty disk leaves a non-empty one,
+ * which its next start won't initialize.
+ */
+export const firstVolumeDeployment = <
+  Instance extends {
+    readonly latestDeployment?: { readonly id: string; readonly status: string } | null;
+  },
+  E,
+  R,
+  E2,
+  R2,
+>(args: {
+  instance: Effect.Effect<Instance | undefined, E, R>;
+  previousDeploymentId: string | undefined;
+  deploy: Effect.Effect<unknown, E2, R2>;
+}) =>
+  Effect.gen(function* () {
+    const started = (found: Instance | undefined) =>
+      found?.latestDeployment != null && found.latestDeployment.id !== args.previousDeploymentId;
+    const observed = yield* args.instance.pipe(
+      Effect.repeat({ until: started, times: 30, schedule: Schedule.spaced("2 seconds") }),
+    );
+    if (!started(observed)) yield* args.deploy;
+    return yield* args.instance.pipe(
+      Effect.repeat({
+        until: (found) =>
+          started(found) && FINISHED_DEPLOYMENT.includes(found?.latestDeployment?.status ?? ""),
+        times: 270,
+        schedule: Schedule.spaced("10 seconds"),
+      }),
+    );
+  });
+
 /** Enumerate existing service instances without probing absent service/environment pairs. */
 export const environmentServiceInstances = <Mapped>(
   environmentId: string,
