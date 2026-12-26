@@ -1,12 +1,7 @@
-import { isResolved } from "alchemy/Diff";
-import type { Input } from "alchemy/Input";
-import * as Output from "alchemy/Output";
+import type * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { isPlainData, mapPlainData } from "alchemy/Util/data";
-import { isEffectOf } from "alchemy/Util/effect";
-import { toRedacted } from "alchemy/Util/Redaction";
-import * as Config from "effect/Config";
-import * as Effect from "effect/Effect";
+import type * as Config from "effect/Config";
+import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Binding from "./Binding.ts";
 import type { SecretKeyBinding } from "./SecretKeyBinding.ts";
@@ -57,30 +52,11 @@ export interface SecretKeyJwk {
   readonly [member: string]: unknown;
 }
 
-type KeyMaterial<A> = A | Redacted.Redacted<A>;
-type KeyInput<A> =
-  | Redacted.Redacted<A>
-  | Output.Output<KeyMaterial<A>, unknown>
-  | Config.Config<KeyMaterial<A>>;
-
-// Key material must be redacted when supplied literally. A deferred key
-// keeps its dependency visible and is redacted when its value resolves.
-type JwkInputs = Omit<SecretKeyJwk, "kty"> & {
-  readonly kty: Input<string>;
-  readonly oth?: KeyInput<unknown>;
-} & {
-  readonly [
-    K in "k" | "d" | "p" | "q" | "dp" | "dq" | "qi" | "n" | "e" | "x" | "y"
-  ]?: KeyInput<string>;
-};
-type JwkInput = KeyInput<SecretKeyJwk> | JwkInputs;
-type ProtectedKey<A> =
+/** Key material: a `Redacted` value, or an Output or Config that resolves to one. */
+export type SecretKeyMaterial<A> =
   | Redacted.Redacted<A>
   | Output.Output<Redacted.Redacted<A>, unknown>
   | Config.Config<Redacted.Redacted<A>>;
-type ProtectedJwk =
-  | ProtectedKey<SecretKeyJwk>
-  | { readonly kty: ProtectedKey<string>; readonly [member: string]: unknown };
 
 export type SecretKeyProps = {
   /**
@@ -101,20 +77,21 @@ export type SecretKeyProps = {
       format: "raw" | "pkcs8" | "spki";
       /**
        * Base64-encoded key data (raw bytes, or DER for `pkcs8`/`spki`).
-       * Accepts a Redacted value or a resource Output. The key
-       * stays redacted in Worker state until the binding is materialized.
+       * Takes a `Redacted` value, or an Output or Config that resolves to
+       * one. It stays `Redacted` in the plan and in state.
        */
-      keyBase64: KeyInput<string>;
+      keyBase64: SecretKeyMaterial<string>;
       keyJwk?: never;
     }
   | {
       /** Data format of the key material — a JSON Web Key in `keyJwk`. */
       format: "jwk";
       /**
-       * A JSON Web Key. The key itself or its members can come from other
-       * resources; material stays redacted in Worker state.
+       * The whole key as a JSON Web Key. Takes a `Redacted` value, or an
+       * Output or Config that resolves to one. It stays `Redacted` in the
+       * plan and in state.
        */
-      keyJwk: JwkInput;
+      keyJwk: SecretKeyMaterial<SecretKeyJwk>;
       keyBase64?: never;
     }
 );
@@ -134,33 +111,18 @@ export type SecretKeyAccessor = Effect.Effect<
   RuntimeContext
 >;
 
-/** The protected, possibly resource-derived payload carried on a {@link SecretKeyBinding}. */
+/** The payload carried on a {@link SecretKeyBinding}. The key material stays `Redacted`. */
 export interface SecretKeyPayload {
-  /** Import format for the protected key material. */
+  /** Import format of the key material. */
   format: SecretKeyFormat;
   /** Algorithm and parameters passed to WebCrypto when importing the key. */
   algorithm: SecretKeyAlgorithm;
-  /** Operations granted on the native CryptoKey. */
+  /** Operations granted on the native `CryptoKey`. */
   usages: SecretKeyUsage[];
-  /** Protected base64 material for raw and DER formats, possibly deferred. */
-  keyBase64?: ProtectedKey<string>;
-  /** A complete protected JWK, or its independently protected Input members. */
-  keyJwk?: ProtectedJwk;
-}
-
-// Keep dependencies visible to the engine until it has resolved them. A
-// fully known subtree (including a complete JWK) needs only one marker.
-function protectInput(value: KeyInput<string>): ProtectedKey<string>;
-function protectInput(value: JwkInput): ProtectedJwk;
-function protectInput(value: unknown, ancestors?: WeakSet<object>): unknown;
-function protectInput(value: unknown, ancestors = new WeakSet<object>()): unknown {
-  if (Output.isOutput(value)) return Output.map(value, toRedacted);
-  if (Config.isConfig(value)) return value.pipe(Config.map(toRedacted));
-  if (isEffectOf(value)) return Output.fromEffect(Effect.map(value, toRedacted));
-  if (isPlainData(value) && !isResolved(value)) {
-    return mapPlainData(value, ancestors, (member) => protectInput(member, ancestors));
-  }
-  return toRedacted(value);
+  /** Base64 key material, for the `raw`, `pkcs8` and `spki` formats. */
+  keyBase64?: SecretKeyMaterial<string>;
+  /** JSON Web Key, for the `jwk` format. */
+  keyJwk?: SecretKeyMaterial<SecretKeyJwk>;
 }
 
 /**
@@ -208,33 +170,46 @@ function protectInput(value: unknown, ancestors = new WeakSet<object>()): unknow
  * );
  * ```
  *
- * ### Deriving key material from resources
- *
- * Pass an Output to either key field. The engine resolves it before import,
- * and the binding's key material stays redacted in the plan and state.
- * A value that an older deployment already persisted without a redaction
- * marker remains unchanged until that Worker is reconciled.
- *
- * **Example:** Raw and JWK bindings derived from the same Random
+ * **Example:** JSON Web Key format
  * ```typescript
- * const random = yield* Alchemy.Random("KeyMaterial");
- * const rawKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY_RAW", {
+ * const jwkKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY_JWK", {
+ *   format: "jwk",
+ *   algorithm: { name: "HMAC", hash: "SHA-256" },
+ *   usages: ["sign", "verify"],
+ *   keyJwk: Redacted.make({
+ *     kty: "oct",
+ *     k: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+ *     alg: "HS256",
+ *   }),
+ * });
+ * ```
+ *
+ * ### Key material from a resource or Config
+ *
+ * `keyBase64` and `keyJwk` also take an Output or a Config, as long as it
+ * resolves to a `Redacted` value. A plain string is a type error.
+ *
+ * **Example:** Generate the key with Random
+ * ```typescript
+ * const random = yield* Alchemy.Random("SigningKey");
+ *
+ * const hmacKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY", {
  *   format: "raw",
  *   algorithm: { name: "HMAC", hash: "SHA-256" },
- *   usages: ["sign"],
+ *   usages: ["sign", "verify"],
  *   keyBase64: random.text.pipe(
  *     Output.map((text) => Redacted.make(Base64.encode(Redacted.value(text)))),
  *   ),
  * });
- * const jwkKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY_JWK", {
- *   format: "jwk",
+ * ```
+ *
+ * **Example:** Read the key from the environment
+ * ```typescript
+ * const hmacKey = yield* Cloudflare.Workers.SecretKey("HMAC_KEY", {
+ *   format: "raw",
  *   algorithm: { name: "HMAC", hash: "SHA-256" },
- *   usages: ["verify"],
- *   keyJwk: {
- *     kty: "oct",
- *     k: random.text.pipe(Output.map((text) => Base64Url.encode(Redacted.value(text)))),
- *     alg: "HS256",
- *   },
+ *   usages: ["sign", "verify"],
+ *   keyBase64: Config.Redacted("HMAC_KEY_BASE64"),
  * });
  * ```
  *
@@ -291,9 +266,8 @@ export const SecretKey = Binding.Service<SecretKey, SecretKeyPayload>({
     format: props.format,
     algorithm: props.algorithm,
     usages: [...props.usages],
-    ...(props.format === "jwk"
-      ? { keyJwk: protectInput(props.keyJwk) }
-      : { keyBase64: protectInput(props.keyBase64) }),
+    keyBase64: props.keyBase64,
+    keyJwk: props.keyJwk,
   }),
   toWorkerBinding: (binding) => ({
     type: "secret_key",

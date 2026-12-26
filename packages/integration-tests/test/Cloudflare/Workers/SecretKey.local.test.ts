@@ -107,7 +107,7 @@ test.provider(
       yield* stack.destroy();
       const client = yield* HttpClient.HttpClient;
       const signatures: string[] = [];
-      for (const source of ["direct", "output", "member", "member"] as const) {
+      for (const source of ["literal", "config", "output", "output"] as const) {
         const program = Effect.map(secretKeyEnvWorker(source), (worker) => ({ url: worker.url }));
         const plan = yield* stack.plan(program);
         if (signatures.length === 3) {
@@ -135,16 +135,10 @@ test.provider(
           ? row.bindings.flatMap((b) => b.data.bindings ?? [])
           : [];
         expect(Redacted.isRedacted(bindings.find((b) => b.name === "SIGN")?.keyBase64)).toBe(true);
-        const jwk = bindings.find((b) => b.name === "VERIFY")?.keyJwk;
-        if (source === "member") {
-          expect(Redacted.isRedacted(jwk?.kty)).toBe(true);
-          expect(Redacted.isRedacted(jwk?.k)).toBe(true);
-        } else {
-          expect(Redacted.isRedacted(jwk)).toBe(true);
-        }
+        expect(Redacted.isRedacted(bindings.find((b) => b.name === "VERIFY")?.keyJwk)).toBe(true);
       }
-      expect(signatures[1]).not.toBe(signatures[0]);
-      expect(signatures[2]).toBe(signatures[1]);
+      expect(signatures[1]).toBe(signatures[0]);
+      expect(signatures[2]).not.toBe(signatures[1]);
       expect(signatures[3]).toBe(signatures[2]);
     }).pipe(
       Effect.onExit(() => stack.destroy()),

@@ -44,8 +44,8 @@ const signature = Effect.fn(function* (url: string, previous?: string) {
 
 // #1606: `Output<Redacted<string>>` reached the upload still wrapped, and
 // Cloudflare refused it: "cannot unmarshal object into Go struct field
-// SecretKeyBinding.key_base64 of type string". #2748: `Output<string>` was
-// uploaded, but its key material was stored in state unmarked.
+// SecretKeyBinding.key_base64 of type string". #2748: key material was stored
+// in state unmarked.
 test.provider(
   "SecretKeys derived from another resource upload, and stay redacted in state",
   (stack) =>
@@ -70,19 +70,19 @@ test.provider(
       const action = (program: ReturnType<typeof secretKeyEnvWorker>) =>
         Effect.map(stack.plan(program), (plan) => plan.resources.EnvWorker.action);
 
-      // Each deploy uploads: a JWK built from a Random's member, then literal
-      // keys, then whole keys from the same Random.
-      const { url, workerName } = yield* stack.deploy(secretKeyEnvWorker("member"));
+      // Each deploy uploads: keys from a Random, then different keys from a
+      // Config, then the Random's keys again.
+      const { url, workerName } = yield* stack.deploy(secretKeyEnvWorker("output"));
       const derived = yield* signature(url!);
-      expect(Redacted.isRedacted(keysOf(yield* readRow).jwk.k)).toBe(true);
+      expect(Redacted.isRedacted(keysOf(yield* readRow).raw)).toBe(true);
 
-      yield* stack.deploy(secretKeyEnvWorker("direct"));
+      yield* stack.deploy(secretKeyEnvWorker("config"));
       yield* signature(url!, derived);
 
       yield* stack.deploy(secretKeyEnvWorker("output"));
-      const whole = keysOf(yield* readRow);
-      expect(Redacted.isRedacted(whole.raw)).toBe(true);
-      expect(Redacted.isRedacted(whole.jwk)).toBe(true);
+      const stored = keysOf(yield* readRow);
+      expect(Redacted.isRedacted(stored.raw)).toBe(true);
+      expect(Redacted.isRedacted(stored.jwk)).toBe(true);
       expect(yield* action(secretKeyEnvWorker("output"))).toBe("noop");
 
       // A record written before key material was redacted holds it in plain

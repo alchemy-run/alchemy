@@ -11,8 +11,7 @@ import * as Redacted from "effect/Redacted";
  *
  * Uses the `Cloudflare.Workers.SecretKey` capability to attach two
  * `secret_key` bindings carrying the same HMAC key material in different
- * formats derived from the same Random — `raw` (redacted) and `jwk`
- * (plain) — so a signature produced with one must verify with the other,
+ * formats derived from the same Random — `raw` and `jwk` — so a signature produced with one must verify with the other,
  * proving both format paths decode to the same CryptoKey.
  */
 export default class SecretKeyWorker extends Cloudflare.Worker<SecretKeyWorker>()(
@@ -35,7 +34,9 @@ export default class SecretKeyWorker extends Cloudflare.Worker<SecretKeyWorker>(
       algorithm: { name: "HMAC", hash: "SHA-256" },
       usages: ["sign", "verify"],
       keyJwk: secret.text.pipe(
-        Output.map((text) => ({ kty: "oct", k: Base64Url.encode(Redacted.value(text)) })),
+        Output.map((text) =>
+          Redacted.make({ kty: "oct", k: Base64Url.encode(Redacted.value(text)) }),
+        ),
       ),
     });
     return {
