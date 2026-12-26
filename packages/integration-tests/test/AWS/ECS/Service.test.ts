@@ -1,7 +1,10 @@
 import * as AWS from "@alchemy.run/aws";
+import { SecurityGroup } from "@alchemy.run/aws/EC2/SecurityGroup";
 import { Subnet } from "@alchemy.run/aws/EC2/Subnet";
 import { Cluster } from "@alchemy.run/aws/ECS/Cluster";
 import { Service, ServiceDidNotStabilize } from "@alchemy.run/aws/ECS/Service";
+import { Listener } from "@alchemy.run/aws/ELBv2/Listener";
+import { LoadBalancer } from "@alchemy.run/aws/ELBv2/LoadBalancer";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as logs from "@distilled.cloud/aws/cloudwatch-logs";
@@ -17,8 +20,9 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
-import { getDefaultVpc } from "../DefaultVpc.ts";
+import { getDefaultVpc, getDefaultVpcNetwork } from "../DefaultVpc.ts";
 import { driftActions, repairDrift, waitForDrift } from "../drift.ts";
+import { assertSubnetGone, assertVpcGone } from "../EC2/Gone.ts";
 import { reclaimTaskDefinitionFamily } from "./reclaimTaskDefinitionFamily.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -1053,5 +1057,420 @@ test.provider(
   {
     tags: ["provider:aws", "provider:aws:ecs", "live"],
     timeout: 900_000,
+  },
+);
+
+// Regression tests for https://github.com/alchemy-run/alchemy/issues/4779.
+//
+// When `loadBalancer` is set and `securityGroups` is omitted, Alchemy
+// manages the security groups. An owned load balancer gets its own group
+// (`LoadBalancerSecurityGroup`) that opens only its listener ports — to
+// 0.0.0.0/0 when public, to the VPC CIDR when internal
+// (`loadBalancer: { public: false }`). The tasks' group
+// (`service.securityGroupId`) opens only the container ports, and only to
+// the load balancer's security group: the owned one, or the shared
+// listener's load balancer groups.
+//
+// The listener (80) and the container port (3000) differ so the two rules
+// stay distinct. The service runs at `desiredCount: 0` with a task
+// definition registered out of band, so no task is placed and no image is
+// built; only the security-group rules are inspected.
+const managedSgIngressRules = (groupId: string) =>
+  ec2
+    .describeSecurityGroupRules({
+      Filters: [{ Name: "group-id", Values: [groupId] }],
+    })
+    .pipe(Effect.map((r) => (r.SecurityGroupRules ?? []).filter((rule) => !rule.IsEgress)));
+
+const registerManagedSgTaskDefinition = (family: string) =>
+  Effect.gen(function* () {
+    yield* reclaimTaskDefinitionFamily(family);
+    yield* Effect.addFinalizer(() => reclaimTaskDefinitionFamily(family).pipe(Effect.ignore));
+    const registered = yield* ecs.registerTaskDefinition({
+      family,
+      networkMode: "awsvpc",
+      requiresCompatibilities: ["FARGATE"],
+      cpu: "256",
+      memory: "512",
+      containerDefinitions: [
+        {
+          name: "app",
+          image: "public.ecr.aws/nginx/nginx:stable",
+          essential: true,
+          portMappings: [{ containerPort: 3000, protocol: "tcp" }],
+        },
+      ],
+    });
+    const taskDefinitionArn = registered.taskDefinition?.taskDefinitionArn;
+    if (!taskDefinitionArn) {
+      return yield* Effect.die(new Error("registerTaskDefinition returned no task definition ARN"));
+    }
+    return taskDefinitionArn;
+  });
+
+const securityGroupGone = (groupId: string) =>
+  ec2.describeSecurityGroups({ GroupIds: [groupId] }).pipe(
+    Effect.map((r) => (r.SecurityGroups ?? []).length === 0),
+    Effect.catchTag("InvalidGroup.NotFound", () => Effect.succeed(true)),
+  );
+
+const onPort = (port: number) => (rule: ec2.SecurityGroupRule) =>
+  rule.FromPort === port && rule.ToPort === port;
+
+test.provider(
+  "managed security group of a public load balancer admits the listener from anywhere and the container port only from the load balancer group (#4779)",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const family = "alchemy-test-ecs-service-managed-sg-public";
+      const taskDefinitionArn = yield* registerManagedSgTaskDefinition(family);
+
+      const service = yield* stack.deploy(
+        Effect.gen(function* () {
+          const cluster = yield* Cluster("ManagedSgPublicCluster", {
+            clusterName: "alchemy-test-ecs-service-managed-sg-public",
+          });
+          return yield* Service("ManagedSgPublicService", {
+            cluster,
+            task: { taskDefinitionArn, containerName: "app", port: 3000 },
+            desiredCount: 0,
+            loadBalancer: { rules: [{ listen: "80/http" }] },
+          });
+        }),
+      );
+      const groupId = service.securityGroupId;
+      if (!groupId) {
+        return yield* Effect.die(new Error("service returned no managed securityGroupId"));
+      }
+
+      const described = yield* elbv2.describeLoadBalancers({
+        LoadBalancerArns: [service.loadBalancerArn!],
+      });
+      const lb = described.LoadBalancers?.[0];
+      expect(lb?.Scheme).toBe("internet-facing");
+      // The owned load balancer has its own security group, separate from the tasks'.
+      const lbGroupIds = lb?.SecurityGroups ?? [];
+      expect(lbGroupIds).toHaveLength(1);
+      const lbGroupId = lbGroupIds[0]!;
+      expect(lbGroupId).not.toBe(groupId);
+
+      // The load balancer group opens the listener port to the internet, and
+      // nothing else (not the container port).
+      const lbIngress = yield* managedSgIngressRules(lbGroupId);
+      expect(lbIngress).toEqual([
+        expect.objectContaining({
+          IpProtocol: "tcp",
+          FromPort: 80,
+          ToPort: 80,
+          CidrIpv4: "0.0.0.0/0",
+        }),
+      ]);
+
+      // The tasks' group is not reachable from the internet and admits the
+      // container port only from the load balancer group.
+      const ingress = yield* managedSgIngressRules(groupId);
+      expect(ingress.filter((rule) => rule.CidrIpv4 === "0.0.0.0/0")).toEqual([]);
+      expect(ingress).toEqual([
+        expect.objectContaining({
+          IpProtocol: "tcp",
+          FromPort: 3000,
+          ToPort: 3000,
+          ReferencedGroupInfo: expect.objectContaining({ GroupId: lbGroupId }),
+        }),
+      ]);
+
+      yield* stack.destroy();
+      yield* reclaimTaskDefinitionFamily(family);
+
+      expect(yield* securityGroupGone(groupId)).toBe(true);
+      expect(yield* securityGroupGone(lbGroupId)).toBe(true);
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:ecs", "live"],
+    timeout: 240_000,
+  },
+);
+
+test.provider(
+  "managed security group of an internal load balancer opens the listener to the VPC CIDR and the container port only from the load balancer group (#4779)",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const family = "alchemy-test-ecs-service-managed-sg-internal";
+      const taskDefinitionArn = yield* registerManagedSgTaskDefinition(family);
+
+      const service = yield* stack.deploy(
+        Effect.gen(function* () {
+          const cluster = yield* Cluster("ManagedSgInternalCluster", {
+            clusterName: "alchemy-test-ecs-service-managed-sg-internal",
+          });
+          return yield* Service("ManagedSgInternalService", {
+            cluster,
+            task: { taskDefinitionArn, containerName: "app", port: 3000 },
+            desiredCount: 0,
+            loadBalancer: { public: false, rules: [{ listen: "80/http" }] },
+          });
+        }),
+      );
+      const groupId = service.securityGroupId;
+      if (!groupId) {
+        return yield* Effect.die(new Error("service returned no managed securityGroupId"));
+      }
+
+      const described = yield* elbv2.describeLoadBalancers({
+        LoadBalancerArns: [service.loadBalancerArn!],
+      });
+      const lb = described.LoadBalancers?.[0];
+      expect(lb?.Scheme).toBe("internal");
+      const lbGroupIds = lb?.SecurityGroups ?? [];
+      expect(lbGroupIds).toHaveLength(1);
+      const lbGroupId = lbGroupIds[0]!;
+      expect(lbGroupId).not.toBe(groupId);
+
+      const vpcs = yield* ec2.describeVpcs({ VpcIds: [lb!.VpcId!] });
+      const vpcCidr = vpcs.Vpcs?.[0]?.CidrBlock;
+      expect(vpcCidr).toBeDefined();
+
+      // The internal load balancer group opens the listener port to the VPC
+      // CIDR: not to the internet, and not only to itself.
+      const lbIngress = yield* managedSgIngressRules(lbGroupId);
+      expect(lbIngress.filter((rule) => rule.CidrIpv4 === "0.0.0.0/0")).toEqual([]);
+      expect(lbIngress.filter(onPort(80))).toEqual([
+        expect.objectContaining({ IpProtocol: "tcp", CidrIpv4: vpcCidr }),
+      ]);
+      expect(lbIngress.filter((rule) => rule.ReferencedGroupInfo !== undefined)).toEqual([]);
+      expect(lbIngress.filter(onPort(3000))).toEqual([]);
+
+      // The tasks' group is not reachable from the internet and admits the
+      // container port only from the load balancer group.
+      const ingress = yield* managedSgIngressRules(groupId);
+      expect(ingress.filter((rule) => rule.CidrIpv4 === "0.0.0.0/0")).toEqual([]);
+      expect(ingress).toEqual([
+        expect.objectContaining({
+          IpProtocol: "tcp",
+          FromPort: 3000,
+          ToPort: 3000,
+          ReferencedGroupInfo: expect.objectContaining({ GroupId: lbGroupId }),
+        }),
+      ]);
+
+      yield* stack.destroy();
+      yield* reclaimTaskDefinitionFamily(family);
+
+      expect(yield* securityGroupGone(groupId)).toBe(true);
+      expect(yield* securityGroupGone(lbGroupId)).toBe(true);
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:ecs", "live"],
+    timeout: 240_000,
+  },
+);
+
+test.provider(
+  "managed security group of a shared listener admits the container port only from the shared load balancer group (#4779)",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const family = "alchemy-test-ecs-service-managed-sg-shared";
+      const taskDefinitionArn = yield* registerManagedSgTaskDefinition(family);
+      const net = yield* getDefaultVpcNetwork;
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const cluster = yield* Cluster("ManagedSgSharedCluster", {
+            clusterName: "alchemy-test-ecs-service-managed-sg-shared",
+          });
+          // The shared ALB, its security group and its listener are owned by
+          // the stack, not by the service.
+          const albSg = yield* SecurityGroup("SharedAlbSg", {
+            vpcId: net.vpcId,
+            description: "shared ALB ingress for alchemy ECS managed SG test",
+            ingress: [{ ipProtocol: "tcp", fromPort: 80, toPort: 80, cidrIpv4: "0.0.0.0/0" }],
+          });
+          const alb = yield* LoadBalancer("SharedAlb", {
+            type: "application",
+            scheme: "internet-facing",
+            subnets: net.subnetIds as `subnet-${string}`[],
+            securityGroups: [albSg.groupId],
+          });
+          const listener = yield* Listener("SharedHttp", {
+            loadBalancerArn: alb.loadBalancerArn,
+            port: 80,
+            protocol: "HTTP",
+            defaultActions: [
+              {
+                type: "fixedResponse",
+                statusCode: "404",
+                contentType: "text/plain",
+                messageBody: "no rule",
+              },
+            ],
+          });
+          const service = yield* Service("ManagedSgSharedService", {
+            cluster,
+            task: { taskDefinitionArn, containerName: "app", port: 3000 },
+            desiredCount: 0,
+            loadBalancer: { listener, rules: [{ path: "/*" }] },
+          });
+          return {
+            groupId: service.securityGroupId,
+            albGroupId: albSg.groupId.as<string>(),
+            albArn: alb.loadBalancerArn.as<string>(),
+          };
+        }),
+      );
+      const groupId = deployed.groupId;
+      if (!groupId) {
+        return yield* Effect.die(new Error("service returned no managed securityGroupId"));
+      }
+      expect(groupId).not.toBe(deployed.albGroupId);
+
+      // The tasks' group is not reachable from the internet and admits the
+      // container port only from the shared ALB's security group.
+      const ingress = yield* managedSgIngressRules(groupId);
+      expect(ingress.filter((rule) => rule.CidrIpv4 === "0.0.0.0/0")).toEqual([]);
+      expect(ingress).toEqual([
+        expect.objectContaining({
+          IpProtocol: "tcp",
+          FromPort: 3000,
+          ToPort: 3000,
+          ReferencedGroupInfo: expect.objectContaining({ GroupId: deployed.albGroupId }),
+        }),
+      ]);
+
+      yield* stack.destroy();
+      yield* reclaimTaskDefinitionFamily(family);
+
+      expect(yield* securityGroupGone(groupId)).toBe(true);
+      expect(yield* securityGroupGone(deployed.albGroupId)).toBe(true);
+      const lbs = yield* elbv2.describeLoadBalancers({});
+      expect(
+        (lbs.LoadBalancers ?? []).filter((lb) => lb.LoadBalancerArn === deployed.albArn),
+      ).toEqual([]);
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:ecs", "live"],
+    timeout: 240_000,
+  },
+);
+
+test.provider(
+  "managed security group of an internal load balancer resolves the CIDR of a VPC created in the same stack (#4779)",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const family = "alchemy-test-ecs-service-managed-sg-output-vpc";
+      const taskDefinitionArn = yield* registerManagedSgTaskDefinition(family);
+      // Destroy the stack before the task definition finalizer runs, even if
+      // the deployment or an assertion fails.
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+
+      const azResult = yield* ec2.describeAvailabilityZones({});
+      const azs =
+        azResult.AvailabilityZones?.filter((az) => az.State === "available").flatMap((az) =>
+          az.ZoneName ? [az.ZoneName] : [],
+        ) ?? [];
+      const [az1, az2] = azs;
+      expect(az1).toBeTruthy();
+      expect(az2).toBeTruthy();
+
+      const vpcCidr = "10.77.0.0/16";
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const vpc = yield* AWS.EC2.Vpc("ManagedSgVpc", { cidrBlock: vpcCidr });
+          const subnetA = yield* AWS.EC2.Subnet("ManagedSgSubnetA", {
+            vpcId: vpc.vpcId,
+            cidrBlock: "10.77.1.0/24",
+            availabilityZone: az1,
+          });
+          const subnetB = yield* AWS.EC2.Subnet("ManagedSgSubnetB", {
+            vpcId: vpc.vpcId,
+            cidrBlock: "10.77.2.0/24",
+            availabilityZone: az2,
+          });
+          const cluster = yield* Cluster("ManagedSgOutputVpcCluster", {
+            clusterName: "alchemy-test-ecs-service-managed-sg-output-vpc",
+          });
+          const service = yield* Service("ManagedSgOutputVpcService", {
+            cluster,
+            task: { taskDefinitionArn, containerName: "app", port: 3000 },
+            desiredCount: 0,
+            vpcId: vpc.vpcId,
+            subnets: [subnetA.subnetId, subnetB.subnetId],
+            loadBalancer: { public: false, rules: [{ listen: "80/http" }] },
+          });
+          return {
+            groupId: service.securityGroupId,
+            loadBalancerArn: service.loadBalancerArn,
+            vpcId: vpc.vpcId.as<string>(),
+            subnetAId: subnetA.subnetId.as<string>(),
+            subnetBId: subnetB.subnetId.as<string>(),
+          };
+        }),
+      );
+      const groupId = deployed.groupId;
+      if (!groupId) {
+        return yield* Effect.die(new Error("service returned no managed securityGroupId"));
+      }
+
+      const described = yield* elbv2.describeLoadBalancers({
+        LoadBalancerArns: [deployed.loadBalancerArn!],
+      });
+      const lb = described.LoadBalancers?.[0];
+      expect(lb?.Scheme).toBe("internal");
+      expect(lb?.VpcId).toBe(deployed.vpcId);
+      const lbGroupIds = lb?.SecurityGroups ?? [];
+      expect(lbGroupIds).toHaveLength(1);
+      const lbGroupId = lbGroupIds[0]!;
+      expect(lbGroupId).not.toBe(groupId);
+
+      const vpcs = yield* ec2.describeVpcs({ VpcIds: [deployed.vpcId] });
+      expect(vpcs.Vpcs?.[0]?.CidrBlock).toBe(vpcCidr);
+      const subnets = yield* ec2.describeSubnets({
+        SubnetIds: [deployed.subnetAId, deployed.subnetBId],
+      });
+      expect(subnets.Subnets ?? []).toHaveLength(2);
+
+      // The internal load balancer opens port 80 only to the new VPC's CIDR.
+      const lbIngress = yield* managedSgIngressRules(lbGroupId);
+      expect(lbIngress.filter((rule) => rule.CidrIpv4 === "0.0.0.0/0")).toEqual([]);
+      expect(lbIngress).toEqual([
+        expect.objectContaining({
+          IpProtocol: "tcp",
+          FromPort: 80,
+          ToPort: 80,
+          CidrIpv4: vpcCidr,
+        }),
+      ]);
+
+      // The tasks' group admits the container port only from the load
+      // balancer's security group.
+      const ingress = yield* managedSgIngressRules(groupId);
+      expect(ingress.filter((rule) => rule.CidrIpv4 === "0.0.0.0/0")).toEqual([]);
+      expect(ingress).toEqual([
+        expect.objectContaining({
+          IpProtocol: "tcp",
+          FromPort: 3000,
+          ToPort: 3000,
+          ReferencedGroupInfo: expect.objectContaining({ GroupId: lbGroupId }),
+        }),
+      ]);
+
+      yield* stack.destroy();
+      yield* reclaimTaskDefinitionFamily(family);
+
+      expect(yield* securityGroupGone(groupId)).toBe(true);
+      expect(yield* securityGroupGone(lbGroupId)).toBe(true);
+      yield* assertSubnetGone(deployed.subnetAId);
+      yield* assertSubnetGone(deployed.subnetBId);
+      yield* assertVpcGone(deployed.vpcId);
+      const remainingGroups = yield* ec2.describeSecurityGroups({
+        Filters: [{ Name: "vpc-id", Values: [deployed.vpcId] }],
+      });
+      expect(remainingGroups.SecurityGroups ?? []).toEqual([]);
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:ecs", "live"],
+    timeout: 240_000,
   },
 );
