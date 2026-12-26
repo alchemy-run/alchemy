@@ -108,7 +108,7 @@ describe.skipIf(!!process.env.FAST).sequential(
         const summaries = yield* control.listAgentRuntimes.items({}).pipe(Stream.runCollect);
         const mine = yield* Effect.forEach(
           Array.from(summaries).filter((summary) =>
-            summary.agentRuntimeName.startsWith("ClaudeHarness_ToolRunner"),
+            summary.agentRuntimeName.startsWith("ManagedAgentsHarness_"),
           ),
           (summary) =>
             Effect.all({
