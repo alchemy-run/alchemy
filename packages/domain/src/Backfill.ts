@@ -708,7 +708,7 @@ export interface SourceHost {
   readonly targets: () => ReadonlyArray<string>;
   /** Whether `target`'s keys are keyed by their source: each reads its own source's log. */
   readonly singleSource?: (target: string) => boolean;
-  /** Its current version: the seq of its last event or entry. */
+  /** Its current version: the seq of the last event or entry it recorded, stored still or not. */
   readonly version: Effect.Effect<number>;
   readonly routed: Effect.Effect<Routed | undefined>;
   /** Route `target` live from the current version on. Called holding the exclusive section. */
@@ -773,10 +773,13 @@ export const makeSource = (
     if (!host.model().includes(target)) return "stale" as Handoff;
     const result = yield* storage.exclusive(
       Effect.gen(function* () {
+        const version = yield* host.version;
         // Rows were added after the reader read up to `through`: it reads them first.
-        if ((yield* host.version) > through) return "more" as const;
+        // A version past `through` doesn't tell on its own: a rewrite or a compaction
+        // may have removed every row between the two (#4728).
+        if (version > through && (yield* host.log(through, 1)).length > 0) return "more" as const;
         const routed = yield* host.routed;
-        if (routed !== undefined && (routed[target] ?? 0) < through) yield* host.markLive(target);
+        if (routed !== undefined && (routed[target] ?? 0) < version) yield* host.markLive(target);
         yield* storage.delete([kickedKey(target)]);
         return "live" as const;
       }),
@@ -844,7 +847,8 @@ export const makeSource = (
       const prev = floor === undefined ? {} : { prev: floor };
       const rows = yield* host.log(from, limit);
       if (rows.length >= limit) return { from, rows, ...prev } satisfies Read;
-      // Rows are numbered without gaps: these end at `from + rows.length`.
+      // These end at `from + rows.length`, or past it where a rewrite left a gap: then the
+      // handoff finds a row the reader has, and the next read starts after the last one.
       return {
         from,
         rows,

@@ -208,6 +208,8 @@ interface SourceData {
     readonly at: number;
     readonly keys: ReadonlyArray<string>;
   }>;
+  /** The seq of its last commit: it stays when a rewrite removes events (see {@link Sim.remove}). */
+  version: number;
   /** Runs code that knows the target only from this time on. */
   staleUntil: number;
   role: Backfill.Source;
@@ -728,6 +730,7 @@ export class Sim {
         ref,
         object,
         events: [],
+        version: 0,
         staleUntil: 0,
         role: undefined as never,
       };
@@ -743,12 +746,12 @@ export class Sim {
           singleSource: () => this.singleSource,
           log: (after, limit) =>
             Effect.sync(() => data.events.filter((event) => event.seq > after).slice(0, limit)),
-          version: Effect.sync(() => data.events.length),
+          version: Effect.sync(() => data.version),
           // Kept in the object's storage, so a crashed step rolls it back with the rest.
           routed: object.storage.get<Routed>("routed"),
           markLive: (target) =>
             Effect.flatMap(object.storage.get<Routed>("routed"), (routed) =>
-              object.storage.put({ routed: { ...routed, [target]: data.events.length } }),
+              object.storage.put({ routed: { ...routed, [target]: data.version } }),
             ),
         },
         this.limits,
@@ -820,7 +823,7 @@ export class Sim {
   commit(sourceId: string, keys: ReadonlyArray<string>, staleUntil = 0) {
     const [name, id] = sourceId.split("/") as [string, string];
     const source = this.source({ source: name, id });
-    if (source.events.length === 0) source.staleUntil = staleUntil;
+    if (source.version === 0) source.staleUntil = staleUntil;
     this.busy(source);
     const knows = this.deployed && this.now >= source.staleUntil;
     return Effect.succeed(undefined).pipe(
@@ -828,9 +831,10 @@ export class Sim {
         source.object
           .section(
             Effect.gen({ self: this }, function* () {
-              const before = source.events.length;
+              const before = source.version;
               const event = { seq: before + 1, at: this.now, keys };
               source.events.push(event);
+              source.version = event.seq;
               const storage = source.object.storage;
               const routed = yield* storage.get<Routed>("routed");
               if (!knows) {
@@ -874,6 +878,15 @@ export class Sim {
           ),
       ),
     );
+  }
+
+  /** Remove stored events of a source, as a rewrite does: its version stays, and so do its cursors. */
+  remove(sourceId: string, seqs: ReadonlyArray<number>) {
+    return Effect.sync(() => {
+      const source = this.sources.get(sourceId)!;
+      const kept = source.events.filter((event) => !seqs.includes(event.seq));
+      source.events.splice(0, source.events.length, ...kept);
+    });
   }
 
   /** Instances do not list themselves after their first commit: a test calls {@link Sim.list}. */

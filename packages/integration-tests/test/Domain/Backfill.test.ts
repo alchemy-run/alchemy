@@ -57,7 +57,7 @@ const verify = Effect.fn(function* (sim: Sim) {
     for (const target of sim.targets.filter((t) => sim.feeds(source.ref.source, t))) {
       expect(
         (source.object.data.get("routed") as Record<string, number> | undefined)?.[target],
-      ).toBe(source.events.length);
+      ).toBe(source.version);
     }
     expect(
       // A source keeps where its reader started (`bf:from:`), for a reader that asks again.
@@ -228,6 +228,33 @@ describe("Domain backfill (simulated)", { tags: ["unit", "local"] }, () => {
       }),
     { faults: { callBefore: 0.05, callAfter: 0.05, crash: 0.05 }, seeds: 30 },
   );
+
+  // A rewrite removes events and leaves the version, so a log may end before it, or be empty.
+  for (const [removed, seqs] of [
+    ["its last events", [3, 4]],
+    ["events in the middle", [2, 3]],
+    ["every event", [1, 2, 3, 4]],
+  ] as const) {
+    for (const singleSource of [false, true]) {
+      const reader = singleSource ? "a consumer keyed by its source" : "a consumer";
+      scenario(`${reader} catches up on an instance a rewrite removed ${removed} from`, (sim) =>
+        Effect.gen(function* () {
+          sim.singleSource = singleSource;
+          const commit = (i: number) => {
+            sim.now += 1;
+            return sim.commit(`A/s${i % 3}`, [singleSource ? `s${i % 3}` : `k${i % 2}`]);
+          };
+          for (let i = 0; i < 12; i++) yield* commit(i);
+          yield* sim.remove("A/s0", seqs);
+          yield* sim.deploy();
+          yield* sim.run([], { maxSteps: 5_000 });
+          // It goes on live from the version, past what the rewrite removed.
+          yield* commit(0);
+          yield* sim.run([], { maxSteps: 5_000 });
+        }),
+      );
+    }
+  }
 
   /** Commit `count` events, each to the key named after its instance: a view keyed by its source. */
   const own = (sim: Sim, sources: number, count: number, prefix = "s") =>
