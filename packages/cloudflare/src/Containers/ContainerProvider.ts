@@ -1411,10 +1411,16 @@ export const LiveContainerProvider = () =>
             return { action: "update", stables: ["accountId"] } as const;
           }
 
-          const application = yield* Containers.getApplication({
-            accountId: output.accountId,
-            applicationId: output.applicationId,
-          }).pipe(Effect.catchTag("ContainerApplicationNotFound", () => Effect.undefined));
+          // A plan immediately after create can see a transient miss. Only
+          // treat the application as gone once the readiness window expires.
+          const application = yield* retryForContainerApplicationReadiness(
+            "diff",
+            output.applicationId,
+            Containers.getApplication({
+              accountId: output.accountId,
+              applicationId: output.applicationId,
+            }),
+          ).pipe(Effect.catchTag("ContainerApplicationNotFound", () => Effect.undefined));
           if (
             application &&
             (application.id !== output.applicationId ||

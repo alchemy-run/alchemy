@@ -1676,6 +1676,8 @@ describe.concurrent(
           const before = (yield* Ref.get(creates)).length;
           const { app } = yield* scratch.deploy(program);
           expect(isLiveId(app.applicationId)).toBe(true);
+          // Plan before the visibility waits below can hide a transient miss (#3840).
+          expect((yield* scratch.plan(program)).resources.RemoteContainer?.action).toBe("noop");
           const namespaceId = app.durableObjects?.namespaceId;
           expect(namespaceId).toBeDefined();
           // The only create Cloudflare received carried the namespace.
@@ -1705,7 +1707,6 @@ describe.concurrent(
               }),
             ),
           ).toMatchObject({ durableObjects: { namespaceId } });
-          expect((yield* scratch.plan(program)).resources.RemoteContainer?.action).toBe("noop");
 
           yield* scratch.destroy();
           expect(yield* waitForApplicationDeleted(accountId, app.applicationId)).toBeUndefined();
