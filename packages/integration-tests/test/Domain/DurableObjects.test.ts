@@ -397,7 +397,7 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
     );
   });
 
-  it.effect("new outbox rows reach other lanes while one destination is failing", () => {
+  it.effect("new outbox rows reach other lanes even if the object is evicted before waking", () => {
     let failed = 0;
     let delivered = 0;
     const sim = simHost(
@@ -410,7 +410,8 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
             failed += 1;
             return reportDefects(Effect.die(new Error("audit unavailable")));
           }
-          if (call.cls === "Imports.TotalsView") delivered += 1;
+          if (call.cls === "Imports.TotalsView")
+            return run.pipe(Effect.tap(() => Effect.sync(() => void (delivered += 1))));
           return run;
         },
       },
@@ -421,9 +422,17 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
       yield* TestClock.adjust("1 second");
       expect(failed).toBe(1);
       yield* sendOne;
-      yield* TestClock.withLive(eventually(() => delivered === 2, "1 second"));
+      yield* TestClock.withLive(eventually(() => delivered === 2));
+      // Lose the instance after it commits another batch, before the alarm fires.
+      yield* sendOne;
       expect(delivered).toBe(2);
-      expect(yield* Clock.currentTimeMillis).toBe(1_000);
+      yield* sim.evict;
+      yield* TestClock.withLive(eventually(() => delivered === 3));
+      // Only the failed lane needs the next retry.
+      const attempts = failed;
+      yield* TestClock.adjust("2 seconds");
+      expect(failed).toBe(attempts + 1);
+      expect(delivered).toBe(3);
     }).pipe(Effect.scoped, Effect.provide(importsOn(DurableObjects.makePlatform(sim.host))));
   });
 

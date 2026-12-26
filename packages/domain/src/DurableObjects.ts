@@ -927,14 +927,10 @@ const queue = Effect.fn(function* <Row>(
     }
   }) as Effect.Effect<void>;
   const callback = yield* makeCallback(`domain:${name}`, () => drain);
-  // Every alarm runs the wakes before its due jobs. Leave a pending drain
-  // to its callback, even after eviction. Only a queue with separate lanes
-  // can send new rows past a failed one.
-  let wokenThrough = 0;
+  // Every alarm runs the wakes before its due jobs. Once a callback owns
+  // the drain, a wake must leave its retry count and deadline alone.
   const onWake = Effect.gen(function* () {
-    const canAdvance = options?.lane !== undefined && wokenThrough !== stagings;
-    if (!canAdvance && (yield* callback.getStatus("drain")) !== undefined) return;
-    wokenThrough = stagings;
+    if ((yield* callback.getStatus("drain")) !== undefined) return;
     yield* drain;
   });
   const wake = yield* makeWake(
@@ -964,7 +960,13 @@ const queue = Effect.fn(function* <Row>(
       const staged = rows.map(
         (row, index) => [`${prefix}${pad(last - rows.length + index + 1)}`, row] as const,
       );
-      if (wake !== undefined) {
+      // An outbox can send to other destinations while one fails. Advance
+      // its pending callback in the same commit, so even a new instance
+      // sees the new work. An inbox must wait for its first row to succeed.
+      if (
+        wake !== undefined &&
+        (options?.lane === undefined || (yield* callback.getStatus("drain")) === undefined)
+      ) {
         yield* putRows<unknown>(state.storage, [...staged, [`${name}-seq`, last], ...also]);
         return yield* wake.wake;
       }
