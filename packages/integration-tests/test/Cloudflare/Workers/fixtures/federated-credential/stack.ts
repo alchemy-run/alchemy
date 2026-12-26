@@ -1,6 +1,7 @@
 import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
@@ -25,7 +26,7 @@ export const Role = Effect.gen(function* () {
   const provider = yield* AWS.IAM.OpenIDConnectProvider("CloudflareFederatedOidcProvider", {
     url: Output.interpolate`https://${issuer}`,
     clientIDList: [AUDIENCE],
-  }).pipe(RemovalPolicy.retain());
+  }).pipe(RemovalPolicy.retain(), adopt(true));
   return yield* AWS.IAM.Role("FederatedCredentialRole", {
     assumeRolePolicyDocument: {
       Version: "2012-10-17",
