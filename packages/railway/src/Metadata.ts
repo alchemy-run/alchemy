@@ -1,5 +1,7 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
+import { forkOf, sourceRowOf } from "./Fork.ts";
 
 /**
  * Railway has no labels. Ownership is stamped into the physical name via
@@ -28,13 +30,26 @@ const clipName = (raw: string, maxLength: number) => {
  * Railway Project / Service / Volume / Variable physical names:
  * `createPhysicalName({ lowercase: true, maxLength: 32 })`, then force a
  * leading letter (`r` prefix if needed). Unique per workspace.
+ *
+ * Pass the resource's `project` prop. When that project is a fork
+ * ({@link forkOf}), the name is the one the source stage generated for the
+ * same resource, so the resource finds the copy Railway carried into the
+ * fork instead of creating a second one. A resource the source stage
+ * doesn't have gets a name of its own.
  */
-export const createRailwayName = Effect.fn(function* (id: string) {
-  const raw = yield* createPhysicalName({
+export const createRailwayName = Effect.fn(function* (id: string, project?: unknown) {
+  const fork = forkOf(project);
+  const source = fork !== undefined ? yield* sourceRowOf(fork.stage) : undefined;
+  const generate = createPhysicalName({
     id,
     lowercase: true,
     maxLength: RAILWAY_NAME_MAX_LENGTH,
+    ...(source !== undefined ? { instanceId: source.instanceId } : {}),
   });
+  const raw =
+    fork !== undefined && source !== undefined
+      ? yield* generate.pipe(Effect.provideService(Stage, fork.stage))
+      : yield* generate;
   return clipName(raw, RAILWAY_NAME_MAX_LENGTH);
 });
 

@@ -1,5 +1,3 @@
-import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
-import { Railway, type Environment as RailwayEnvironment } from "@distilled.cloud/railway";
 import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -7,6 +5,16 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import {
+  environmentCreate,
+  environmentDelete,
+  environmentRename,
+  findEnvironmentByName,
+  getEnvironmentById,
+  isEnvironmentGone,
+  projectEnvironments,
+  type CloudEnvironment,
+} from "./EnvironmentQueries.ts";
 import { waitUntilDeleted } from "./GraphQL.ts";
 import {
   createRailwayEnvironmentName,
@@ -16,15 +24,6 @@ import {
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
 import { waitOutCreateRateLimit } from "./transient.ts";
-
-const environmentFields = <E>(env: Query<RailwayEnvironment, E>) => ({
-  id: env.id,
-  name: env.name,
-  projectId: env.projectId,
-  isEphemeral: env.isEphemeral,
-  deletedAt: env.deletedAt,
-});
-type CloudEnvironment = UnwrapPlan<ReturnType<typeof environmentFields>>;
 
 /**
  * A resource-valued prop: the resource itself, or an Effect that produces
@@ -233,46 +232,11 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
     return yield* createRailwayEnvironmentName(id);
   });
 
-const isGone = (env: CloudEnvironment | undefined) => env === undefined || env.deletedAt != null;
-
 const projectIdOf = (value: unknown): string | undefined => {
   if (value === null || typeof value !== "object") return undefined;
   const rec = value as { projectId?: unknown };
   return typeof rec.projectId === "string" && rec.projectId.length > 0 ? rec.projectId : undefined;
 };
-
-const readEnvironment = Query.fn((id: string, projectId?: string) =>
-  environmentFields(Railway.environment({ id, ...(projectId !== undefined ? { projectId } : {}) })),
-);
-
-const projectEnvironments = (projectId: string) =>
-  Query.items(Railway.environments({ projectId, first: 50 }).pipe(Query.map(environmentFields)));
-
-const environmentCreate = Query.fn(
-  (input: { name: string; projectId: string; ephemeral?: boolean; sourceEnvironmentId?: string }) =>
-    environmentFields(Railway.environmentCreate({ input })),
-);
-
-const environmentRename = Query.fn((id: string, name: string) =>
-  environmentFields(Railway.environmentRename({ id, input: { name } })),
-);
-
-const environmentDelete = Query.fn((id: string) => Railway.environmentDelete({ id }));
-
-const getById = (environmentId: string, projectId?: string) =>
-  readEnvironment(environmentId, projectId).pipe(
-    Effect.map((env) => (isGone(env) ? undefined : env)),
-    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
-  );
-
-const findByName = (projectId: string, name: string) =>
-  projectEnvironments(projectId).pipe(
-    Stream.filter((env) => !isGone(env) && env.name === name),
-    Stream.take(1),
-    Stream.runHead,
-    Effect.map((option) => (option._tag === "Some" ? option.value : undefined)),
-    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
-  );
 
 /**
  * Observe a Environment from its last known attributes or its props. `lookup`
@@ -292,8 +256,9 @@ const readEnvironmentAttributes = Effect.fn(function* ({
     output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
   const found =
     (output?.environmentId !== undefined
-      ? yield* getById(output.environmentId, output.projectId)
-      : undefined) ?? (projectId !== undefined ? yield* findByName(projectId, name) : undefined);
+      ? yield* getEnvironmentById(output.environmentId, output.projectId)
+      : undefined) ??
+    (projectId !== undefined ? yield* findEnvironmentByName(projectId, name) : undefined);
   if (found === undefined) return undefined;
   const attrs = toAttrs(found, { name, projectId });
   if (output !== undefined) return attrs;
@@ -367,10 +332,10 @@ export const EnvironmentProvider = () =>
 
       let current: CloudEnvironment | undefined =
         output?.environmentId !== undefined
-          ? yield* getById(output.environmentId, output.projectId)
+          ? yield* getEnvironmentById(output.environmentId, output.projectId)
           : undefined;
       if (current === undefined) {
-        current = yield* findByName(projectId, name);
+        current = yield* findEnvironmentByName(projectId, name);
       }
 
       if (current === undefined) {
@@ -384,10 +349,10 @@ export const EnvironmentProvider = () =>
               : {}),
           }),
         ).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
-        current = created ?? (yield* findByName(projectId, name));
+        current = created ?? (yield* findEnvironmentByName(projectId, name));
       }
 
-      if (current === undefined || isGone(current)) {
+      if (current === undefined || isEnvironmentGone(current)) {
         return yield* new EnvironmentNotCreated({ resourceName: name, projectId });
       }
 
@@ -407,7 +372,9 @@ export const EnvironmentProvider = () =>
       yield* waitUntilDeleted(
         "Environment",
         environmentId,
-        getById(environmentId, output.projectId).pipe(Effect.map((env) => env === undefined)),
+        getEnvironmentById(environmentId, output.projectId).pipe(
+          Effect.map((env) => env === undefined),
+        ),
       );
     }),
   });

@@ -534,11 +534,11 @@ const toAttrs = (
   bucketIds: group.bucketIds,
 });
 
-const resolveName = (id: string, name: string | undefined, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string, project?: unknown) =>
   Effect.gen(function* () {
     if (name !== undefined && name.trim().length > 0) return name.trim();
     if (existing !== undefined && existing.length > 0) return existing;
-    return yield* createRailwayName(id);
+    return yield* createRailwayName(id, project);
   });
 
 const getProject = (projectId: string) =>
@@ -885,7 +885,7 @@ export const GroupProvider = () =>
       if (projectId === undefined || environmentId === undefined) {
         return undefined;
       }
-      const name = yield* resolveName(id, olds?.name, output?.name);
+      const name = yield* resolveName(id, olds?.name, output?.name, olds?.project);
       const desired = membersOf((olds?.resources as readonly GroupMember[] | undefined) ?? []);
       const found = yield* observe({
         projectId,
@@ -957,7 +957,7 @@ export const GroupProvider = () =>
             "Group requires a Railway environment (pass environment or a Project with environmentId)",
         });
       }
-      const name = yield* resolveName(id, props.name, output?.name);
+      const name = yield* resolveName(id, props.name, output?.name, props.project);
       const desired = membersOf(props.resources as readonly GroupMember[]);
       const collapsed = props.collapsed ?? output?.collapsed ?? false;
 

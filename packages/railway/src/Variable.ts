@@ -309,11 +309,11 @@ const serviceIdOf = (value: unknown): string | undefined => {
 const digestOf = (plain: string) =>
   Effect.sync(() => createHash("sha256").update(Buffer.from(plain, "utf8")).digest("hex"));
 
-const resolveName = (id: string, name: string | undefined, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string, project?: unknown) =>
   Effect.gen(function* () {
     if (name !== undefined) return name;
     if (existing !== undefined) return existing;
-    return yield* createRailwayName(id);
+    return yield* createRailwayName(id, project);
   });
 
 const toAttrs = (input: {
@@ -437,7 +437,7 @@ export const VariableProvider = () =>
       if (projectId === undefined || environmentId === undefined) {
         return undefined;
       }
-      const name = yield* resolveName(id, olds?.name, output?.name);
+      const name = yield* resolveName(id, olds?.name, output?.name, olds?.project);
       const serviceId =
         output?.serviceId ?? (olds !== undefined ? serviceIdOf(olds.service) : undefined);
       const value = yield* getValue(projectId, environmentId, name, serviceId);
@@ -500,7 +500,7 @@ export const VariableProvider = () =>
       }
       const serviceId =
         props.service !== undefined ? serviceIdOf(props.service) : output?.serviceId;
-      const name = yield* resolveName(id, props.name, output?.name);
+      const name = yield* resolveName(id, props.name, output?.name, props.project);
       const desiredPlain = reveal(props.value);
 
       let current =
