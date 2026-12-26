@@ -2,6 +2,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { Action } from "@/Action";
 import { adopt, AdoptPolicy, Unowned } from "@/AdoptPolicy";
 import { AuthProviders } from "@/Auth/AuthProvider.ts";
@@ -30,7 +32,7 @@ import {
   Resource,
   type ResourceBinding,
 } from "@/Resource";
-import { packEnvValueKeepRedacted } from "@/RuntimeContext.ts";
+import { envStrings, packEnvValue, packEnvValueKeepRedacted } from "@/RuntimeContext.ts";
 import * as Stack from "@/Stack";
 import { Stage } from "@/Stage";
 import {
@@ -47,6 +49,7 @@ import {
   ArtifactProbe,
   BindingTarget,
   Bucket,
+  CapturedConfigHost,
   capturedConfigHost,
   HookHost,
   Function,
@@ -1158,6 +1161,46 @@ describe("Platform Init-captured config", { tags: ["unit", "local"] }, () => {
         downstream: [],
       },
     });
+
+  const capturedEnv = (source: unknown, config: Config.Config<unknown>) =>
+    Effect.gen(function* () {
+      const plan = yield* CapturedConfigHost(
+        "Host",
+        { main: "index.ts" },
+        Effect.gen(function* () {
+          expect(yield* config).toEqual(source);
+        }),
+      ).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromUnknown(source, { preserveEmptyStrings: true }),
+        ),
+        makePlan,
+      );
+      const host = plan.resources.Host;
+      if (host.action !== "create") throw new Error("Expected a host creation");
+      return envStrings(host.props.env);
+    });
+
+  test(
+    "structured Config binds only concrete values, including an empty string",
+    Effect.gen(function* () {
+      const config = Config.schema(
+        Schema.Struct({
+          app: Schema.Struct({ mode: Schema.String, token: Schema.optional(Schema.String) }),
+        }),
+      );
+      const env = yield* capturedEnv({ app: { mode: "" } }, config);
+      expect(env).toEqual({ app_mode: packEnvValue(Redacted.make("")) });
+    }),
+  );
+
+  test(
+    "a scalar at the root can be read without binding an empty key",
+    Effect.gen(function* () {
+      expect(yield* capturedEnv("root", Config.String())).toEqual({});
+    }),
+  );
 
   test(
     "an unchanged captured value keeps the provider's noop",
