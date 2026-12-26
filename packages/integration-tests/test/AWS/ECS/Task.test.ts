@@ -311,6 +311,90 @@ test.provider(
   },
 );
 
+// Regression: `executionRoleManagedPolicyArns` used to be attached only when
+// the execution role was created, and ARNs removed from either list were never
+// detached. Change both lists across deploys, and check that a policy attached
+// out of band, which the Task never declared, survives the updates.
+test.provider(
+  "syncs managed policy lists on update and keeps out-of-band attachments",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const ecsExecutionPolicy =
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy";
+      const policyA = "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess";
+      const policyB = "arn:aws:iam::aws:policy/AmazonSQSReadOnlyAccess";
+      const outOfBand = "arn:aws:iam::aws:policy/AmazonDynamoDBReadOnlyAccess";
+
+      const deployTask = (props: {
+        executionRoleManagedPolicyArns: string[];
+        taskRoleManagedPolicyArns: string[];
+      }) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* Task("ManagedPolicySyncTask", {
+              image: "busybox:stable",
+              command: ["sh", "-c", "true"],
+              cpu: 256,
+              memory: 512,
+              ...props,
+            });
+          }),
+        );
+
+      const listAttachedArns = (roleName: string) =>
+        iam
+          .listAttachedRolePolicies({ RoleName: roleName })
+          .pipe(Effect.map((r) => (r.AttachedPolicies ?? []).map((p) => p.PolicyArn).sort()));
+
+      const { taskRoleName, executionRoleName } = yield* deployTask({
+        executionRoleManagedPolicyArns: [policyA],
+        taskRoleManagedPolicyArns: [policyA],
+      });
+      expect(yield* listAttachedArns(executionRoleName)).toEqual(
+        [ecsExecutionPolicy, policyA].sort(),
+      );
+      expect(yield* listAttachedArns(taskRoleName)).toEqual([policyA]);
+
+      yield* iam.attachRolePolicy({ RoleName: taskRoleName, PolicyArn: outOfBand });
+
+      // Add B to the existing execution role, swap A for B on the task role.
+      yield* deployTask({
+        executionRoleManagedPolicyArns: [policyA, policyB],
+        taskRoleManagedPolicyArns: [policyB],
+      });
+      expect(yield* listAttachedArns(executionRoleName)).toEqual(
+        [ecsExecutionPolicy, policyA, policyB].sort(),
+      );
+      expect(yield* listAttachedArns(taskRoleName)).toEqual([outOfBand, policyB].sort());
+
+      // Removing every declared ARN keeps the standard execution policy and
+      // the out-of-band attachment.
+      yield* deployTask({
+        executionRoleManagedPolicyArns: [],
+        taskRoleManagedPolicyArns: [],
+      });
+      expect(yield* listAttachedArns(executionRoleName)).toEqual([ecsExecutionPolicy]);
+      expect(yield* listAttachedArns(taskRoleName)).toEqual([outOfBand]);
+
+      yield* stack.destroy();
+
+      // Destroy detaches everything, out-of-band attachments included.
+      for (const roleName of [taskRoleName, executionRoleName]) {
+        const roleGone = yield* iam.getRole({ RoleName: roleName }).pipe(
+          Effect.map(() => false),
+          Effect.catchTag("NoSuchEntityException", () => Effect.succeed(true)),
+        );
+        expect(roleGone).toBe(true);
+      }
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ecs", "provider:aws:iam", "live"],
+    timeout: 300_000,
+  },
+);
+
 // https://github.com/alchemy-run/alchemy/issues/3117: a Task built from a
 // `context` subfolder must not plan an update when only the project lockfile
 // above that folder changes — Docker never receives it. A file inside the

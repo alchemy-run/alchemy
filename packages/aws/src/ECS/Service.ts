@@ -66,6 +66,7 @@ import {
   reapSupersededTaskDefinitionRevision,
   registerTaskDefinitionRevision,
   syncEnvironmentFilesPolicy,
+  syncRoleManagedPolicies,
   syncTaskDefinitionTags,
   taskImagePlatform,
   type TaskBindingContract,
@@ -3061,6 +3062,7 @@ export const ServiceProvider = () =>
       const synthesizeTaskDefinition = Effect.fn(function* ({
         id,
         news,
+        olds,
         output,
         bindings,
         tags,
@@ -3068,6 +3070,13 @@ export const ServiceProvider = () =>
       }: {
         id: string;
         news: BundledServiceProps | DockerfileServiceProps | ImageServiceProps;
+        /** The previous deploy's managed policy lists, to detach removed ARNs. */
+        olds:
+          | Pick<
+              TaskDefinitionConfig,
+              "taskRoleManagedPolicyArns" | "executionRoleManagedPolicyArns"
+            >
+          | undefined;
         output: Service["Attributes"] | undefined;
         bindings: Parameters<typeof attachTaskBindings>[0]["bindings"];
         tags: Record<string, string>;
@@ -3087,30 +3096,19 @@ export const ServiceProvider = () =>
         const taskRoleArn =
           output?.taskRoleArn ?? (yield* createTaskRoleIfNotExists({ id, roleName: taskRoleName }));
 
-        // `taskRoleManagedPolicyArns` is part of the inherited
-        // `TaskDefinitionConfig` surface — attach it like the standalone
-        // Task provider does (its sibling `executionRoleManagedPolicyArns`
-        // is already honored below). `attachRolePolicy` is idempotent for
-        // already-attached ARNs; a `LimitExceededException` means the
-        // policy was NOT attached, so it propagates and fails the deploy
-        // rather than silently shipping a role with missing permissions.
-        yield* Effect.forEach(
-          news.taskRoleManagedPolicyArns ?? [],
-          (policyArn) =>
-            iam.attachRolePolicy({
-              RoleName: taskRoleName,
-              PolicyArn: policyArn,
-            }),
-          { concurrency: "unbounded" },
-        );
+        yield* syncRoleManagedPolicies({
+          roleName: taskRoleName,
+          desired: news.taskRoleManagedPolicyArns ?? [],
+          previous: olds?.taskRoleManagedPolicyArns ?? [],
+        });
 
-        const executionRoleArn =
-          output?.executionRoleArn ??
-          (yield* ensureTaskExecutionRole({
-            id,
-            roleName: executionRoleName,
-            managedPolicyArns: news.executionRoleManagedPolicyArns,
-          }));
+        const executionRoleArn = yield* ensureTaskExecutionRole({
+          id,
+          roleName: executionRoleName,
+          roleArn: output?.executionRoleArn,
+          managedPolicyArns: news.executionRoleManagedPolicyArns,
+          previousManagedPolicyArns: olds?.executionRoleManagedPolicyArns,
+        });
 
         const {
           env: bindingEnv,
@@ -3495,6 +3493,7 @@ export const ServiceProvider = () =>
               ? yield* synthesizeTaskDefinition({
                   id,
                   news: news as BundledServiceProps | DockerfileServiceProps | ImageServiceProps,
+                  olds: olds === undefined || "task" in olds ? undefined : olds,
                   output,
                   bindings,
                   tags: desiredTags,
