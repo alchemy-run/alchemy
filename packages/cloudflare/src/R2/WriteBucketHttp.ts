@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import {
   baseObject,
+  ignoreMissingKeys,
   makeR2HttpScope,
   readHttpMetadata,
   toBody,
@@ -96,7 +97,12 @@ export const makeWriteR2HttpClient = (
                   jurisdiction,
                   body: keys,
                 }),
-              ).pipe(Effect.asVoid, Effect.mapError(toR2Error))
+              ).pipe(
+                // Keep batch delete idempotent like the native binding.
+                ignoreMissingKeys,
+                Effect.asVoid,
+                Effect.mapError(toR2Error),
+              )
             : authorize(
                 r2.deleteObject({
                   accountId,
