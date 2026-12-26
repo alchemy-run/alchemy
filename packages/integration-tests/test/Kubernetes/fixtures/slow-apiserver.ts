@@ -45,10 +45,12 @@ class SlowApiServerError extends Data.TaggedError("SlowApiServerError")<{
  * `applyDelay`. GETs answer 404 and DELETEs succeed at once.
  *
  * `applies` counts the PATCH requests that arrived, so a test can tell one
- * slow apply from a deadline that cut it off and retried.
+ * slow apply from a deadline that cut it off and retried. `requests` lists
+ * the method and URL of every request, in order of arrival.
  */
 export const slowApiServer = Effect.fn(function* (applyDelay: Duration.Input) {
   const applies = yield* Ref.make(0);
+  const requests = yield* Ref.make<string[]>([]);
   const raw = yield* Effect.sync(() => createServer({ key: KEY, cert: CERT }));
   const server = yield* NodeHttpServer.make(() => raw, {
     host: "127.0.0.1",
@@ -61,6 +63,7 @@ export const slowApiServer = Effect.fn(function* (applyDelay: Duration.Input) {
   yield* server.serve(
     Effect.gen(function* () {
       const request = yield* HttpServerRequest;
+      yield* Ref.update(requests, (all) => [...all, `${request.method} ${request.url}`]);
       if (request.method === "PATCH") {
         yield* Ref.update(applies, (n) => n + 1);
         const object = (yield* request.json) as {
@@ -84,5 +87,6 @@ export const slowApiServer = Effect.fn(function* (applyDelay: Duration.Input) {
   return {
     endpoint: `https://127.0.0.1:${server.address.port}`,
     applies: Ref.get(applies),
+    requests: Ref.get(requests),
   };
 });
