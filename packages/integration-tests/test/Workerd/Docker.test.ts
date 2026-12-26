@@ -3,9 +3,13 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as Workerd from "@alchemy.run/workerd";
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
+import { isResourceState, State } from "alchemy/State/State";
+import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { ensureDockerSwarm } from "../Docker/Runtime.ts";
 import Api from "./fixtures/api.ts";
@@ -13,6 +17,7 @@ import BackendLive from "./fixtures/backend-live.ts";
 import { Backend } from "./fixtures/backend.ts";
 import { Plain } from "./fixtures/plain-bindings.ts";
 import { Default, Postgres } from "./fixtures/pool.ts";
+import SealedSecret, { SEALED_WORKER_SECRET } from "./fixtures/sealed-secret.ts";
 import { Egress, EventSink, TailSink, Traced } from "./fixtures/traced-workers.ts";
 
 const testOptions = { providers: Layer.mergeAll(Docker.providers(), Workerd.providers()) };
@@ -466,6 +471,80 @@ describe.skipIf(!!process.env.FAST)(
         });
       }),
       { timeout: 120_000 },
+    );
+  },
+);
+
+// #4703: SwarmPool unwrapped the nodes' secrets into Docker.Service's
+// environment, so the service's state record held them in plain text.
+describe.skipIf(!!process.env.FAST)(
+  "workerd on Docker: secrets in state",
+  { tags: ["provider:workerd", "provider:docker", "local"] },
+  () => {
+    test.provider(
+      "the pool's service keeps the Worker's secret and the store's secret key sealed in state",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* ensureDockerSwarm;
+          yield* stack.destroy();
+
+          const worker = yield* stack.deploy(
+            Effect.gen(function* () {
+              return yield* SealedSecret;
+            }),
+          );
+
+          // The running Worker receives the secret's value.
+          const received = yield* getJson<{ matches: boolean }>(`${worker.url}/secret`).pipe(
+            Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 60 }),
+          );
+          expect(received).toEqual({ matches: true });
+
+          // The state row of the pool's Docker.Service.
+          const at = { stack: stack.name, stage: stack.stage };
+          const found = yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            for (const fqn of yield* state.list(at)) {
+              const row = yield* state.get({ ...at, fqn });
+              if (
+                isResourceState(row) &&
+                row.resourceType === "Docker.Service" &&
+                row.props?.environment?.WORKERD_CLUSTER_DISCOVER !== undefined
+              ) {
+                return { fqn, row };
+              }
+            }
+            return undefined;
+          }).pipe(Effect.provide(stack.state));
+          expect(found).toBeDefined();
+          const { row } = found!;
+          const environment: Record<string, unknown> = row.props?.environment;
+          const workerSecret = environment.WORKERD_SECRET_SEALED_API_KEY;
+          const storeSecret = environment.AWS_SECRET_ACCESS_KEY;
+          expect(workerSecret).toBeDefined();
+          expect(storeSecret).toBeDefined();
+
+          const sealed = yield* Effect.gen(function* () {
+            return yield* makeSealingCodec(yield* StateEncryption).encode(at, row);
+          }).pipe(
+            Effect.provide(passphraseEncryption({ passphrase: Redacted.make("test-passphrase") })),
+          );
+          const plain = (value: unknown) =>
+            Redacted.isRedacted(value)
+              ? String(Redacted.value(value as Redacted.Redacted<string>))
+              : String(value);
+
+          // Booleans, so a failure never prints a secret.
+          expect(Redacted.isRedacted(workerSecret)).toBe(true);
+          expect(Redacted.isRedacted(storeSecret)).toBe(true);
+          expect(sealed.includes(SEALED_WORKER_SECRET)).toBe(false);
+          expect(sealed.includes(plain(storeSecret))).toBe(false);
+          // A value that isn't a secret stays readable.
+          expect(sealed).toContain("WORKERD_CLUSTER_DISCOVER");
+
+          yield* stack.destroy();
+        }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.ignore))),
+      { timeout: 600_000 },
     );
   },
 );
