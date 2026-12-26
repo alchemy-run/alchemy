@@ -183,11 +183,13 @@ export const revealSecretKey = (binding: SecretKeyWorkerBinding): SecretKeyWireB
   keyJwk: revealDeep(binding.keyJwk),
 });
 
-/** Whether a stored binding holds key material in plain text, as older releases wrote it. */
-export const holdsPlaintextKey = (binding: WorkerBinding): boolean =>
-  binding.type === "secret_key" &&
-  (typeof binding.keyBase64 === "string" ||
-    typeof (binding.keyJwk as { kty?: unknown } | null | undefined)?.kty === "string");
+/** Whether a stored binding holds its secret in plain text, as older releases wrote it. */
+export const holdsPlaintextSecret = (binding: WorkerBinding): boolean =>
+  binding.type === "secret_text"
+    ? typeof (binding.text as unknown) === "string"
+    : binding.type === "secret_key" &&
+      (typeof binding.keyBase64 === "string" ||
+        typeof (binding.keyJwk as { kty?: unknown } | null | undefined)?.kty === "string");
 
 /**
  * The wire-shape binding union the Cloudflare API accepts — {@link WorkerBinding}
