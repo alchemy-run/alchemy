@@ -7,6 +7,8 @@ import * as Provider from "./Provider.ts";
 import { Resource } from "./Resource.ts";
 import { isEffectOf } from "./Util/effect.ts";
 
+type RandomInitialValue = Redacted.Redacted<string> | Option.Option<Redacted.Redacted<string>>;
+
 export interface RandomProps {
   /**
    * Number of random bytes to generate before hex encoding.
@@ -19,14 +21,15 @@ export interface RandomProps {
    * or is removed. A required `Config.Redacted("EXISTING_KEY")` is evaluated
    * only when initially creating the resource; after that the variable may
    * be removed. Use `Config.option` to allow generation when it was never set.
-   * Effect-valued and resource Output inputs are also supported. The bootstrap
-   * input is not stored as a second copy in resource props; only the generated
-   * or imported secret is persisted in the state backend. Protect that state.
+   * A seed Effect also runs only on first creation. Resource Output inputs keep
+   * their dependencies in the plan. The bootstrap input is not stored as a
+   * second copy in resource props; only the generated or imported secret is
+   * persisted in the state backend. Protect that state.
    *
    * @example
    * initial: Config.Redacted("EXISTING_KEY")
    */
-  initial?: Redacted.Redacted<string> | Option.Option<Redacted.Redacted<string>>;
+  initial?: RandomInitialValue | Effect.Effect<RandomInitialValue, unknown, unknown>;
 }
 
 export type Random = Resource<
