@@ -1,5 +1,6 @@
+import { CurrentRoundSettings } from "@alchemy.run/ai/RoundSettings";
 import type { SessionEvent } from "@alchemy.run/ai/Session";
-import { chatResponse, promptOf } from "@alchemy.run/opencode/internal/chat";
+import { chatResponse, complete, promptOf } from "@alchemy.run/opencode/internal/chat";
 import {
   inFlight,
   logReader,
@@ -8,7 +9,7 @@ import {
   type LogEvent,
 } from "@alchemy.run/opencode/Live";
 import { describe, expect, test } from "@alchemy.run/test";
-import { Prompt } from "effect/ai";
+import { LanguageModel, Prompt, type Response, Tool } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -384,6 +385,61 @@ describe("what OpenCode asks to be cached", { tags }, () => {
         total_tokens: 101,
         prompt_tokens_details: { cached_tokens: 80, cache_write_tokens: 15 },
       });
+    }),
+  );
+});
+
+describe("how OpenCode asks to be answered", { tags }, () => {
+  test.effect("reaches the model, with its tools as OpenCode's own providers send them", () =>
+    Effect.gen(function* () {
+      const seen: Array<unknown> = [];
+      const usage = { inputTokens: { total: 1 }, outputTokens: { total: 1 } };
+      const model = yield* LanguageModel.make({
+        generateText: () => Effect.succeed([]),
+        streamText: ({ toolChoice, tools }) =>
+          Stream.unwrap(
+            Effect.map(CurrentRoundSettings, (settings) => {
+              seen.push({ ...settings, toolChoice, strict: tools.map(Tool.getStrictMode) });
+              return Stream.make<[Response.StreamPartEncoded]>({
+                type: "finish",
+                reason: "stop",
+                usage: usage as Response.FinishPartEncoded["usage"],
+              });
+            }),
+          ),
+      });
+      yield* complete(model, {
+        model: "smart",
+        messages: [{ role: "user", content: "Add." }],
+        tools: [{ function: { name: "add" } }],
+        tool_choice: { type: "function", function: { name: "add" } },
+        max_completion_tokens: 2000,
+        temperature: 0.2,
+        top_p: 0.9,
+        reasoning_effort: "high",
+      });
+      expect(seen).toEqual([
+        {
+          maxTokens: 2000,
+          temperature: 0.2,
+          topP: 0.9,
+          reasoning: "high",
+          toolChoice: { tool: "add" },
+          strict: [false],
+        },
+      ]);
+    }),
+  );
+
+  test.effect("a conversation it ends in the assistant's name ends in the user's", () =>
+    Effect.sync(() => {
+      const messages = Prompt.make(
+        promptOf([
+          { role: "user", content: "Add." },
+          { role: "assistant", content: "Maximum steps reached." },
+        ]),
+      ).content;
+      expect(messages.map(({ role }) => role)).toEqual(["user", "user"]);
     }),
   );
 });

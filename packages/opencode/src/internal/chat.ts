@@ -5,7 +5,14 @@
  *
  * @internal
  */
+import type { ModelOptions } from "@alchemy.run/ai/Model";
 import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
+import {
+  CurrentRoundSettings,
+  isReasoningLevel,
+  maxTokensOf,
+  type RoundSettings,
+} from "@alchemy.run/ai/RoundSettings";
 import {
   Tool as AiTool,
   type LanguageModel,
@@ -51,6 +58,16 @@ export interface ChatRequest {
       readonly parameters?: object;
     };
   }>;
+  readonly tool_choice?:
+    | "auto"
+    | "none"
+    | "required"
+    | { readonly type: "function"; readonly function: { readonly name: string } };
+  readonly max_completion_tokens?: number;
+  readonly max_tokens?: number;
+  readonly temperature?: number;
+  readonly top_p?: number;
+  readonly reasoning_effort?: string;
 }
 
 /** One answer, before it is written as a chat completion. */
@@ -168,10 +185,24 @@ export const promptOf = (messages: ReadonlyArray<ChatMessage>): Prompt.RawInput 
         break;
     }
   }
+  // At its step limit OpenCode ends with an instruction in the assistant's
+  // name. Claude refuses a conversation that ends with its own message.
+  const last = messages.at(-1);
+  if (last?.role === "assistant" && (last.tool_calls ?? []).length === 0) {
+    out[out.length - 1] = {
+      role: "user",
+      content: [{ type: "text", text: textOf(last.content), ...lastBreakpointOf(last.content) }],
+    };
+  }
   return out;
 };
 
-/** The tools OpenCode offers, as an Effect toolkit that is declared but never run. */
+/**
+ * The tools OpenCode offers, as an Effect toolkit that is declared but never
+ * run. They are not `strict`, as OpenCode's own providers send them: a
+ * provider refuses a strict tool whose schema leaves anything open, as an MCP
+ * server's may.
+ */
 const toolkitOf = (
   tools: NonNullable<ChatRequest["tools"]>,
 ): Toolkit.WithHandler<Record<string, AiTool.Any>> => ({
@@ -181,11 +212,22 @@ const toolkitOf = (
       AiTool.dynamic(tool.function.name, {
         description: tool.function.description ?? tool.function.name,
         parameters: (tool.function.parameters ?? { type: "object", properties: {} }) as never,
-      }),
+      }).annotate(AiTool.Strict, false),
     ]),
   ) as Record<string, AiTool.Any>,
   handle: (() => Effect.die(new Error("OpenCode runs tool calls itself"))) as never,
 });
+
+/** What OpenCode asks of a request, as the model's Layer reads it. */
+const settingsOf = (request: ChatRequest, limits: ModelOptions): RoundSettings => ({
+  maxTokens: maxTokensOf(request.max_completion_tokens ?? request.max_tokens, limits),
+  temperature: request.temperature,
+  topP: request.top_p,
+  reasoning: isReasoningLevel(request.reasoning_effort) ? request.reasoning_effort : undefined,
+});
+
+const toolChoiceOf = ({ tool_choice = "auto" }: ChatRequest) =>
+  typeof tool_choice === "string" ? tool_choice : { tool: tool_choice.function.name };
 
 /** What the model wrote since the last one: a piece of its answer, or of its reasoning. */
 export type ChatDelta = { readonly content: string } | { readonly reasoning: string };
@@ -195,6 +237,7 @@ export const complete = (
   languageModel: LanguageModel.LanguageModel,
   request: ChatRequest,
   onDelta?: (delta: ChatDelta) => void,
+  limits: ModelOptions = {},
 ): Effect.Effect<ChatReply, unknown> =>
   Effect.suspend(() => {
     let content = "";
@@ -242,11 +285,13 @@ export const complete = (
       .streamText({
         prompt: promptOf(request.messages),
         toolkit: toolkitOf(request.tools ?? []),
+        toolChoice: toolChoiceOf(request),
         disableToolCallResolution: true,
         toolCallValidation: "deferred",
       })
       .pipe(
         Stream.runForEach((part) => onPart(part as unknown as Response.StreamPartEncoded)),
+        Effect.provideService(CurrentRoundSettings, settingsOf(request, limits)),
       ) as Effect.Effect<void, unknown>;
     return Effect.map(stream, (): ChatReply => ({
       content,

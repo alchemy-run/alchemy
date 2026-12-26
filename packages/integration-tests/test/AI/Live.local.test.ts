@@ -746,3 +746,17 @@ for (const harness of ["pi", "opencode"] as const) {
     { tags: ["provider:cloudflare", `provider:${harness}`, "local"], timeout: 120_000 },
   );
 }
+
+test(
+  "how a harness asks to be answered reaches the model",
+  Effect.gen(function* () {
+    yield* ready;
+    const asked = { maxTokens: 20_000, toolChoice: "auto", strict: false, last: "user" };
+    // The conversation's thinking level, and the most the model's Layer says an answer may have.
+    expect(yield* get("/settings/pi")).toEqual({ ...asked, reasoning: "high" });
+    expect(yield* get("/settings/build")).toEqual(asked);
+    // The last step an agent may take: it is told to answer, and may call no tool.
+    expect(yield* get("/settings/limited")).toEqual({ ...asked, toolChoice: "none" });
+  }),
+  { tags: ["provider:cloudflare", "provider:pi", "provider:opencode", "local"], timeout: 120_000 },
+);

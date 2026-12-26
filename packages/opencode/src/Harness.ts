@@ -21,6 +21,7 @@ import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
 import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
+import { DEFAULT_MAX_TOKENS } from "@alchemy.run/ai/RoundSettings";
 import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
 import {
   ThreadStateStore,
@@ -1012,18 +1013,19 @@ export const Harness = <
           );
         }
         const guarded = models.find((each) => each.model.modelName === body.model);
+        const limits = guarded?.service.options;
         const session = request.headers.get(SESSION_HEADER);
         const acting = options.acting;
         // A round runs through its model's middleware, as its session acts.
         const answer = (onDelta?: (delta: ChatDelta) => void) =>
           Effect.runPromiseWith(base!)(
             (guarded === undefined || guarded.model.middleware.length === 0
-              ? complete(model, body, onDelta)
+              ? complete(model, body, onDelta, limits)
               : Effect.flatMap(
                   session === null || acting === undefined
                     ? Effect.succeed(undefined)
                     : Effect.orDie(acting(session)),
-                  (as) => guarded.service.round(as)(complete(model, body, onDelta)),
+                  (as) => guarded.service.round(as)(complete(model, body, onDelta, limits)),
                 )
             ).pipe(
               Effect.map((reply) => ({ reply })),
@@ -1073,7 +1075,7 @@ export const Harness = <
                         attachment: service.options.images === true,
                         limit: {
                           context: service.options.contextWindow ?? 128_000,
-                          output: service.options.maxTokens ?? 8192,
+                          output: service.options.maxTokens ?? DEFAULT_MAX_TOKENS,
                         },
                       },
                     ]),

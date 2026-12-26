@@ -1,3 +1,6 @@
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import { CurrentRoundSettings, type RoundSettings } from "@alchemy.run/ai/RoundSettings";
 import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import { LanguageModel as AiLanguageModel, Tool, Toolkit } from "effect/ai";
@@ -6,6 +9,7 @@ import * as Effect from "effect/Effect";
 import { identity } from "effect/Function";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import path from "pathe";
@@ -26,6 +30,10 @@ const HANDBOOK = Array.from(
   { length: 200 },
   (_, rule) => `Rule ${rule}: answer every question with one short word.`,
 ).join("\n");
+
+// Models as a harness has them, which says how each round is to be answered.
+class Claude extends AI.Model<Claude>()("claude") {}
+class Nova extends AI.Model<Nova>()("nova") {}
 
 const GetWeather = Tool.make("get_weather", {
   description:
@@ -64,6 +72,10 @@ export default BedrockLanguageModelFunction.make(
     });
     // Its own binding: Claude Haiku 5.5 refuses a temperature.
     const claude = yield* Bedrock.LanguageModel(CLAUDE_MODEL, { parameters: { maxTokens: 256 } });
+    const settled = {
+      claude: (yield* Claude).languageModel,
+      nova: (yield* Nova).languageModel,
+    };
 
     return {
       fetch: Effect.gen(function* () {
@@ -131,6 +143,23 @@ export default BedrockLanguageModelFunction.make(
           ]);
         }
 
+        if (pathname === "/settled") {
+          const settings = JSON.parse(url.searchParams.get("settings") ?? "{}") as RoundSettings;
+          const response = yield* AiLanguageModel.generateText({ prompt }).pipe(
+            Effect.provideService(CurrentRoundSettings, settings),
+            Effect.provide(
+              settled[url.searchParams.get("model") === "claude" ? "claude" : "nova"].pipe(
+                Layer.orDie,
+              ),
+            ),
+          );
+          return yield* HttpServerResponse.json({
+            text: response.text,
+            finishReason: response.finishReason,
+            thought: response.content.some((part) => part.type === "reasoning"),
+          });
+        }
+
         if (pathname === "/stream") {
           // Collected server-side: Lambda function URLs buffer responses by
           // default, and the tests assert on the part sequence, not
@@ -188,5 +217,13 @@ export default BedrockLanguageModelFunction.make(
         Effect.orDie,
       ),
     };
-  }).pipe(Effect.provide(Bedrock.LanguageModelHttp)),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Bedrock.LanguageModelHttp,
+        AIAWS.Model(Claude, { model: CLAUDE_MODEL }),
+        AIAWS.Model(Nova, { model: MODEL }),
+      ),
+    ),
+  ),
 );

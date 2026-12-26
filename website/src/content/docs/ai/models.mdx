@@ -157,7 +157,17 @@ export const SmartLive = AIAnthropic.Model(Smart, {
 });
 ```
 
-`contextWindow` is 128,000 tokens unless you say otherwise, `maxTokens` for one answer is 8,192, and `images` is off. `AIOpenAI.Model`, `AICloudflare.Model` and `Fast.layer`, as its second argument, take the same three.
+`contextWindow` is 128,000 tokens unless you say otherwise, and `images` is off. `maxTokens` is the most one answer may have, its thinking included, and is sent with every request. Without it a harness plans for 8,192 and the provider's own limit applies. `AIOpenAI.Model`, `AICloudflare.Model` and `Fast.layer`, as its second argument, take the same three.
+
+## How hard the model thinks
+
+A harness may also say how to answer. Pi keeps a thinking level for each conversation:
+
+```typescript
+yield* harness.createConversation({ name: "review", thinkingLevel: "high" });
+```
+
+`AIAnthropic.Model`, `AIAWS.Model` and `AIOpenAI.Model` say it the way their LLM takes it: an effort on newer Claude and OpenAI models, a thinking budget on older Claude ones. What you set in `parameters` wins over the harness.
 
 ## Use another provider
 

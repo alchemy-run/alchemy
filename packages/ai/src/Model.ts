@@ -14,7 +14,10 @@ const ModelTypeId = "~alchemy/AI/Model" as const;
 export interface ModelOptions {
   /** Tokens of context the model accepts. @default 128000 */
   readonly contextWindow?: number;
-  /** Most tokens one answer may have. @default 8192 */
+  /**
+   * Most tokens one answer may have, its thinking included. Unset, the
+   * harness plans for 8192 and the provider's own limit applies.
+   */
   readonly maxTokens?: number;
   /** Whether the model accepts images. @default false */
   readonly images?: boolean;

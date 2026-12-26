@@ -3,6 +3,11 @@ import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
 import type { ModelService } from "@alchemy.run/ai/Model";
 import * as AIOpenAI from "@alchemy.run/ai/OpenAI";
 import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
+import {
+  CurrentRoundSettings,
+  maxTokensOf,
+  type RoundSettings,
+} from "@alchemy.run/ai/RoundSettings";
 import { describe, expect, test } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, type Prompt } from "effect/ai";
@@ -38,6 +43,7 @@ const ask = <Self>(
   live: Layer.Layer<Self, unknown>,
   env: Record<string, string>,
   prompt: Prompt.RawInput = "Say hello.",
+  settings: RoundSettings = {},
 ) =>
   Effect.gen(function* () {
     const sent: Array<Sent> = [];
@@ -56,6 +62,7 @@ const ask = <Self>(
       Effect.provideService(FetchHttpClient.Fetch, fetch),
     );
     yield* LanguageModel.generateText({ prompt }).pipe(
+      Effect.provideService(CurrentRoundSettings, settings),
       Effect.provide(service.languageModel),
       Effect.provideService(RuntimeContext, {} as never),
       Effect.exit,
@@ -196,6 +203,139 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
         contextWindow: 32_000,
       });
       expect(yield* optionsOf(Fast, Fast.layer(never))).toEqual({});
+    }),
+  );
+
+  /** What an Anthropic request says about how to answer, given what a harness asked. */
+  const claude = (
+    model: string,
+    settings: RoundSettings,
+    parameters?: AIAnthropic.ModelOptions["parameters"],
+  ) =>
+    ask(
+      Smart,
+      AIAnthropic.Model(Smart, { model, parameters }),
+      { ANTHROPIC_API_KEY: "sk-ant-test" },
+      undefined,
+      settings,
+    ).pipe(
+      Effect.map(([request]) => {
+        const { model: _, messages: __, system: ___, ...rest } = request!.body;
+        return rest as Record<string, unknown>;
+      }),
+    );
+  const adaptive = { type: "adaptive", display: "summarized" };
+
+  test.effect("what a harness asks of a round is said as each Claude takes it", () =>
+    Effect.gen(function* () {
+      const asked = { maxTokens: 4000, temperature: 0.2, reasoning: "xhigh" } as const;
+      // From 4.7 there is no temperature to set, and thinking is an effort.
+      expect(yield* claude("claude-opus-5-5", asked)).toEqual({
+        max_tokens: 4000,
+        thinking: adaptive,
+        output_config: { effort: "xhigh" },
+      });
+      // 4.6 has no `xhigh`, and takes a temperature only when it does not think.
+      expect(yield* claude("claude-sonnet-4-6", asked)).toEqual({
+        max_tokens: 4000,
+        thinking: adaptive,
+        output_config: { effort: "high" },
+      });
+      expect(yield* claude("claude-sonnet-4-6", { maxTokens: 4000, temperature: 0.2 })).toEqual({
+        max_tokens: 4000,
+        temperature: 0.2,
+      });
+      // Before that thinking is a budget, which the answer's limit has to hold as well.
+      expect(yield* claude("claude-haiku-4-5", asked)).toEqual({
+        max_tokens: 20_384,
+        thinking: { type: "enabled", budget_tokens: 16_384 },
+      });
+      expect(yield* claude("claude-3-5-haiku-20241022", asked)).toEqual({
+        max_tokens: 4000,
+        temperature: 0.2,
+      });
+    }),
+  );
+
+  test.effect("what a user sets on a Claude wins over what the harness asks", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* claude(
+          "claude-opus-5-5",
+          { maxTokens: 4000, reasoning: "low" },
+          { max_tokens: 16_000, output_config: { effort: "max" } },
+        ),
+      ).toEqual({ max_tokens: 16_000, output_config: { effort: "max" } });
+      expect(
+        yield* claude("claude-haiku-4-5", { reasoning: "high" }, { max_tokens: 4096 }),
+      ).toEqual({ max_tokens: 4096, thinking: { type: "enabled", budget_tokens: 3072 } });
+    }),
+  );
+
+  test.effect("what a harness asks of a round is said as each OpenAI model takes it", () =>
+    Effect.gen(function* () {
+      const openai = (
+        model: string,
+        settings: RoundSettings,
+        parameters?: AIOpenAI.ModelOptions["parameters"],
+      ) =>
+        ask(
+          Fast,
+          AIOpenAI.Model(Fast, { model, parameters }),
+          { OPENAI_API_KEY: "sk-test" },
+          undefined,
+          settings,
+        ).pipe(
+          Effect.map(([request]) => {
+            const { max_output_tokens, temperature, reasoning } = request!.body as Record<
+              string,
+              unknown
+            >;
+            return { max_output_tokens, temperature, reasoning };
+          }),
+        );
+      const asked = { maxTokens: 4000, temperature: 0.2, reasoning: "max" } as const;
+      const effort = (level: string) => ({
+        max_output_tokens: 4000,
+        temperature: undefined,
+        reasoning: { effort: level },
+      });
+      expect(yield* openai("gpt-6-sol", asked)).toEqual(effort("max"));
+      expect(yield* openai("gpt-5.4-mini", asked)).toEqual(effort("xhigh"));
+      expect(yield* openai("gpt-5.4-mini", { ...asked, reasoning: "minimal" })).toEqual(
+        effort("low"),
+      );
+      expect(yield* openai("gpt-5-mini", { ...asked, reasoning: "minimal" })).toEqual(
+        effort("minimal"),
+      );
+      expect(yield* openai("o3", asked)).toEqual(effort("high"));
+      // A model that does not reason takes the temperature.
+      expect(yield* openai("gpt-4.1-mini", asked)).toEqual({
+        max_output_tokens: 4000,
+        temperature: 0.2,
+        reasoning: undefined,
+      });
+      expect(
+        yield* openai("gpt-5.4-mini", asked, {
+          max_output_tokens: 9000,
+          reasoning: { effort: "low" },
+        }),
+      ).toEqual({
+        max_output_tokens: 9000,
+        temperature: undefined,
+        reasoning: { effort: "low" },
+      });
+    }),
+  );
+
+  test.effect("an answer is limited only when somebody set a limit", () =>
+    Effect.sync(() => {
+      expect(maxTokensOf(undefined, {})).toBe(undefined);
+      expect(maxTokensOf(8192, {})).toBe(undefined);
+      expect(maxTokensOf(2000, {})).toBe(2000);
+      expect(maxTokensOf(undefined, { maxTokens: 32_000 })).toBe(32_000);
+      expect(maxTokensOf(8192, { maxTokens: 8192 })).toBe(8192);
+      expect(maxTokensOf(2000, { maxTokens: 32_000 })).toBe(2000);
     }),
   );
 
