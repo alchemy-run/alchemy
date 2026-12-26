@@ -881,9 +881,10 @@ export const make = (
         // the trailing slash so callers can concatenate paths (`${url}/`)
         // without producing `//`, which waku's router does not match.
         const url = resolved.replace(/\/+$/, "");
-        // Bounded readiness probe: any HTTP response counts (waku's
-        // first RSC compile is lazy; we only need the listener to answer).
-        yield* HttpClient.get(`${url}/`).pipe(
+        // Bounded readiness probe: any HTTP response counts. Vite answers its
+        // client's ping without compiling the page, which a plain GET would do,
+        // unless an earlier middleware takes the request.
+        yield* HttpClient.get(`${url}/`, { headers: { accept: "text/x-vite-ping" } }).pipe(
           Effect.flatMap((response) => Effect.ignore(response.arrayBuffer)),
           Effect.provide(FetchHttpClient.layer),
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),

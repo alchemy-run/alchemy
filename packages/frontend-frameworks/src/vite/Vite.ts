@@ -364,9 +364,10 @@ export const make: (
         return yield* fail("Could not determine the dev server URL");
       }
 
-      // Bounded readiness probe: any HTTP response counts (vite serves
-      // lazily; we only need the listener to answer).
-      yield* HttpClient.get(url).pipe(
+      // Bounded readiness probe: any HTTP response counts. Vite answers its
+      // client's ping without compiling the page, which a plain GET would do,
+      // unless an earlier middleware takes the request.
+      yield* HttpClient.get(url, { headers: { accept: "text/x-vite-ping" } }).pipe(
         Effect.flatMap((response) => Effect.ignore(response.arrayBuffer)),
         Effect.provide(FetchHttpClient.layer),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
