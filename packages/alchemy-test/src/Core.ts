@@ -43,6 +43,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import type { PlatformError } from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import type { Limit } from "./Model.ts";
 
@@ -216,7 +217,9 @@ export const resolveStage = (options: { stage?: string }): string =>
  * run `close` from the same final cleanup hook that closes the shared scope.
  */
 export interface SidecarHandle {
-  readonly provide: <A, E, R>(eff: Effect.Effect<A, E, R>) => Effect.Effect<A, any, any>;
+  readonly provide: <A, E, R>(
+    eff: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, Exclude<R, RpcProviderProxy.RpcProviderProxy>>;
   readonly close: Effect.Effect<void>;
 }
 
@@ -374,7 +377,7 @@ const overrideAlchemyContext = (overrides: { dev: boolean; dotAlchemy?: string }
     ),
   );
 
-export type TestEffect<A, Req = never> = StackEffect<A, any, Req>;
+export type TestEffect<A, Req = never, Err = unknown> = StackEffect<A, Err, Req>;
 
 const testDev = Option.getOrElse(alchemyTestDevOverride(), () => false);
 
@@ -566,12 +569,12 @@ const withoutEventRecords = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
  * When `scope` is omitted, the effect runs with `Effect.scoped` and any
  * scoped resources are torn down as soon as it resolves.
  */
-export const toEffect = <A, ROut = any>(
-  effect: TestEffect<A>,
+export const toEffect = <A, ROut = any, E = never>(
+  effect: TestEffect<A, never, E>,
   options: MakeOptions<ROut>,
   scope?: Scope.Scope,
   sidecar?: SidecarHandle,
-): Effect.Effect<A, any, never> => {
+): Effect.Effect<A, E | PlatformError | Contributions.ContributionFailure, never> => {
   const base = Effect.gen(function* () {
     const cfg = yield* loadConfigProvider(Option.none());
     const configProvider = withProfileOverride(cfg, options.profile);
@@ -605,7 +608,7 @@ export const toEffect = <A, ROut = any>(
 
   return (scope === undefined ? Effect.scoped(base) : Scope.provide(base, scope)) as Effect.Effect<
     A,
-    any,
+    E | PlatformError | Contributions.ContributionFailure,
     never
   >;
 };
