@@ -1,4 +1,4 @@
-import type * as Config from "effect/Config";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Option from "effect/Option";
@@ -62,7 +62,7 @@ const deferInitial = <P extends PropsInput<RandomProps> | undefined>(props: P): 
     ...props,
     initial: Output.isOutput(initial)
       ? Output.map(initial, Effect.succeed)
-      : Effect.isEffect(initial)
+      : Config.isConfig(initial)
         ? Effect.suspend(() => initial)
         : Effect.succeed(initial),
   } as P;
@@ -112,7 +112,7 @@ export const Random = Object.assign(
   construct,
   RandomResource,
   // `yield* Random` resolves to the constructor, as on every resource.
-  Effectable.Prototype({
+  Effectable.Prototype<Effect.Effect<typeof construct>>({
     label: "Resource<Alchemy.Random>",
     evaluate: () => Effect.succeed(construct),
   }),
