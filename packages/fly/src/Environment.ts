@@ -6,18 +6,30 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 export class FlyOrgNotFound extends Data.TaggedError("Fly.OrgNotFound")<{
   message: string;
 }> {}
+
+const fetchOrgSlug = Effect.fn(function* () {
+  const info = yield* machines.getCurrentToken({});
+  const orgSlug = info.tokens?.[0]?.org_slug;
+  if (orgSlug === undefined || orgSlug.length === 0) {
+    return yield* new FlyOrgNotFound({
+      message: "Fly current token did not include an organization slug.",
+    });
+  }
+  return orgSlug;
+});
 
 /**
  * Fully-resolved Fly.io environment for a stack.
  *
  * `{ apiKey, apiBaseUrl }` comes from distilled `Credentials`. `orgSlug` is
  * the current token's organization (`getCurrentToken` → `tokens[0].org_slug`),
- * cached for the process. Resolve it inside lifecycle operations with
- * `FlyEnvironment.current`.
+ * cached for the lifetime of the layer. Resolve it inside lifecycle
+ * operations with `FlyEnvironment.current`.
  */
 export type FlyEnvironmentShape = Config & {
   readonly orgSlug: string;
@@ -32,18 +44,16 @@ export class FlyEnvironment extends Context.Service<
 }
 
 /**
- * Discover the current token's organization slug via `getCurrentToken`.
- * Used by {@link fromCredentials} and by {@link Catalog.currentOrgSlug}.
+ * Discover the current token's organization slug via `getCurrentToken`,
+ * reusing the cached {@link FlyEnvironment} when provided. Used by
+ * {@link Catalog.currentOrgSlug} and Fly providers.
  */
 export const resolveOrgSlug = Effect.fn(function* () {
-  const info = yield* machines.getCurrentToken({});
-  const orgSlug = info.tokens?.[0]?.org_slug;
-  if (orgSlug === undefined || orgSlug.length === 0) {
-    return yield* new FlyOrgNotFound({
-      message: "Fly current token did not include an organization slug.",
-    });
+  const env = yield* Effect.serviceOption(FlyEnvironment);
+  if (Option.isSome(env)) {
+    return (yield* env.value).orgSlug;
   }
-  return orgSlug;
+  return yield* fetchOrgSlug();
 });
 
 /**
@@ -61,7 +71,7 @@ export const fromCredentials = () =>
       const http = yield* HttpClient.HttpClient;
       return yield* creds.pipe(
         Effect.flatMap((resolved) =>
-          resolveOrgSlug().pipe(
+          fetchOrgSlug().pipe(
             Effect.provide(
               Layer.mergeAll(
                 Layer.succeed(Credentials, creds),

@@ -1,10 +1,15 @@
 import * as Fly from "@alchemy.run/fly";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import { Query } from "@distilled.cloud/core/query";
+import { Fly as FlyGraphQL } from "@distilled.cloud/fly-io/GraphQL";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { testName } from "../names.ts";
 import { flyApi } from "./limit.ts";
@@ -15,16 +20,49 @@ const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
-const waitUntilGone = (appName: string) =>
-  machines.getApp({ app_name: appName }).pipe(
-    Effect.as("found" as const),
-    Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
+const appExists = (appName: string) =>
+  Query.fn(() => FlyGraphQL.app({ name: appName }).pipe(Query.map((app) => app.id)))().pipe(
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
+    Effect.map((id) => Boolean(id)),
+  );
+
+const waitUntilAppGone = (appName: string) =>
+  appExists(appName).pipe(
+    Effect.map((exists) => (exists ? ("found" as const) : ("gone" as const))),
     Effect.repeat({
-      schedule: Schedule.spaced("1 second"),
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
       until: (status) => status === "gone",
       times: 10,
     }),
   );
+
+const countFetchRequests = <A, E, R>(
+  matches: (method: string, pathname: string) => boolean,
+  effect: Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    let count = 0;
+    const spy = (
+      input: Parameters<typeof globalThis.fetch>[0],
+      init?: Parameters<typeof globalThis.fetch>[1],
+    ): Promise<Response> => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      if (matches(method, new URL(url).pathname)) {
+        count += 1;
+      }
+      return globalThis.fetch(input, init);
+    };
+    const value = yield* effect.pipe(
+      Effect.provideService(
+        FetchHttpClient.Fetch,
+        Object.assign(spy, { preconnect: globalThis.fetch.preconnect }),
+      ),
+    );
+    return { value, count };
+  });
 
 // Every case deploys its own stack, so they run concurrently; the flyApi limit
 // caps the load on Fly.
@@ -70,7 +108,7 @@ describe.concurrent("App", () => {
 
         yield* stack.destroy();
 
-        const gone = yield* waitUntilGone(created.appName);
+        const gone = yield* waitUntilAppGone(created.appName);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {
@@ -110,12 +148,12 @@ describe.concurrent("App", () => {
         });
         expect(fetched.name).toEqual(replaced.appName);
 
-        const oldGone = yield* waitUntilGone(created.appName);
+        const oldGone = yield* waitUntilAppGone(created.appName);
         expect(oldGone).toEqual("gone");
 
         yield* stack.destroy();
 
-        const gone = yield* waitUntilGone(replaced.appName);
+        const gone = yield* waitUntilAppGone(replaced.appName);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {
@@ -152,7 +190,7 @@ describe.concurrent("App", () => {
 
         yield* stack.destroy();
 
-        const gone = yield* waitUntilGone(name);
+        const gone = yield* waitUntilAppGone(name);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {
@@ -193,7 +231,7 @@ describe.concurrent("App", () => {
 
         yield* stack.destroy();
 
-        const gone = yield* waitUntilGone(created.appName);
+        const gone = yield* waitUntilAppGone(created.appName);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {
@@ -233,7 +271,7 @@ describe.concurrent("App", () => {
 
         yield* stack.destroy();
 
-        const gone = yield* waitUntilGone(deployed.appName);
+        const gone = yield* waitUntilAppGone(deployed.appName);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {
@@ -261,9 +299,24 @@ describe.concurrent("App", () => {
         expect(found?.appId).toEqual(deployed.appId);
         expect(found?.url).toEqual(deployed.url);
 
+        // `resolveOrgSlug` reuses a provided `FlyEnvironment` instead of
+        // re-hitting `/v1/tokens/current` on every call.
+        const {
+          value: [slug1, slug2],
+          count: tokenCurrentRequests,
+        } = yield* countFetchRequests(
+          (_method, pathname) => pathname === "/v1/tokens/current",
+          Effect.all([Fly.resolveOrgSlug(), Fly.resolveOrgSlug()]).pipe(
+            Effect.provide(Fly.fromCredentials()),
+          ),
+        );
+        expect(slug1).toEqual(deployed.orgSlug);
+        expect(slug2).toEqual(slug1);
+        expect(tokenCurrentRequests).toEqual(1);
+
         yield* stack.destroy();
 
-        const gone = yield* waitUntilGone(deployed.appName);
+        const gone = yield* waitUntilAppGone(deployed.appName);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {
@@ -306,15 +359,169 @@ describe.concurrent("App", () => {
           Fly.App("OrgPinSite", { name, orgSlug: created.orgSlug, network }),
         );
         expect(replaced.appName).toEqual(name);
+        expect(replaced.appId).not.toEqual(pinned.appId);
+        expect(replaced.internalNumericId).not.toEqual(pinned.internalNumericId);
         expect(replaced.network).toEqual(network);
 
         yield* stack.destroy();
 
-        const gone = yield* waitUntilGone(name);
+        const gone = yield* waitUntilAppGone(name);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {
       tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "fails fast on permanent 422 validation error",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        // Fly rejects app names containing reserved anti-phishing words like "verify" with 422.
+        const name = testName("alchemy-verify-fast-fail-422");
+        const isCreateApp = (method: string, pathname: string) =>
+          method === "POST" && pathname === "/v1/apps";
+
+        const invalid = yield* countFetchRequests(
+          isCreateApp,
+          stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.App("InvalidName", { name });
+              }),
+            )
+            .pipe(Effect.result),
+        );
+        expect(Result.isFailure(invalid.value)).toEqual(true);
+        if (Result.isFailure(invalid.value)) {
+          expect(invalid.value.failure).toMatchObject({ _tag: "UnprocessableEntity" });
+        }
+        expect(invalid.count).toEqual(1);
+        expect(yield* appExists(name)).toEqual(false);
+
+        // Permanent 422 validation errors and foreign AppNameTaken collisions
+        // must also fail in a single request when a custom network is specified.
+        const customNetInvalid = yield* countFetchRequests(
+          isCreateApp,
+          stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.App("InvalidNameCustomNet", {
+                  name,
+                  network: testName("alc-net"),
+                });
+              }),
+            )
+            .pipe(Effect.result),
+        );
+        expect(Result.isFailure(customNetInvalid.value)).toEqual(true);
+        if (Result.isFailure(customNetInvalid.value)) {
+          expect(customNetInvalid.value.failure).toMatchObject({ _tag: "UnprocessableEntity" });
+        }
+        expect(customNetInvalid.count).toEqual(1);
+
+        const takenCustomNet = yield* countFetchRequests(
+          isCreateApp,
+          stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.App("TakenNameCustomNet", {
+                  name: "fly",
+                  network: testName("alc-net"),
+                });
+              }),
+            )
+            .pipe(Effect.result),
+        );
+        expect(Result.isFailure(takenCustomNet.value)).toEqual(true);
+        if (Result.isFailure(takenCustomNet.value)) {
+          expect(takenCustomNet.value.failure).toMatchObject({ _tag: "AppNameTaken" });
+        }
+        expect(takenCustomNet.count).toEqual(1);
+
+        yield* stack.destroy();
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "live"],
+      timeout: 30_000,
+    },
+  );
+
+  test.provider(
+    "explicit-name app is idempotent across redeploys and allows immediate recreate after destroy",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const name = testName("fly-app-ensure-status");
+        const first = yield* stack.deploy(Fly.App("LifecycleSite", { name }));
+        expect(first.appName).toEqual(name);
+
+        const redeployed = yield* stack.deploy(
+          Fly.App("LifecycleSite", { name, enableSubdomains: false }),
+        );
+        expect(redeployed.appId).toEqual(first.appId);
+        expect(redeployed.appName).toEqual(name);
+
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(name)).toEqual("gone");
+
+        const recreated = yield* stack.deploy(Fly.App("LifecycleSite", { name }));
+        expect(recreated.appName).toEqual(name);
+        expect(recreated.appId).not.toEqual(first.appId);
+        expect(recreated.internalNumericId).not.toEqual(first.internalNumericId);
+        expect(recreated.network).toEqual("default");
+        expect(recreated.status).toEqual(first.status);
+        expect(recreated.orgSlug).toEqual(first.orgSlug);
+
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(name)).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    {
+      tags: ["provider:fly", "provider:fly:app", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "concurrent apps on a brand-new custom network deploy cleanly",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const network = testName("fly-app-conc-net");
+        const { a, b } = yield* stack.deploy(
+          Effect.gen(function* () {
+            const [a, b] = yield* Effect.all(
+              [Fly.App("NetAppA", { network }), Fly.App("NetAppB", { network })],
+              { concurrency: "unbounded" },
+            );
+            return { a, b };
+          }),
+        );
+        expect(a.network).toEqual(network);
+        expect(b.network).toEqual(network);
+        expect(a.appId).not.toEqual(b.appId);
+
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(a.appName)).toEqual("gone");
+        expect(yield* waitUntilAppGone(b.appName)).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    {
+      tags: ["provider:fly", "provider:fly:app", "live"],
       timeout: 120_000,
     },
   );
