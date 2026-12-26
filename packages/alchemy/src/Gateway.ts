@@ -127,10 +127,15 @@ export const makeHeld: Effect.Effect<Held["Service"]> = Effect.gen(function* () 
     keep: (key, client) => Ref.update(clients, (kept) => new Map(kept).set(key, client)),
     forward: (id, upstream) => Ref.update(origins, (kept) => new Map(kept).set(id, upstream)),
     client: (key) =>
-      Effect.map(Ref.get(clients), (kept) =>
-        kept.has(key) ? Option.some(kept.get(key)) : Option.none(),
+      clients.pipe(
+        Ref.get,
+        Effect.map((kept) => (kept.has(key) ? Option.some(kept.get(key)) : Option.none())),
       ),
-    origin: (id) => Effect.map(Ref.get(origins), (kept) => Option.fromNullishOr(kept.get(id))),
+    origin: (id) =>
+      origins.pipe(
+        Ref.get,
+        Effect.map((kept) => Option.fromNullishOr(kept.get(id))),
+      ),
   };
 });
 

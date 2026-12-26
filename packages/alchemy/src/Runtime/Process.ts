@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { FileSystem } from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -12,6 +13,7 @@ import { packEnvValueKeepRedacted, RuntimeContext, readEnvValue } from "../Runti
 import { serveSandboxAgent, type SandboxAgentConfig } from "../SandboxAgent.ts";
 import { SANDBOX_IDLE_TIMEOUT_ENV, SANDBOX_TOKEN_ENV } from "../SandboxAgentClient.ts";
 import { optionalEnv } from "../Util/Env.ts";
+import { captureServices } from "./CaptureServices.ts";
 import { ManagedHttpShutdown } from "./ManagedHttpShutdown.ts";
 
 export type ProcessServices = ChildProcessSpawner | FileSystem | Path | Stdio | Terminal;
@@ -68,8 +70,8 @@ export const createHostRuntimeContext =
         }),
       get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
       run: (effect: Effect.Effect<void, never, any>) =>
-        Effect.sync(() => {
-          runners.push(Effect.provideService(effect, RuntimeContext, context));
+        Effect.map(captureServices(), (services) => {
+          runners.push(Effect.provide(effect, Context.add(services, RuntimeContext, context)));
         }),
       serve: ((handler) =>
         Effect.sync(() => {

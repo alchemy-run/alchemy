@@ -97,45 +97,44 @@ export const DurableEngine = <const Hosts extends ReadonlyArray<WorkflowFunction
   never,
   Function["Providers"]
 > =>
-  Layer.merge(
-    Layer.effect(
-      WorkflowEngine.WorkflowEngine,
-      Effect.gen(function* () {
-        const bind = yield* AzureBindings.Bind;
-        const ops = yield* resolveOps;
-        const routes = new Map<string, HubCalls>();
-        for (const host of hosts) {
-          // The host is a dependency: its orchestrator functions run the runs.
-          const fn = yield* host;
-          const { scheduler, taskHub } = yield* host.durableTask;
-          if (!globalThis.__ALCHEMY_RUNTIME__) {
-            yield* bind`Azure.Functions.DurableEngine(${fn})`({
-              roleAssignments: [
-                {
-                  roleDefinitionId: BuiltInRole.DurableTaskDataContributor,
-                  scope: taskHub.taskHubId,
-                },
-              ],
-            });
-          }
-          const calls = yield* makeHubCalls(ops, scheduler, taskHub);
-          for (const workflow of host.workflows) routes.set(workflow._tag, calls);
-        }
-        return makeEngine({
-          route: (workflowName) => {
-            const calls = routes.get(workflowName);
-            return calls
-              ? Effect.succeed(calls)
-              : Effect.die(new Error(`No WorkflowFunction hosts workflow ${workflowName}`));
-          },
-          // Workflows run on their hosts; nothing registers here.
-          register: () => undefined,
+  Effect.gen(function* () {
+    const bind = yield* AzureBindings.Bind;
+    const ops = yield* resolveOps;
+    const routes = new Map<string, HubCalls>();
+    for (const host of hosts) {
+      // The host is a dependency: its orchestrator functions run the runs.
+      const fn = yield* host;
+      const { scheduler, taskHub } = yield* host.durableTask;
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        yield* bind`Azure.Functions.DurableEngine(${fn})`({
+          roleAssignments: [
+            {
+              roleDefinitionId: BuiltInRole.DurableTaskDataContributor,
+              scope: taskHub.taskHubId,
+            },
+          ],
         });
-      }),
+      }
+      const calls = yield* makeHubCalls(ops, scheduler, taskHub);
+      for (const workflow of host.workflows) routes.set(workflow._tag, calls);
+    }
+    return makeEngine({
+      route: (workflowName) => {
+        const calls = routes.get(workflowName);
+        return calls
+          ? Effect.succeed(calls)
+          : Effect.die(new Error(`No WorkflowFunction hosts workflow ${workflowName}`));
+      },
+      // Workflows run on their hosts; nothing registers here.
+      register: () => undefined,
+    });
+  }).pipe(
+    Layer.effect(WorkflowEngine.WorkflowEngine),
+    Layer.merge(
+      implemented(
+        hosts.flatMap((host) => host.workflows.map((workflow) => workflow._tag)),
+      ) as Layer.Layer<ImplementedEach<HostedBy<Hosts[number]>>>,
     ),
-    implemented(
-      hosts.flatMap((host) => host.workflows.map((workflow) => workflow._tag)),
-    ) as Layer.Layer<ImplementedEach<HostedBy<Hosts[number]>>>,
   ) as Layer.Layer<
     WorkflowEngine.WorkflowEngine | ImplementedEach<HostedBy<Hosts[number]>>,
     never,
@@ -563,10 +562,13 @@ class CurrentRun extends Context.Service<
 >()("alchemy/Azure/Functions/DurableWorkflows/CurrentRun") {}
 
 const currentRun = (operation: string) =>
-  Effect.flatMap(Effect.serviceOption(CurrentRun), (run) =>
-    Option.isSome(run)
-      ? Effect.succeed(run.value)
-      : Effect.die(new Error(`WorkflowFunction: ${operation} only runs inside a workflow run`)),
+  CurrentRun.pipe(
+    Effect.serviceOption,
+    Effect.flatMap((run) =>
+      Option.isSome(run)
+        ? Effect.succeed(run.value)
+        : Effect.die(new Error(`WorkflowFunction: ${operation} only runs inside a workflow run`)),
+    ),
   );
 
 /** End this invocation here: the actions so far go back to the extension. */

@@ -304,7 +304,7 @@ export const makeDurableObjectDeclaration = (
       }
       return class extends effectClass(tag as Effect.Effect<any, never, any>) {
         static make = (constructor: DurableObjectExport["constructor"]) =>
-          Layer.effect(tag, make(constructor));
+          constructor.pipe(make, Layer.effect(tag));
       };
     },
   );

@@ -41,7 +41,7 @@ export const Write = native(AI.Write);
  * here, while the tool is built: a plan then lists it as what the tool reaches.
  */
 const inSandbox = <Handler>(handler: Handler) =>
-  Effect.as(Effect.serviceOption(Sandboxes), handler);
+  Sandboxes.pipe(Effect.serviceOption, Effect.as(handler));
 
 /**
  * Shell that sets `p` to the path in `$1`, with a leading `~` as the home

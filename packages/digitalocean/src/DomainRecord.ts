@@ -213,7 +213,10 @@ export const DomainRecordProvider = () =>
     stables: ["recordId", "domain", "type"],
     read: Effect.fn(function* ({ olds, output }) {
       const observed = yield* observe(olds, output);
-      return Option.getOrUndefined(Option.map(observed, (r) => toAttrs(olds.domain, r)));
+      return observed.pipe(
+        Option.map((r) => toAttrs(olds.domain, r)),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

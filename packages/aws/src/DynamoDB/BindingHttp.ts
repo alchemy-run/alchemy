@@ -180,7 +180,7 @@ export const makeTableArnHttpBinding = <
       // resolved per bind because a host with a created key signs in the table's own region
       const op = yield* AWSBindings.withCredentials(
         options.operation,
-        Effect.succeed(Effect.map(TableArn, regionFromArn)),
+        TableArn.pipe(Effect.map(regionFromArn), Effect.succeed),
       );
       yield* grantTables(`${options.tag}(${table.LogicalId})`, () => [
         {

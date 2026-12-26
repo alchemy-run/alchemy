@@ -77,22 +77,29 @@ export const threadStateStoreOf = (
     return lock.withPermits(1)(effect);
   };
   /** Every state of the session, by name, as the JSON each encodes to. */
-  const all = Effect.map(
-    Effect.orDie(values.get(key)),
-    (stored): Readonly<Record<string, string>> => (stored === undefined ? {} : JSON.parse(stored)),
+  const all = values.get(key).pipe(
+    Effect.orDie,
+    Effect.map((stored): Readonly<Record<string, string>> =>
+      stored === undefined ? {} : JSON.parse(stored),
+    ),
   );
   const write = (states: Readonly<Record<string, string>>, name: string, value: string) =>
     Effect.orDie(values.put(key, JSON.stringify({ ...states, [name]: value })));
   return {
     get: (name) => Effect.map(all, (states) => states[name]),
-    put: (name, value) => alone(Effect.flatMap(all, (states) => write(states, name, value))),
+    put: (name, value) =>
+      all.pipe(
+        Effect.flatMap((states) => write(states, name, value)),
+        alone,
+      ),
     swap: (name, expected, next) =>
-      alone(
-        Effect.flatMap(all, (states) =>
+      all.pipe(
+        Effect.flatMap((states) =>
           states[name] === expected
             ? Effect.as(write(states, name, next), true)
             : Effect.succeed(false),
         ),
+        alone,
       ),
   };
 };
@@ -239,7 +246,10 @@ export const ThreadState = <const Name extends string, S extends Schema.Top>(
       });
     return threadStateOf(Effect.flatMap(store.get(name), valueOf), {
       set: (value) =>
-        Effect.flatMap(Effect.orDie(encode(value)), (encoded) => store.put(name, encoded)),
+        encode(value).pipe(
+          Effect.orDie,
+          Effect.flatMap((encoded) => store.put(name, encoded)),
+        ),
       update,
     });
   };

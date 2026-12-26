@@ -721,6 +721,7 @@ const main = Effect.gen(function* () {
   yield* log("\nCleanup passes complete.");
 });
 
+// oxlint-disable-next-line effecttsgo/missing-effect-context -- a one-off script: `runtime` provides what the loosely typed passes need
 Effect.runPromise(main.pipe(Effect.provide(runtime))).catch((error) => {
   console.error(formatError(error));
   process.exit(1);
