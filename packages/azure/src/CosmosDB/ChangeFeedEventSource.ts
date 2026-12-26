@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type { SqlContainer } from "./SqlContainer.ts";
 
@@ -25,7 +26,7 @@ export type ChangeFeedEventSourceService = <Req = never>(
   container: SqlContainer,
   props: ChangeFeedEventSourceProps,
   handler: (documents: Record<string, unknown>[]) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source that runs a handler on the change feed of a Cosmos DB for
@@ -78,7 +79,7 @@ export const consumeChangeFeed = <C extends SqlContainer, Req = never, Container
   container: C | Effect.Effect<C, never, ContainerReq>,
   props: ChangeFeedEventSourceProps,
   handler: (documents: Record<string, unknown>[]) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, ChangeFeedEventSource | ContainerReq> =>
+): Effect.Effect<void, never, ChangeFeedEventSource | ContainerReq | HandlerRequirements<Req>> =>
   (Effect.isEffect(container) ? container : Effect.succeed(container)).pipe(
     Effect.flatMap((value) => ChangeFeedEventSource.use((source) => source(value, props, handler))),
   );

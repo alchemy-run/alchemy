@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type { BlobContainer } from "./BlobContainer.ts";
 
@@ -38,7 +39,7 @@ export type BlobCreatedEventSourceService = <Req = never>(
   container: BlobContainer,
   props: BlobCreatedEventSourceProps,
   handler: (event: BlobCreatedEvent) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source that runs a handler whenever a blob is created or replaced
@@ -85,19 +86,19 @@ export const BlobCreatedEventSource = Binding.Service<BlobCreatedEventSource>(
 export function consumeBlobCreated<C extends BlobContainer, Req = never, ContainerReq = never>(
   container: C | Effect.Effect<C, never, ContainerReq>,
   handler: (event: BlobCreatedEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, BlobCreatedEventSource | ContainerReq>;
+): Effect.Effect<void, never, BlobCreatedEventSource | ContainerReq | HandlerRequirements<Req>>;
 export function consumeBlobCreated<C extends BlobContainer, Req = never, ContainerReq = never>(
   container: C | Effect.Effect<C, never, ContainerReq>,
   props: BlobCreatedEventSourceProps,
   handler: (event: BlobCreatedEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, BlobCreatedEventSource | ContainerReq>;
+): Effect.Effect<void, never, BlobCreatedEventSource | ContainerReq | HandlerRequirements<Req>>;
 export function consumeBlobCreated<C extends BlobContainer, Req = never, ContainerReq = never>(
   container: C | Effect.Effect<C, never, ContainerReq>,
   propsOrHandler:
     | BlobCreatedEventSourceProps
     | ((event: BlobCreatedEvent) => Effect.Effect<void, never, Req>),
   maybeHandler?: (event: BlobCreatedEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, BlobCreatedEventSource | ContainerReq> {
+): Effect.Effect<void, never, BlobCreatedEventSource | ContainerReq | HandlerRequirements<Req>> {
   const [props, handler] =
     typeof propsOrHandler === "function"
       ? [{} as BlobCreatedEventSourceProps, propsOrHandler]

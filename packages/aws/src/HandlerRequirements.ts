@@ -1,5 +1,4 @@
-import type { RuntimeContext } from "alchemy/RuntimeContext";
-import type { Scope } from "effect/Scope";
+import type { HandlerRequirements as HostRequirements } from "alchemy/Runtime/HandlerRequirements";
 import type { Function as LambdaFunction } from "./Lambda/Function.ts";
 import type { HandlerContext } from "./Lambda/InvocationDeadline.ts";
 
@@ -15,5 +14,5 @@ import type { HandlerContext } from "./Lambda/InvocationDeadline.ts";
  * which every Lambda Function satisfies and a Task doesn't.
  */
 export type HandlerRequirements<Req> =
-  | Exclude<Req, RuntimeContext | Scope | HandlerContext>
+  | Exclude<HostRequirements<Req>, HandlerContext>
   | (HandlerContext extends Req ? LambdaFunction : never);

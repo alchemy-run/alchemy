@@ -1,5 +1,7 @@
 import * as GCP from "@alchemy.run/gcp";
 import type { TopicMessage } from "@alchemy.run/gcp/PubSub/TopicEventSource";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Stream from "effect/Stream";
@@ -14,19 +16,30 @@ export const Markers = GCP.Storage.Bucket("TopicMarkers", {
   forceDestroy: true,
 });
 
+/** Provided around `consumeTopicMessages` only, so it must reach the handler from there. */
+class Consumer extends Context.Service<Consumer, string>()("Test.Consumer") {}
+
 const recordMessages =
-  (putObject: (request: { name: string; body: string }) => Effect.Effect<unknown, unknown, any>) =>
+  (
+    putObject: (request: {
+      name: string;
+      body: string;
+    }) => Effect.Effect<unknown, unknown, RuntimeContext>,
+  ) =>
   (messages: Stream.Stream<TopicMessage>) =>
     messages.pipe(
       Stream.runForEach(({ message, subscription }) =>
-        putObject({
-          name: markerFor(message.messageId ?? "unknown"),
-          body: JSON.stringify({
-            data: atob(message.data ?? ""),
-            attributes: message.attributes ?? {},
-            subscription,
-          }),
-        }).pipe(Effect.asVoid, Effect.orDie),
+        Effect.gen(function* () {
+          yield* putObject({
+            name: markerFor(message.messageId ?? "unknown"),
+            body: JSON.stringify({
+              data: atob(message.data ?? ""),
+              attributes: message.attributes ?? {},
+              subscription,
+              consumer: yield* Consumer,
+            }),
+          }).pipe(Effect.orDie);
+        }),
       ),
     );
 
@@ -47,7 +60,9 @@ export class PushConsumer extends GCP.Function<PushConsumer>()(
     const topic = yield* PushOrders;
     const bucket = yield* Markers;
     const putObject = yield* GCP.Storage.PutObject(bucket);
-    yield* GCP.PubSub.consumeTopicMessages(topic, recordMessages(putObject));
+    yield* GCP.PubSub.consumeTopicMessages(topic, recordMessages(putObject)).pipe(
+      Effect.provideService(Consumer, "push"),
+    );
     return {
       fetch: Effect.succeed(HttpServerResponse.text("ok")),
     };
@@ -70,6 +85,10 @@ export class PullConsumer extends GCP.Run.WorkerPool<PullConsumer>()(
     const topic = yield* PullOrders;
     const bucket = yield* Markers;
     const putObject = yield* GCP.Storage.PutObject(bucket);
-    yield* GCP.PubSub.consumeTopicMessages(topic, { maxMessages: 5 }, recordMessages(putObject));
+    yield* GCP.PubSub.consumeTopicMessages(
+      topic,
+      { maxMessages: 5 },
+      recordMessages(putObject),
+    ).pipe(Effect.provideService(Consumer, "pull"));
   }).pipe(Effect.provide(GCP.Run.TopicPullEventSource), Effect.provide(GCP.Storage.PutObjectHttp)),
 ) {}

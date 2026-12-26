@@ -26,7 +26,7 @@ export type QueueMessage<Body = unknown> = cf.Message<Body>;
  */
 export const listenQueue = Effect.fn(function* <Body, Req>(
   queueName: Effect.Effect<string>,
-  process: (stream: Stream.Stream<QueueMessage<Body>>) => Effect.Effect<void, unknown, any>,
+  process: (stream: Stream.Stream<QueueMessage<Body>>) => Effect.Effect<void, unknown, Req>,
 ) {
   // Resolved per call rather than when the event source's Layer is built:
   // capturing it there would leak the requirement into the Worker's init.

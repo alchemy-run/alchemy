@@ -1,3 +1,4 @@
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Clock from "effect/Clock";
 import * as Cron from "effect/Cron";
@@ -89,7 +90,8 @@ export const AppStorageQueueEventSource = Layer.effect(
     const host = yield* ContainerApp;
     const { run } = yield* ServerHost;
     const receiveFrom = yield* QueueReceive;
-    // Cast below: the service type erases the handler's requirements.
+    // Cast below: the service type leaves out the plan-time services this
+    // resolves.
     return Effect.fn(function* <Req = never>(
       queue: StorageQueue,
       _props: StorageQueueEventSourceProps,
@@ -131,6 +133,7 @@ export const AppStorageQueueEventSource = Layer.effect(
                 metadata: { PopReceipt: message.popReceipt },
               };
               const handled = yield* handler(delivered).pipe(
+                Effect.scoped,
                 Effect.as(true),
                 Effect.catchCause((cause) =>
                   Effect.logError(`queue message ${message.messageId} failed`, cause).pipe(
@@ -171,6 +174,7 @@ const serviceBusIteration = <Req>(
     const message = yield* client.receive({ timeoutSeconds: 20 });
     if (message === undefined) return false;
     const handled = yield* handler(toServiceBusMessage(message)).pipe(
+      Effect.scoped,
       Effect.as(true),
       Effect.catchCause((cause) =>
         Effect.logError(`${label} message ${message.messageId} failed`, cause).pipe(
@@ -204,7 +208,8 @@ export const AppServiceBusQueueEventSource = Layer.effect(
     const host = yield* ContainerApp;
     const { run } = yield* ServerHost;
     const readFrom = yield* QueueRead;
-    // Cast below: the service type erases the handler's requirements.
+    // Cast below: the service type leaves out the plan-time services this
+    // resolves.
     return Effect.fn(function* <Req = never>(
       queue: ServiceBusQueue,
       _props: ServiceBusEventSourceProps,
@@ -254,7 +259,8 @@ export const AppServiceBusSubscriptionEventSource = Layer.effect(
     const host = yield* ContainerApp;
     const { run } = yield* ServerHost;
     const readFrom = yield* SubscriptionRead;
-    // Cast below: the service type erases the handler's requirements.
+    // Cast below: the service type leaves out the plan-time services this
+    // resolves.
     return Effect.fn(function* <Req = never>(
       subscription: Subscription,
       _props: ServiceBusEventSourceProps,
@@ -346,13 +352,14 @@ export const appSchedule = <Req = never>(
         const next = Cron.next(parsed, now);
         yield* Effect.sleep(Duration.millis(Math.max(0, next.getTime() - now)));
         yield* handler({ scheduledTime: next.toISOString() }).pipe(
+          Effect.scoped,
           Effect.catchCause((cause) => Effect.logError(`schedule ${name} failed`, cause)),
         );
       }).pipe(Effect.forever);
     }).pipe(
       Effect.catchCause((cause) => Effect.logError(`schedule ${name} is invalid: ${cron}`, cause)),
     );
-    // As for the event sources, the handler's requirements are runtime
-    // services of the running app, not requirements of its init.
-    yield* run(loop as Effect.Effect<void>);
+    yield* run<never, HandlerRequirements<Req>>(
+      loop as Effect.Effect<void, never, HandlerRequirements<Req>>,
+    );
   });

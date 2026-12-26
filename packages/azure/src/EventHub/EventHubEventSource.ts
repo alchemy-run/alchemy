@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type { EventHub } from "./EventHub.ts";
 
@@ -35,7 +36,7 @@ export type EventHubEventSourceService = <Req = never>(
   eventHub: EventHub,
   props: EventHubEventSourceProps,
   handler: (batch: EventHubBatch) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting an {@link EventHub} to the runtime that hosts it:
@@ -122,19 +123,19 @@ export const EventHubEventSource = Binding.Service<EventHubEventSource>(
 export function consumeEvents<H extends EventHub, Req = never, HubReq = never>(
   eventHub: H | Effect.Effect<H, never, HubReq>,
   handler: (batch: EventHubBatch) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, EventHubEventSource | HubReq>;
+): Effect.Effect<void, never, EventHubEventSource | HubReq | HandlerRequirements<Req>>;
 export function consumeEvents<H extends EventHub, Req = never, HubReq = never>(
   eventHub: H | Effect.Effect<H, never, HubReq>,
   props: EventHubEventSourceProps,
   handler: (batch: EventHubBatch) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, EventHubEventSource | HubReq>;
+): Effect.Effect<void, never, EventHubEventSource | HubReq | HandlerRequirements<Req>>;
 export function consumeEvents<H extends EventHub, Req = never, HubReq = never>(
   eventHub: H | Effect.Effect<H, never, HubReq>,
   propsOrHandler:
     | EventHubEventSourceProps
     | ((batch: EventHubBatch) => Effect.Effect<void, never, Req>),
   maybeHandler?: (batch: EventHubBatch) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, EventHubEventSource | HubReq> {
+): Effect.Effect<void, never, EventHubEventSource | HubReq | HandlerRequirements<Req>> {
   const [props, handler] =
     typeof propsOrHandler === "function"
       ? [{} as EventHubEventSourceProps, propsOrHandler]

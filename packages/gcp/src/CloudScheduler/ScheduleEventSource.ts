@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import type * as Effect from "effect/Effect";
 import type { RetryConfig } from "./Job.ts";
 
@@ -49,7 +50,7 @@ export type ScheduleEventSourceService = <Req = never>(
   id: string,
   props: ScheduleEventSourceProps,
   process: ScheduledEventHandler<Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source that invokes the hosting compute on a Cloud Scheduler
@@ -112,5 +113,5 @@ export const consumeSchedule = <Req = never>(
   id: string,
   props: ScheduleEventSourceProps,
   process: ScheduledEventHandler<Req>,
-): Effect.Effect<void, never, ScheduleEventSource> =>
+): Effect.Effect<void, never, ScheduleEventSource | HandlerRequirements<Req>> =>
   ScheduleEventSource.use((source) => source(id, props, process));

@@ -101,7 +101,8 @@ export const TopicPullEventSource = Layer.effect(
                 deliveryAttempt: item.deliveryAttempt,
               })),
             ),
-          );
+            // Each batch gets its own scope, as a push delivery does.
+          ).pipe(Effect.scoped);
           yield* ackBatch({ ackIds: received.map((item) => item.ackId!) });
         }).pipe(
           // A failed pull, ack, or handler must not end the consumer; the

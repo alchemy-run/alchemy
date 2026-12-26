@@ -1,4 +1,5 @@
 import type { WebhookEvents } from "@distilled.cloud/github/webhooks";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { sanitizeKey } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -122,14 +123,14 @@ export function consumeRepositoryEvents<Req = never>(
   process: (
     event: WebhookEvent<SelectedEvent<readonly WebhookEventName[]>>,
   ) => Effect.Effect<void, never, Req | Providers>,
-): Effect.Effect<void, never, RepositoryEventSource>;
+): Effect.Effect<void, never, RepositoryEventSource | HandlerRequirements<Req>>;
 export function consumeRepositoryEvents<
   const E extends readonly WebhookEventName[] = readonly WebhookEventName[],
   Req = never,
 >(
   props: RepositoryEventSourceProps<E>,
   process: (event: WebhookEvent<SelectedEvent<E>>) => Effect.Effect<void, never, Req | Providers>,
-): Effect.Effect<void, never, RepositoryEventSource>;
+): Effect.Effect<void, never, RepositoryEventSource | HandlerRequirements<Req>>;
 export function consumeRepositoryEvents<
   const E extends readonly WebhookEventName[] = readonly WebhookEventName[],
   Req = never,
@@ -153,8 +154,8 @@ export type RepositoryEventSourceService = <
   Req = never,
 >(
   props: RepositoryEventSourceProps<E>,
-  process: (event: WebhookEvent<SelectedEvent<E>>) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+  process: (event: WebhookEvent<SelectedEvent<E>>) => Effect.Effect<void, never, Req | Providers>,
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 export class RepositoryEventSource extends Context.Service<
   RepositoryEventSource,

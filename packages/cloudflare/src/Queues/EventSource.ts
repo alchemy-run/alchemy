@@ -1,5 +1,6 @@
 import type * as cf from "@cloudflare/workers-types";
 import * as Namespace from "alchemy/Namespace";
+import type { HandlerRequirements, HandlerServices } from "alchemy/Runtime/HandlerRequirements";
 import * as DurationUtil from "alchemy/Util/Duration";
 import { listenQueue } from "alchemy/Workers/Workerd/EventSources";
 import * as Context from "effect/Context";
@@ -98,6 +99,17 @@ export type Message<Body = unknown> = cf.Message<Body>;
  * );
  * ```
  *
+ * **Example:** Use a service in the handler
+ * ```typescript
+ * // Type the messages on the handler, so the services it uses are inferred
+ * // and leaving one out is a type error.
+ * yield* Cloudflare.Queues.consumeQueueMessages(
+ *   queueResource,
+ *   (stream: Stream.Stream<Cloudflare.Queues.Message<MyEvent>>) =>
+ *     Stream.runForEach(stream, (msg) => Orders.use((orders) => orders.record(msg.body))),
+ * ).pipe(Effect.provide(OrdersLive));
+ * ```
+ *
  * ### Tuning Batching and Retries
  * **Example:** Batch size, wait time, and retry backoff
  * ```typescript
@@ -165,40 +177,44 @@ export type Message<Body = unknown> = cf.Message<Body>;
  * @product Queues
  * @category Storage & Databases
  */
-export function consumeQueueMessages<Body = unknown>(
+export function consumeQueueMessages<Body = unknown, Req = never>(
   queue: Queue,
-  process: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
-): Effect.Effect<void, never, EventSource>;
-export function consumeQueueMessages<Body = unknown>(
+  process: (
+    stream: Stream.Stream<Message<Body>>,
+  ) => Effect.Effect<void, unknown, Req | HandlerServices>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeQueueMessages<Body = unknown, Req = never>(
   queue: Queue,
   props: MessagesProps,
-  process: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
-): Effect.Effect<void, never, EventSource>;
-export function consumeQueueMessages<Body = unknown>(
+  process: (
+    stream: Stream.Stream<Message<Body>>,
+  ) => Effect.Effect<void, unknown, Req | HandlerServices>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeQueueMessages<Body = unknown, Req = never>(
   queue: Queue,
   propsOrProcess:
     | MessagesProps
-    | ((stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>),
-  maybeProcess?: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
-): Effect.Effect<void, never, EventSource> {
+    | ((
+        stream: Stream.Stream<Message<Body>>,
+      ) => Effect.Effect<void, unknown, Req | HandlerServices>),
+  maybeProcess?: (
+    stream: Stream.Stream<Message<Body>>,
+  ) => Effect.Effect<void, unknown, Req | HandlerServices>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as MessagesProps, propsOrProcess]
       : [propsOrProcess, maybeProcess!];
-  return EventSource.use((source) => source<Body>(queue, props, process));
+  return EventSource.use((source) => source<Body, Req>(queue, props, process));
 }
 
-// `Req` is the handler's requirements. The service registers the
-// handler with the Worker's runtime context, where the runtime
-// machinery provides bindings and `WorkerEnvironment` when the
-// dispatch fires — so the requirement is satisfied at handler
-// invocation, NOT at subscribe time. We drop `Req` from the return
-// to keep init effects clean (mirrors `AWS.SQS.EventSourceService`).
-export type EventSourceService = <Body = unknown>(
+export type EventSourceService = <Body = unknown, Req = never>(
   queue: Queue,
   props: MessagesProps,
-  process: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
-) => Effect.Effect<void, never, never>;
+  process: (
+    stream: Stream.Stream<Message<Body>>,
+  ) => Effect.Effect<void, unknown, Req | HandlerServices>,
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Service tag for the Cloudflare Queue event source. Provided by
@@ -225,7 +241,9 @@ export const EventSourceLive = Layer.effect(
     return Effect.fn(function* <Body, Req>(
       queue: Queue,
       props: MessagesProps,
-      process: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
+      process: (
+        stream: Stream.Stream<Message<Body>>,
+      ) => Effect.Effect<void, unknown, Req | HandlerServices>,
     ) {
       // Deploy-time: yield the Consumer resource as a sibling of the
       // Worker so Cloudflare dispatches messages from the queue to it.
@@ -256,7 +274,7 @@ export const EventSourceLive = Layer.effect(
       // A worker can consume multiple queues — each subscribe registers
       // its own listener and they all see every queue event, so the
       // queue-name match is what scopes the handler.
-      yield* listenQueue<Body, Req>(yield* queue.queueName, process);
+      yield* listenQueue<Body, Req | HandlerServices>(yield* queue.queueName, process);
     }) as EventSourceService;
   }),
 );
