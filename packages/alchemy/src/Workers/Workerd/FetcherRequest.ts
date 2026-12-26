@@ -63,9 +63,8 @@ export const fetchWithFetcher = (
     case "FormData":
       return send(request.body.formData);
     case "Stream":
-      return Effect.flatMap(
+      return Stream.toReadableStreamEffect(request.body.stream).pipe(
         Effect.mapError(
-          Stream.toReadableStreamEffect(request.body.stream),
           (cause) =>
             new HttpClientError.EncodeError({
               request,
@@ -73,7 +72,7 @@ export const fetchWithFetcher = (
               description: "Failed to encode stream body",
             }),
         ),
-        send,
+        Effect.flatMap(send),
       );
     default:
       return send(undefined);

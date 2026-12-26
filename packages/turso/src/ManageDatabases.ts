@@ -115,9 +115,9 @@ export const ManageDatabasesHttp = Layer.effect(
         effect.pipe(
           Effect.provide(
             Layer.mergeAll(
-              Layer.succeed(
-                Credentials,
-                Effect.map(apiKey, (key) => ({ apiKey: key, apiBaseUrl: DEFAULT_API_BASE_URL })),
+              apiKey.pipe(
+                Effect.map((key) => ({ apiKey: key, apiBaseUrl: DEFAULT_API_BASE_URL })),
+                Layer.succeed(Credentials),
               ),
               FetchHttpClient.layer,
             ),
