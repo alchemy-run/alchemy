@@ -601,11 +601,13 @@ pub struct Function {
     pub written: u64,
 }
 
+#[derive(Clone)]
 pub enum Body {
     Expr(Expr),
     Block(Vec<Stmt>),
 }
 
+#[derive(Clone)]
 pub enum Pattern {
     Name(Sym),
     /// Each field it takes, and what takes the fields left over.
@@ -617,6 +619,7 @@ pub enum Pattern {
     Ignore,
 }
 
+#[derive(Clone)]
 pub enum Stmt {
     Let(Pattern, Expr),
     Expr(Expr),
@@ -635,6 +638,7 @@ pub enum Stmt {
     Continue,
 }
 
+#[derive(Clone)]
 pub enum Expr {
     Lit(Value),
     Var(Sym, u32),
@@ -663,17 +667,20 @@ pub enum Expr {
     Unread(u32, Arc<str>),
 }
 
+#[derive(Clone)]
 pub enum Item {
     One(Expr),
     Spread(Expr),
 }
 
 /// The key of a field: written, or computed where the code runs.
+#[derive(Clone)]
 pub enum Key {
     Named(Sym),
     Computed(Expr),
 }
 
+#[derive(Clone)]
 pub enum Field {
     One(Sym, Expr),
     Computed(Expr, Expr),
