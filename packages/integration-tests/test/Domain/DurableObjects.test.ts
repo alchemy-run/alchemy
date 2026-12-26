@@ -3,6 +3,7 @@ import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory } from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { reportDefects } from "alchemy/Workers/ObjectHost";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -334,6 +335,98 @@ const cancelledAgain = Effect.fn(function* (name: string) {
 });
 
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
+  it.effect("a wake leaves a failing policy's retries to the callback, even after eviction", () => {
+    const sim = simHost({ rowsRead: 0 }, { transactionalAlarm: true });
+    const attempts: Array<number> = [];
+    const handled: Array<number> = [];
+    let failing = true;
+    const policy = AuditBookings.toLayer(
+      Effect.succeed(
+        Effect.fn(function* ({ event }) {
+          attempts.push(yield* Clock.currentTimeMillis);
+          if (failing) return yield* Effect.die(new Error("audit unavailable"));
+          handled.push(event.n);
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* sendOne;
+      const policyId = "Retained.AuditBookingsPolicy/Ledger/main";
+      yield* TestClock.withLive(
+        eventually(() => attempts.length > 1 || sim.disk.objects.get(policyId)?.alarm === 2_000),
+      );
+      expect(attempts).toEqual([0]);
+      const inbox = sim.disk.objects.get(policyId)!;
+      expect(inbox.alarm).toBe(2_000);
+      // Another alarm brings the object back before the retry is due.
+      inbox.alarm = 1_500;
+      yield* sim.evict;
+      yield* TestClock.adjust("1500 millis");
+      expect(attempts).toEqual([0]);
+      expect(inbox.alarm).toBe(2_000);
+      yield* TestClock.adjust("6 seconds");
+      expect(attempts).toEqual([0, 2_000, 4_000]);
+      expect(inbox.alarm).toBe(8_000);
+      // Another booking queues behind the first without retrying it early.
+      yield* sendOne;
+      yield* TestClock.withLive(
+        eventually(() => inbox.data.get("inbox-seq") === 2 && inbox.alarm === 8_000),
+      );
+      expect(attempts).toEqual([0, 2_000, 4_000]);
+      // The alarm alone brings the object back for each retry, up to the hourly cap.
+      for (let n = 3; n <= 13; n++) {
+        const due = inbox.alarm!;
+        yield* sim.evict;
+        yield* TestClock.setTime(due);
+        expect(attempts).toHaveLength(n + 1);
+        expect(inbox.alarm).toBe(due + Math.min(3_600_000, 1_000 * 2 ** n));
+      }
+      failing = false;
+      yield* sim.evict;
+      yield* TestClock.setTime(inbox.alarm!);
+      expect(handled).toEqual([1, 2]);
+      expect(inbox.alarm).toBeUndefined();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Retained.layer(policy).pipe(
+          Layer.provideMerge(DurableObjects.makePlatform(sim.host)),
+          Layer.provideMerge(SecureRandom.layerWebCrypto),
+        ),
+      ),
+    );
+  });
+
+  it.effect("new outbox rows reach other lanes while one destination is failing", () => {
+    let failed = 0;
+    let delivered = 0;
+    const sim = simHost(
+      { rowsRead: 0 },
+      {
+        transactionalAlarm: true,
+        intercept: (call, run) => {
+          if (call.method !== "receive") return run;
+          if (call.cls === "Imports.AuditBookingsPolicy") {
+            failed += 1;
+            return reportDefects(Effect.die(new Error("audit unavailable")));
+          }
+          if (call.cls === "Imports.TotalsView") delivered += 1;
+          return run;
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      yield* sendOne;
+      yield* TestClock.withLive(eventually(() => failed > 0 && delivered > 0));
+      yield* TestClock.adjust("1 second");
+      expect(failed).toBe(1);
+      yield* sendOne;
+      yield* TestClock.withLive(eventually(() => delivered === 2, "1 second"));
+      expect(delivered).toBe(2);
+      expect(yield* Clock.currentTimeMillis).toBe(1_000);
+    }).pipe(Effect.scoped, Effect.provide(importsOn(DurableObjects.makePlatform(sim.host))));
+  });
+
   it.live(
     "a receipt stored in its earlier form answers a resend, and refuses another input",
     () => {

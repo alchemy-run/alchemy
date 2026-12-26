@@ -734,6 +734,9 @@ const LANES = 6;
  */
 const PASS_MS = 5_000;
 
+/** A failed wake hands the drain to its callback after the first retry delay. */
+const DRAIN_RETRY_MS = 2_000;
+
 /**
  * A durable, ordered work queue in the instance's storage. Rows are written
  * in the same transaction as the state change that produced them, and
@@ -924,15 +927,22 @@ const queue = Effect.fn(function* <Row>(
     }
   }) as Effect.Effect<void>;
   const callback = yield* makeCallback(`domain:${name}`, () => drain);
-  // Where the host has one, a wake starts each drain: the alarm runs it with
-  // no job row to write, claim and delete. A drain that fails there goes on
-  // as the callback's job, which retries it with backoff.
+  // Every alarm runs the wakes before its due jobs. Leave a pending drain
+  // to its callback, even after eviction. Only a queue with separate lanes
+  // can send new rows past a failed one.
+  let wokenThrough = 0;
+  const onWake = Effect.gen(function* () {
+    const canAdvance = options?.lane !== undefined && wokenThrough !== stagings;
+    if (!canAdvance && (yield* callback.getStatus("drain")) !== undefined) return;
+    wokenThrough = stagings;
+    yield* drain;
+  });
   const wake = yield* makeWake(
     `domain:${name}`,
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Durable Object provides its state and RuntimeContext on every event
-    drain.pipe(
+    onWake.pipe(
       Effect.catchCause(() =>
-        callback.schedule("drain", { after: 0, payload: {} }).pipe(Effect.ignore),
+        callback.schedule("drain", { after: DRAIN_RETRY_MS, payload: {} }).pipe(Effect.ignore),
       ),
     ) as Effect.Effect<void>,
   );
