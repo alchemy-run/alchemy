@@ -290,6 +290,7 @@ with a trust policy for this one Worker:
 ```typescript title="src/ApiRole.ts"
 import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import * as Effect from "effect/Effect";
@@ -302,7 +303,7 @@ export const ApiRole = Effect.gen(function* () {
   const provider = yield* AWS.IAM.OpenIDConnectProvider("CloudflareFederated", {
     url: Output.interpolate`https://${issuer}`,
     clientIDList: ["sts.amazonaws.com"],
-  }).pipe(RemovalPolicy.retain());
+  }).pipe(RemovalPolicy.retain(), adopt(true));
 
   return yield* AWS.IAM.Role("ApiRole", {
     assumeRolePolicyDocument: {
@@ -375,7 +376,8 @@ directly. `sts:RoleAuthorizedByIdp` goes further: AWS accepts a token
 only when it names this role.
 
 The provider is shared by every stack in the AWS account, so
-`RemovalPolicy.retain()` keeps it when this stack is destroyed.
+`RemovalPolicy.retain()` keeps it when this stack is destroyed, and
+`adopt(true)` lets this stack adopt it when it already exists in the account.
 
 ## What a credential binding can call
 
