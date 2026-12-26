@@ -27,8 +27,15 @@ interface Widget extends Resource<
   { env?: Record<string, any> }
 > {}
 
+/** The least a host's context needs: `Platform` wraps `set` and `get`. */
+const createRuntimeContext = () =>
+  ({
+    set: (key: string) => Effect.succeed(key),
+    get: () => Effect.succeed(undefined),
+  }) as any;
+
 const Widget: any = Platform<Widget>("Test.PlatformWidget", {
-  createRuntimeContext: () => ({}) as any,
+  createRuntimeContext,
 });
 
 /** `Widget` is untyped (`Platform` returns `any`), so yields need a cast. */
@@ -147,7 +154,7 @@ const DoubleBareStack = Alchemy.Stack(
 
 /** The same bare tag on a platform that installs a `transformProps` hook. */
 const TransformedWidget: any = Platform<Widget>("Test.PlatformWidget", {
-  createRuntimeContext: () => ({}) as any,
+  createRuntimeContext,
   transformProps: (_id, props) => Effect.succeed(props),
 });
 
