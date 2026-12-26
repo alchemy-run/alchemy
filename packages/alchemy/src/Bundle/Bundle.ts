@@ -2,10 +2,12 @@ import assert from "node:assert";
 import { existsSync } from "node:fs";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import pathe from "pathe";
@@ -347,9 +349,9 @@ const resolveOutputOptions = (outputOptions?: rolldown.OutputOptions) =>
 
 /**
  * Process-wide limit on concurrent rolldown builds (one-shot builds and each
- * watcher's initial build). Every build holds the full module graph in native
- * memory, so an unbounded burst (a stack deploying dozens of functions, or a
- * dev session starting one watcher per function) peaks at gigabytes of RSS.
+ * build of a watcher). Every build holds the full module graph in native
+ * memory, so an unbounded burst (a stack deploying dozens of functions, or an
+ * edit of a file that every watched function imports) peaks at gigabytes of RSS.
  * Override with `ALCHEMY_BUNDLE_CONCURRENCY`.
  */
 let permits: Semaphore.Semaphore | undefined;
@@ -534,7 +536,10 @@ const watchResolved =
           readonly output: rolldown.OutputBundle;
         }
     >((queue) => {
-      const createWatcher = async (settle: () => void) => {
+      const createWatcher = async (
+        takePermit: () => Promise<void>,
+        releasePermit: () => Promise<void>,
+      ) => {
         const rolldown = await loadRolldown();
         const watcher = rolldown.watch({
           ...withAlchemyDefine(inputOptions),
@@ -574,44 +579,45 @@ const watchResolved =
           },
           output: outputOptions,
         });
-        watcher.on("event", (event) => {
-          if (event.code === "ERROR" || event.code === "BUNDLE_END") {
-            settle();
-          }
-          if (event.code === "ERROR") {
+        // Rolldown waits for this listener, so a build starts once it has its permit.
+        watcher.on("event", async (event) => {
+          if (event.code === "BUNDLE_START") {
+            await takePermit();
+          } else if (event.code === "ERROR") {
             Queue.offerUnsafe(queue, {
               _tag: "Error",
               error: bundleErrorFromUnknown(event.error),
             });
-          } else if (event.code === "BUNDLE_END") {
+          }
+          if (event.code === "ERROR" || event.code === "BUNDLE_END") {
             // This must be called to avoid resource leaks.
-            event.result.close().catch(() => {});
+            await event.result.close().catch(() => {});
+            await releasePermit();
           }
         });
         return watcher;
       };
-      return Effect.acquireRelease(
-        Effect.gen(function* () {
-          // Hold a build permit until the watcher's initial build settles.
-          const permits = yield* buildPermits;
-          yield* permits.take(1);
-          const context = yield* Effect.context();
-          let initialBuildSettled = false;
-          const settleInitialBuild = () => {
-            if (initialBuildSettled) return;
-            initialBuildSettled = true;
-            Effect.runForkWith(context)(permits.release(1));
-          };
-          const watcher = yield* Effect.promise(() => createWatcher(settleInitialBuild)).pipe(
-            Effect.onError(() => Effect.sync(settleInitialBuild)),
-          );
-          return { watcher, settleInitialBuild };
-        }),
-        ({ watcher, settleInitialBuild }) =>
-          Effect.promise(() => watcher.close()).pipe(
-            Effect.ensuring(Effect.sync(settleInitialBuild)),
+      return Effect.gen(function* () {
+        const permits = yield* buildPermits;
+        const runPromise = Effect.runPromiseWith(yield* Effect.context());
+        // Forked before the watcher is acquired, so closing the stream releases
+        // the permit of a running build after the watcher has closed. A build
+        // still waiting for its permit then gives it back as soon as it gets it.
+        const builds = yield* Scope.fork(yield* Effect.scope);
+        let build = Scope.forkUnsafe(builds);
+        yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            createWatcher(
+              () => {
+                build = Scope.forkUnsafe(builds);
+                return runPromise(permits.takeScoped(1).pipe(Scope.provide(build)));
+              },
+              () => runPromise(Scope.close(build, Exit.void)),
+            ),
           ),
-      );
+          (watcher) => Effect.promise(() => watcher.close()),
+        );
+      });
     }).pipe(
       Stream.mapEffect((event) =>
         Effect.gen(function* () {
