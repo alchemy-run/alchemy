@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
+import { governCache } from "../PromptCache.ts";
 
 /** Which of Anthropic's models answers, and with what key and parameters. */
 export interface ModelOptions extends HarnessOptions {
@@ -29,7 +30,11 @@ export interface ModelOptions extends HarnessOptions {
    * @default Anthropic's own API
    */
   readonly apiUrl?: string;
-  /** Request parameters every call is made with: `max_tokens, metadata`, and the rest of Anthropic's. */
+  /**
+   * Request parameters every call is made with: `max_tokens, metadata`, and
+   * the rest of Anthropic's. `cache_control` also decides how long what the
+   * harness caches lives, and `null` turns its caching off.
+   */
   readonly parameters?: Omit<typeof AnthropicLanguageModel.Config.Service, "model">;
 }
 
@@ -37,9 +42,8 @@ export interface ModelOptions extends HarnessOptions {
  * Back a model with one of Anthropic's. The key is read from
  * `ANTHROPIC_API_KEY` unless you pass one.
  *
- * Pi and OpenCode cache their prompts on it by themselves. Leave
- * `cache_control` out of `parameters`: Anthropic refuses a request whose
- * lifetime differs from the one the harness set.
+ * Pi and OpenCode cache their prompts on it by themselves, for five minutes
+ * after each use. `cache_control` in `parameters` changes that.
  *
  * **Example:** A model on Anthropic
  * ```typescript
@@ -80,6 +84,19 @@ export interface ModelOptions extends HarnessOptions {
  * });
  * ```
  *
+ * **Example:** Caching the prompt for an hour
+ * ```typescript
+ * import * as AI from "@alchemy.run/ai";
+ * import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+ *
+ * export class Smart extends AI.Model<Smart>()("smart") {}
+ *
+ * export const SmartLive = AIAnthropic.Model(Smart, {
+ *   model: "claude-opus-5-5",
+ *   parameters: { cache_control: { type: "ephemeral", ttl: "1h" } },
+ * });
+ * ```
+ *
  * @layer
  * @provides AI.Model
  * @peer @effect/ai-anthropic
@@ -98,12 +115,11 @@ export const Model = <Self, const Ms extends List = List>(
     Effect.gen(function* () {
       // Read here, while the runtime is constructed: that is what binds the secret.
       const key = Redacted.isRedacted(apiKey) ? apiKey : yield* apiKey;
-      return model.layer(
-        AnthropicLanguageModel.layer({ model: id, config: parameters }).pipe(
-          Layer.provide(AnthropicClient.layer({ apiKey: key, apiUrl })),
-          Layer.provide(FetchHttpClient.layer),
-        ),
-        harness,
+      const claude = AnthropicLanguageModel.layer({ model: id, config: parameters }).pipe(
+        Layer.provide(AnthropicClient.layer({ apiKey: key, apiUrl })),
+        Layer.provide(FetchHttpClient.layer),
       );
+      const caching = parameters?.cache_control;
+      return model.layer(caching === undefined ? claude : governCache(claude, caching), harness);
     }),
   );

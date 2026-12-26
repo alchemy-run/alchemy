@@ -93,7 +93,21 @@ export const SmartLive = AIAnthropic.Model(Smart, {
 
 Pi and OpenCode send the whole conversation to the model on every round, and mark what Claude should cache. Each round reads what the last one sent from the cache, at a tenth of the input price or less, with nothing to set. The same goes for Claude on Amazon Bedrock with `AIAWS.Model`.
 
-Leave `cache_control` out of `parameters`. Anthropic refuses a request whose cache lifetime differs from the one the harness set.
+What is cached lives for 5 minutes after its last use. When people take longer than that to reply, keep it for an hour with `cache_control`:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIAnthropic.Model(Smart, {
+  model: "claude-opus-5-5",
+  parameters: { cache_control: { type: "ephemeral", ttl: "1h" } },
+});
+```
+
+Writing to the cache costs twice the input price for an hour, and 1.25 times for 5 minutes. `cache_control: null` turns caching off. See Anthropic's [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
 
 ## Use OpenAI
 

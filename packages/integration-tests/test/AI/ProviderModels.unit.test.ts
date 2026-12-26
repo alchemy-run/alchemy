@@ -98,6 +98,39 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
     }),
   );
 
+  test.effect("cache_control on the model decides how long what the harness marks is kept", () =>
+    Effect.gen(function* () {
+      const marksOf = Effect.fn(function* (cache_control: { type: "ephemeral"; ttl: "1h" } | null) {
+        const [request] = yield* ask(
+          Smart,
+          AIAnthropic.Model(Smart, { model: "claude-opus-5-5", parameters: { cache_control } }),
+          { ANTHROPIC_API_KEY: "sk-ant-test" },
+          [
+            { role: "system", content: "Be brief.", options: cacheBreakpoint() },
+            { role: "user", content: "Hello.", options: cacheBreakpoint() },
+            { role: "assistant", content: "Hi." },
+            {
+              role: "user",
+              content: [{ type: "text", text: "Again.", options: cacheBreakpoint() }],
+            },
+          ],
+        );
+        const body = request?.body as {
+          readonly system: ReadonlyArray<{ readonly cache_control?: unknown }>;
+          readonly messages: ReadonlyArray<{
+            readonly content: ReadonlyArray<{ readonly cache_control?: unknown }>;
+          }>;
+        };
+        return [...body.system, ...body.messages.flatMap(({ content }) => content)].map(
+          (block) => block.cache_control ?? null,
+        );
+      });
+      const hour = { type: "ephemeral" as const, ttl: "1h" as const };
+      expect(yield* marksOf(hour)).toEqual([hour, hour, null, hour]);
+      expect(yield* marksOf(null)).toEqual([null, null, null, null]);
+    }),
+  );
+
   test.effect("an OpenAI model sends the id and the key read from OPENAI_API_KEY", () =>
     Effect.gen(function* () {
       const [request] = yield* ask(Fast, AIOpenAI.Model(Fast, { model: "gpt-5.4-mini" }), {

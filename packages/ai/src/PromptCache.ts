@@ -5,7 +5,11 @@
  *
  * @module
  */
-import type { Prompt } from "effect/ai";
+import { LanguageModel, Prompt } from "effect/ai";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+import type * as Schema from "effect/Schema";
 
 /** How long a provider keeps what was cached. */
 export type PromptCacheTtl = "5m" | "1h";
@@ -22,4 +26,67 @@ export const cacheBreakpoint = (ttl?: PromptCacheTtl): Prompt.ProviderOptions =>
     anthropic: { cacheControl: { type: "ephemeral", ...lifetime } },
     bedrock: { cachePoint: { type: "default", ...lifetime } },
   };
+};
+
+type CacheControl = { readonly type: "ephemeral"; readonly ttl?: PromptCacheTtl | undefined };
+
+/** `options` with the breakpoint it has, if it has one, as `control` says. */
+const governed = <Options extends Prompt.ProviderOptions>(
+  options: Options,
+  control: CacheControl | null,
+): Options => {
+  const { anthropic } = options as Prompt.ProviderOptions;
+  if (!Predicate.isObject(anthropic) || !("cacheControl" in anthropic)) return options;
+  const { cacheControl: _, ...rest } = anthropic as Schema.JsonObject;
+  const { cacheControl } = cacheBreakpoint(control?.ttl).anthropic as Schema.JsonObject;
+  return {
+    ...options,
+    anthropic: control === null ? rest : { ...rest, cacheControl: cacheControl! },
+  };
+};
+
+/**
+ * `model` with every Anthropic breakpoint its prompts carry living as long as
+ * `control` says, or none at all when it is `null`. What a user sets on the
+ * model wins over the harness, and Anthropic refuses a request where the two
+ * differ.
+ */
+export const governCache = <E, R>(
+  model: Layer.Layer<LanguageModel.LanguageModel, E, R>,
+  control: CacheControl | null,
+): Layer.Layer<LanguageModel.LanguageModel, E, R> => {
+  const promptOf = (input: Prompt.RawInput): Prompt.Prompt =>
+    Prompt.fromMessages(
+      Prompt.make(input).content.map((message) => {
+        const options = governed(message.options, control);
+        return typeof message.content === "string"
+          ? { ...message, options }
+          : {
+              ...message,
+              options,
+              content: message.content.map((part) => ({
+                ...part,
+                options: governed(part.options, control),
+              })),
+            };
+      }) as ReadonlyArray<Prompt.Message>,
+    );
+  return Layer.effect(
+    LanguageModel.LanguageModel,
+    Effect.map(LanguageModel.LanguageModel, (service) => {
+      // Each method keeps its own overloads: only the prompt it is given changes.
+      const governing = <Method>(method: Method): Method =>
+        ((options: { readonly prompt: Prompt.RawInput }) =>
+          (method as (options: object) => unknown)({
+            ...options,
+            prompt: promptOf(options.prompt),
+          })) as Method;
+      return {
+        ...service,
+        generateText: governing(service.generateText),
+        generateObject: governing(service.generateObject),
+        streamText: governing(service.streamText),
+      };
+    }),
+  ).pipe(Layer.provide(model));
 };
