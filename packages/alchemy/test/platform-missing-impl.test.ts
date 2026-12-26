@@ -18,6 +18,7 @@ import * as Alchemy from "@/index.ts";
 import { Platform } from "@/Platform.ts";
 import * as Provider from "@/Provider.ts";
 import type { Resource } from "@/Resource.ts";
+import { createHostRuntimeContext } from "@/Runtime/Process.ts";
 import { InMemoryService, State } from "@/State/index.ts";
 
 interface Widget extends Resource<
@@ -28,7 +29,7 @@ interface Widget extends Resource<
 > {}
 
 const Widget: any = Platform<Widget>("Test.PlatformWidget", {
-  createRuntimeContext: () => ({}) as any,
+  createRuntimeContext: createHostRuntimeContext("Test.PlatformWidget"),
 });
 
 /** `Widget` is untyped (`Platform` returns `any`), so yields need a cast. */
@@ -147,7 +148,7 @@ const DoubleBareStack = Alchemy.Stack(
 
 /** The same bare tag on a platform that installs a `transformProps` hook. */
 const TransformedWidget: any = Platform<Widget>("Test.PlatformWidget", {
-  createRuntimeContext: () => ({}) as any,
+  createRuntimeContext: createHostRuntimeContext("Test.PlatformWidget"),
   transformProps: (_id, props) => Effect.succeed(props),
 });
 

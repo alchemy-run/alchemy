@@ -1,26 +1,34 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as webhooks from "@distilled.cloud/daytona/webhooks";
+import * as organizations from "@distilled.cloud/daytona/v2/organizations";
 import * as Effect from "effect/Effect";
 
 const { test } = Test.make({ providers: Daytona.providers() });
 
+// Control-plane resources need a user session: sign the profile in with
+// `alchemy profile edit --profile testing --add Daytona`.
+// Webhook initialization is one-way in Daytona (delete is a no-op), so every run
+// converges on the organization's single standing Svix application.
 test.provider(
-  "enable webhook delivery for the organization",
+  "initialize organization webhooks and keep the same Svix application on redeploy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const enabled = yield* stack.deploy(Daytona.Webhooks("Events", {}));
-      expect(enabled.svixApplicationId).not.toEqual("");
-      const status = yield* webhooks.getWebhookControllerInitializationStatus({
-        organizationId: enabled.organizationId,
-      });
-      expect(status.svixApplicationId).toEqual(enabled.svixApplicationId);
-      // Refreshing re-syncs endpoints without re-initializing.
-      const refreshed = yield* stack.deploy(Daytona.Webhooks("Events", { refresh: 1 }));
-      expect(refreshed.svixApplicationId).toEqual(enabled.svixApplicationId);
+
+      const hooks = yield* stack.deploy(Daytona.Webhooks("Hooks", {}));
+      expect(hooks.initialized).toBe(true);
+      expect(hooks.svixApplicationId).toBeTypeOf("string");
+      const observed = yield* Daytona.withControlPlaneAuth("Daytona.Webhooks.test")(
+        organizations.getOrganizationWebhooks({ org_id: hooks.orgId }),
+      );
+      expect(observed.initialized).toBe(true);
+      expect(observed.svix_application_id).toBe(hooks.svixApplicationId);
+
+      const again = yield* stack.deploy(Daytona.Webhooks("Hooks", {}));
+      expect(again.svixApplicationId).toBe(hooks.svixApplicationId);
+
       yield* stack.destroy();
     }),
-  { tags: ["provider:daytona", "live"], exclusive: "daytona:webhooks", timeout: 180_000 },
+  { tags: ["provider:daytona", "live"], timeout: 120_000 },
 );

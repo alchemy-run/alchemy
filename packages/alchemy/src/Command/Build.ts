@@ -114,7 +114,7 @@ export interface Build extends Resource<
  *
  * @resource
  */
-export const Build = Resource<Build>("Command.Build");
+export const Build = Resource<Build>("Command.Build", { aliases: ["Build.Command"] });
 
 /**
  * Resolves `Redacted` env values to their plain string so that a change in a

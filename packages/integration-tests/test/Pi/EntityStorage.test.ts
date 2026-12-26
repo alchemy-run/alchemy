@@ -20,8 +20,10 @@ import { makeInputGate } from "alchemy/Workers/InputGate";
 import { ObjectState } from "alchemy/Workers/ObjectHost";
 import { storageCallbacks } from "alchemy/Workers/StorageCallbacks";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { rows, UPGRADED, upgraded } from "./fixtures/upgrade.ts";
 
 const testOptions = { providers: Docker.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -237,6 +239,40 @@ describe("PiCluster.EntityStorage", { tags }, () => {
         expect(read).toEqual(task(19));
       }),
     ),
+  );
+
+  test(
+    "an object whose rows Pi 1.5.0 wrote keeps its conversations and finishes its runs",
+    onDatabase(
+      Effect.gen(function* () {
+        const object = fresh("upgrade");
+        const instance = yield* instanceIn(object);
+        yield* instance.open("pi_");
+        const sql = yield* PgClient.PgClient;
+        // The same rows as in SQLite, less its schema version: Postgres keeps none.
+        for (const { table, columns, values } of rows) {
+          if (table === "pi_durable_schema") continue;
+          if (table === "pi_durable_metadata") {
+            const [nextId, nextSeq] = ["next_id", "next_seq"].map((name) =>
+              Number(values[columns.indexOf(name)]),
+            );
+            yield* sql`UPDATE pi_metadata SET next_id = ${nextId!}, next_seq = ${nextSeq!} WHERE object = ${object}`;
+            continue;
+          }
+          yield* sql.unsafe(
+            `INSERT INTO ${table} (object, ${columns.join(", ")}) VALUES ($1, ${columns.map((_, index) => `$${index + 2}`).join(", ")})`,
+            [object, ...values],
+          );
+        }
+        const report = yield* upgraded(
+          Layer.succeed(Pi.Storage, {
+            instance: instanceIn(object).pipe(Effect.provideService(PgClient.PgClient, sql)),
+          }),
+        );
+        expect(report).toMatchObject(UPGRADED);
+      }),
+    ),
+    { timeout: 60_000 },
   );
 
   test(

@@ -411,6 +411,6 @@ A large upload or download doesn't have to cross the gateway at all.
 [`AWS.SandboxSigner`](#send-aws-requests-from-the-sandbox) sends AWS
 requests from the sandbox, and a presigned URL is read straight from S3.
 
-A sandbox has to reach its gateway's URL. A Daytona sandbox below Tier 3
-can't: its network allows a short list of services, and no gateway is on it.
-Tier 3 lets you open the sandbox's network to the gateway.
+A sandbox has to reach its gateway's URL. A Daytona sandbox whose
+[network policy](/daytona/networking#limit-what-a-sandbox-reaches) blocks
+outbound traffic must list the gateway's host in `allowDomains`.
