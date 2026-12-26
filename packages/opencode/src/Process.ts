@@ -35,7 +35,7 @@ const unanswered = (
   error: OpenCodeError | NotOnHarness,
 ): Effect.Effect<AiReply, EngineTurnFailed | HarnessError> => {
   if (error._tag === "NotOnHarness" || error.outcome === undefined) {
-    return Effect.fail(failed(error));
+    return error.pipe(failed, Effect.fail);
   }
   // A cut-off answer is still an answer.
   if (error.outcome === "truncated") {
