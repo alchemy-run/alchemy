@@ -14,6 +14,11 @@ export default Contributions.make({
         name: Flag.String("name").pipe(
           Flag.withDescription("A store other than the project's default, by name"),
         ),
+        prefix: Flag.String("prefix").pipe(
+          Flag.withDescription(
+            "The key prefix the store keeps its state under, as GCP.state({ prefix }) sets it",
+          ),
+        ),
       },
       load: Contributions.lazy(
         () => import("./StateStore/Lifecycle.ts"),

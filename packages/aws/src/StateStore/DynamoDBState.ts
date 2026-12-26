@@ -1043,6 +1043,13 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     );
   };
 
+  // A deploy deletes an item's old overflow object once it commits the new
+  // one, so a read that took no lease loads the stage again.
+  const loadUnleased = (stack: string, stage: string) =>
+    loadStage(stack, stage).pipe(
+      Effect.retry({ while: (e) => e.cause instanceof MissingOverflow, times: 3 }),
+    );
+
   /** A read: under the stage's lease, or without one in a read-only run. */
   const guardedRead = <A>(
     request: { stack: string; stage: string },
@@ -1050,14 +1057,7 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
   ): Effect.Effect<A, StateStoreError> =>
     readOnly
       ? snapshots
-          .get(
-            `${request.stack}/${request.stage}`,
-            // A deploy deletes an item's old overflow object once it commits
-            // the new one, so a read that took no lease loads the stage again.
-            loadStage(request.stack, request.stage).pipe(
-              Effect.retry({ while: (e) => e.cause instanceof MissingOverflow, times: 3 }),
-            ),
-          )
+          .get(`${request.stack}/${request.stage}`, loadUnleased(request.stack, request.stage))
           .pipe(Effect.flatMap(op))
       : guarded(request, op);
 
@@ -1255,13 +1255,19 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         }),
       ),
     listStages: (stack) => verifyHeldLeases.pipe(Effect.andThen(listStages(stack))),
-    get: (request) =>
-      guardedRead(request, ({ records }) => {
+    get: (request) => {
+      const read = ({ records }: Snapshot) => {
         const record = records.get(request.fqn);
         return record === undefined
           ? Effect.undefined
           : parse<PersistedState>(request, record.text, `record '${request.fqn}'`);
-      }),
+      };
+      // A snapshot read loads the stage afresh and caches nothing: another
+      // deploy may hold that stage and change it.
+      return request.snapshot
+        ? loadUnleased(request.stack, request.stage).pipe(Effect.flatMap(read))
+        : guardedRead(request, read);
+    },
     getReplacedResources: (request) =>
       guardedRead(request, ({ records }) =>
         Effect.forEach(Array.from(records), ([fqn, record]) =>

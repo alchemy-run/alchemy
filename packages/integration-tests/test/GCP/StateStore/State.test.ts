@@ -6,6 +6,7 @@ import { makeObjectMedia } from "@alchemy.run/gcp/Storage/ObjectMedia";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
+import * as Alchemist from "alchemy/Alchemist";
 import { StateStoreError, type ResourceState, type StateService } from "alchemy/State";
 import { ReadOnlyStateAccess } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
@@ -295,4 +296,62 @@ test.provider(
       expect(gone).toBe(true);
     }),
   { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "alchemy state --backend gcp --prefix opens a store under its key prefix",
+  (stack) =>
+    Effect.gen(function* () {
+      // Never the default store, which every other run on the project uses.
+      const name = `prefix-${yield* Effect.sync(() =>
+        createHash("sha256").update(stack.stage).digest("hex").slice(0, 8),
+      )}`;
+      const prefix = "previews/pr-1";
+      const stage = "prefixed";
+      const alchemist = Alchemist.layer();
+      const open = (options: { prefix?: string }) =>
+        Alchemist.State.store({ type: "provider", backend: "gcp", name, ...options }).pipe(
+          Effect.provide(alchemist),
+        );
+
+      yield* Alchemist.State.teardown({ type: "provider", backend: "gcp", name }).pipe(
+        Effect.provide(alchemist),
+      );
+      yield* Effect.gen(function* () {
+        yield* Alchemist.State.bootstrap({ type: "provider", backend: "gcp", name }).pipe(
+          Effect.provide(alchemist),
+        );
+        const record = resource("Bucket", { bucketName: "b" });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const prefixed = yield* open({ prefix });
+            yield* prefixed.set({ stack: STACK, stage, fqn: record.fqn, value: record });
+          }),
+        );
+
+        const prefixed = yield* open({ prefix });
+        expect(yield* prefixed.listStacks()).toEqual([STACK]);
+        expect(yield* prefixed.listStages(STACK)).toEqual([stage]);
+        // The store's root holds the prefix, not the stack.
+        expect(yield* (yield* open({})).listStacks()).toEqual(["previews"]);
+
+        // Bootstrap and teardown act on the whole bucket.
+        const refused = yield* Alchemist.State.teardown({
+          type: "provider",
+          backend: "gcp",
+          name,
+          prefix,
+        }).pipe(Effect.provide(alchemist), Effect.flip);
+        expect(refused.message).toContain("teardown acts on the whole bucket");
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(
+          Alchemist.State.teardown({ type: "provider", backend: "gcp", name }).pipe(
+            Effect.provide(alchemist),
+            Effect.orDie,
+          ),
+        ),
+      );
+    }),
+  { tags, timeout: 180_000 },
 );

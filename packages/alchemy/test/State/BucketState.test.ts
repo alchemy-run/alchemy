@@ -2,8 +2,13 @@ import { describe, expect, test } from "@alchemy.run/test";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Output from "@/Output.ts";
+import { ref as makeRef } from "@/Ref.ts";
+import type { ResourceLike } from "@/Resource.ts";
+import { StackContext } from "@/StackContext.ts";
+import { Stage } from "@/Stage.ts";
 import { makeBucketState, type BucketObjects } from "@/State/BucketState.ts";
-import { ReadOnlyStateAccess } from "@/State/State.ts";
+import { ReadOnlyStateAccess, State } from "@/State/State.ts";
 
 /** A bucket held in memory, with versioned conditional writes. */
 const memoryObjects = (): BucketObjects => {
@@ -80,5 +85,80 @@ describe("BucketState lease", { tags: ["unit", "local"] }, () => {
     expect(String(Exit.isFailure(result.write) ? result.write.cause : "")).toContain(
       "the memory state store is read-only in this run",
     );
+  });
+});
+
+describe("BucketState refs to another stage", { tags: ["unit", "local"] }, () => {
+  test("a deploy reads another stage's output while that stage is being deployed", async () => {
+    const objects = Effect.succeed(memoryObjects());
+    const prod = { stack: "app", stage: "prod" };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const prodDeploy = yield* makeBucketState({ id: "memory", label: "memory", objects });
+        yield* prodDeploy.setOutput({ ...prod, value: { url: "https://prod" } });
+        const devDeploy = yield* makeBucketState({ id: "memory", label: "memory", objects });
+        const ref = yield* Output.stackRef<{ url: string }>("app", { stage: "prod" });
+        return yield* Output.evaluate(ref, {}).pipe(
+          Effect.provideService(State, Effect.succeed(devDeploy)),
+          Effect.provideService(Stage, "dev"),
+          Effect.exit,
+        );
+      }).pipe(Effect.scoped, Effect.provide(SecureRandom.layerWebCrypto)),
+    );
+
+    expect(result).toEqual(Exit.succeed({ url: "https://prod" }));
+  });
+
+  test("a deploy reads another stage's resource while that stage is being deployed", async () => {
+    const objects = Effect.succeed(memoryObjects());
+    const prod = { stack: "app", stage: "prod" };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const prodDeploy = yield* makeBucketState({ id: "memory", label: "memory", objects });
+        yield* prodDeploy.set({
+          ...prod,
+          fqn: "Queue",
+          value: { attr: { url: "https://queue" } } as never,
+        });
+        const devDeploy = yield* makeBucketState({ id: "memory", label: "memory", objects });
+        const ref = makeRef<ResourceLike>("Queue", { stack: "app", stage: "prod" });
+        return yield* Output.evaluate(Output.of(ref), {}).pipe(
+          Effect.provideService(State, Effect.succeed(devDeploy)),
+          Effect.provideService(Stage, "dev"),
+          Effect.provideService(StackContext, { name: "app" } as never),
+          Effect.exit,
+        );
+      }).pipe(Effect.scoped, Effect.provide(SecureRandom.layerWebCrypto)),
+    );
+
+    expect(result).toEqual(Exit.succeed({ url: "https://queue" }));
+  });
+
+  test("reading another stage's output leaves that stage free to deploy", async () => {
+    const objects = Effect.succeed(memoryObjects());
+    const prod = { stack: "app", stage: "prod" };
+
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const seed = yield* makeBucketState({ id: "memory", label: "memory", objects });
+            yield* seed.setOutput({ ...prod, value: { url: "https://prod" } });
+          }),
+        );
+        const devDeploy = yield* makeBucketState({ id: "memory", label: "memory", objects });
+        const ref = yield* Output.stackRef<{ url: string }>("app", { stage: "prod" });
+        yield* Output.evaluate(ref, {}).pipe(
+          Effect.provideService(State, Effect.succeed(devDeploy)),
+          Effect.provideService(Stage, "dev"),
+        );
+        const prodDeploy = yield* makeBucketState({ id: "memory", label: "memory", objects });
+        return yield* Effect.exit(prodDeploy.list(prod));
+      }).pipe(Effect.scoped, Effect.provide(SecureRandom.layerWebCrypto)),
+    );
+
+    expect(exit).toEqual(Exit.succeed([]));
   });
 });

@@ -1,5 +1,9 @@
 import * as storage from "@distilled.cloud/gcp/storage_v1";
-import type { StateStoreImpl, StateStoreLifecycle } from "alchemy/Contributions";
+import {
+  ContributionError,
+  type StateStoreImpl,
+  type StateStoreLifecycle,
+} from "alchemy/Contributions";
 import * as Provisioning from "alchemy/State/Provisioning";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -69,7 +73,19 @@ const environment = stateEnvironment();
 export interface GcpStateStoreOptions {
   /** A store other than the default, by name. */
   readonly name?: string;
+  /** The key prefix the store keeps its state under, as `GCP.state({ prefix })` sets it. */
+  readonly prefix?: string;
 }
+
+/** Bootstrap and teardown act on the whole bucket, never on one prefix of it. */
+const refusePrefix = (prefix: string | undefined, operation: string) =>
+  prefix === undefined
+    ? Effect.void
+    : Effect.fail(
+        new ContributionError({
+          message: `--prefix addresses state inside the store; ${operation} acts on the whole bucket. Leave out --prefix.`,
+        }),
+      );
 
 /**
  * The Cloud Storage state store's lifecycle, for `alchemy state`. The store
@@ -77,24 +93,32 @@ export interface GcpStateStoreOptions {
  * provision it ahead of time (CI).
  */
 export const lifecycle: StateStoreLifecycle<GcpStateStoreOptions> = {
-  bootstrap: ({ name }) =>
-    bootstrapStateBucket(name).pipe(
-      Effect.map(({ bucketName, project, region, existed }) => ({
-        status: existed ? ("adopted" as const) : ("created" as const),
-        store: bucketName,
-        location: { account: project, region },
-      })),
-      Effect.provide(environment),
+  bootstrap: ({ name, prefix }) =>
+    refusePrefix(prefix, "bootstrap").pipe(
+      Effect.andThen(
+        bootstrapStateBucket(name).pipe(
+          Effect.map(({ bucketName, project, region, existed }) => ({
+            status: existed ? ("adopted" as const) : ("created" as const),
+            store: bucketName,
+            location: { account: project, region },
+          })),
+          Effect.provide(environment),
+        ),
+      ),
     ),
-  teardown: ({ name }) =>
-    teardownStateBucket(name).pipe(
-      Effect.map(({ bucketName, deleted }) => ({ deleted: deleted ? [bucketName] : [] })),
-      Effect.provide(environment),
+  teardown: ({ name, prefix }) =>
+    refusePrefix(prefix, "teardown").pipe(
+      Effect.andThen(
+        teardownStateBucket(name).pipe(
+          Effect.map(({ bucketName, deleted }) => ({ deleted: deleted ? [bucketName] : [] })),
+          Effect.provide(environment),
+        ),
+      ),
     ),
 };
 
 /** The state store GCP contributes. */
 export const stateStore: StateStoreImpl<GcpStateStoreOptions> = {
-  layer: (options) => state({ name: options?.name }),
+  layer: (options) => state({ name: options?.name, prefix: options?.prefix }),
   lifecycle,
 };
