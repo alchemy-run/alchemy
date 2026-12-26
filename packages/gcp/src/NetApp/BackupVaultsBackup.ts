@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -293,7 +293,7 @@ export const BackupVaultsBackupProvider = () =>
             news.sourceSnapshot !== previousSnapshot) ||
           (previousOntap !== undefined &&
             news.ontapSource !== undefined &&
-            fingerprint(previousOntap) !== fingerprint(news.ontapSource)),
+            stablePrunedJson(previousOntap) !== stablePrunedJson(news.ontapSource)),
       });
     }),
 

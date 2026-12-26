@@ -44,19 +44,13 @@ const load = <A>(run: () => Promise<A>): Effect.Effect<A, CodeModeError> =>
 export const EvalQuickJS = (
   options: { readonly timeoutMs?: number; readonly interruptBudget?: number } = {},
 ): Layer.Layer<Eval> =>
-  Layer.succeed(
-    Eval,
-    quickJSEvaluator(
-      load(async () => {
-        const { createInlineCodemodeSandbox } =
-          await import("@earendil-works/pi-codemode/cloudflare");
-        return createInlineCodemodeSandbox({
-          timeoutMs: options.timeoutMs ?? 60_000,
-          interruptBudget: options.interruptBudget ?? 50_000,
-        });
-      }),
-    ),
-  );
+  load(async () => {
+    const { createInlineCodemodeSandbox } = await import("@earendil-works/pi-codemode/cloudflare");
+    return createInlineCodemodeSandbox({
+      timeoutMs: options.timeoutMs ?? 60000,
+      interruptBudget: options.interruptBudget ?? 50000,
+    });
+  }).pipe(quickJSEvaluator, Layer.succeed(Eval));
 
 export interface EvalWorkerLoaderOptions {
   /**

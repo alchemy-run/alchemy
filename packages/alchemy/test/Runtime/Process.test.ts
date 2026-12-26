@@ -1,11 +1,13 @@
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import { isResolved } from "@/Diff.ts";
 import { HttpServer } from "@/Http.ts";
 import * as Plan from "@/Plan";
@@ -92,6 +94,35 @@ test(
     yield* program;
 
     expect(yield* Ref.get(ran)).toEqual(["loop"]);
+  }),
+  { tags: ["unit", "local"] },
+);
+
+class LoopName extends Context.Service<LoopName, string>()("Test.LoopName") {}
+
+// An event source registers its poll loop with `run` during Construction; the
+// program runs later, outside whatever was provided around the registration.
+test(
+  "run keeps the services provided around it, and takes Scope from the program",
+  Effect.gen(function* () {
+    const ctx = createHostRuntimeContext("Test.Host")("services");
+    const seen = yield* Ref.make<{ name: string; scope: Scope.Scope } | undefined>(undefined);
+
+    yield* ctx
+      .run(
+        Effect.gen(function* () {
+          yield* Ref.set(seen, { name: yield* LoopName, scope: yield* Scope.Scope });
+        }),
+      )
+      .pipe(Effect.provideService(LoopName, "poller"), Effect.scoped);
+
+    const { program } = yield* ctx.exports;
+    const programScope = yield* Scope.make();
+    yield* program.pipe(Effect.provideService(Scope.Scope, programScope));
+
+    const result = yield* Ref.get(seen);
+    expect(result?.name).toBe("poller");
+    expect(result?.scope).toBe(programScope);
   }),
   { tags: ["unit", "local"] },
 );

@@ -8,13 +8,13 @@ import { StateAccess, State, StateStoreError } from "alchemy/State/State";
 import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import { globalLogs } from "alchemy/Util/LogRecord";
+import { reveal } from "alchemy/Util/Redaction";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as LogLevel from "effect/LogLevel";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -69,7 +69,7 @@ export interface S3StateOptions {
 /** SSE-KMS under the store's key, with a bucket key to keep KMS requests down. */
 export const stateBucketEncryption = (keyArn: string): BucketEncryption => ({
   sseAlgorithm: "aws:kms",
-  kmsMasterKeyId: Redacted.make(keyArn),
+  kmsMasterKeyId: keyArn,
   bucketKeyEnabled: true,
 });
 
@@ -153,7 +153,7 @@ export const withoutSdkDebugLogs = Effect.updateService(References.MinimumLogLev
  *       prefix: "alchemy",
  *       encryption: {
  *         sseAlgorithm: "aws:kms",
- *         kmsMasterKeyId: Redacted.make("alias/alchemy-state"),
+ *         kmsMasterKeyId: "alias/alchemy-state",
  *       },
  *     }),
  *   },
@@ -292,7 +292,7 @@ export const makeS3State = (options: S3StateOptions = {}) =>
               options.encryption?.sseAlgorithm !== "AES256" &&
               options.encryption?.kmsMasterKeyId !== undefined
                 ? // KMS resolves the key by its plain id or alias.
-                  yield* options.encryption.kmsMasterKeyId.pipe(Redacted.value, customerKeyArn)
+                  yield* customerKeyArn(reveal(options.encryption.kmsMasterKeyId))
                 : undefined;
             return configuredKey ?? (yield* resolveStateKey({ name: options.name, store }));
           }),
@@ -334,10 +334,11 @@ export const makeS3State = (options: S3StateOptions = {}) =>
       objects: resolved.pipe(Effect.map(({ objects }) => objects)),
       // Secrets are encrypted with the StateEncryption provided to the store,
       // and otherwise with data keys from the store's own KMS key.
-      codec: makeSealingCodec(
-        Option.getOrElse(encryption, () =>
+      codec: encryption.pipe(
+        Option.getOrElse(() =>
           kmsKeyring(resolved.pipe(Effect.flatMap(({ keyArn }) => keyArn)), run),
         ),
+        makeSealingCodec,
       ),
     });
   }).pipe(withoutSdkDebugLogs);

@@ -456,6 +456,10 @@ export const ReplicationGroupProvider = () =>
           if (transitEncryptionEnabled && update.TransitEncryptionMode !== undefined) {
             update.TransitEncryptionEnabled = true;
           }
+          if (!transitEncryptionEnabled && group.TransitEncryptionEnabled) {
+            update.TransitEncryptionEnabled = false;
+            changed = true;
+          }
           // ElastiCache reports VPC security groups and engine version on a
           // member cluster, not on the replication-group response.
           const member = group.MemberClusters?.[0]

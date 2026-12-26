@@ -30,7 +30,7 @@ import {
   Resource,
   type ResourceBinding,
 } from "@/Resource";
-import { packEnvValue } from "@/RuntimeContext.ts";
+import { packEnvValueKeepRedacted } from "@/RuntimeContext.ts";
 import * as Stack from "@/Stack";
 import { Stage } from "@/Stage";
 import {
@@ -1149,7 +1149,10 @@ describe("Platform Init-captured config", { tags: ["unit", "local"] }, () => {
         namespace: undefined,
         resourceType: "Test.CapturedConfigHost",
         status: "created",
-        props: { main: "index.ts", env: { CAPTURED_MODE: packEnvValue(Redacted.make(mode)) } },
+        props: {
+          main: "index.ts",
+          env: { CAPTURED_MODE: packEnvValueKeepRedacted(Redacted.make(mode)) },
+        },
         attr: { mode },
         bindings: [],
         downstream: [],

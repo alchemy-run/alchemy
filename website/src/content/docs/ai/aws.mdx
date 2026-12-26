@@ -89,22 +89,46 @@ See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#host-the-processes-on-the
 
 ## The Sandboxes
 
-On a Runtime, `AI.LocalSandboxes` makes the session's own microVM its sandbox. From any other host, `AIAWS.Sandboxes` gives each sandbox a session of a Runtime:
+On a Runtime, `AI.LocalSandboxes` makes the session's own microVM its sandbox. From any other host, give each sandbox a session of a Runtime or a task on ECS:
 
 ```typescript
 AI.LocalSandboxes(); // in the session's microVM, on AIAWS.AgentCoreSessions
-AIAWS.Sandboxes(MyBase); // a Runtime session per sandbox, from any host
+AIAWS.AgentCoreSandboxes(MyBase); // a Runtime session per sandbox, from any host
+AIAWS.EcsSandboxes(MyCapacity, MyTask); // an ECS task per sandbox, in your VPC
 ```
 
-See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes), or [Sandboxes](/ai/sandboxes) for other platforms' sandboxes.
+`AIAWS.EcsSandboxes` runs each sandbox as one run of a Task on a capacity provider, in a Nitro Sandbox of its own when the Task is `isolation: "isolated"`. The host reaches it at its private address, so a Lambda host is attached to the capacity's subnets:
+
+```typescript title="src/Sandboxes.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+import * as Layer from "effect/Layer";
+import { MyCapacity } from "./Capacity.ts";
+
+const MyTask = AWS.ECS.Task("MyTask", {
+  image: "node:22-bookworm",
+  cpu: 1024,
+  memory: 2048,
+  isolation: "isolated",
+});
+
+export const Sandboxes = AIAWS.EcsSandboxes(MyCapacity, MyTask).pipe(
+  Layer.provide(AI.EphemeralWorkspaces),
+);
+```
+
+A task's disk goes when the task stops. Give the sandboxes `AIAWS.EfsWorkspaces` and `suspend` stops the task, which stops paying for it, and the next `open` starts a new one with the same files. EFS needs a mount target in each of the capacity's subnets.
+
+See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes) and [ECS Sandboxes](/aws/compute/ecs-sandboxes), or [Sandboxes](/ai/sandboxes) for other platforms' sandboxes.
 
 ## The Workspaces
 
-Every `Sandboxes` Layer takes a workspaces Layer, which says where each session's files live and mounts that storage on the Runtime the sandboxes run on:
+Every `Sandboxes` Layer takes a workspaces Layer, which says where each session's files live and mounts that storage on whatever the sandboxes run on:
 
 ```typescript
 AIAWS.AgentCoreWorkspaces(); // a disk of each session's own; a new version resets it
-AIAWS.EfsWorkspaces(Root); // EFS, kept across every deploy
+AIAWS.EfsWorkspaces(Root); // EFS, kept across every deploy; also under EcsSandboxes
 AIAWS.S3FilesWorkspaces(Root); // S3 Files, whose files are objects too
 AIAWS.BucketWorkspaces(Outputs); // a bucket folder per session, for what it produces
 AI.EphemeralWorkspaces; // the sandbox's own disk, gone when it stops

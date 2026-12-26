@@ -129,8 +129,8 @@ export const fromAuthProvider = () => {
 
   const credentialsLayer = Layer.effect(
     Credentials,
-    Effect.map(AuthContext, (resolveAuth) =>
-      Effect.flatMap(resolveAuth, (ctx) => ctx.dataPlaneCredentials),
+    AuthContext.pipe(
+      Effect.map((resolveAuth) => Effect.flatMap(resolveAuth, (ctx) => ctx.dataPlaneCredentials)),
     ),
   );
 

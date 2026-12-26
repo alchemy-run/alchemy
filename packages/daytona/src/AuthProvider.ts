@@ -206,7 +206,7 @@ const selectProject = (accessToken: Redacted.Redacted<string>) =>
       value: o.id,
       label: o.name,
     }));
-    const projectList = yield* projects.listProjects
+    const projectList = yield* projects.searchProjects
       .items({ org_id: orgId, limit: 200 })
       .pipe(Stream.runCollect);
     const projectId = yield* pick("project", Array.from(projectList), (p) => ({

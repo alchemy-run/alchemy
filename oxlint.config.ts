@@ -12,10 +12,15 @@ export default defineConfig({
     "packages/alchemy/test/**",
     "packages/integration-tests/test/**",
     "packages/domain/test/**",
+    "packages/symbolic/test/**",
     "packages/alchemy-test/**",
     "examples/**",
     "demos/**",
     "**/fixtures/**",
+    // The library as the engine runs it: written in the engine's own dialect, with names
+    // the engine supplies. `cargo test` holds it to what the engine reads.
+    "crates/symbolic/prelude/**",
+    "crates/symbolic/ports/**",
     "**/*.test.ts",
   ],
   rules: {
@@ -202,6 +207,7 @@ export default defineConfig({
         "test/**",
         "website/**",
         "packages/*/scripts/**",
+        "packages/*/bench/**",
         "packages/*/bin/**",
         "packages/*/vitest.config.ts",
       ],
@@ -255,6 +261,8 @@ export default defineConfig({
         "packages/opencode/src/**",
         "packages/pi/src/**",
         "packages/domain/src/**",
+        // The prover reads code whose errors it does not know: a model's failure is whatever the code fails with.
+        "packages/symbolic/src/**",
         // An object's stub: what a call fails with in transit is the platform's.
         "packages/alchemy/src/Workers/ObjectHost.ts",
         "packages/effect-cluster/src/**",

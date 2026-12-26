@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type { HttpEffect } from "./Http.ts";
 import type { Output } from "./Output.ts";
+import { isRedactedMarker, parseEnvValue, type RedactedMarker } from "./Util/EnvValue.ts";
 import { reveal } from "./Util/Redaction.ts";
 
 export interface BaseRuntimeContext {
@@ -129,29 +130,7 @@ export const capturedEnvKeys = (resource: unknown): string[] => {
  */
 export const sanitizeKey = (key: string): string => key.replaceAll(/[^a-zA-Z0-9]/g, "_");
 
-/**
- * The wire format `RuntimeContext.set`/`get` use to carry a `Redacted` value
- * through an environment variable. `JSON.stringify(Redacted)` emits the
- * literal string `"<redacted>"` and loses the value, so secrets are
- * serialized as this marker and the runtime `get` path rebuilds the wrapper.
- */
-export interface RedactedMarker {
-  readonly _tag: "Redacted";
-  readonly value: unknown;
-}
-
-/**
- * Detect the (already JSON-parsed) {@link RedactedMarker} shape. After
- * `JSON.parse` the marker is a plain object — `Redacted.isRedacted` is
- * always `false` on it — so detection is structural.
- */
-export const isRedactedMarker = (value: unknown): value is RedactedMarker =>
-  typeof value === "object" &&
-  value !== null &&
-  !Array.isArray(value) &&
-  (value as { _tag?: unknown })._tag === "Redacted" &&
-  "value" in value &&
-  Object.keys(value).length === 2;
+export { isRedactedMarker, type RedactedMarker } from "./Util/EnvValue.ts";
 
 /**
  * Returns true when {@link unpackEnvValue}'s `JSON.parse` would reinterpret
@@ -218,6 +197,25 @@ export const envStrings = (env: Record<string, unknown> | undefined): Record<str
   );
 
 /**
+ * {@link envStrings}, split into the plain values and the secrets, for a
+ * host whose platform keeps secrets apart (a secret store, a secure env
+ * var). A secret is a value still wrapped in `Redacted`: the runtime
+ * context keeps a bound secret's wrapper on the outside, so no host needs to
+ * look inside a string to find one.
+ */
+export const splitEnvStrings = (env: Record<string, unknown> | undefined) => {
+  const plain: Record<string, string> = {};
+  const secrets: Record<string, Redacted.Redacted<string>> = {};
+  for (const [key, value] of Object.entries(env ?? {})) {
+    const text = envString(value);
+    if (text === undefined) continue;
+    if (Redacted.isRedacted(value)) secrets[key] = Redacted.make(text);
+    else plain[key] = text;
+  }
+  return { plain, secrets };
+};
+
+/**
  * Like {@link packEnvValue}, but a `Redacted` input keeps its `Redacted`
  * wrapper on the *outside* of the packed string, so deploy-time code can
  * route secrets through a dedicated channel (Cloudflare `secret_text`,
@@ -226,9 +224,6 @@ export const envStrings = (env: Record<string, unknown> | undefined): Record<str
  */
 export const packEnvValueKeepRedacted = (value: unknown): string | Redacted.Redacted<string> =>
   Redacted.isRedacted(value) ? value.pipe(packEnvValue, Redacted.make) : packEnvValue(value);
-
-// Only JSON's four whitespace characters may precede a valid JSON value.
-const possibleJson = /^[\x20\t\r\n]*["{[0-9tfn-]/;
 
 /**
  * Parse an env-var string produced by {@link packEnvValue} back into its
@@ -244,21 +239,8 @@ const possibleJson = /^[\x20\t\r\n]*["{[0-9tfn-]/;
  * reads use {@link unwrapRedactedMarker} instead.
  */
 export const unpackEnvValue = <T>(raw: string | undefined): T | undefined => {
-  if (raw === undefined) {
-    return undefined;
-  }
-  if (typeof raw === "string" && !possibleJson.test(raw)) {
-    return raw as unknown as T;
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (isRedactedMarker(parsed)) {
-      return Redacted.make(parsed.value) as unknown as T;
-    }
-    return parsed as T;
-  } catch {
-    return raw as unknown as T; // assume it's just a string
-  }
+  const value = parseEnvValue(raw);
+  return (isRedactedMarker(value) ? Redacted.make(value.value) : value) as T | undefined;
 };
 
 /**

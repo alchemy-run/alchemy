@@ -89,7 +89,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findLibrary(library.libraryArn);
       expect(created).toBeDefined();
-      expect(Redacted.value(created!.libraryName)).toBe(library.libraryName);
+      expect(Redacted.value(created!.libraryName)).toBe(Redacted.value(library.libraryName));
       expect(created!.libraryDescription?.pipe(Redacted.value) ?? "").toBe("alchemy test library");
       const tags = yield* bda
         .listTagsForResource({ resourceARN: library.libraryArn })

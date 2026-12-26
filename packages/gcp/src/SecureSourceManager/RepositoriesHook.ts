@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
@@ -12,7 +13,6 @@ import {
   collectPages,
   expandName,
   fieldMask,
-  fingerprint,
   forEachRepository,
   hasTargetUriOwnership,
   normalizeLocation,
@@ -300,11 +300,11 @@ export const RepositoriesHookProvider = () =>
 
       const mask = fieldMask([
         !sameText(current.targetUri, targetUri) && "targetUri",
-        fingerprint(toEvents(current.events)) !== fingerprint(events) && "events",
+        stablePrunedJson(toEvents(current.events)) !== stablePrunedJson(events) && "events",
         (current.disabled === true) !== (news.disabled === true) && "disabled",
         !sameText(current.sensitiveQueryString, news.sensitiveQueryString) &&
           "sensitiveQueryString",
-        fingerprint(current.pushOption) !== fingerprint(news.pushOption) && "pushOption",
+        stablePrunedJson(current.pushOption) !== stablePrunedJson(news.pushOption) && "pushOption",
       ]);
 
       if (mask.length > 0) {

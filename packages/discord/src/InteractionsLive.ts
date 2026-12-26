@@ -45,14 +45,9 @@ export const InteractionsLive = Layer.effect(
       const path = interactionsPath(props);
       const key = yield* Namespace.push(host.LogicalId, makeKey("DiscordPublicKey", {}));
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        yield* Namespace.push(
-          host.LogicalId,
-          Effect.asVoid(
-            makeEndpoint("DiscordInteractionsEndpoint", {
-              url: Output.interpolate`${host.url}${path}`,
-            }),
-          ),
-        );
+        yield* makeEndpoint("DiscordInteractionsEndpoint", {
+          url: Output.interpolate`${host.url}${path}`,
+        }).pipe(Effect.asVoid, Namespace.push(host.LogicalId));
       }
       const publicKey = yield* Output.named(key.publicKey, "DISCORD_PUBLIC_KEY");
       yield* host.route(path, (request) => handleInteraction(request, publicKey, handler));

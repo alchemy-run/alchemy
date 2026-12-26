@@ -877,7 +877,7 @@ const makeSandboxMethods = (
     );
 
   const runSocket = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    runToolbox(Effect.provide(effect, Socket.layerWebSocketConstructorGlobal));
+    effect.pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), runToolbox);
 
   const runStream = <A, E, R>(body: Stream.Stream<A, E, R>) =>
     Effect.context<Credentials | HttpClient.HttpClient | Socket.WebSocketConstructor>().pipe(

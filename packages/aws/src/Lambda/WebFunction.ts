@@ -13,7 +13,7 @@ import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
-import { envStrings, packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import {
   createInternalTags,
@@ -662,19 +662,10 @@ export const WebFunction: Platform<
     // platform never provides `ServerHost`, and such code fails to type
     // check and fails at plan instead of deploying a poller that silently
     // stops consuming.
+    // A secret stays Redacted, so the provider moves it to the function's
+    // secret parameter instead of its plain environment.
     const { run: _run, ...context } = createHostRuntimeContext(WebFunctionTypeId)(id);
-    return {
-      ...context,
-      // `packEnvValueKeepRedacted` keeps a secret's `Redacted` on the
-      // outside, so the provider moves it to the function's secret
-      // parameter instead of its plain environment.
-      set: (bindingId: string, output: Output.Output) =>
-        Effect.sync(() => {
-          const key = bindingId.replaceAll(/[^a-zA-Z0-9]/g, "_");
-          context.env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
-          return key;
-        }),
-    };
+    return context;
   },
 });
 

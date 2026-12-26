@@ -6,8 +6,10 @@
 import * as S3Files from "@alchemy.run/aws/S3Files";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { MountedWorkspaces, type Workspaces } from "../Workspaces.ts";
-import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOptions.ts";
+import { workspacesFromMount } from "../internal/workspaces.ts";
+import type { Workspaces } from "../Workspaces.ts";
+import { DEFAULT_WORKSPACES_PATH } from "./internal/workspaces.ts";
+import type { WorkspacesOptions } from "./WorkspacesOptions.ts";
 
 /**
  * Keep each session's files on Amazon S3 Files: a POSIX file system whose
@@ -16,7 +18,7 @@ import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOpt
  *
  * It mounts the access point on the AgentCore Runtime the sandboxes run on
  * (the one the program deploys to under `AI.LocalSandboxes`, the one they
- * start from under `AIAWS.Sandboxes`) and grants its role the mount. A runtime in `PUBLIC`
+ * start from under `AIAWS.AgentCoreSandboxes`) and grants its role the mount. A runtime in `PUBLIC`
  * network mode mounts it through the regional endpoint, with no VPC and no
  * mount target; that mode is in Preview.
  *
@@ -44,8 +46,10 @@ export const S3FilesWorkspaces = <E, R>(
   accessPoint: Effect.Effect<S3Files.AccessPoint, E, R>,
   options: WorkspacesOptions = {},
 ): Layer.Layer<Workspaces, never, R> =>
-  MountedWorkspaces(
-    Effect.flatMap(accessPoint, (target) =>
+  accessPoint.pipe(
+    Effect.flatMap((target) =>
       S3Files.Mount(target, { path: options.path ?? DEFAULT_WORKSPACES_PATH }),
     ),
-  ).pipe(Layer.provide(S3Files.MountLive));
+    workspacesFromMount,
+    Layer.provide(S3Files.MountLive),
+  );

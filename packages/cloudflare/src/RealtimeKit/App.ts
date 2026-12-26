@@ -129,7 +129,7 @@ export const isApp = (value: unknown): value is App =>
 export const AppProvider = () =>
   Provider.succeed(App, {
     stables: ["appId", "accountId", "name", "createdAt"],
-    diff: Effect.fn(function* ({ olds, news, output }) {
+    diff: Effect.fn(function* ({ output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if ((output?.accountId ?? accountId) !== accountId) {
         return { action: "replace" } as const;
@@ -138,8 +138,6 @@ export const AppProvider = () =>
       // applied in place nor modeled as a replacement (the old app could
       // never be removed). Reconcile fails loudly on a drifted name; diff
       // lets the default update flow surface that error.
-      void olds;
-      void news;
       return undefined;
     }),
     lookup: Effect.fn(function* (props) {

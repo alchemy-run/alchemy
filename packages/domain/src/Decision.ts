@@ -1,3 +1,4 @@
+import { runInstantly } from "@alchemy.run/symbolic/Instant";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -15,7 +16,7 @@ import {
   UnhandledCommand,
   UnreadRecord,
 } from "./DefinitionError.ts";
-import { decidedAt, judge, NeverSettles, runInstantly, settle } from "./internal.ts";
+import { decidedAt, judge, NeverSettles, settle } from "./internal.ts";
 import { memo, type Thunk } from "./Thunk.ts";
 
 const RecordedOn = Symbol.for("alchemy/Domain/Decision/RecordedOn");

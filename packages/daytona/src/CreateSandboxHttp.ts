@@ -559,9 +559,11 @@ export const CreateSandboxHttp = Layer.effect(
             Effect.timeoutOrElse({
               duration: budget,
               orElse: () =>
-                Effect.flatMap(Ref.get(last), (seen) =>
-                  Effect.fail(
-                    new StateTimeout({ kind: "sandbox", id, want: ["running"], last: seen }),
+                Ref.get(last).pipe(
+                  Effect.flatMap((seen) =>
+                    Effect.fail(
+                      new StateTimeout({ kind: "sandbox", id, want: ["running"], last: seen }),
+                    ),
                   ),
                 ),
             }),

@@ -1,6 +1,6 @@
 ---
 title: Daytona
-description: Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each booted from a Daytona image, found by its key and stopped with its disk kept.
+description: Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each booted from a Daytona image, found by its key and stopped with its disk kept. AIDaytona.VolumeWorkspaces keeps their files on a volume.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -49,9 +49,37 @@ const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
 +}).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
+## Keep a sandbox's files
+
+A stopped sandbox keeps its disk, but a deleted one takes its files with it. `AIDaytona.VolumeWorkspaces` keeps each sandbox's files on a [Daytona volume](/daytona/storage#share-files-with-a-volume) instead, which lasts until you delete it:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+-import * as AI from "@alchemy.run/ai";
+import * as AIDaytona from "@alchemy.run/ai/Daytona";
+import * as Daytona from "@alchemy.run/daytona";
+import * as Layer from "effect/Layer";
+
+const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
+
++const Files = Daytona.Volume("MyWorkspaces", { type: "bucket" });
++
+-export const Sandbox = AIDaytona.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
++export const Sandbox = AIDaytona.Sandboxes(Base).pipe(
++  Layer.provide(AIDaytona.VolumeWorkspaces(Files)),
++);
+```
+
+Daytona mounts a volume when it creates a sandbox, so `AIDaytona.Sandboxes` creates each one with the volume at `/mnt/workspaces`, or the `path` you give. The sandbox `key` works in `/mnt/workspaces/<key>`, and `remove` deletes that directory.
+
+The files outlive a stop, a deleted sandbox, a deploy and a new image. Every sandbox mounts the same volume, so a command can read another sandbox's directory: keep one tenant's sandboxes on one volume.
+
+A `"bucket"` volume is object storage, so it isn't a POSIX file system: writing a whole file works, and appending to an existing one or renaming it doesn't, so git needs the sandbox's own disk. It mounts only in an image with CA certificates, which `-slim` images leave out. A `"disk"` volume needs your organization's disk volumes feature. Writes reach a volume [in the background](/daytona/storage#each-sandbox-works-on-its-own-copy), so a sandbox created right after another was deleted may not see the last ones yet.
+
+Only `AIDaytona.Sandboxes` can create a sandbox with a Daytona volume. Any other `Sandboxes` Layer given these workspaces fails its deploy and says so.
+
 ## Keys and suspending
 
-Each sandbox carries its key as a `name` label, which is how it's found again. `open` creates the sandbox, or starts a stopped one. `suspend` stops it and keeps its disk, and so does Daytona after `idleTimeout` or `timeout`. A stopped sandbox stays in your project until `remove` deletes it, and the next `open` creates an empty one.
+Each sandbox carries its key as a `name` label, which is how it's found again. `open` creates the sandbox, or starts a stopped one. `suspend` stops it and keeps its disk, and so does Daytona after `idleTimeout` or `timeout`. A stopped sandbox stays in your project until `remove` deletes it, with its workspace, and the next `open` creates an empty one.
 
 ## The image
 

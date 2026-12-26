@@ -1,3 +1,10 @@
+import * as Compare from "@alchemy.run/symbolic/Compare";
+import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
+import type * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Solve from "@alchemy.run/symbolic/Solve";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
+import type { Eval, Module, Node, V } from "@alchemy.run/symbolic/Value";
+import * as Value from "@alchemy.run/symbolic/Value";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -9,14 +16,8 @@ import type * as Compaction from "../../Compaction.ts";
 import type * as Rewrite from "../../Rewrite.ts";
 import type { Verdict } from "./Check.ts";
 import * as Check from "./Check.ts";
-import * as Compare from "./Compare.ts";
 import * as Induction from "./Induction.ts";
-import type { Interpreter } from "./Interpreter.ts";
 import * as Paths from "./Paths.ts";
-import type * as Smt from "./Smt.ts";
-import * as Symbolic from "./Symbolic.ts";
-import type { Eval, Module, Node, V } from "./Value.ts";
-import * as Value from "./Value.ts";
 
 /** What a file passes to `Domain.Compaction` or `Domain.Rewrite`: the object, as written. */
 export interface Written {
@@ -250,7 +251,7 @@ export const compaction = Effect.fn(function* (
                   version,
                 ),
               );
-              if (Check.canon(after) === Check.canon(state))
+              if (Solve.canon(after) === Solve.canon(state))
                 return Check.notConfirmed(
                   `the solver found ${Symbolic.show(state)}, but the real roll-up folds back to it`,
                 );
@@ -295,7 +296,7 @@ export interface RewriteRow {
 }
 
 /** Each event as a rewrite leaves it: kept, replaced, or removed. */
-const rewritten: (
+export const rewritten: (
   interpreter: Interpreter,
 
   written: Written,
@@ -590,7 +591,7 @@ const differing = Effect.fn(function* (
               found.add(key);
               continue;
             }
-            const answer = yield* Check.solve(solver, run, same);
+            const answer = yield* Solve.solve(solver, run, same);
             if (answer._tag !== "Unsat") found.add(key);
           }
         }),

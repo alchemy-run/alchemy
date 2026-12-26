@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
   currentProjectId,
@@ -247,13 +248,13 @@ const getProject = (projectId: string) =>
       .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
   );
 
+/** The project named `name`, by its current record: search can lag a change by a few seconds. */
 const findProjectByName = (orgId: string, name: string) =>
-  cpAuth(
-    projects.listProjects.items({ org_id: orgId }).pipe(
-      Stream.filter((p) => p.name === name),
-      Stream.runHead,
-      Effect.map((opt) => (opt._tag === "Some" ? opt.value : undefined)),
+  cpAuth(projects.searchProjects.items({ org_id: orgId, name }).pipe(Stream.runHead)).pipe(
+    Effect.flatMap((found) =>
+      found._tag === "Some" ? getProject(found.value.id) : Effect.undefined,
     ),
+    Effect.map((project) => (project?.name === name ? project : undefined)),
   );
 
 const optSeconds = (d: Duration.Input | null | undefined): number | null | undefined =>
@@ -273,7 +274,7 @@ export const ProjectProvider = () =>
           Effect.catchTag("Daytona.ProjectUnknown", () => Effect.undefined),
         );
         const all = yield* cpAuth(
-          projects.listProjects.items({ org_id: orgId }).pipe(Stream.runCollect),
+          projects.searchProjects.items({ org_id: orgId }).pipe(Stream.runCollect),
         );
         return Array.from(all)
           .filter((p) => !p.default && p.id !== activeProjectId)
@@ -329,19 +330,23 @@ export const ProjectProvider = () =>
         // Ensure
         if (current === undefined) {
           current = yield* cpAuth(
-            projects
-              .createProject({ org_id: orgId, name })
-              .pipe(
-                Effect.catchTag("Conflict", (err) =>
-                  ownedByName
-                    ? findProjectByName(orgId, name).pipe(
-                        Effect.flatMap((p) =>
-                          p !== undefined ? Effect.succeed(p) : Effect.fail(err),
-                        ),
-                      )
-                    : Effect.fail(err),
-                ),
+            projects.createProject({ org_id: orgId, name }).pipe(
+              Effect.catchTag("Conflict", (err) =>
+                ownedByName
+                  ? findProjectByName(orgId, name).pipe(
+                      // The project that took the name may not be in search yet.
+                      Effect.repeat({
+                        schedule: Schedule.spaced("1 second"),
+                        until: (p) => p !== undefined,
+                        times: 10,
+                      }),
+                      Effect.flatMap((p) =>
+                        p !== undefined ? Effect.succeed(p) : Effect.fail(err),
+                      ),
+                    )
+                  : Effect.fail(err),
               ),
+            ),
           );
         }
 

@@ -238,6 +238,12 @@
       "path": "./packages/domain/tsconfig.json"
     },
     {
+      "path": "./packages/symbolic/tsconfig.json"
+    },
+    {
+      "path": "./packages/symbolic/test/tsconfig.json"
+    },
+    {
       "path": "./packages/ontology/tsconfig.json"
     },
     {

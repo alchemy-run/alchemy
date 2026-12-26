@@ -16,6 +16,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { collectExec } from "./Exec.ts";
 import {
   createFlyHostRuntimeContext,
   createSpriteHostedSupport,
@@ -517,13 +518,15 @@ const writeRemoteFile = (input: { name: string; path: string; body: Uint8Array; 
 const runExec = (input: { name: string; cmd: string[]; env?: string[] }) =>
   Effect.gen(function* () {
     const result = yield* retryTransient(
-      sprites.execCommand({
-        name: input.name,
-        cmd: input.cmd,
-        env: input.env,
-      }),
+      sprites
+        .execCommand({
+          name: input.name,
+          cmd: input.cmd,
+          env: input.env,
+        })
+        .pipe(collectExec),
     );
-    if ((result.exit_code ?? 0) !== 0) {
+    if (result.exit_code !== 0) {
       return yield* new SpriteExecFailed({
         resourceName: input.name,
         cmd: input.cmd.join(" "),
