@@ -13,6 +13,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import { type Rpc, RpcClient, type RpcGroup, RpcSerialization } from "effect/rpc";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
+import * as RpcSchema from "effect/rpc/RpcSchema";
+import * as Stream from "effect/Stream";
 import { declareServiceBinding } from "./internal/ServiceBinding.ts";
 import type {
   Worker,
@@ -155,6 +157,14 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
    * a Proxy) because Cloudflare rejects I/O objects created on a
    * previous request; this is hidden from the consumer.
    *
+   * Methods declared with `RpcSchema.Stream` return a lazy `Stream`,
+   * like a plain `RpcClient`: the per-call client is created when the
+   * stream starts and stays alive while it is consumed, until it
+   * completes, is stopped early (for example with `Stream.take`), or is
+   * interrupted. Calling such a method with `{ asQueue: true }` returns
+   * an `Effect` of a `Queue.Dequeue` instead, and that client is bound
+   * to the caller's `Scope`.
+   *
    * Pair with {@link RpcWorker} on the server side; both ends share
    * the same schema so values round-trip through one `Schema` codec.
    *
@@ -239,9 +249,16 @@ const bind = <Self, Rpcs extends Rpc.Any>(
     // Return a Proxy that LOOKS like an `RpcClient<Rpcs>` but defers
     // the actual `RpcClient` construction to call time. Mirrors
     // `makeRpcStub` from `./Rpc.ts`: each method invocation builds a
-    // fresh client, runs the call inside `Effect.scoped`, and tears
-    // the client's scope down with the call. From the consumer's
-    // perspective this is a normal `RpcClient`:
+    // fresh client. Unary methods run the call inside `Effect.scoped`
+    // and tear the client's scope down with the call.
+    //
+    // `RpcSchema.Stream` methods return a `Stream` directly, so they
+    // are wrapped with `Stream.unwrap`: the stream stays lazy and the
+    // per-call client's scope lives as long as the stream is consumed.
+    // With `{ asQueue: true }` the method returns an `Effect` of a
+    // queue that requires `Scope`, so it is left unscoped and the
+    // caller's `Scope` keeps the client and the queue alive. From the
+    // consumer's perspective this is a normal `RpcClient`:
     //
     //   const tasks = yield* Cloudflare.RpcWorker.bind(TaskWorker);
     //   yield* tasks.getTask({ id: "abc" });
@@ -250,8 +267,26 @@ const bind = <Self, Rpcs extends Rpc.Any>(
       {
         get: (_target, method) => {
           if (typeof method !== "string") return undefined;
-          return (...args: unknown[]) =>
-            Effect.gen(function* () {
+          return (...args: unknown[]) => {
+            // `Rpc.Any` hides `successSchema`; `Rpc.AnyWithProps` exposes it.
+            const rpc = schema.requests.get(method) as Rpc.AnyWithProps | undefined;
+            if (rpc !== undefined && RpcSchema.isStreamSchema(rpc.successSchema)) {
+              const call = (client: unknown) =>
+                (client as Record<string, (...a: unknown[]) => Stream.Stream<unknown, unknown>>)[
+                  method
+                ](...args);
+              if ((args[1] as { readonly asQueue?: unknown } | undefined)?.asQueue === true) {
+                // `asQueue: true` returns an `Effect<Queue.Dequeue>` that
+                // requires `Scope`; the caller's scope owns the client.
+                return Effect.gen(function* () {
+                  const client = yield* makeFreshClient;
+                  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- RPC methods are looked up by name on an untyped stub
+                  return yield* call(client) as unknown as Effect.Effect<unknown, unknown, unknown>;
+                });
+              }
+              return Stream.unwrap(makeFreshClient.pipe(Effect.map(call)));
+            }
+            return Effect.gen(function* () {
               const client = yield* makeFreshClient;
               const fn = (
                 client as unknown as Record<
@@ -262,6 +297,7 @@ const bind = <Self, Rpcs extends Rpc.Any>(
               // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- RPC methods are looked up by name on an untyped stub
               return yield* fn(...args);
             }).pipe(Effect.scoped);
+          };
         },
       },
     ) as RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError> & RpcShape<Self>;
