@@ -121,7 +121,10 @@ const requestJson = Effect.fn(function* ({
   // Outside the attempt retry: a hung token mint must not be retried as
   // if it were a refused connection.
   const headers = yield* transport.headers.pipe(Effect.timeout(requestTimeout));
-  const url = new URL(path, transport.endpoint);
+  // `new URL(path, endpoint)` would drop the endpoint's own path (an API server behind a proxy).
+  const base = new URL(transport.endpoint);
+  const url = new URL(path, base);
+  url.pathname = `${base.pathname.replace(/\/+$/, "")}${url.pathname}`;
   // JSON.stringify(Redacted) emits the display placeholder. Unwrap only at
   // the wire so plans and state keep the wrapper.
   const prepared = yield* Effect.sync(() => {
