@@ -34,6 +34,7 @@ export const unreachableChunksPlugin = (): rolldown.Plugin => ({
       }
       for (const dependency of chunk.dynamicImports) {
         if (
+          !live.has(dependency) &&
           bundle[dependency]?.type === "chunk" &&
           chunk.code.includes(dependency.split("/").pop()!)
         ) {
