@@ -29,7 +29,7 @@ export interface ModelOptions extends HarnessOptions {
    * @default Anthropic's own API
    */
   readonly apiUrl?: string;
-  /** Request parameters every call is made with: `max_tokens, temperature`, and the rest of Anthropic's. */
+  /** Request parameters every call is made with: `max_tokens, cache_control`, and the rest of Anthropic's. */
   readonly parameters?: Omit<typeof AnthropicLanguageModel.Config.Service, "model">;
 }
 
@@ -72,7 +72,20 @@ export interface ModelOptions extends HarnessOptions {
  * export const SmartLive = AIAnthropic.Model(Smart, {
  *   model: "claude-opus-5-5",
  *   apiKey: Config.Redacted("TEAM_ANTHROPIC_API_KEY"),
- *   parameters: { temperature: 0 },
+ *   parameters: { max_tokens: 16_000 },
+ * });
+ * ```
+ *
+ * **Example:** Caching the prompt between a harness's rounds
+ * ```typescript
+ * import * as AI from "@alchemy.run/ai";
+ * import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+ *
+ * export class Smart extends AI.Model<Smart>()("smart") {}
+ *
+ * export const SmartLive = AIAnthropic.Model(Smart, {
+ *   model: "claude-opus-5-5",
+ *   parameters: { cache_control: { type: "ephemeral" } },
  * });
  * ```
  *

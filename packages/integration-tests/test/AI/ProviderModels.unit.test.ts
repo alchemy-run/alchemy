@@ -20,7 +20,11 @@ class Fast extends AI.Model<Fast>()("fast") {}
 interface Sent {
   readonly url: string;
   readonly headers: Record<string, string>;
-  readonly body: { readonly model?: string; readonly temperature?: number };
+  readonly body: {
+    readonly model?: string;
+    readonly max_tokens?: number;
+    readonly cache_control?: unknown;
+  };
 }
 
 /**
@@ -57,18 +61,24 @@ const ask = <Self>(
   });
 
 describe("AI models on Anthropic and OpenAI", { tags }, () => {
-  test.effect("an Anthropic model sends the id and the key read from ANTHROPIC_API_KEY", () =>
-    Effect.gen(function* () {
-      const [request] = yield* ask(
-        Smart,
-        AIAnthropic.Model(Smart, { model: "claude-opus-5-5", parameters: { temperature: 0 } }),
-        { ANTHROPIC_API_KEY: "sk-ant-test" },
-      );
-      expect(request?.url.startsWith("https://api.anthropic.com/v1/messages")).toBe(true);
-      expect(request?.headers["x-api-key"]).toBe("sk-ant-test");
-      expect(request?.body.model).toBe("claude-opus-5-5");
-      expect(request?.body.temperature).toBe(0);
-    }),
+  test.effect(
+    "an Anthropic model sends the id, the parameters and the key read from ANTHROPIC_API_KEY",
+    () =>
+      Effect.gen(function* () {
+        const [request] = yield* ask(
+          Smart,
+          AIAnthropic.Model(Smart, {
+            model: "claude-opus-5-5",
+            parameters: { max_tokens: 16_000, cache_control: { type: "ephemeral" } },
+          }),
+          { ANTHROPIC_API_KEY: "sk-ant-test" },
+        );
+        expect(request?.url.startsWith("https://api.anthropic.com/v1/messages")).toBe(true);
+        expect(request?.headers["x-api-key"]).toBe("sk-ant-test");
+        expect(request?.body.model).toBe("claude-opus-5-5");
+        expect(request?.body.max_tokens).toBe(16_000);
+        expect(request?.body.cache_control).toEqual({ type: "ephemeral" });
+      }),
   );
 
   test.effect("an OpenAI model sends the id and the key read from OPENAI_API_KEY", () =>
