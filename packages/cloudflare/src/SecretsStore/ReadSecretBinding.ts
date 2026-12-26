@@ -1,4 +1,5 @@
 import type * as runtime from "@cloudflare/workers-types";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -18,7 +19,7 @@ export const ReadSecretBinding = Layer.effect(
           bindings: [
             {
               type: "secrets_store_secret",
-              name: secret.LogicalId,
+              name: bindingName(secret),
               secretName: secret.secretName,
               storeId: secret.storeId,
             },
@@ -26,7 +27,7 @@ export const ReadSecretBinding = Layer.effect(
         });
       }
       const raw = Effect.sync(
-        () => (env as Record<string, runtime.SecretsStoreSecret>)[secret.LogicalId],
+        () => (env as Record<string, runtime.SecretsStoreSecret>)[bindingName(secret)],
       );
       const tryPromise = <T>(fn: () => Promise<T>): Effect.Effect<T, SecretError> =>
         Effect.tryPromise({

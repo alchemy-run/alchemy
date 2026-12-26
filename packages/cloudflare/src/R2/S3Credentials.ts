@@ -1,6 +1,7 @@
 import * as CoreBinding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { sanitizeKey } from "alchemy/RuntimeContext";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import { isWorker, type Worker, WorkerEnvironment } from "../Workers/Worker.ts";
 import type { Bucket } from "./Bucket.ts";
@@ -163,9 +164,7 @@ export const makeS3Credentials = (
   access: S3CredentialsAccess,
 ) =>
   Effect.gen(function* () {
-    const bindingName = sanitizeKey(
-      `R2_S3_CREDENTIALS_${bucket.LogicalId}_${access}`,
-    ).toUpperCase();
+    const envName = sanitizeKey(`R2_S3_CREDENTIALS_${bindingName(bucket)}_${access}`).toUpperCase();
     if (!globalThis.__ALCHEMY_RUNTIME__) {
       if (host === undefined) {
         return yield* Effect.die(
@@ -178,16 +177,16 @@ export const makeS3Credentials = (
       // token provider) are ambient wherever a Worker is evaluated, so they
       // are erased like `Binding.Host`'s.
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- deploy-time only; requirements are ambient where the Worker is evaluated
-      yield* bindS3Credentials(host, bindingName, bucket, access) as Effect.Effect<void>;
+      yield* bindS3Credentials(host, envName, bucket, access) as Effect.Effect<void>;
     }
     // Captured at init; read at exec phase, where it is populated.
     return Effect.suspend(() => {
-      const raw = (env as Record<string, unknown>)[bindingName];
+      const raw = (env as Record<string, unknown>)[envName];
       return typeof raw === "string"
         ? Effect.succeed(JSON.parse(raw) as S3CredentialsValue)
         : Effect.die(
             new Error(
-              `Cloudflare.R2.S3Credentials(${bucket.LogicalId}) is not bound to this Worker: missing "${bindingName}".`,
+              `Cloudflare.R2.S3Credentials(${bucket.LogicalId}) is not bound to this Worker: missing "${envName}".`,
             ),
           );
     }) as Effect.Effect<S3CredentialsValue, never, RuntimeContext>;

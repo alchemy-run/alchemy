@@ -6,6 +6,7 @@
  * @internal
  */
 import type { Input } from "alchemy/Input";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import { Worker, WorkerEnvironment } from "../Worker.ts";
 import type { WorkerBinding } from "../WorkerBinding.ts";
@@ -36,6 +37,6 @@ export const makeNativeBinding = <
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* host.bind`${resource}`({ bindings: [options.binding(resource) as WorkerBinding] });
       }
-      return options.makeClient(env, resource.LogicalId);
+      return options.makeClient(env, bindingName(resource));
     });
   });

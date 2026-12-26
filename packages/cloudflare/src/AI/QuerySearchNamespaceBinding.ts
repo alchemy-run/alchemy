@@ -1,4 +1,5 @@
 import type * as runtime from "@cloudflare/workers-types";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -21,7 +22,7 @@ export const QuerySearchNamespaceBinding = Layer.effect(
           bindings: [
             {
               type: "ai_search_namespace",
-              name: namespace.LogicalId,
+              name: bindingName(namespace),
               namespace: namespace.name,
             },
           ],
@@ -29,7 +30,7 @@ export const QuerySearchNamespaceBinding = Layer.effect(
       }
 
       const nsEff = Effect.sync(
-        () => (env as Record<string, runtime.AiSearchNamespace>)[namespace.LogicalId]!,
+        () => (env as Record<string, runtime.AiSearchNamespace>)[bindingName(namespace)]!,
       );
       return {
         raw: nsEff,

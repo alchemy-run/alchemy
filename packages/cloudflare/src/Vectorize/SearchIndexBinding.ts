@@ -1,4 +1,5 @@
 import type * as runtime from "@cloudflare/workers-types";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -17,7 +18,7 @@ export const SearchIndexBinding = Layer.effect(
           bindings: [
             {
               type: "vectorize",
-              name: index.LogicalId,
+              name: bindingName(index),
               indexName: index.indexName,
             },
           ],
@@ -25,7 +26,7 @@ export const SearchIndexBinding = Layer.effect(
       }
 
       const rawEff = Effect.sync(
-        () => (env as Record<string, runtime.Vectorize>)[index.LogicalId]!,
+        () => (env as Record<string, runtime.Vectorize>)[bindingName(index)]!,
       );
 
       const withRuntime = <A>(fn: (raw: runtime.Vectorize) => Promise<A>) =>

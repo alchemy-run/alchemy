@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 
-import * as Output from "alchemy/Output";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -26,11 +26,10 @@ export const GetBinding = Layer.effect(
     return Effect.fn(function* (namespace: DispatchNamespaceResource, options?: GetOptions<any>) {
       const outbound = yield* resolveOutboundWorker(options);
       // A binding with an outbound Worker is named after it, apart from a
-      // plain binding on the same namespace. A `Worker.ref(...)` has no
-      // `LogicalId`, so its id comes from the ref.
+      // plain binding on the same namespace.
       const name = outbound
-        ? `${namespace.LogicalId}_${Output.isRefExpr(outbound) ? outbound.resourceId : outbound.LogicalId}`
-        : namespace.LogicalId;
+        ? `${bindingName(namespace)}_${bindingName(outbound)}`
+        : bindingName(namespace);
 
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* host.bind`${outbound ? name : namespace}`({

@@ -1,3 +1,4 @@
+import { bindingName } from "alchemy/Util/BindingName";
 import { makeD1Client } from "alchemy/Workers/Workerd/D1";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +13,7 @@ export const QueryDatabaseBinding = Layer.effect(
     makeNativeBinding({
       binding: (database: Database) => ({
         type: "d1",
-        name: database.LogicalId,
+        name: bindingName(database),
         database: database.databaseName,
         migrations: database.migrations,
       }),

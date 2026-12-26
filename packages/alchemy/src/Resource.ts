@@ -21,6 +21,7 @@ import { RemovalPolicy } from "./RemovalPolicy.ts";
 import { omitRenamePolicy, RenamePolicy } from "./Rename.ts";
 import { Self } from "./Self.ts";
 import { StackContext } from "./StackContext.ts";
+import { bindingName } from "./Util/BindingName.ts";
 
 export type ResourceConstructor<R extends ResourceLike, Req = never> = {
   Type: R["Type"];
@@ -546,7 +547,9 @@ export function Resource<R extends ResourceLike>(
 
                 if (arg && (typeof arg === "object" || typeof arg === "function")) {
                   if ("LogicalId" in arg && typeof arg.LogicalId === "string") {
-                    return arg.LogicalId;
+                    // Not the bare id: rows with the same `sid` collapse to
+                    // one, and a ref shares its target's logical id.
+                    return bindingName(arg);
                   }
 
                   if ("id" in arg && typeof arg.id === "string") {

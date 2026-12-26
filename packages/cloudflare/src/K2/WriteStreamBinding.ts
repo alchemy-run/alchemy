@@ -1,5 +1,6 @@
 import { UnknownCloudflareError } from "@distilled.cloud/cloudflare/Errors";
 import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -65,13 +66,15 @@ export const WriteStreamBinding = Layer.effect(
           bindings: [
             {
               type: "k2",
-              name: stream.LogicalId,
+              name: bindingName(stream),
               stream: stream.streamId,
             },
           ],
         });
       }
-      const raw = Effect.sync(() => (env as { [key: string]: K2StreamBinding })[stream.LogicalId]!);
+      const raw = Effect.sync(
+        () => (env as { [key: string]: K2StreamBinding })[bindingName(stream)]!,
+      );
       return makeWriteStreamClient(stream.RecordSchema, (records) =>
         raw.pipe(Effect.flatMap((binding) => sendViaBinding(binding, records))),
       );

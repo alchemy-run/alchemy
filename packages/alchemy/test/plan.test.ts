@@ -3865,6 +3865,26 @@ describe("RefExpr resolution", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  // Rows with the same `sid` collapse to one, so a resource and its ref from
+  // another stage, which share a logical id, must not share a `sid` (#2879).
+  test(
+    "a resource and its ref from another stage are bound separately",
+    Effect.gen(function* () {
+      yield* seedAt(TEST_STACK, "other", { Shared: sharedResourceState });
+      const plan = yield* Effect.gen(function* () {
+        const shared = yield* TestResource("Shared", { string: "own" });
+        const other = yield* TestResource.ref("Shared", { stage: "other" });
+        const host = yield* BindingTarget("Host", { name: "Host" });
+        yield* host.bind`Read(${shared})`({ env: { OWN: "own" } });
+        yield* host.bind`Read(${other})`({ env: { OTHER: other.string } });
+      }).pipe(makePlan);
+
+      expect(plan.resources.Host!.bindings.map(({ data }) => data)).toEqual(
+        expect.arrayContaining([{ env: { OWN: "own" } }, { env: { OTHER: "shared-string" } }]),
+      );
+    }),
+  );
+
   test(
     "missing Ref target dies with InvalidReferenceError",
     Effect.gen(function* () {

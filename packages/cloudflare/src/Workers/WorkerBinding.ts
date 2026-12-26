@@ -1,7 +1,7 @@
 import type * as workers from "@distilled.cloud/cloudflare/workers";
 import type * as Output from "alchemy/Output";
 import type { Rpc } from "alchemy/Rpc";
-import { isYieldableEffectLike } from "alchemy/Util/effect";
+import { isDeclaration, isHostResource } from "alchemy/Util/BindingName";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -300,20 +300,6 @@ export type WorkerBindings = {
 };
 
 /**
- * Whether `target` names the Worker being constructed. A Worker class only
- * carries its static `LogicalId` (one logical id is one resource within a
- * stack); a resolved resource carries its full `FQN`, so a `Worker.ref` to
- * the same logical id in another stack or stage is not the host.
- */
-const isHostWorker = (target: unknown, host: Worker): boolean => {
-  if (typeof target !== "function" && (typeof target !== "object" || target === null)) {
-    return false;
-  }
-  if ("FQN" in target) return target.FQN === host.FQN;
-  return "LogicalId" in target && target.LogicalId === host.LogicalId;
-};
-
-/**
  * Bind another Worker (or this Worker) from an Effect Worker's construction
  * and get a typed RPC client. Each method returns an Effect.
  *
@@ -345,7 +331,7 @@ export const bindWorkerSource = Effect.fn(function* <Req = never>(
   binding?: { name: string; props: Record<string, unknown> },
 ) {
   const self = yield* Worker;
-  if (isHostWorker(workerEff, self)) {
+  if (yield* isHostResource(workerEff, self)) {
     return cloudflare_workers.pipe(
       Effect.map(({ exports }) => {
         const loopback = (exports as Record<string, unknown>)[entrypoint];
@@ -355,7 +341,7 @@ export const bindWorkerSource = Effect.fn(function* <Req = never>(
       }),
     );
   }
-  const worker = isYieldableEffectLike(workerEff)
+  const worker = isDeclaration(workerEff)
     ? yield* workerEff as Effect.Effect<Worker, never, Req>
     : workerEff;
   const name = yield* declareServiceBinding(
@@ -373,7 +359,7 @@ export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
 ) {
   const self = yield* Worker;
   const entrypoint = options?.entrypoint;
-  if (isHostWorker(workerEff, self)) {
+  if (yield* isHostResource(workerEff, self)) {
     // A Worker binding itself. Yielding its own class here would wait on
     // its own construction, and a service binding naming its own script is
     // unnecessary: workerd's `ctx.exports.<name>` is a loopback to this
@@ -390,8 +376,7 @@ export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
       ),
     );
   }
-  // Worker classes and regular Effects are both yieldable here.
-  const worker = isYieldableEffectLike(workerEff)
+  const worker = isDeclaration(workerEff)
     ? yield* workerEff as Effect.Effect<Worker, never, Req>
     : workerEff;
   const name = yield* declareServiceBinding(self, worker, options);

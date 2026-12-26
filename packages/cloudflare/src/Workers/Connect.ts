@@ -1,6 +1,7 @@
 import type * as runtime from "@cloudflare/workers-types";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import {
@@ -88,7 +89,7 @@ export const ConnectBinding = Layer.effect(
             bindings: [
               {
                 type: "service",
-                name: worker.LogicalId,
+                name: bindingName(worker),
                 service: worker.workerName,
               },
             ],
@@ -100,7 +101,10 @@ export const ConnectBinding = Layer.effect(
       return (address: SocketAddress | string, options?: SocketOptions) =>
         Effect.sync(() =>
           fromCloudflareSocket(
-            (env as Record<string, runtime.Fetcher>)[worker.LogicalId]!.connect(address, options),
+            (env as Record<string, runtime.Fetcher>)[bindingName(worker)]!.connect(
+              address,
+              options,
+            ),
           ),
         ) as Effect.Effect<TcpSocket, never, RuntimeContext>;
     });

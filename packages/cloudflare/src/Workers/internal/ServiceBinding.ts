@@ -1,15 +1,16 @@
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import type { Worker } from "../Worker.ts";
 import type { WorkerEntrypointOptions } from "../WorkerEntrypoint.ts";
 
 /**
  * The `env` name of a service binding from an Effect Worker's typed client
- * (`bindWorker`, `RpcWorker.bind`): the target's logical id, plus the
+ * (`bindWorker`, `RpcWorker.bind`): the target's binding name, plus the
  * entrypoint when one is named, so one Worker can bind several entrypoints
  * of the same target.
  */
-export const serviceBindingName = (logicalId: string, entrypoint: string | undefined) =>
-  entrypoint === undefined ? logicalId : `${logicalId}_${entrypoint}`;
+export const serviceBindingName = (target: string, entrypoint: string | undefined) =>
+  entrypoint === undefined ? target : `${target}_${entrypoint}`;
 
 /**
  * Declare a service binding from `host` to `target`'s default or named
@@ -21,13 +22,13 @@ export const declareServiceBinding = Effect.fn(function* (
   host: Worker,
   target: Worker,
   options: WorkerEntrypointOptions | undefined,
-  bindingName?: string,
+  explicitName?: string,
 ) {
   const entrypoint = options?.entrypoint;
-  const name = bindingName ?? serviceBindingName(target.LogicalId, entrypoint);
+  const name = explicitName ?? serviceBindingName(bindingName(target), entrypoint);
   const bind =
-    bindingName !== undefined
-      ? host.bind`${target}#binding#${bindingName}`
+    explicitName !== undefined
+      ? host.bind`${target}#binding#${explicitName}`
       : entrypoint === undefined
         ? host.bind`${target}`
         : host.bind`${target}#${entrypoint}`;

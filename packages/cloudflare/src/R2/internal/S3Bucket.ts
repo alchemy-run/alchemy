@@ -340,7 +340,7 @@ export const makeS3BucketBinding = <Client>(
         const { accountId } = yield* CloudflareEnvironment.current;
         // The same binding id as `S3Credentials`, so both grants on one
         // bucket and access level collapse to one policy.
-        yield* token.bind`Cloudflare.R2.S3Credentials(${bucket.LogicalId}, ${access})`({
+        yield* token.bind`Cloudflare.R2.S3Credentials(${bucket}, ${access})`({
           policies: [
             Output.all(bucket.bucketName, bucket.jurisdiction).pipe(
               Output.map(([bucketName, jurisdiction]) =>
