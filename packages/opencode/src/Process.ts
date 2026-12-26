@@ -1,4 +1,5 @@
 import {
+  EngineTurnFailed,
   HarnessError,
   makeHarness,
   memoryValues,
@@ -14,7 +15,8 @@ import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { NotOnHarness, OpenCodeError } from "./Errors.ts";
-import { Harness } from "./Harness.ts";
+import { Harness, type AssistantMessage, type Reply } from "./Harness.ts";
+import { stopOfFinish } from "./Live.ts";
 import { Storage } from "./Storage.ts";
 import type { Enabled, Listed, ToolRef } from "./Tool.ts";
 
@@ -26,6 +28,12 @@ const failed = (error: OpenCodeError | NotOnHarness) =>
         : error.message,
     cause: error,
   });
+
+/** How the last step of an answer ended. */
+const stopOf = (reply: Reply) => {
+  const last = reply.messages.findLast((message) => message.type === "assistant");
+  return stopOfFinish((last as AssistantMessage | undefined)?.finish);
+};
 
 /**
  * Runs processes on OpenCode: provides `AI.Harness`. OpenCode runs in the
@@ -111,8 +119,15 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                 prompt: (text, sent) =>
                   Effect.flatMap(optionsOf(sent), (options) =>
                     opencode.prompt(text, options).pipe(
-                      Effect.map((reply) => ({ text: reply.text })),
-                      Effect.mapError(failed),
+                      Effect.map((reply) => ({ text: reply.text, stopReason: stopOf(reply) })),
+                      Effect.mapError((error) =>
+                        error._tag === "OpenCodeError" && error.outcome !== undefined
+                          ? new EngineTurnFailed({
+                              stopReason: error.outcome === "interrupted" ? "cancelled" : "error",
+                              message: error.message,
+                            })
+                          : failed(error),
+                      ),
                     ),
                   ),
                 interrupt: whenStarted(opencode.abort, undefined),

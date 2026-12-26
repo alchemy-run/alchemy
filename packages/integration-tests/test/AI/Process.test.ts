@@ -996,6 +996,8 @@ describe("AI.Process on Pi: a model that fails", { tags: ["unit", "provider:pi"]
       const answer = yield* Effect.gen(function* () {
         return yield* (yield* Helper).get("a").prompt("Hello");
       }).pipe(
+        Effect.map((reply) => reply.text),
+        Effect.catchTag("TurnFailed", (turn) => Effect.succeed(turn.stopReason)),
         Effect.provide(
           Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
             Layer.provide(Pi.MemoryStorage),
@@ -1003,7 +1005,7 @@ describe("AI.Process on Pi: a model that fails", { tags: ["unit", "provider:pi"]
           ),
         ),
       );
-      return { text: answer.text, asked };
+      return { answer, asked };
     });
   const failing = (reason: AiError.AiErrorReason) =>
     Stream.fail(AiError.make({ module: "test", method: "streamText", reason }));
@@ -1017,7 +1019,7 @@ describe("AI.Process on Pi: a model that fails", { tags: ["unit", "provider:pi"]
           // How a Workers AI stream that was cut off ends.
           Stream.succeed(finish("error")),
         ),
-      ).toEqual({ text: "ok", asked: 3 });
+      ).toEqual({ answer: "ok", asked: 3 });
     }),
   );
 
@@ -1025,7 +1027,7 @@ describe("AI.Process on Pi: a model that fails", { tags: ["unit", "provider:pi"]
     Effect.gen(function* () {
       expect(
         yield* prompted(failing(new AiError.AuthenticationError({ kind: "InvalidKey" }))),
-      ).toEqual({ text: "", asked: 1 });
+      ).toEqual({ answer: "error", asked: 1 });
     }),
   );
 });

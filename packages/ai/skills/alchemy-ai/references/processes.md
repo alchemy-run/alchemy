@@ -58,6 +58,15 @@ const { status, queued } = yield* session.status;
 const page = yield* session.history({ take: 50, order: "desc" });
 ```
 
+`prompt` fails with `TurnFailed` (`stopReason`: `error`, `cancelled` or `max_turn_requests`) when the turn ends without an answer, and with `HarnessError` when the harness could not run it. A reply's own `stopReason` says whether the answer is whole (`end_turn`), cut short (`max_tokens`) or a `refusal`.
+
+```typescript
+const text = yield* session.prompt("Which file first?").pipe(
+  Effect.map((reply) => reply.text),
+  Effect.catchTag("TurnFailed", (turn) => Effect.succeed(`I couldn't finish: ${turn.message}`)),
+);
+```
+
 A hosted session (one Durable Object each) keeps `events()` in its object: from outside, use `status` and `history({ after })`.
 
 Say what one session works on in its first message, under a fixed `requestId` so code that runs twice says it once:
@@ -70,7 +79,7 @@ yield* triage.get(issue).send(`The issue is ${issue}.`, { requestId: "start" });
 
 `yield* engineer.delete("task-7")` stops the session and removes what is stored for it (transcript, queue, who it acts as, sandbox); the key is then unused again.
 
-More: [Delete a session](https://alchemy.run/ai/processes#delete-a-session), [Talk to a session](https://alchemy.run/ai/processes#talk-to-a-session), [A process has no inputs](https://alchemy.run/ai/processes#a-process-has-no-inputs), [Start a session on a model](https://alchemy.run/ai/processes#start-a-session-on-a-model), [Steer, withdraw and interrupt](https://alchemy.run/ai/processes#steer-withdraw-and-interrupt), [Watch a session](https://alchemy.run/ai/processes#watch-a-session), [Ask where a session stands](https://alchemy.run/ai/processes#ask-where-a-session-stands).
+More: [Delete a session](https://alchemy.run/ai/processes#delete-a-session), [Talk to a session](https://alchemy.run/ai/processes#talk-to-a-session), [Handle a turn that fails](https://alchemy.run/ai/processes#handle-a-turn-that-fails), [A process has no inputs](https://alchemy.run/ai/processes#a-process-has-no-inputs), [Start a session on a model](https://alchemy.run/ai/processes#start-a-session-on-a-model), [Steer, withdraw and interrupt](https://alchemy.run/ai/processes#steer-withdraw-and-interrupt), [Watch a session](https://alchemy.run/ai/processes#watch-a-session), [Ask where a session stands](https://alchemy.run/ai/processes#ask-where-a-session-stands).
 
 ## Follow a process (a skill)
 

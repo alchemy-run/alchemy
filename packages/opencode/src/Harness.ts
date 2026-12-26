@@ -205,6 +205,8 @@ export interface Content {
 export interface AssistantMessage extends Message {
   readonly type: "assistant";
   readonly content: ReadonlyArray<Content>;
+  /** How the model ended the step (`stop`, `length`, `tool-calls`, `content-filter`, …). */
+  readonly finish?: string;
 }
 
 /** The answer to one prompt. */
@@ -1725,7 +1727,13 @@ export const Harness = <
               })
             | undefined;
           if (idle !== undefined && idle.outcome !== "succeeded") {
-            return yield* fail(idle.error?.message ?? `The prompt was ${idle.outcome}`, idle.error);
+            return yield* new OpenCodeError({
+              message:
+                idle.error?.message ??
+                (idle.outcome === "failed" ? "The prompt failed" : "The prompt was interrupted"),
+              outcome: idle.outcome,
+              ...(idle.error === undefined ? {} : { cause: idle.error }),
+            });
           }
           return { text: textOf(messages), messages } satisfies Reply;
         }).pipe(lockOf(sessionName).withPermits(1), Effect.ensuring(closeSoon));

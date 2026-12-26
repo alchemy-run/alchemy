@@ -19,6 +19,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as CodingToolTags from "../CodingTools.ts";
 import {
+  EngineTurnFailed,
   grantsOf,
   HarnessError,
   makeHarness,
@@ -28,6 +29,7 @@ import {
   type EngineOptions,
   type EngineSession,
   type Harness as AiHarness,
+  type Reply,
   type SessionEvent,
 } from "../Harness.ts";
 import { messageOf, resolveHostTools } from "../internal/HostTools.ts";
@@ -219,7 +221,7 @@ interface Pending {
   readonly id: string;
   readonly text: string;
   readonly model: AnyModel | undefined;
-  readonly done: Deferred.Deferred<string, HarnessError>;
+  readonly done: Deferred.Deferred<Reply, EngineTurnFailed | HarnessError>;
 }
 
 const engine = (options: EngineOptions, harness: HarnessOptions) =>
@@ -265,8 +267,10 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
     interface State {
       readonly queue: Array<Pending>;
       working: boolean;
+      /** Whether the turn that is running was asked to stop. */
+      interrupted: boolean;
       worker: Fiber.Fiber<void> | undefined;
-      readonly requests: Map<string, Deferred.Deferred<string, HarnessError>>;
+      readonly requests: Map<string, Pending["done"]>;
       started: boolean | undefined;
       /** Whether the session was opened, with or without a message. */
       opened: boolean;
@@ -280,6 +284,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         state = {
           queue: [],
           working: false,
+          interrupted: false,
           worker: undefined,
           requests: new Map(),
           started: undefined,
@@ -537,7 +542,15 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           `-- ${shellQuote(text)} </dev/null`,
         ].join(" ");
         const asking = `${(yield* Clock.currentTimeMillis).toString(36)}${turns++}`;
-        const working = run(hosted ? `${offered(asking)}\n${line}` : line, 30 * 60_000);
+        // Stopped, Claude Code ends with an error or with no result at all, or
+        // the command that ran it is killed with it.
+        const stopped = new EngineTurnFailed({
+          stopReason: "cancelled",
+          message: "The turn was interrupted.",
+        });
+        const working = run(hosted ? `${offered(asking)}\n${line}` : line, 30 * 60_000).pipe(
+          Effect.mapError((error) => (state.interrupted ? stopped : error)),
+        );
         // Claude Code calls the model itself: the model's middleware runs
         // around the run the host starts.
         const result = yield* (
@@ -549,16 +562,34 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
             JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "") as {
               readonly result?: string;
               readonly is_error?: boolean;
+              /** `success`, or which error ended the turn. */
+              readonly subtype?: string;
+              /** What went wrong, where there is no `result`. */
+              readonly errors?: ReadonlyArray<string>;
+              /** How the model ended its last answer. */
+              readonly stop_reason?: string | null;
             },
           catch: () =>
-            new HarnessError({
-              message: `Claude Code exited ${result.exitCode}: ${(result.stderr || result.stdout).slice(-2000)}`,
-            }),
+            state.interrupted
+              ? stopped
+              : new HarnessError({
+                  message: `Claude Code exited ${result.exitCode}: ${(result.stderr || result.stdout).slice(-2000)}`,
+                }),
         });
-        if (answer.is_error === true) {
-          return yield* new HarnessError({ message: `Claude Code: ${answer.result ?? "failed"}` });
+        if (answer.is_error === true || answer.subtype?.startsWith("error") === true) {
+          if (state.interrupted) return yield* stopped;
+          return yield* new EngineTurnFailed({
+            stopReason: answer.subtype === "error_max_turns" ? "max_turn_requests" : "error",
+            message: `Claude Code: ${answer.result ?? answer.errors?.join("\n") ?? answer.subtype ?? "failed"}`,
+          });
         }
-        return answer.result ?? "";
+        return {
+          text: answer.result ?? "",
+          stopReason:
+            answer.stop_reason === "max_tokens" || answer.stop_reason === "refusal"
+              ? answer.stop_reason
+              : "end_turn",
+        } satisfies Reply;
       });
 
       /** Work through what is queued, one message at a time. */
@@ -566,6 +597,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         while (state.queue.length > 0) {
           const next = state.queue.shift()!;
           state.working = true;
+          state.interrupted = false;
           yield* Deferred.completeWith(next.done, yield* Effect.exit(turn(next.text, next.model)));
         }
         state.working = false;
@@ -579,7 +611,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         const known =
           sent?.requestId === undefined ? undefined : state.requests.get(sent.requestId);
         if (known !== undefined) return known;
-        const done = yield* Deferred.make<string, HarnessError>();
+        const done = yield* Deferred.make<Reply, EngineTurnFailed | HarnessError>();
         if (sent?.requestId !== undefined) state.requests.set(sent.requestId, done);
         state.queue.push({
           id: sent?.requestId ?? `queued-${sequence++}`,
@@ -623,15 +655,10 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
             const at = state.queue.findIndex((each) => each.id === id);
             if (at >= 0) state.queue.splice(at, 1);
           }),
-        prompt: (text, sent) =>
-          submit(text, sent).pipe(
-            Effect.flatMap(Deferred.await),
-            Effect.map((answer) => ({
-              text: answer,
-            })),
-          ),
+        prompt: (text, sent) => Effect.flatMap(submit(text, sent), Deferred.await),
         interrupt: Effect.gen(function* () {
           if (!state.working) return;
+          state.interrupted = true;
           const { id } = yield* yield* identity;
           // Its own process, named by the session it was started for.
           yield* run(`pkill -f ${shellQuote(id)} || true`);

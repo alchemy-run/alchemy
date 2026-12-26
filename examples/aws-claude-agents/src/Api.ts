@@ -33,7 +33,7 @@ export default class Api extends AWS.Lambda.Function<Api>()(
         }
         return HttpServerResponse.text("not found", { status: 404 });
       }).pipe(
-        Effect.catchTag("HarnessError", (error) =>
+        Effect.catchTag(["TurnFailed", "HarnessError"], (error) =>
           HttpServerResponse.json({ error: error.message }, { status: 502 }),
         ),
         Effect.orDie,

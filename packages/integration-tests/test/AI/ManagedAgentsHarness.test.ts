@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import { actingCases, restartFunction } from "./acting.ts";
 import ClaudeHarnessFunctionLive, { ClaudeHarnessFunction } from "./fixtures/claude/handler";
 import { pushingCases } from "./pushing.ts";
+import { stoppingCases } from "./stopping.ts";
 
 // GitHub: the gateway pushes to a repository with the provider's token.
 const testOptions = { providers: Layer.mergeAll(AWS.providers(), GitHub.providers()) };
@@ -87,6 +88,8 @@ describe.skipIf(!!process.env.FAST).sequential(
       // The same name on every run: each case deletes its session when it is done.
       run: "acting",
     });
+
+    stoppingCases({ test, call: (path, query) => call(path, query), process: "Worker" });
 
     pushingCases({
       test,

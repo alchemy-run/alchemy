@@ -78,6 +78,28 @@ const reply = yield* research.get("parser").prompt("Where is the parser?");
 yield* research.get("parser").send("Also check the tests.", { requestId: "comment-812" });
 ```
 
+## Handle a turn that fails
+
+When the turn ends without an answer, `prompt` fails with `TurnFailed`:
+
+```typescript
+const session = research.get("parser");
+
+const text = yield* session.prompt("Where is the parser?").pipe(
+  Effect.map((reply) => reply.text),
+  Effect.catchTag("TurnFailed", (turn) => Effect.succeed(`I couldn't finish: ${turn.message}`)),
+);
+```
+
+Its `stopReason` is `error` when the model failed, `cancelled` when the turn was [interrupted](#steer-withdraw-and-interrupt), and `max_turn_requests` when it ran out of tool rounds. The session keeps its transcript, so you can prompt it again. `HarnessError` is the other failure: the harness itself could not run the request.
+
+An answer that was cut short is still a reply. The reply's `stopReason` is `end_turn` for a whole answer, `max_tokens` for one that was cut short, and `refusal` for a model that would not go on:
+
+```typescript
+const reply = yield* session.prompt("List every parser rule.");
+if (reply.stopReason === "max_tokens") yield* session.prompt("Go on.");
+```
+
 ## A process has no inputs
 
 A process is told what to do in the messages it is sent, so the prose is the same for every session and what one session works on is its first message:

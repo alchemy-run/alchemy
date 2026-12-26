@@ -11,6 +11,7 @@ import * as Schedule from "effect/Schedule";
 import { actingCases, restartFunction } from "./acting.ts";
 import ClaudeCodeFunctionLive, { ClaudeCodeFunction } from "./fixtures/claude-code/handler";
 import { pushingCases } from "./pushing.ts";
+import { stoppingCases } from "./stopping.ts";
 
 // GitHub: the gateway pushes to a repository with the provider's token.
 const testOptions = { providers: Layer.mergeAll(AWS.providers(), GitHub.providers()) };
@@ -74,6 +75,8 @@ describe.skipIf(!!process.env.FAST).sequential(
       // The same name on every run: each case deletes its session when it is done.
       run: "acting",
     });
+
+    stoppingCases({ test, call: (path, query) => call(path, query), process: "Coder" });
 
     pushingCases({
       test,
