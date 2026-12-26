@@ -8,6 +8,7 @@ import {
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -78,17 +79,25 @@ export interface SecretAuth {
 const requestTimeout = <A, E, R>(
   eff: Effect.Effect<A, E, R>,
   label: string,
+  duration: Duration.Input = "8 seconds",
 ): Effect.Effect<A, E | GatewayTimeout, R> =>
   eff.pipe(
     Effect.timeoutOrElse({
-      duration: "8 seconds",
-      orElse: () => Effect.fail(new GatewayTimeout({ message: `${label} timed out after 8s` })),
+      duration,
+      orElse: () =>
+        Effect.fail(
+          new GatewayTimeout({
+            message: `${label} timed out after ${Duration.format(Duration.fromInputUnsafe(duration))}`,
+          }),
+        ),
     }),
   );
 
 /** Build auth that uses ambient stack creds, or env creds inside a host. */
 export const makeSecretAuth = (
   ambient: Context.Context<Credentials | HttpClient.HttpClient>,
+  label = "Fly Secrets request",
+  duration: Duration.Input = "8 seconds",
 ): SecretAuth => ({
   authorize: <A, E>(
     eff: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
@@ -100,7 +109,8 @@ export const makeSecretAuth = (
         eff.pipe(
           Effect.provide(Layer.mergeAll(Layer.orDie(CredentialsFromEnv), FetchHttpClient.layer)),
         ),
-        "Fly Secrets request",
+        label,
+        duration,
       );
     }
     return eff.pipe(Effect.provideContext(ambient));
