@@ -7,8 +7,9 @@
  * its `object`, and a commit holds the object's lock in Postgres: one
  * object's commits run one at a time across runners.
  */
-import type { Context, JsonValue } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { apply } from "@earendil-works/chord/delta";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
   type CommitResult,
   type ConversationId,
@@ -68,7 +69,7 @@ const seqOf = (value: number | string) => Number(value) as Seq;
 
 const encodeJson = (value: unknown) => JSON.stringify(value);
 const parseJson = <T>(value: string) => JSON.parse(value) as T;
-// As Pi's SQLite storage: indexed strings are JSON, so every string's identity is kept.
+// Keep the JSON encoding of existing Postgres indexes across Pi's SQLite v3 migration.
 const encodeIndexed = (value: string) => JSON.stringify(value);
 
 /** Pi's `scanStart`: a cursor continues in the order it was made with. */
@@ -432,8 +433,8 @@ export class PostgresStorage implements Storage {
       // The transaction committed: the stored batches are durable.
       for (const [index, seq] of seqs.entries()) receive(index, seq);
       return refused === undefined
-        ? { stored: seqs.length }
-        : { stored: seqs.length, refused: refused.error };
+        ? { kind: "stored", stored: seqs.length }
+        : { kind: "refused", stored: seqs.length, refused: refused.error };
     });
   }
 

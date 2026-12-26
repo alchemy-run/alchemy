@@ -27,6 +27,7 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { rows, schema, UPGRADED, upgraded } from "../Pi/fixtures/upgrade.ts";
 import * as App from "./fixtures/chat/App.ts";
 import { Chat, follow } from "./fixtures/chat/Client.ts";
 import { ChatHandlers } from "./fixtures/chat/Handlers.ts";
@@ -1197,5 +1198,35 @@ describe("AI.Process on Pi: deleting a session", { tags: ["unit", "provider:pi"]
         expectDeleted(JSON.parse(printed.trim().split("\n").at(-1)!));
       }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
     { timeout: 120_000 },
+  );
+});
+
+describe("Pi.SqliteFileStorage", { tags: ["unit", "provider:pi"] }, () => {
+  it.live(
+    "a file Pi 1.5.0 wrote keeps its conversations and finishes its runs",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const file = path.join(yield* fs.makeTempDirectoryScoped(), "store.sqlite");
+        yield* Effect.promise(async () => {
+          const { Database } = await import("bun:sqlite");
+          const database = new Database(file, { create: true });
+          for (const statement of schema) database.run(statement);
+          for (const { table, columns, values } of rows) {
+            database.run(
+              `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+              [...values],
+            );
+          }
+          database.close();
+        });
+        // Opened twice: the second time there is nothing left to migrate.
+        expect(yield* upgraded(Pi.SqliteFileStorage(file))).toMatchObject(UPGRADED);
+        const again = yield* upgraded(Pi.SqliteFileStorage(file));
+        expect(again.math.submission).toBe(UPGRADED.math.submission);
+        expect(again.calling.messages).toEqual(UPGRADED.calling.messages);
+      }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+    { timeout: 60_000 },
   );
 });
