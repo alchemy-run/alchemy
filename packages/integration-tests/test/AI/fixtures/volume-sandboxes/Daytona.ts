@@ -7,14 +7,11 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import { api, desk } from "../sandboxes/desk.ts";
 
-const Base = Daytona.Snapshot("DaytonaWorkspacesBase", {
-  image: "debian:bookworm-slim",
-  cpu: 1,
-  memory: 1,
-  disk: 3,
-});
+// A bucket volume mounts only in an image with CA certificates, so not a slim one.
+const Base = Daytona.Image("DaytonaWorkspacesBase", { image: "node:22-bookworm" });
 
-const Files = Daytona.Volume("DaytonaWorkspacesFiles", {});
+// Disk volumes need the organization's `disk_volumes` feature.
+const Files = Daytona.Volume("DaytonaWorkspacesFiles", { type: "bucket" });
 
 /** Sandboxes that keep their files on a volume, mounted as each one is created. */
 const SandboxLive = AIDaytona.Sandboxes(Base).pipe(

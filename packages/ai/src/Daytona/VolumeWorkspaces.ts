@@ -20,10 +20,9 @@ export interface VolumeWorkspacesOptions {
 }
 
 /**
- * Keep each sandbox's files on a Daytona volume: a disk backed by object
- * storage that lasts until you delete it, so a session finds its checkout
- * and its installs again after Daytona stops or deletes its sandbox, and
- * after every deploy and every new snapshot.
+ * Keep each sandbox's files on a Daytona volume, which lasts until you delete
+ * it, so a session finds its checkout and its installs again after its
+ * sandbox is stopped or deleted, and after every deploy and every new image.
  *
  * Daytona mounts a volume when it creates a sandbox, so
  * `AIDaytona.Sandboxes` creates each one with the volume at `path`. No
@@ -33,10 +32,16 @@ export interface VolumeWorkspacesOptions {
  * own, `<path>/<key>`. Nothing stops a command from reading another
  * sandbox's directory, so keep one tenant's sandboxes on one volume.
  *
- * The volume is backed by object storage, so it is not a POSIX file
- * system: writing a whole file works, and appending to an existing one
- * does not. Tools that append, such as a log written with `>>`, need the
- * sandbox's own disk.
+ * A `"bucket"` volume works in every organization. It is object storage, not
+ * a POSIX file system: writing a whole file works, and appending to an
+ * existing one or renaming it does not, so git needs the sandbox's own disk.
+ * It mounts only in an image with CA certificates, which `-slim` images leave
+ * out. A `"disk"` volume, `Daytona.Volume`'s default, needs the
+ * organization's `disk_volumes` feature.
+ *
+ * Writes reach the volume in the background. A stopped sandbox starts again
+ * with its own disk, but one created right after another was deleted may not
+ * see the last writes yet.
  *
  * **Example:** Workspaces that outlive their sandboxes
  * ```typescript
@@ -44,8 +49,8 @@ export interface VolumeWorkspacesOptions {
  * import * as Daytona from "@alchemy.run/daytona";
  * import * as Layer from "effect/Layer";
  *
- * const Base = Daytona.Snapshot("Base", { image: "node:22-bookworm", cpu: 1, memory: 1, disk: 3 });
- * const Files = Daytona.Volume("Workspaces", {});
+ * const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
+ * const Files = Daytona.Volume("Workspaces", { type: "bucket" });
  *
  * export const Sandboxes = AIDaytona.Sandboxes(Base).pipe(
  *   Layer.provide(AIDaytona.VolumeWorkspaces(Files)),
