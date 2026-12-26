@@ -118,3 +118,4 @@ export {
   type ToolHandler,
   type ToolSpec,
 } from "./Tool.ts";
+export { withTraces, type HarnessTraceOptions, type TraceContent } from "./HarnessTraces.ts";
