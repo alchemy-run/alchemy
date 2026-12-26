@@ -1,5 +1,6 @@
 import type * as cf from "@cloudflare/workers-types";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -14,18 +15,18 @@ export const ReadFlagsBinding = Layer.effect(
 
     return Effect.fn(function* (app: App) {
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        yield* host.bind(app.LogicalId, {
+        yield* host.bind(bindingName(app), {
           bindings: [
             {
               type: "flagship",
-              name: app.LogicalId,
+              name: bindingName(app),
               appId: app.appId,
             },
           ],
         });
       }
       const raw: Effect.Effect<cf.Flagship, never, RuntimeContext> = Effect.sync(
-        () => (env as Record<string, cf.Flagship>)[app.LogicalId]!,
+        () => (env as Record<string, cf.Flagship>)[bindingName(app)]!,
       );
       return makeFlagshipClient(raw);
     });

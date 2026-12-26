@@ -3,6 +3,7 @@ import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { readEnvString } from "alchemy/RuntimeContext";
+import { bindingName } from "alchemy/Util/BindingName";
 import { reveal } from "alchemy/Util/Redaction";
 import {
   CurrentActivity,
@@ -242,9 +243,9 @@ export const DurableFunctionEngine = <
       const functionName = yield* fn.functionName;
       // Runs start on the host's alias when it sets one.
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the host provides RuntimeContext at runtime
-      const qualifier = yield* qualifierOf(fn).bind(`${fn.LogicalId}.qualifier`) as Effect.Effect<
-        Effect.Effect<string>
-      >;
+      const qualifier = yield* qualifierOf(fn).bind(
+        `${bindingName(fn)}.qualifier`,
+      ) as Effect.Effect<Effect.Effect<string>>;
       const calls = makeCalls(
         (effect) => effect.pipe(Effect.provide(context)),
         functionName,

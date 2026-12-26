@@ -1,17 +1,9 @@
 import type { Rpc } from "alchemy/Rpc";
-import { isYieldableEffectLike } from "alchemy/Util/effect";
+import { bindingName, isDeclaration, isHostResource } from "alchemy/Util/BindingName";
 import workerdModule from "alchemy/Workers/Workerd/Module";
 import * as Effect from "effect/Effect";
 import { makeRpcStub } from "./Rpc.ts";
 import { Worker, WorkerEnvironment } from "./Worker.ts";
-
-const isHostWorker = (target: unknown, host: Worker): boolean => {
-  if (typeof target !== "function" && (typeof target !== "object" || target === null)) {
-    return false;
-  }
-  if ("FQN" in target) return target.FQN === host.FQN;
-  return "LogicalId" in target && target.LogicalId === host.LogicalId;
-};
 
 /**
  * Bind another Worker of the pool and obtain a typed client of its RPC
@@ -55,7 +47,7 @@ export const bindWorker = Effect.fn(function* <Shape, Req = never>(
   workerEff: (Worker & Rpc<Shape>) | Effect.Effect<Worker & Rpc<Shape>, never, Req>,
 ) {
   const self = yield* Worker;
-  if (isHostWorker(workerEff, self)) {
+  if (yield* isHostResource(workerEff, self)) {
     // A Worker binding itself. Yielding its own class here would wait on
     // its own construction, and workerd's `ctx.exports.default` is already
     // a loopback to this Worker's default entrypoint.
@@ -63,18 +55,17 @@ export const bindWorker = Effect.fn(function* <Shape, Req = never>(
       workerdModule.pipe(Effect.map(({ exports }) => (exports as Record<string, unknown>).default)),
     );
   }
-  // Worker classes and regular Effects are both yieldable here.
-  const worker = isYieldableEffectLike(workerEff)
+  const worker = isDeclaration(workerEff)
     ? yield* workerEff as Effect.Effect<Worker & Rpc<Shape>, never, Req>
     : workerEff;
   yield* self.bind`${worker}`({
-    bindings: [{ type: "service", name: worker.LogicalId, service: worker.workerName }],
+    bindings: [{ type: "service", name: bindingName(worker), service: worker.workerName }],
   });
 
   // This runs at init, at plan and when an isolate starts. The binding is
   // only in `env` once an event runs, so the stub resolves it per call.
   const stub = WorkerEnvironment.pipe(
-    Effect.map((env) => (env as Record<string, unknown>)[worker.LogicalId]),
+    Effect.map((env) => (env as Record<string, unknown>)[bindingName(worker)]),
   );
   return makeRpcStub<Shape>(stub);
 });

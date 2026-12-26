@@ -1,3 +1,4 @@
+import { bindingName } from "alchemy/Util/BindingName";
 import { makeR2BucketHelpers, makeWriteR2Client } from "alchemy/Workers/Workerd/R2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +13,7 @@ export const WriteBucketBinding = Layer.effect(
     makeNativeBinding({
       binding: (bucket: Bucket) => ({
         type: "r2_bucket",
-        name: bucket.LogicalId,
+        name: bindingName(bucket),
         bucket: bucket.bucketName,
       }),
       makeClient: (env, name) => makeWriteR2Client(makeR2BucketHelpers(env, name)),

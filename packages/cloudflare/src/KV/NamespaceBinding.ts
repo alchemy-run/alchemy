@@ -1,3 +1,4 @@
+import { bindingName } from "alchemy/Util/BindingName";
 import { makeKVNamespaceHelpers as makeWorkerdKVNamespaceHelpers } from "alchemy/Workers/Workerd/KV";
 import * as Effect from "effect/Effect";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -26,7 +27,7 @@ export const makeKVNamespaceBinding = <Client>(options: {
           bindings: [
             {
               type: "kv_namespace",
-              name: namespace.LogicalId,
+              name: bindingName(namespace),
               namespaceId: namespace.namespaceId,
             },
           ],
@@ -41,4 +42,4 @@ export const makeKVNamespaceBinding = <Client>(options: {
 export const makeKVNamespaceHelpers = (
   env: Record<string, any>,
   namespace: Namespace | InstantNamespace,
-) => makeWorkerdKVNamespaceHelpers(env, namespace.LogicalId);
+) => makeWorkerdKVNamespaceHelpers(env, bindingName(namespace));
