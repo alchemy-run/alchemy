@@ -1,3 +1,4 @@
+import type { RoundSettings } from "@alchemy.run/ai/RoundSettings";
 import * as AWS from "@alchemy.run/aws";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -161,6 +162,77 @@ describe(
 
           expect(response.text.length).toBeGreaterThan(0);
           expect(["stop", "length"]).toContain(response.finishReason);
+        }),
+      { timeout: 120_000 },
+    );
+
+    const cached = (model: string) =>
+      send(
+        HttpClientRequest.get(`${baseUrl}/cached?model=${model}&run=${crypto.randomUUID()}`),
+      ).pipe(Effect.flatMap((r) => r.json)) as Effect.Effect<
+        ReadonlyArray<{ total: number; cacheRead: number; cacheWrite: number }>,
+        unknown,
+        HttpClient.HttpClient
+      >;
+
+    test.provider(
+      "a cache point has Claude read the prompt from the cache on the next call",
+      (_stack) =>
+        Effect.gen(function* () {
+          const [first, second] = yield* cached("claude");
+          expect(first!.cacheWrite).toBeGreaterThan(512);
+          expect(second!.cacheRead).toBe(first!.cacheWrite);
+        }),
+      { timeout: 120_000 },
+    );
+
+    test.provider(
+      "a cache point is left out for a model that is not Claude",
+      (_stack) =>
+        Effect.gen(function* () {
+          const [first, second] = yield* cached("nova");
+          expect(first!.cacheWrite).toBe(0);
+          expect(second!.total).toBe(first!.total);
+        }),
+      { timeout: 120_000 },
+    );
+
+    const settled = (model: string, settings: RoundSettings, prompt: string) => {
+      const query = new URLSearchParams({ model, settings: JSON.stringify(settings), prompt });
+      return send(HttpClientRequest.get(`${baseUrl}/settled?${query}`)).pipe(
+        Effect.flatMap((r) => r.json),
+      ) as Effect.Effect<
+        { text: string; finishReason: string; thought: boolean },
+        unknown,
+        HttpClient.HttpClient
+      >;
+    };
+
+    test.provider(
+      "what a harness asks of a round has Claude think, and leaves out what it refuses",
+      (_stack) =>
+        Effect.gen(function* () {
+          const answer = yield* settled(
+            "claude",
+            { maxTokens: 6000, temperature: 0.2, reasoning: "high" },
+            "How many primes are there between 100 and 150? Work it out carefully, answer with the number.",
+          );
+          expect(answer).toMatchObject({ finishReason: "stop", thought: true });
+          expect(answer.text).toContain("10");
+        }),
+      { timeout: 120_000 },
+    );
+
+    test.provider(
+      "what a harness asks of a round limits a model that is not Claude",
+      (_stack) =>
+        Effect.gen(function* () {
+          const answer = yield* settled(
+            "nova",
+            { maxTokens: 5, temperature: 0, reasoning: "high" },
+            "Count from one to fifty in words.",
+          );
+          expect(answer.finishReason).toBe("length");
         }),
       { timeout: 120_000 },
     );

@@ -18,13 +18,20 @@
  * - `GET /guarded/:key` serves it to pages of one origin
  * - `GET /pack/:key` serves a session of a model whose context is nearly full
  * - `GET /packed/:key` reads where that session stands
+ * - `GET /breakpoints/:harness?turns=` has a session on `pi` or `opencode` take
+ *   that many turns, and reads what each request to its model asked to be cached
+ * - `GET /settings/:harness` has a session on `pi` or `opencode` that was set up
+ *   with settings take a turn, and reads the ones that reached its model
  */
 import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import { CurrentRoundSettings } from "@alchemy.run/ai/RoundSettings";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as OpenCode from "@alchemy.run/opencode";
+import * as OpenCodeCloudflare from "@alchemy.run/opencode/Cloudflare";
 import * as Pi from "@alchemy.run/pi";
 import * as PiCloudflare from "@alchemy.run/pi/Cloudflare";
-import { AiError, LanguageModel, Response } from "effect/ai";
+import { AiError, LanguageModel, type Prompt, Response, Tool } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -226,12 +233,145 @@ const Sessions = AICloudflare.DurableObjectSessions(
   ),
 );
 
+/** A model whose answer is the prompt it was sent: each message's role, and the breakpoint on it. */
+class Mirror extends AI.Model<Mirror>()("mirror") {}
+
+const breakpoints = (prompt: Prompt.Prompt) =>
+  prompt.content.map((message) => {
+    const parts = typeof message.content === "string" ? [] : message.content;
+    const marked = [message, ...parts].find(({ options }) => options.anthropic != null);
+    return marked === undefined ? [message.role] : [message.role, marked.options];
+  });
+
+const MirrorLive = Mirror.layer(
+  Layer.effect(
+    LanguageModel.LanguageModel,
+    LanguageModel.make({
+      generateText: () => Effect.succeed([{ type: "finish", reason: "stop", usage }]),
+      streamText: ({ prompt }) => said(JSON.stringify(breakpoints(prompt)), "stop"),
+    }),
+  ),
+);
+
+export class Mirrored extends AI.Process<Mirrored>()("Mirrored", {}) {}
+
+const MirroredLive = Mirrored.toLayer({ description: "Say what it was sent." })`
+  Say what you were sent.
+`.pipe(Layer.provide(AI.DefaultModel(Mirror).pipe(Layer.provideMerge(MirrorLive))));
+
+/** One session's turns, in its own object: the answers it gave. */
+const mirrored = Effect.gen(function* () {
+  const process = yield* Mirrored;
+  return Effect.succeed({
+    turns: Effect.fn(function* (count: number) {
+      const session = process.get("mirrored");
+      return yield* Effect.forEach(Array.from({ length: count }), (_, turn) =>
+        session
+          .prompt(`Turn ${turn}.`, { requestId: `turn-${turn}` })
+          .pipe(Effect.map((reply) => reply.text)),
+      ).pipe(Effect.orDie);
+    }),
+  });
+});
+
+class PiMirror extends Cloudflare.DurableObject<PiMirror>()(
+  "PiMirror",
+  mirrored.pipe(
+    Effect.provide(
+      MirroredLive.pipe(
+        Layer.provide(Pi.HarnessLive),
+        Layer.provide(PiCloudflare.DurableObjectStorage),
+      ),
+    ),
+  ),
+) {}
+
+class OpenCodeMirror extends Cloudflare.DurableObject<OpenCodeMirror>()(
+  "OpenCodeMirror",
+  mirrored.pipe(
+    Effect.provide(
+      MirroredLive.pipe(
+        Layer.provide(OpenCode.HarnessLive),
+        Layer.provide(OpenCodeCloudflare.DurableObjectStorage),
+      ),
+    ),
+  ),
+) {}
+
+/** A model whose answer is how it was asked to answer. */
+class Settled extends AI.Model<Settled>()("settled") {}
+
+const SettledLive = Settled.layer(
+  Layer.effect(
+    LanguageModel.LanguageModel,
+    LanguageModel.make({
+      generateText: () => Effect.succeed([{ type: "finish", reason: "stop", usage }]),
+      streamText: ({ toolChoice, prompt, tools }) =>
+        Stream.unwrap(
+          Effect.map(CurrentRoundSettings, (settings) =>
+            said(
+              JSON.stringify({
+                ...settings,
+                toolChoice,
+                strict: tools.some((tool) => Tool.getStrictMode(tool) !== false),
+                last: prompt.content.at(-1)?.role,
+              }),
+              "stop",
+            ),
+          ),
+        ),
+    }),
+  ),
+  { maxTokens: 20_000 },
+);
+
+class PiSettled extends Cloudflare.DurableObject<PiSettled>()(
+  "PiSettled",
+  Effect.gen(function* () {
+    const harness = yield* Pi.Harness({ models: [Settled], tools: [Wait] });
+    return Effect.succeed({
+      ask: Effect.fn(function* () {
+        const conversation = yield* harness.createConversation({
+          name: "settled",
+          thinkingLevel: "high",
+        });
+        const { wait } = yield* conversation.submit({ type: "input", content: "How?" });
+        yield* wait;
+        const { messages } = yield* conversation.context;
+        const answer = messages.findLast(({ role }) => role === "assistant");
+        return (answer?.content as ReadonlyArray<{ readonly text: string }>)[0]!.text;
+      }, Effect.orDie),
+    });
+  }).pipe(Effect.provide(Layer.mergeAll(SettledLive, WaitLive, PiCloudflare.DurableObjectStorage))),
+) {}
+
+class OpenCodeSettled extends Cloudflare.DurableObject<OpenCodeSettled>()(
+  "OpenCodeSettled",
+  Effect.gen(function* () {
+    const harness = yield* OpenCode.Harness({
+      models: [Settled],
+      tools: [Wait],
+      config: { agent: { limited: { mode: "primary", steps: 1 } } },
+    });
+    return Effect.succeed({
+      ask: Effect.fn(function* (agent: string) {
+        return (yield* harness.session(agent).prompt("How?", { agent })).text;
+      }, Effect.orDie),
+    });
+  }).pipe(
+    Effect.provide(Layer.mergeAll(SettledLive, WaitLive, OpenCodeCloudflare.DurableObjectStorage)),
+  ),
+) {}
+
 export default class LiveWorker extends Cloudflare.Worker<LiveWorker>()(
   "LiveWorker",
   { main: import.meta.url },
   Effect.gen(function* () {
     const looker = yield* Looker;
     const packer = yield* Packer;
+    const piSettled = yield* PiSettled;
+    const openCodeSettled = yield* OpenCodeSettled;
+    const mirrors = { pi: yield* PiMirror, opencode: yield* OpenCodeMirror };
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
@@ -240,6 +380,19 @@ export default class LiveWorker extends Cloudflare.Worker<LiveWorker>()(
         if (action === "pack") return yield* packer.get(key).serve(request, { allow: ["send"] });
         if (action === "packed")
           return yield* HttpServerResponse.json(yield* packer.get(key).status);
+        if (action === "breakpoints") {
+          const turns = Number(new URL(request.url, "http://live").searchParams.get("turns"));
+          const mirror = mirrors[key === "opencode" ? "opencode" : "pi"].getByName("mirror");
+          return yield* HttpServerResponse.json(yield* mirror.turns(turns));
+        }
+        if (action === "settings") {
+          return HttpServerResponse.text(
+            // The model's answer, which is JSON.
+            key === "pi"
+              ? yield* piSettled.getByName("settled").ask()
+              : yield* openCodeSettled.getByName("settled").ask(key),
+          );
+        }
         const session = looker.get(key);
         switch (action) {
           case "ready":

@@ -1,4 +1,6 @@
+import { CurrentRoundSettings } from "@alchemy.run/ai/RoundSettings";
 import type { SessionEvent } from "@alchemy.run/ai/Session";
+import { chatResponse, complete, promptOf } from "@alchemy.run/opencode/internal/chat";
 import {
   inFlight,
   logReader,
@@ -7,6 +9,7 @@ import {
   type LogEvent,
 } from "@alchemy.run/opencode/Live";
 import { describe, expect, test } from "@alchemy.run/test";
+import { LanguageModel, Prompt, type Response, Tool } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -312,6 +315,131 @@ describe("how often an OpenCode reader is sent what is written", { tags }, () =>
       const item: SessionEvent = { type: "item", seq: 1, item: { type: "user", text: "hi" } };
       const idle: SessionEvent = { type: "status", status: "idle", queued: [] };
       expect(yield* sent([live("a"), item, live(""), idle])).toEqual([item, live(""), idle]);
+    }),
+  );
+});
+
+describe("what OpenCode asks to be cached", { tags }, () => {
+  const cache_control = { type: "ephemeral" as const, ttl: "1h" };
+  const marked = {
+    anthropic: { cacheControl: cache_control },
+    bedrock: { cachePoint: { type: "default", ttl: "1h" } },
+  };
+
+  test.effect("keeps its place and its lifetime, on text, tool results and the system prompt", () =>
+    Effect.sync(() => {
+      const prompt = Prompt.make(
+        promptOf([
+          {
+            role: "system",
+            content: [
+              { type: "text", text: "Be brief.", cache_control },
+              { type: "text", text: "Be kind.", cache_control },
+            ],
+          },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "First." },
+              { type: "text", text: "Second.", cache_control },
+            ],
+          },
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [{ id: "1", function: { name: "add", arguments: "{}" } }],
+          },
+          {
+            role: "tool",
+            tool_call_id: "1",
+            content: [{ type: "text", text: "3", cache_control }],
+          },
+        ]),
+      ).content;
+      // One system message, joined as OpenCode joins it when it marks nothing.
+      expect(prompt[0]).toMatchObject({ content: "Be brief.\nBe kind.", options: marked });
+      expect(
+        prompt
+          .slice(1)
+          .flatMap((message) =>
+            typeof message.content === "string" ? [] : message.content.map((part) => part.options),
+          ),
+      ).toEqual([{}, marked, {}, marked]);
+    }),
+  );
+
+  test.effect("is reported back to it as read and written", () =>
+    Effect.promise(async () => {
+      const response = chatResponse(
+        { model: "smart", messages: [] },
+        {
+          content: "ok",
+          toolCalls: [],
+          finishReason: "stop",
+          usage: { input: 100, output: 1, cacheRead: 80, cacheWrite: 15 },
+        },
+      );
+      expect(((await response.json()) as { usage: unknown }).usage).toEqual({
+        prompt_tokens: 100,
+        completion_tokens: 1,
+        total_tokens: 101,
+        prompt_tokens_details: { cached_tokens: 80, cache_write_tokens: 15 },
+      });
+    }),
+  );
+});
+
+describe("how OpenCode asks to be answered", { tags }, () => {
+  test.effect("reaches the model, with its tools as OpenCode's own providers send them", () =>
+    Effect.gen(function* () {
+      const seen: Array<unknown> = [];
+      const usage = { inputTokens: { total: 1 }, outputTokens: { total: 1 } };
+      const model = yield* LanguageModel.make({
+        generateText: () => Effect.succeed([]),
+        streamText: ({ toolChoice, tools }) =>
+          Stream.unwrap(
+            Effect.map(CurrentRoundSettings, (settings) => {
+              seen.push({ ...settings, toolChoice, strict: tools.map(Tool.getStrictMode) });
+              return Stream.make<[Response.StreamPartEncoded]>({
+                type: "finish",
+                reason: "stop",
+                usage: usage as Response.FinishPartEncoded["usage"],
+              });
+            }),
+          ),
+      });
+      yield* complete(model, {
+        model: "smart",
+        messages: [{ role: "user", content: "Add." }],
+        tools: [{ function: { name: "add" } }],
+        tool_choice: { type: "function", function: { name: "add" } },
+        max_completion_tokens: 2000,
+        temperature: 0.2,
+        top_p: 0.9,
+        reasoning_effort: "high",
+      });
+      expect(seen).toEqual([
+        {
+          maxTokens: 2000,
+          temperature: 0.2,
+          topP: 0.9,
+          reasoning: "high",
+          toolChoice: { tool: "add" },
+          strict: [false],
+        },
+      ]);
+    }),
+  );
+
+  test.effect("a conversation it ends in the assistant's name ends in the user's", () =>
+    Effect.sync(() => {
+      const messages = Prompt.make(
+        promptOf([
+          { role: "user", content: "Add." },
+          { role: "assistant", content: "Maximum steps reached." },
+        ]),
+      ).content;
+      expect(messages.map(({ role }) => role)).toEqual(["user", "user"]);
     }),
   );
 });

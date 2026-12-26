@@ -21,6 +21,7 @@ import { grantsOf, type SessionGrants } from "@alchemy.run/ai/Harness";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "@alchemy.run/ai/McpServer";
 import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
+import { DEFAULT_MAX_TOKENS } from "@alchemy.run/ai/RoundSettings";
 import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "@alchemy.run/ai/Sandbox";
 import {
   ThreadStateStore,
@@ -940,6 +941,15 @@ export const Harness = <
             request.headers[SESSION_HEADER] = await sessionOf(request.sessionID);
           });
         }
+        // Our models are reached as a plain chat-completions endpoint, which OpenCode
+        // sends no cache breakpoints to unless it is told the endpoint takes them.
+        const caching = await ctx.model.transform((editor) => {
+          for (const { model } of models) {
+            editor.update(name, model.modelName, (each) => {
+              each.compatibility = { cacheFormat: "anthropic", ...each.compatibility };
+            });
+          }
+        });
         const tools = await ctx.tool.transform((editor) => {
           for (const [server, listed] of Object.entries(state.servers)) {
             for (const tool of listed) {
@@ -983,6 +993,7 @@ export const Harness = <
         });
         return async () => {
           await tools.dispose();
+          await caching.dispose();
         };
       },
     });
@@ -1002,18 +1013,19 @@ export const Harness = <
           );
         }
         const guarded = models.find((each) => each.model.modelName === body.model);
+        const limits = guarded?.service.options;
         const session = request.headers.get(SESSION_HEADER);
         const acting = options.acting;
         // A round runs through its model's middleware, as its session acts.
         const answer = (onDelta?: (delta: ChatDelta) => void) =>
           Effect.runPromiseWith(base!)(
             (guarded === undefined || guarded.model.middleware.length === 0
-              ? complete(model, body, onDelta)
+              ? complete(model, body, onDelta, limits)
               : Effect.flatMap(
                   session === null || acting === undefined
                     ? Effect.succeed(undefined)
                     : Effect.orDie(acting(session)),
-                  (as) => guarded.service.round(as)(complete(model, body, onDelta)),
+                  (as) => guarded.service.round(as)(complete(model, body, onDelta, limits)),
                 )
             ).pipe(
               Effect.map((reply) => ({ reply })),
@@ -1063,7 +1075,7 @@ export const Harness = <
                         attachment: service.options.images === true,
                         limit: {
                           context: service.options.contextWindow ?? 128_000,
-                          output: service.options.maxTokens ?? 8192,
+                          output: service.options.maxTokens ?? DEFAULT_MAX_TOKENS,
                         },
                       },
                     ]),
