@@ -1,7 +1,7 @@
 import { RailwayEnvironment } from "@alchemy.run/railway/Environment";
 import { Sandbox, SandboxProvider, type SandboxProps } from "@alchemy.run/railway/Sandbox";
 import { describe, expect, it } from "@alchemy.run/test";
-import { CredentialsFromToken, GraphQLLive, toConfig } from "@distilled.cloud/railway";
+import { CredentialsFromApiToken, GraphQLLive, toConfig } from "@distilled.cloud/railway";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
@@ -17,11 +17,11 @@ const testLayer = (client: HttpClient.HttpClient) =>
         Layer.succeed(
           RailwayEnvironment,
           Effect.succeed({
-            ...toConfig({ token: Redacted.make("fixture") }),
+            ...toConfig({ token: Redacted.make("fixture"), tokenKind: "account" }),
             workspaceId: "workspace",
           }),
         ),
-        CredentialsFromToken({ token: Redacted.make("fixture") }),
+        CredentialsFromApiToken({ token: Redacted.make("fixture") }),
         GraphQLLive,
         Layer.succeed(HttpClient.HttpClient, client),
       ),

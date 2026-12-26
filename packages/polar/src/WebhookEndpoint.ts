@@ -3,6 +3,7 @@ import {
   webhooksDeleteWebhookEndpoint,
   webhooksGetWebhookEndpoint,
   webhooksListWebhookEndpoints,
+  webhooksResetWebhookEndpointSecret,
   webhooksUpdateWebhookEndpoint,
   type WebhookEndpoint as PolarWebhookEndpoint,
   type WebhookEventType,
@@ -71,8 +72,12 @@ export type WebhookEndpoint = Resource<
     apiVersion: string;
     /** Whether deliveries are on. */
     enabled: boolean;
-    /** Signing secret for verifying deliveries (Standard Webhooks). */
-    secret: Redacted.Redacted<string>;
+    /**
+     * Signing secret for verifying deliveries (Standard Webhooks). Polar
+     * returns it only when it creates the endpoint, so it is kept in state,
+     * and is `undefined` on an endpoint you looked up or adopted.
+     */
+    secret: Redacted.Redacted<string> | undefined;
     /** Organization the endpoint belongs to. */
     organizationId: string;
   },
@@ -96,7 +101,9 @@ export interface WebhookEndpointLookup {
  * Declare a `WebhookEndpoint` yourself to send events elsewhere, such as a
  * Discord or Slack channel.
  *
- * Every field updates in place and the secret stays the same.
+ * Every field updates in place and the secret stays the same. Polar returns
+ * the secret only when it creates the endpoint, so an endpoint you look up or
+ * adopt has no `secret`.
  *
  * @see https://polar.sh/docs/integrate/webhooks/endpoints
  *
@@ -139,7 +146,10 @@ const generatedName = Effect.fn(function* (id: string) {
   return `${OWNED_PREFIX}${name}`;
 });
 
-const toAttrs = (endpoint: PolarWebhookEndpoint) => ({
+const toAttrs = (
+  endpoint: Omit<PolarWebhookEndpoint, "secret">,
+  secret: Redacted.Redacted<string> | undefined,
+) => ({
   id: endpoint.id,
   url: endpoint.url,
   name: endpoint.name ?? "",
@@ -147,7 +157,7 @@ const toAttrs = (endpoint: PolarWebhookEndpoint) => ({
   format: endpoint.format,
   apiVersion: endpoint.api_version,
   enabled: endpoint.enabled,
-  secret: typeof endpoint.secret === "string" ? Redacted.make(endpoint.secret) : endpoint.secret,
+  secret,
   organizationId: endpoint.organization_id,
 });
 
@@ -173,27 +183,38 @@ export const WebhookEndpointProvider = () =>
   Provider.succeed(WebhookEndpoint, {
     stables: ["id", "organizationId", "secret"],
 
+    // Releases before this one dropped the secret from state on an update. For
+    // an endpoint only Alchemy uses, plan the update that issues a new one.
+    diff: Effect.fn(function* ({ id, output }) {
+      if (output === undefined || output.secret !== undefined) return undefined;
+      if (output.name !== (yield* generatedName(id))) return undefined;
+      return { action: "update", stables: ["id", "organizationId"] } as const;
+    }),
+
     lookup: Effect.fn(function* ({ id }) {
       const endpoint = yield* getById(id);
-      return endpoint === undefined ? undefined : toAttrs(endpoint);
+      return endpoint === undefined ? undefined : toAttrs(endpoint, undefined);
     }),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const generated = yield* generatedName(id);
       const endpoint = yield* observe(olds?.name ?? output?.name ?? generated, output?.id);
       if (endpoint === undefined) return undefined;
-      const attrs = toAttrs(endpoint);
+      const attrs = toAttrs(endpoint, output?.secret);
       // Only a generated name proves the endpoint is ours.
       return output !== undefined || endpoint.name === generated ? attrs : Unowned(attrs);
     }),
 
     list: Effect.fn(function* () {
       const endpoints = yield* collectAll(webhooksListWebhookEndpoints.items({ limit: 100 }));
-      return endpoints.filter((endpoint) => endpoint.name?.startsWith(OWNED_PREFIX)).map(toAttrs);
+      return endpoints
+        .filter((endpoint) => endpoint.name?.startsWith(OWNED_PREFIX))
+        .map((endpoint) => toAttrs(endpoint, undefined));
     }),
 
     reconcile: Effect.fn(function* ({ id, news, output }) {
-      const name = news.name ?? output?.name ?? (yield* generatedName(id));
+      const generated = yield* generatedName(id);
+      const name = news.name ?? output?.name ?? generated;
       const desired = {
         url: news.url,
         name,
@@ -203,9 +224,20 @@ export const WebhookEndpointProvider = () =>
       };
       const enabled = news.enabled ?? true;
 
-      let endpoint = yield* observe(name, output?.id);
+      let endpoint: Omit<PolarWebhookEndpoint, "secret"> | undefined = yield* observe(
+        name,
+        output?.id,
+      );
+      let secret = output?.secret;
       if (endpoint === undefined) {
-        endpoint = yield* webhooksCreateWebhookEndpoint(desired);
+        const created = yield* webhooksCreateWebhookEndpoint(desired);
+        endpoint = created;
+        secret = created.secret;
+      } else if (secret === undefined && endpoint.name === generated) {
+        // Ours, but its secret never reached state (an interrupted create) or
+        // was lost from it. Polar can't return it again, only replace it. An
+        // endpoint under a name you chose keeps its secret: others may use it.
+        secret = (yield* webhooksResetWebhookEndpointSecret({ id: endpoint.id })).secret;
       }
 
       const changed =
@@ -215,9 +247,10 @@ export const WebhookEndpointProvider = () =>
         endpoint.format !== desired.format ||
         endpoint.api_version !== desired.api_version ||
         endpoint.enabled !== enabled;
-      if (!changed) return toAttrs(endpoint);
+      if (!changed) return toAttrs(endpoint, secret);
       return toAttrs(
         yield* webhooksUpdateWebhookEndpoint({ id: endpoint.id, ...desired, enabled }),
+        secret,
       );
     }),
 

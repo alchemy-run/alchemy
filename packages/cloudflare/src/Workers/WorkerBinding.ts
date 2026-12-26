@@ -169,15 +169,10 @@ export type ServiceWorkerBinding = Extract<DistilledWorkerBinding, { type: "serv
   props?: Record<string, unknown>;
 };
 
-type SecretKeyWireBinding = Extract<DistilledWorkerBinding, { type: "secret_key" }>;
+type SecretKeyWorkerBinding = Extract<DistilledWorkerBinding, { type: "secret_key" }>;
 
-/** Worker state retains the redaction marker; older state may contain plain material. */
-type SecretKeyWorkerBinding = Omit<SecretKeyWireBinding, "keyBase64"> & {
-  keyBase64?: string | Redacted.Redacted<string>;
-};
-
-/** Reveal key material only for a Cloudflare upload or workerd configuration. */
-export const revealSecretKey = (binding: SecretKeyWorkerBinding): SecretKeyWireBinding => ({
+/** Reveal key material for a workerd configuration. */
+export const revealSecretKey = (binding: SecretKeyWorkerBinding) => ({
   ...binding,
   keyBase64: reveal(binding.keyBase64),
   keyJwk: revealDeep(binding.keyJwk),
@@ -190,45 +185,21 @@ export const holdsPlaintextKey = (binding: WorkerBinding): boolean =>
     typeof (binding.keyJwk as { kty?: unknown } | null | undefined)?.kty === "string");
 
 /**
- * The wire-shape binding union the Cloudflare API accepts — {@link WorkerBinding}
- * minus the alchemy-only members that must be lowered before upload.
+ * The binding union the Cloudflare API accepts — {@link WorkerBinding} minus
+ * the alchemy-only members that must be lowered before upload. Secrets are
+ * still `Redacted`: the SDK reveals them only in the request it sends, so its
+ * debug logs never hold them.
  */
-export type WireWorkerBinding =
-  | Exclude<
-      WorkerBinding,
-      | SelfUrlWorkerBinding
-      | SelfServiceWorkerBinding
-      | R2S3CredentialsWorkerBinding
-      | SecretTextWorkerBinding
-      | SecretKeyWorkerBinding
-    >
-  | WireSecretTextWorkerBinding
-  | SecretKeyWireBinding;
-
-/** The `secret_text` binding as the Cloudflare API takes it: the value in plain text. */
-export type WireSecretTextWorkerBinding = Extract<DistilledWorkerBinding, { type: "secret_text" }>;
-
-/**
- * The `secret_text` metadata binding, with its value kept `Redacted`. Binding
- * data is persisted in the Worker's state record, and a `StateEncryption`
- * seals only `Redacted` values, so the secret stays `Redacted` until
- * {@link toUploadBindings} reveals it for the script upload.
- */
-export type SecretTextWorkerBinding = Omit<WireSecretTextWorkerBinding, "text"> & {
-  text: Redacted.Redacted<string>;
-};
+export type WireWorkerBinding = Exclude<
+  WorkerBinding,
+  SelfUrlWorkerBinding | SelfServiceWorkerBinding | R2S3CredentialsWorkerBinding
+>;
 
 export type WorkerBinding =
   | Exclude<
       DistilledWorkerBinding,
-      | { type: "durable_object_namespace" }
-      | { type: "queue" }
-      | { type: "service" }
-      | { type: "secret_text" }
-      | { type: "secret_key" }
+      { type: "durable_object_namespace" } | { type: "queue" } | { type: "service" }
     >
-  | SecretTextWorkerBinding
-  | SecretKeyWorkerBinding
   | DurableObjectNamespaceWorkerBinding
   | QueueWorkerBinding
   | ServiceWorkerBinding
@@ -239,28 +210,13 @@ export type WorkerBinding =
 /**
  * Prepare a Worker's binding data for a live upload: drop dev-only binding
  * sentinels ({@link R2S3CredentialsWorkerBinding}), which only Workers running
- * locally carry, and reveal `secret_text` and `secret_key` only on the wire.
- * Their binding data stays redacted in Worker state.
+ * locally carry.
  */
 export const toUploadBindings = (bindings: ReadonlyArray<WorkerBinding>): Array<UploadBinding> =>
-  bindings.flatMap((binding): Array<UploadBinding> =>
-    binding.type === "r2_s3_credentials"
-      ? []
-      : binding.type === "secret_text"
-        ? [{ ...binding, text: Redacted.value(binding.text) }]
-        : binding.type === "secret_key"
-          ? [revealSecretKey(binding)]
-          : [binding],
-  );
+  bindings.filter((binding) => binding.type !== "r2_s3_credentials");
 
 /** A Worker binding as {@link toUploadBindings} prepares it for a live upload. */
-export type UploadBinding =
-  | Exclude<
-      WorkerBinding,
-      R2S3CredentialsWorkerBinding | SecretTextWorkerBinding | SecretKeyWorkerBinding
-    >
-  | WireSecretTextWorkerBinding
-  | SecretKeyWireBinding;
+export type UploadBinding = Exclude<WorkerBinding, R2S3CredentialsWorkerBinding>;
 
 export type WorkerSettingsBinding = workers.BindingItemOutput;
 
