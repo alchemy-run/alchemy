@@ -1,0 +1,4 @@
+apiVersion: v2
+name: hook-chart
+description: A chart whose hooks cover every phase a deploy and destroy run
+version: 0.1.0

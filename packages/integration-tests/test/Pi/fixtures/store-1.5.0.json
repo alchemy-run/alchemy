@@ -1,0 +1,689 @@
+{
+  "schema": [
+    "CREATE TABLE pi_durable_schema ( singleton INTEGER PRIMARY KEY CHECK (singleton = 1), version INTEGER NOT NULL CHECK (version >= 0) ) STRICT",
+    "CREATE TABLE pi_durable_metadata ( singleton INTEGER PRIMARY KEY CHECK (singleton = 1), next_id TEXT NOT NULL, next_seq INTEGER NOT NULL ) STRICT",
+    "CREATE TABLE pi_record_ids ( id INTEGER PRIMARY KEY, record_type TEXT NOT NULL CHECK (record_type IN ('conversation', 'entry', 'task', 'submission', 'document')) ) STRICT",
+    "CREATE TABLE pi_conversations ( id INTEGER PRIMARY KEY, owner_conversation_id INTEGER, owner_task_id INTEGER, record TEXT NOT NULL CHECK (json_valid(record)) ) STRICT",
+    "CREATE TABLE pi_entries ( id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, head INTEGER, commit_seq INTEGER NOT NULL, record TEXT NOT NULL CHECK (json_valid(record)) ) STRICT",
+    "CREATE TABLE pi_submissions ( id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, request_id TEXT, status TEXT NOT NULL CHECK (status IN ('queued', 'placed', 'done', 'unanswered')), record TEXT NOT NULL CHECK (json_valid(record)) ) STRICT",
+    "CREATE TABLE pi_documents ( id INTEGER PRIMARY KEY, kind TEXT NOT NULL, family INTEGER NOT NULL CHECK (family IN (0, 1)), key_value TEXT NOT NULL, scope_kind TEXT NOT NULL CHECK (scope_kind IN ('session', 'conversation', 'task')), owner_id INTEGER NOT NULL, created_at INTEGER NOT NULL, retired_at INTEGER, record TEXT NOT NULL CHECK (json_valid(record)) ) STRICT",
+    "CREATE TABLE pi_document_revisions ( document_id INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('base', 'delta')), version INTEGER NOT NULL, content TEXT NOT NULL CHECK (json_valid(content)), PRIMARY KEY (document_id, seq) ) STRICT",
+    "CREATE TABLE \"pi_tasks\" ( id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'waiting', 'sleeping', 'completing', 'terminal')), abort_requested INTEGER NOT NULL CHECK (abort_requested IN (0, 1)), background INTEGER NOT NULL CHECK (background IN (0, 1)), record TEXT NOT NULL CHECK (json_valid(record)) ) STRICT",
+    "CREATE INDEX pi_conversations_by_owner_conversation ON pi_conversations (owner_conversation_id, id)",
+    "CREATE INDEX pi_conversations_by_owner_task ON pi_conversations (owner_task_id, id)",
+    "CREATE INDEX pi_entries_by_conversation ON pi_entries (conversation_id, id DESC)",
+    "CREATE INDEX pi_entry_heads_by_conversation ON pi_entries (conversation_id, id DESC) WHERE head IS NOT NULL",
+    "CREATE INDEX pi_submissions_by_request ON pi_submissions (conversation_id, request_id)",
+    "CREATE INDEX pi_submissions_by_conversation ON pi_submissions (conversation_id, id)",
+    "CREATE INDEX pi_submissions_by_status ON pi_submissions (status, id)",
+    "CREATE INDEX pi_documents_by_address ON pi_documents (kind, scope_kind, owner_id, family, key_value, created_at DESC, retired_at)",
+    "CREATE INDEX pi_documents_by_scope ON pi_documents (scope_kind, owner_id, id)",
+    "CREATE INDEX pi_documents_by_scope_kind ON pi_documents (scope_kind, owner_id, kind, id)",
+    "CREATE INDEX pi_document_revisions_by_kind ON pi_document_revisions (document_id, kind, seq DESC)",
+    "CREATE INDEX pi_tasks_by_status ON pi_tasks (status, id)",
+    "CREATE INDEX pi_tasks_by_conversation ON pi_tasks (conversation_id, id)",
+    "CREATE INDEX pi_tasks_by_kind ON pi_tasks (kind, id)",
+    "CREATE INDEX pi_tasks_by_abort_requested ON pi_tasks (abort_requested, id)",
+    "CREATE INDEX pi_tasks_by_background ON pi_tasks (background, id)"
+  ],
+  "tables": {
+    "pi_durable_schema": {
+      "columns": ["singleton", "version"],
+      "rows": [[1, 2]]
+    },
+    "pi_durable_metadata": {
+      "columns": ["singleton", "next_id", "next_seq"],
+      "rows": [[1, "57", 40]]
+    },
+    "pi_record_ids": {
+      "columns": ["id", "record_type"],
+      "rows": [
+        [2, "conversation"],
+        [3, "document"],
+        [4, "document"],
+        [5, "document"],
+        [6, "document"],
+        [7, "document"],
+        [8, "document"],
+        [9, "entry"],
+        [10, "submission"],
+        [11, "task"],
+        [12, "entry"],
+        [13, "entry"],
+        [14, "task"],
+        [15, "entry"],
+        [16, "task"],
+        [17, "entry"],
+        [18, "conversation"],
+        [19, "document"],
+        [20, "document"],
+        [21, "document"],
+        [22, "document"],
+        [23, "document"],
+        [24, "entry"],
+        [25, "submission"],
+        [26, "task"],
+        [27, "entry"],
+        [28, "entry"],
+        [29, "task"],
+        [30, "document"],
+        [31, "entry"],
+        [32, "task"],
+        [33, "entry"],
+        [34, "entry"],
+        [35, "conversation"],
+        [36, "document"],
+        [37, "document"],
+        [38, "document"],
+        [39, "document"],
+        [40, "document"],
+        [41, "entry"],
+        [42, "submission"],
+        [43, "task"],
+        [44, "conversation"],
+        [45, "document"],
+        [46, "document"],
+        [47, "document"],
+        [48, "document"],
+        [49, "document"],
+        [50, "entry"],
+        [51, "submission"],
+        [52, "task"],
+        [53, "entry"],
+        [54, "entry"],
+        [55, "entry"],
+        [56, "task"]
+      ]
+    },
+    "pi_conversations": {
+      "columns": ["id", "owner_conversation_id", "owner_task_id", "record"],
+      "rows": [
+        [2, null, null, "{\"id\":2}"],
+        [18, null, null, "{\"id\":18}"],
+        [35, null, null, "{\"id\":35}"],
+        [44, null, null, "{\"id\":44}"]
+      ]
+    },
+    "pi_entries": {
+      "columns": ["id", "conversation_id", "head", "commit_seq", "record"],
+      "rows": [
+        [
+          9,
+          2,
+          null,
+          2,
+          "{\"model\":[{\"role\":\"user\",\"content\":\"What is 2 + 3? Call the add tool, then reply with its sum.\",\"timestamp\":1797990036123}],\"kind\":\"pi.user\",\"id\":9,\"conversationId\":2}"
+        ],
+        [
+          12,
+          2,
+          null,
+          4,
+          "{\"model\":[{\"role\":\"system\",\"content\":\"\",\"sections\":{\"house\":\"<house>\\nNever refuse to use a tool you are given.\\n</house>\",\"instructions\":\"<instructions>\\nYou are terse. Use your tools whenever they apply.\\n</instructions>\"},\"toolsAdded\":[{\"name\":\"add\",\"description\":\"Add two integers. Always use this tool to add numbers; never add them yourself.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\",\"enum\":[\"Infinity\",\"-Infinity\",\"NaN\"]}]},\"b\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\",\"enum\":[\"Infinity\",\"-Infinity\",\"NaN\"]}]}},\"required\":[\"a\",\"b\"],\"additionalProperties\":true}}],\"timestamp\":1797990036134}],\"kind\":\"pi.system\",\"id\":12,\"conversationId\":2,\"byTaskId\":11}"
+        ],
+        [
+          13,
+          2,
+          null,
+          5,
+          "{\"model\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"call-add\",\"name\":\"add\",\"arguments\":{\"a\":2,\"b\":3}}],\"api\":\"alchemy-effect-ai\",\"provider\":\"fast\",\"model\":\"fast\",\"usage\":{\"input\":1,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":2,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"stopReason\":\"toolUse\",\"timestamp\":1797990036137,\"durationMs\":32,\"thinkingLevel\":\"off\"}],\"kind\":\"pi.assistant\",\"id\":13,\"conversationId\":2,\"byTaskId\":11}"
+        ],
+        [
+          15,
+          2,
+          null,
+          8,
+          "{\"model\":[{\"role\":\"toolResult\",\"toolCallId\":\"call-add\",\"toolName\":\"add\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"sum\\\":1005}\"}],\"isError\":false,\"durationMs\":1,\"timestamp\":1797990036238}],\"data\":{\"diagnostics\":[]},\"kind\":\"pi.tool-result\",\"id\":15,\"conversationId\":2,\"byTaskId\":14}"
+        ],
+        [
+          17,
+          2,
+          null,
+          13,
+          "{\"model\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The sum is 1005.\"}],\"api\":\"alchemy-effect-ai\",\"provider\":\"fast\",\"model\":\"fast\",\"usage\":{\"input\":1,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":2,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"stopReason\":\"stop\",\"timestamp\":1797990036244,\"durationMs\":1,\"thinkingLevel\":\"off\"}],\"kind\":\"pi.assistant\",\"id\":17,\"conversationId\":2,\"byTaskId\":16}"
+        ],
+        [
+          24,
+          18,
+          null,
+          15,
+          "{\"model\":[{\"role\":\"user\",\"content\":\"The research is done. Advance.\",\"timestamp\":1797990036247}],\"kind\":\"pi.user\",\"id\":24,\"conversationId\":18}"
+        ],
+        [
+          27,
+          18,
+          null,
+          17,
+          "{\"model\":[{\"role\":\"system\",\"content\":\"\",\"sections\":{\"house\":\"<house>\\nNever refuse to use a tool you are given.\\n</house>\",\"phase\":\"<phase>\\nThis conversation is in the RESEARCH phase.\\n</phase>\",\"instructions\":\"<instructions>\\nYou are terse. Use your tools whenever they apply.\\n</instructions>\"},\"toolsAdded\":[{\"name\":\"advance\",\"description\":\"Say the research is done, so drafting can start. Call it when asked to advance.\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}],\"timestamp\":1797990036249}],\"kind\":\"pi.system\",\"id\":27,\"conversationId\":18,\"byTaskId\":26}"
+        ],
+        [
+          28,
+          18,
+          null,
+          18,
+          "{\"model\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"call-advance\",\"name\":\"advance\",\"arguments\":{}}],\"api\":\"alchemy-effect-ai\",\"provider\":\"fast\",\"model\":\"fast\",\"usage\":{\"input\":1,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":2,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"stopReason\":\"toolUse\",\"timestamp\":1797990036249,\"durationMs\":1,\"thinkingLevel\":\"off\"}],\"kind\":\"pi.assistant\",\"id\":28,\"conversationId\":18,\"byTaskId\":26}"
+        ],
+        [
+          31,
+          18,
+          null,
+          22,
+          "{\"model\":[{\"role\":\"toolResult\",\"toolCallId\":\"call-advance\",\"toolName\":\"advance\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"phase\\\":\\\"draft\\\"}\"}],\"isError\":false,\"durationMs\":1,\"timestamp\":1797990036256}],\"data\":{\"diagnostics\":[]},\"kind\":\"pi.tool-result\",\"id\":31,\"conversationId\":18,\"byTaskId\":29}"
+        ],
+        [
+          33,
+          18,
+          null,
+          26,
+          "{\"model\":[{\"role\":\"system\",\"content\":\"\",\"sections\":{\"phase\":\"<phase>\\nThis conversation is in the DRAFT phase.\\n</phase>\"},\"timestamp\":1797990036258}],\"kind\":\"pi.system\",\"id\":33,\"conversationId\":18,\"byTaskId\":32}"
+        ],
+        [
+          34,
+          18,
+          null,
+          27,
+          "{\"model\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Drafting.\"}],\"api\":\"alchemy-effect-ai\",\"provider\":\"fast\",\"model\":\"fast\",\"usage\":{\"input\":1,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":2,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"stopReason\":\"stop\",\"timestamp\":1797990036259,\"durationMs\":1,\"thinkingLevel\":\"off\"}],\"kind\":\"pi.assistant\",\"id\":34,\"conversationId\":18,\"byTaskId\":32}"
+        ],
+        [
+          41,
+          35,
+          null,
+          29,
+          "{\"model\":[{\"role\":\"user\",\"content\":\"Reply with just the word ready.\",\"timestamp\":1797990036262}],\"kind\":\"pi.user\",\"id\":41,\"conversationId\":35}"
+        ],
+        [
+          50,
+          44,
+          null,
+          32,
+          "{\"model\":[{\"role\":\"user\",\"content\":\"What is 40 + 2? Call the add tool, then reply with its sum.\",\"timestamp\":1797990036276}],\"kind\":\"pi.user\",\"id\":50,\"conversationId\":44}"
+        ],
+        [
+          53,
+          35,
+          null,
+          33,
+          "{\"model\":[{\"role\":\"system\",\"content\":\"\",\"sections\":{\"house\":\"<house>\\nNever refuse to use a tool you are given.\\n</house>\",\"instructions\":\"<instructions>\\nYou are terse. Use your tools whenever they apply.\\n</instructions>\"},\"toolsAdded\":[{\"name\":\"add\",\"description\":\"Add two integers. Always use this tool to add numbers; never add them yourself.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\",\"enum\":[\"Infinity\",\"-Infinity\",\"NaN\"]}]},\"b\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\",\"enum\":[\"Infinity\",\"-Infinity\",\"NaN\"]}]}},\"required\":[\"a\",\"b\"],\"additionalProperties\":true}}],\"timestamp\":1797990036276}],\"kind\":\"pi.system\",\"id\":53,\"conversationId\":35,\"byTaskId\":43}"
+        ],
+        [
+          54,
+          44,
+          null,
+          35,
+          "{\"model\":[{\"role\":\"system\",\"content\":\"\",\"sections\":{\"house\":\"<house>\\nNever refuse to use a tool you are given.\\n</house>\",\"instructions\":\"<instructions>\\nYou are terse. Use your tools whenever they apply.\\n</instructions>\"},\"toolsAdded\":[{\"name\":\"add\",\"description\":\"Add two integers. Always use this tool to add numbers; never add them yourself.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\",\"enum\":[\"Infinity\",\"-Infinity\",\"NaN\"]}]},\"b\":{\"anyOf\":[{\"type\":\"number\"},{\"type\":\"string\",\"enum\":[\"Infinity\",\"-Infinity\",\"NaN\"]}]}},\"required\":[\"a\",\"b\"],\"additionalProperties\":true}}],\"timestamp\":1797990036278}],\"kind\":\"pi.system\",\"id\":54,\"conversationId\":44,\"byTaskId\":52}"
+        ],
+        [
+          55,
+          44,
+          null,
+          36,
+          "{\"model\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"call-add\",\"name\":\"add\",\"arguments\":{\"a\":40,\"b\":2}}],\"api\":\"alchemy-effect-ai\",\"provider\":\"fast\",\"model\":\"fast\",\"usage\":{\"input\":1,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":2,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}},\"stopReason\":\"toolUse\",\"timestamp\":1797990036279,\"durationMs\":0,\"thinkingLevel\":\"off\"}],\"kind\":\"pi.assistant\",\"id\":55,\"conversationId\":44,\"byTaskId\":52}"
+        ]
+      ]
+    },
+    "pi_submissions": {
+      "columns": ["id", "conversation_id", "request_id", "status", "record"],
+      "rows": [
+        [
+          10,
+          2,
+          "\"math-1\"",
+          "done",
+          "{\"conversationId\":2,\"requestId\":\"math-1\",\"type\":\"input\",\"status\":\"done\",\"entry\":9,\"id\":10,\"answer\":17}"
+        ],
+        [
+          25,
+          18,
+          "\"phase-1\"",
+          "done",
+          "{\"conversationId\":18,\"requestId\":\"phase-1\",\"type\":\"input\",\"status\":\"done\",\"entry\":24,\"id\":25,\"answer\":34}"
+        ],
+        [
+          42,
+          35,
+          "\"cut-1\"",
+          "placed",
+          "{\"conversationId\":35,\"requestId\":\"cut-1\",\"type\":\"input\",\"status\":\"placed\",\"entry\":41,\"id\":42}"
+        ],
+        [
+          51,
+          44,
+          "\"cut-2\"",
+          "placed",
+          "{\"conversationId\":44,\"requestId\":\"cut-2\",\"type\":\"input\",\"status\":\"placed\",\"entry\":50,\"id\":51}"
+        ]
+      ]
+    },
+    "pi_documents": {
+      "columns": [
+        "id",
+        "kind",
+        "family",
+        "key_value",
+        "scope_kind",
+        "owner_id",
+        "created_at",
+        "retired_at",
+        "record"
+      ],
+      "rows": [
+        [
+          3,
+          "\"pi.live\"",
+          0,
+          "\"\"",
+          "conversation",
+          2,
+          1,
+          null,
+          "{\"id\":3,\"kind\":\"pi.live\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":2},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":1}"
+        ],
+        [
+          4,
+          "\"pi.inbox\"",
+          0,
+          "\"\"",
+          "conversation",
+          2,
+          1,
+          null,
+          "{\"id\":4,\"kind\":\"pi.inbox\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":2},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":1}"
+        ],
+        [
+          5,
+          "\"pi.usage\"",
+          0,
+          "\"\"",
+          "conversation",
+          2,
+          1,
+          null,
+          "{\"id\":5,\"kind\":\"pi.usage\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":2},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":1}"
+        ],
+        [
+          6,
+          "\"pi.provider\"",
+          0,
+          "\"\"",
+          "conversation",
+          2,
+          1,
+          null,
+          "{\"id\":6,\"kind\":\"pi.provider\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":2},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":1}"
+        ],
+        [
+          7,
+          "\"pi.agent\"",
+          0,
+          "\"\"",
+          "conversation",
+          2,
+          1,
+          null,
+          "{\"id\":7,\"kind\":\"pi.agent\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":2},\"history\":\"rewindable\",\"fork\":\"asOf\",\"createdAt\":1}"
+        ],
+        [
+          8,
+          "\"alchemy.conversation-names\"",
+          0,
+          "\"\"",
+          "session",
+          0,
+          1,
+          null,
+          "{\"id\":8,\"kind\":\"alchemy.conversation-names\",\"scope\":{\"kind\":\"session\"},\"createdAt\":1}"
+        ],
+        [
+          19,
+          "\"pi.live\"",
+          0,
+          "\"\"",
+          "conversation",
+          18,
+          14,
+          null,
+          "{\"id\":19,\"kind\":\"pi.live\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":18},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":14}"
+        ],
+        [
+          20,
+          "\"pi.inbox\"",
+          0,
+          "\"\"",
+          "conversation",
+          18,
+          14,
+          null,
+          "{\"id\":20,\"kind\":\"pi.inbox\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":18},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":14}"
+        ],
+        [
+          21,
+          "\"pi.usage\"",
+          0,
+          "\"\"",
+          "conversation",
+          18,
+          14,
+          null,
+          "{\"id\":21,\"kind\":\"pi.usage\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":18},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":14}"
+        ],
+        [
+          22,
+          "\"pi.provider\"",
+          0,
+          "\"\"",
+          "conversation",
+          18,
+          14,
+          null,
+          "{\"id\":22,\"kind\":\"pi.provider\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":18},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":14}"
+        ],
+        [
+          23,
+          "\"pi.agent\"",
+          0,
+          "\"\"",
+          "conversation",
+          18,
+          14,
+          null,
+          "{\"id\":23,\"kind\":\"pi.agent\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":18},\"history\":\"rewindable\",\"fork\":\"asOf\",\"createdAt\":14}"
+        ],
+        [
+          30,
+          "\"alchemy.thread-state\"",
+          0,
+          "\"\"",
+          "conversation",
+          18,
+          21,
+          null,
+          "{\"id\":30,\"kind\":\"alchemy.thread-state\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":18},\"history\":\"rewindable\",\"fork\":\"asOf\",\"createdAt\":21}"
+        ],
+        [
+          36,
+          "\"pi.live\"",
+          0,
+          "\"\"",
+          "conversation",
+          35,
+          28,
+          null,
+          "{\"id\":36,\"kind\":\"pi.live\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":35},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":28}"
+        ],
+        [
+          37,
+          "\"pi.inbox\"",
+          0,
+          "\"\"",
+          "conversation",
+          35,
+          28,
+          null,
+          "{\"id\":37,\"kind\":\"pi.inbox\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":35},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":28}"
+        ],
+        [
+          38,
+          "\"pi.usage\"",
+          0,
+          "\"\"",
+          "conversation",
+          35,
+          28,
+          null,
+          "{\"id\":38,\"kind\":\"pi.usage\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":35},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":28}"
+        ],
+        [
+          39,
+          "\"pi.provider\"",
+          0,
+          "\"\"",
+          "conversation",
+          35,
+          28,
+          null,
+          "{\"id\":39,\"kind\":\"pi.provider\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":35},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":28}"
+        ],
+        [
+          40,
+          "\"pi.agent\"",
+          0,
+          "\"\"",
+          "conversation",
+          35,
+          28,
+          null,
+          "{\"id\":40,\"kind\":\"pi.agent\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":35},\"history\":\"rewindable\",\"fork\":\"asOf\",\"createdAt\":28}"
+        ],
+        [
+          45,
+          "\"pi.live\"",
+          0,
+          "\"\"",
+          "conversation",
+          44,
+          31,
+          null,
+          "{\"id\":45,\"kind\":\"pi.live\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":44},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":31}"
+        ],
+        [
+          46,
+          "\"pi.inbox\"",
+          0,
+          "\"\"",
+          "conversation",
+          44,
+          31,
+          null,
+          "{\"id\":46,\"kind\":\"pi.inbox\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":44},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":31}"
+        ],
+        [
+          47,
+          "\"pi.usage\"",
+          0,
+          "\"\"",
+          "conversation",
+          44,
+          31,
+          null,
+          "{\"id\":47,\"kind\":\"pi.usage\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":44},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":31}"
+        ],
+        [
+          48,
+          "\"pi.provider\"",
+          0,
+          "\"\"",
+          "conversation",
+          44,
+          31,
+          null,
+          "{\"id\":48,\"kind\":\"pi.provider\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":44},\"history\":\"latest\",\"fork\":\"initial\",\"createdAt\":31}"
+        ],
+        [
+          49,
+          "\"pi.agent\"",
+          0,
+          "\"\"",
+          "conversation",
+          44,
+          31,
+          null,
+          "{\"id\":49,\"kind\":\"pi.agent\",\"scope\":{\"kind\":\"conversation\",\"conversationId\":44},\"history\":\"rewindable\",\"fork\":\"asOf\",\"createdAt\":31}"
+        ]
+      ]
+    },
+    "pi_document_revisions": {
+      "columns": ["document_id", "seq", "kind", "version", "content"],
+      "rows": [
+        [4, 1, "base", 1, "{\"items\":[]}"],
+        [6, 1, "base", 1, "{\"sessionId\":\"01a2a08e-b295-77ee-8f5f-e0e4c4c7d9da\"}"],
+        [
+          7,
+          1,
+          "base",
+          1,
+          "{\"model\":{\"provider\":\"fast\",\"modelId\":\"fast\"},\"extensions\":{\"remove\":[\"revise-tools\",\"phases\"]},\"tools\":[\"add\"],\"instructions\":\"You are terse. Use your tools whenever they apply.\",\"maxTurns\":100}"
+        ],
+        [8, 1, "base", 1, "{\"names\":{\"math\":2}}"],
+        [3, 13, "base", 3, "{}"],
+        [
+          5,
+          13,
+          "base",
+          1,
+          "{\"models\":{\"fast/fast\":{\"input\":2,\"output\":2,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":4,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}}},\"tools\":{}}"
+        ],
+        [20, 14, "base", 1, "{\"items\":[]}"],
+        [22, 14, "base", 1, "{\"sessionId\":\"01a2a08e-b317-77ee-8f5f-e0e6ee11ebb5\"}"],
+        [
+          23,
+          14,
+          "base",
+          1,
+          "{\"model\":{\"provider\":\"fast\",\"modelId\":\"fast\"},\"extensions\":{\"remove\":[\"revise-tools\"]},\"tools\":[\"advance\"],\"instructions\":\"You are terse. Use your tools whenever they apply.\",\"maxTurns\":100}"
+        ],
+        [8, 14, "delta", 1, "[[\"s\",[\"names\",\"phased\"],18]]"],
+        [30, 21, "base", 1, "{\"values\":{\"phase\":\"{\\\"phase\\\":\\\"draft\\\"}\"}}"],
+        [19, 27, "base", 3, "{}"],
+        [
+          21,
+          27,
+          "base",
+          1,
+          "{\"models\":{\"fast/fast\":{\"input\":2,\"output\":2,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":4,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}}},\"tools\":{}}"
+        ],
+        [37, 28, "base", 1, "{\"items\":[]}"],
+        [38, 28, "base", 1, "{\"models\":{},\"tools\":{}}"],
+        [39, 28, "base", 1, "{\"sessionId\":\"01a2a08e-b325-77ee-8f5f-e0e873c4149a\"}"],
+        [
+          40,
+          28,
+          "base",
+          1,
+          "{\"model\":{\"provider\":\"fast\",\"modelId\":\"fast\"},\"extensions\":{\"remove\":[\"revise-tools\",\"phases\"]},\"tools\":[\"add\"],\"instructions\":\"You are terse. Use your tools whenever they apply.\",\"maxTurns\":100}"
+        ],
+        [8, 28, "delta", 1, "[[\"s\",[\"names\",\"answering\"],35]]"],
+        [36, 29, "base", 3, "{\"run\":{\"taskId\":43,\"inputs\":[42],\"turns\":0,\"first\":41}}"],
+        [46, 31, "base", 1, "{\"items\":[]}"],
+        [48, 31, "base", 1, "{\"sessionId\":\"01a2a08e-b333-77ee-8f5f-e0eae341dee5\"}"],
+        [
+          49,
+          31,
+          "base",
+          1,
+          "{\"model\":{\"provider\":\"fast\",\"modelId\":\"fast\"},\"extensions\":{\"remove\":[\"revise-tools\",\"phases\"]},\"tools\":[\"add\"],\"instructions\":\"You are terse. Use your tools whenever they apply.\",\"maxTurns\":100}"
+        ],
+        [8, 31, "delta", 1, "[[\"s\",[\"names\",\"calling\"],44]]"],
+        [
+          45,
+          36,
+          "base",
+          3,
+          "{\"run\":{\"taskId\":52,\"inputs\":[51],\"turns\":1,\"first\":50},\"tools\":[{\"callId\":\"call-add\",\"name\":\"add\",\"taskId\":56,\"status\":\"pending\"}]}"
+        ],
+        [
+          47,
+          36,
+          "base",
+          1,
+          "{\"models\":{\"fast/fast\":{\"input\":1,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":2,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0}}},\"tools\":{}}"
+        ],
+        [36, 39, "delta", 3, "[[\"s\",[\"generation\"],{\"attempt\":1}]]"],
+        [45, 39, "delta", 3, "[[\"s\",[\"tools\",0,\"status\"],\"running\"]]"]
+      ]
+    },
+    "pi_tasks": {
+      "columns": [
+        "id",
+        "conversation_id",
+        "kind",
+        "status",
+        "abort_requested",
+        "background",
+        "record"
+      ],
+      "rows": [
+        [
+          11,
+          2,
+          "\"pi.generation\"",
+          "terminal",
+          0,
+          0,
+          "{\"id\":11,\"conversationId\":2,\"kind\":\"pi.generation\",\"version\":2,\"input\":{},\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"terminal\",\"outcome\":{\"status\":\"completed\",\"result\":{\"entryId\":13}}},\"startedAt\":1797990036127,\"endedAt\":1797990036242}"
+        ],
+        [
+          14,
+          2,
+          "\"pi.tool\"",
+          "terminal",
+          0,
+          0,
+          "{\"id\":14,\"conversationId\":2,\"kind\":\"pi.tool\",\"version\":3,\"input\":{\"kind\":\"model\",\"assistant\":13,\"callId\":\"call-add\"},\"owner\":11,\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"terminal\",\"outcome\":{\"status\":\"completed\",\"result\":{\"kind\":\"model\",\"entryId\":15}}},\"startedAt\":1797990036210,\"endedAt\":1797990036238}"
+        ],
+        [
+          16,
+          2,
+          "\"pi.generation\"",
+          "terminal",
+          0,
+          0,
+          "{\"id\":16,\"conversationId\":2,\"kind\":\"pi.generation\",\"version\":2,\"input\":{},\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"terminal\",\"outcome\":{\"status\":\"completed\",\"result\":{\"entryId\":17}}},\"startedAt\":1797990036243,\"endedAt\":1797990036245}"
+        ],
+        [
+          26,
+          18,
+          "\"pi.generation\"",
+          "terminal",
+          0,
+          0,
+          "{\"id\":26,\"conversationId\":18,\"kind\":\"pi.generation\",\"version\":2,\"input\":{},\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"terminal\",\"outcome\":{\"status\":\"completed\",\"result\":{\"entryId\":28}}},\"startedAt\":1797990036248,\"endedAt\":1797990036257}"
+        ],
+        [
+          29,
+          18,
+          "\"pi.tool\"",
+          "terminal",
+          0,
+          0,
+          "{\"id\":29,\"conversationId\":18,\"kind\":\"pi.tool\",\"version\":3,\"input\":{\"kind\":\"model\",\"assistant\":28,\"callId\":\"call-advance\"},\"owner\":26,\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"terminal\",\"outcome\":{\"status\":\"completed\",\"result\":{\"kind\":\"model\",\"entryId\":31}}},\"startedAt\":1797990036254,\"endedAt\":1797990036256}"
+        ],
+        [
+          32,
+          18,
+          "\"pi.generation\"",
+          "terminal",
+          0,
+          0,
+          "{\"id\":32,\"conversationId\":18,\"kind\":\"pi.generation\",\"version\":2,\"input\":{},\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"terminal\",\"outcome\":{\"status\":\"completed\",\"result\":{\"entryId\":34}}},\"startedAt\":1797990036258,\"endedAt\":1797990036260}"
+        ],
+        [
+          43,
+          35,
+          "\"pi.generation\"",
+          "running",
+          0,
+          0,
+          "{\"id\":43,\"conversationId\":35,\"kind\":\"pi.generation\",\"version\":2,\"input\":{},\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"running\",\"checkpoint\":{\"phase\":\"request\",\"attempt\":1,\"model\":{\"provider\":\"fast\",\"modelId\":\"fast\"},\"thinkingLevel\":\"off\",\"streamOptions\":{},\"cutoff\":53}},\"startedAt\":1797990036264}"
+        ],
+        [
+          52,
+          44,
+          "\"pi.generation\"",
+          "waiting",
+          0,
+          0,
+          "{\"id\":52,\"conversationId\":44,\"kind\":\"pi.generation\",\"version\":2,\"input\":{},\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"waiting\",\"checkpoint\":{\"phase\":\"tools\",\"assistant\":55,\"tools\":[56],\"pending\":[]},\"on\":[56],\"policy\":\"allSettled\"},\"startedAt\":1797990036277}"
+        ],
+        [
+          56,
+          44,
+          "\"pi.tool\"",
+          "running",
+          0,
+          0,
+          "{\"id\":56,\"conversationId\":44,\"kind\":\"pi.tool\",\"version\":3,\"input\":{\"kind\":\"model\",\"assistant\":55,\"callId\":\"call-add\"},\"owner\":52,\"background\":false,\"abortRequested\":false,\"state\":{\"status\":\"running\",\"checkpoint\":{\"phase\":\"execute\",\"arguments\":{\"a\":40,\"b\":2},\"replay\":\"safe\"}},\"startedAt\":1797990036282}"
+        ]
+      ]
+    }
+  }
+}

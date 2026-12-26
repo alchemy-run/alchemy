@@ -54,6 +54,21 @@ export class Guard extends Pi.Extension<Guard>()(
   }),
 ) {}
 
+/** When a conversation in the `draft` phase answers, publishes it and asks for one more answer. */
+export class Publish extends Pi.Extension<Publish>()(
+  "publish",
+  {},
+  Effect.succeed({
+    hooks: {
+      onYield: Effect.fn(function* () {
+        if ((yield* Phase).phase !== "draft") return undefined;
+        yield* Phase.set({ phase: "publish" });
+        return { continue: "Now reply with just the word published." };
+      }),
+    },
+  }),
+) {}
+
 /** Tells the model which phase its conversation is in, read from the conversation's state. */
 export class Phases extends Pi.Extension<Phases>()(
   "phases",
