@@ -702,6 +702,48 @@ fn real(term: &str, whole: bool) -> String {
     }
 }
 
+/// Two numbers held against each other, each a term and whether it is whole: the solver has
+/// whole numbers and real ones, and holds none of the one against any of the other.
+fn against(operator: &str, a: (&str, bool), b: (&str, bool)) -> String {
+    if a.1 == b.1 {
+        format!("({operator} {} {})", a.0, b.0)
+    } else {
+        format!("({operator} {} {})", real(a.0, a.1), real(b.0, b.1))
+    }
+}
+
+/// A number a state holds where its schema says a whole one is: to be one held exactly.
+#[derive(Clone, PartialEq)]
+enum Exact {
+    /// Its term, and whether the solver has it as a whole number.
+    One(String, bool),
+    /// One in each item of a list, as what is to be so of the list.
+    Each(String),
+}
+
+impl Exact {
+    fn goal(&self) -> String {
+        match self {
+            Exact::One(term, whole) => {
+                let term = (term.as_str(), *whole);
+                let least = format!("(- {SAFE})");
+                format!(
+                    "(and {} {})",
+                    against("<=", (&least, true), term),
+                    against("<=", term, (SAFE, true))
+                )
+            }
+            Exact::Each(goal) => goal.clone(),
+        }
+    }
+}
+
+/// The same, against a number that is known. Nothing, where that is no number to the solver.
+fn bounded(operator: &str, term: (&str, bool), known: f64) -> Option<String> {
+    let (written, whole) = number(known)?;
+    Some(against(operator, term, (&written, whole)))
+}
+
 impl<'m> Run<'m> {
     fn choose(&mut self, of: u32) -> u32 {
         if self.quiet {
@@ -949,8 +991,8 @@ impl<'m> Run<'m> {
                 ));
                 if checked {
                     for (bound, operator) in [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")] {
-                        if let Some((written, _)) = bound.and_then(number) {
-                            self.path.push(format!("({operator} {name} {written})"));
+                        if let Some(held) = bound.and_then(|bound| bounded(operator, (&name, whole), bound)) {
+                            self.path.push(held);
                         }
                     }
                     // A whole number a schema lets through is one held exactly.
@@ -1056,7 +1098,10 @@ impl<'m> Run<'m> {
         match value {
             S::Val(value) => Truth::Known(value.truthy()),
             S::Bool(term) => Truth::Term(term.clone()),
-            S::Num(term, _) | S::Big(term) => Truth::Term(format!("(not (= {term} 0))")),
+            S::Num(term, whole) => {
+                Truth::Term(format!("(not {})", against("=", (term, *whole), ("0", true))))
+            }
+            S::Big(term) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
             S::Obj(_)
             | S::Dec(..)
@@ -3585,12 +3630,15 @@ impl<'m> Run<'m> {
         if goals.is_empty() {
             return;
         }
-        let held = Truth::Term(format!("(and true {})", goals.join(" ")));
+        let each: Vec<String> = goals.iter().map(Exact::goal).collect();
+        let held = Truth::Term(format!("(and true {})", each.join(" ")));
         self.ask(exact_of(self.model, aggregate), held, queries);
-        let (mut was, mut is) = (Vec::new(), Vec::new());
+        let mut was = Vec::new();
         whole_numbers(before, &mut was);
-        self.exactly(state, ty, &mut is);
-        let size = |term: &str| format!("(ite (>= {term} 0) {term} (- {term}))");
+        let size = |term: (&str, bool)| {
+            let above = against(">=", term, ("0", true));
+            format!("(ite {above} {0} (- {0}))", term.0)
+        };
         let starts_small = self
             .model
             .aggregates
@@ -3599,20 +3647,22 @@ impl<'m> Run<'m> {
             .is_some_and(|one| small(&one.initial));
         for (tier, (stride, _)) in STRIDES.iter().enumerate() {
             // Of a number each item of a list holds, only that it is exact is asked.
-            let plain = is.iter().all(|goal| goal.starts_with("(<= (- "));
+            let plain = goals.iter().all(|goal| matches!(goal, Exact::One(..)));
             let grown = if starts_small && plain {
-                let each: Vec<String> = is
+                let each: Vec<String> = goals
                     .iter()
-                    // Each was written `(<= (- SAFE) term SAFE)`: the term is what is asked of.
-                    .filter_map(|goal| {
-                        goal.strip_prefix(&format!("(<= (- {SAFE}) "))?
-                            .strip_suffix(&format!(" {SAFE})"))
+                    .filter_map(|goal| match goal {
+                        Exact::One(term, whole) if !was.contains(term) => {
+                            Some((size((term, *whole)), *whole))
+                        }
+                        _ => None,
                     })
-                    .filter(|term| !was.iter().any(|one| one == term))
-                    .map(|term| {
-                        let mut ways = vec![format!("(<= {} {stride})", size(term))];
+                    .map(|(is, whole)| {
+                        let is = (is.as_str(), whole);
+                        let mut ways = vec![against("<=", is, (stride, true))];
                         for one in &was {
-                            ways.push(format!("(<= {} (+ {} {stride}))", size(term), size(one)));
+                            let most = format!("(+ {} {stride})", size((one, true)));
+                            ways.push(against("<=", is, (&most, true)));
                         }
                         format!("(or {})", ways.join(" "))
                     })
@@ -3686,15 +3736,15 @@ impl<'m> Run<'m> {
         }
     }
 
-    fn exactly(&mut self, value: &S, ty: &Type, goals: &mut Vec<String>) {
-        let mut held = |term: &String| {
-            let goal = format!("(<= (- {SAFE}) {term} {SAFE})");
+    fn exactly(&mut self, value: &S, ty: &Type, goals: &mut Vec<Exact>) {
+        let mut held = |term: &String, whole: bool| {
+            let goal = Exact::One(term.clone(), whole);
             if !goals.contains(&goal) {
                 goals.push(goal);
             }
         };
         match (ty, value) {
-            (Type::Num { int: true, .. }, S::Num(term, _)) => held(term),
+            (Type::Num { int: true, .. }, S::Num(term, whole)) => held(term, *whole),
             (Type::Struct { fields, .. }, _) => {
                 for (key, inner) in fields {
                     if let Ok(field) = self.member(value, self.program.names.met(key)) {
@@ -3705,7 +3755,7 @@ impl<'m> Run<'m> {
             // A state of several kinds, or a list: which schema a part is held to is not
             // looked for. Every whole number the value itself holds is asked of.
             _ => match value {
-                S::Num(term, true) => held(term),
+                S::Num(term, true) => held(term, true),
                 S::Obj(obj) => {
                     for (_, inner) in &obj.fields {
                         self.exactly(inner, &Type::Any, goals);
@@ -3729,7 +3779,7 @@ impl<'m> Run<'m> {
                         let mut each = Vec::new();
                         self.exactly(&part.item, &Type::Any, &mut each);
                         for goal in each {
-                            goals.push(self.of_each(&part, goal));
+                            goals.push(Exact::Each(self.of_each(&part, goal.goal())));
                         }
                     }
                 }
@@ -4392,8 +4442,9 @@ fn none_below(model: &Model, given: &Given, named: &str, aggregate: Sym, functio
         ));
         let instance = S::Obj(Arc::new(SObj { class: None, fields }));
         let made = run.call(function, vec![instance], 0)?;
-        let (term, _) = run.numeric(&made).ok_or_else(gave_up)?;
-        run.ask(0, Truth::Term(format!("(>= {term} 0)")), queries);
+        let (term, whole) = run.numeric(&made).ok_or_else(gave_up)?;
+        let held = against(">=", (&term, whole), ("0", true));
+        run.ask(0, Truth::Term(held), queries);
         Ok(())
     });
     let settled =
@@ -4682,9 +4733,7 @@ impl Run<'_> {
                         let name = self.slot(at, "Int");
                         let mut facts = Vec::new();
                         for (bound, operator) in [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")] {
-                            if let Some((written, _)) = bound.and_then(number) {
-                                facts.push(format!("({operator} {name} {written})"));
-                            }
+                            facts.extend(bound.and_then(|bound| bounded(operator, (&name, true), bound)));
                         }
                         facts.push(format!("(<= (- {SAFE}) {name} {SAFE})"));
                         Some(vec![(S::Num(name, true), facts)])
@@ -6031,7 +6080,7 @@ impl Run<'_> {
                             && !self.loose
                             && none_below(self.model, &self.given, rest, of, &function)
                         {
-                            self.path.push(format!("(>= {name} 0)"));
+                            self.path.push(against(">=", (&name, whole), ("0", true)));
                         }
                     }
                     sum = self.binary(Binary::Add, sum, S::Num(name, whole))?;
@@ -12925,6 +12974,10 @@ fn asked_of_one(solver: &str, queries: &[&Query], named: bool) -> Option<Vec<Ans
 /// unless the request names a program. Otherwise it is that program, started once for the
 /// script and given it to read.
 pub(crate) fn solved(solver: &str, script: String) -> Option<String> {
+    // Nothing is taken for a number of another kind, or for a number at all where it is a
+    // truth: some solvers do that unasked and some do not, and what a question that mixes them
+    // says is not what was meant. Every one of them says then that it cannot read it.
+    let script = format!("(set-option :int-real-coercions false)\n{script}");
     let said = read_by(solver, script)?;
     for line in said.lines() {
         // No model of a question that cannot hold is asked for as a matter of course.
@@ -14175,7 +14228,9 @@ fn kept_by_what_is_found(
             }
             // Asked as clauses, and not under a logic of them: a logic of clauses has no texts.
             // What it found is asked for too: a report says it, as a rule to declare.
-            script.push_str("(check-sat-using horn)\n(get-model)\n");
+            // All of it is read by now, and how it goes about finding what holds takes whole
+            // numbers for real ones: see `solved`.
+            script.push_str("(set-option :int-real-coercions true)\n(check-sat-using horn)\n(get-model)\n");
             // `sat` is the solver's word for having found what holds at the start, is kept
             // by every step, and leaves no state the rule is false of.
             if let Some(said) = solved(solver, script)

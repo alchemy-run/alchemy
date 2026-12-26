@@ -153,6 +153,12 @@ pub fn asks(term: &str) -> bool {
         .any(|name| asked_of(name).or_else(|| witnessed(name)).is_some())
 }
 
+/// The question a name is, where what it comes to is a number: whether any item is so is a
+/// truth, and is not added up.
+fn number_asked(name: &str) -> Option<usize> {
+    asked_of(name).filter(|_| !name.starts_with("any~"))
+}
+
 /// The question a witness's field is of.
 fn witnessed(name: &str) -> Option<usize> {
     name.strip_prefix("m~")?.split('~').next()?.parse().ok()
@@ -215,7 +221,7 @@ fn compared(term: &str, out: &mut Vec<(String, String)>) {
 /// A term as so many of each sum in it, and whatever else: nothing, where a sum is in it
 /// some other way. A number that is taken to be what a sum comes to, by `same`, is that sum.
 fn linear(term: &str, by: i64, same: &[(String, String)], out: &mut Vec<(usize, i64)>) -> Option<()> {
-    if let Some(at) = asked_of(term) {
+    if let Some(at) = number_asked(term) {
         match out.iter_mut().find(|(known, _)| *known == at) {
             Some((_, times)) => *times = times.checked_add(by)?,
             None => out.push((at, by)),
@@ -941,6 +947,23 @@ mod tests {
     }
 
     #[test]
+    fn a_truth_is_no_number_to_add_up() {
+        let mut lists = Lists::default();
+        let base = lists.list(Base {
+            slots: vec!["Int"],
+            facts: Vec::new(),
+            kind: None,
+        });
+        let own = lists.bind();
+        let some = lists.ask(What::Any, base, own, format!("(> {} 1)", slot(own, 0)));
+        let other = lists.ask(What::Any, base, own, format!("(> {} 2)", slot(own, 0)));
+        assert_eq!(linear(&some, 1, &[], &mut Vec::new()), None);
+        let had = lists.asked.len();
+        lists.tell(&[], &format!("(= {some} {other})"));
+        assert_eq!(lists.asked.len(), had, "nothing is added up");
+    }
+
+    #[test]
     fn two_ways_are_told_apart_by_what_they_say() {
         assert!(never_both("(and (= k 0) (> x 1))", "(= k 1)"));
         assert!(never_both("(and a (not (= x \"a b\")))", "(= x \"a b\")"));
@@ -1045,6 +1068,64 @@ mod tests {
         }
     }
 
+    /// Something said of these questions, each a truth or a number: any way terms are put
+    /// together, whatever a rule would make of them.
+    fn formula(dice: &mut Dice, names: &[(String, bool)], deep: usize) -> String {
+        fn number(dice: &mut Dice, names: &[(String, bool)], deep: usize) -> String {
+            let numbers: Vec<&String> = names
+                .iter()
+                .filter(|(_, truth)| !truth)
+                .map(|(name, _)| name)
+                .collect();
+            if numbers.is_empty() || dice.below(5) == 0 {
+                return whole(dice.below(7) as i64 - 3);
+            }
+            let one = numbers[dice.below(numbers.len())].clone();
+            if deep == 0 {
+                return one;
+            }
+            let other = number(dice, names, deep - 1);
+            match dice.below(6) {
+                0 => format!("(+ {one} {other})"),
+                1 => format!("(- {one} {other})"),
+                2 => format!("(* {} {other})", whole(dice.below(5) as i64 - 2)),
+                3 => format!("(- {other})"),
+                4 => format!("(ite {} {one} {other})", formula(dice, names, deep - 1)),
+                _ => one,
+            }
+        }
+        let truths: Vec<&String> = names
+            .iter()
+            .filter(|(_, truth)| *truth)
+            .map(|(name, _)| name)
+            .collect();
+        if deep > 0 && dice.below(3) == 0 {
+            let (a, b) = (formula(dice, names, deep - 1), formula(dice, names, deep - 1));
+            return match dice.below(5) {
+                0 => format!("(and {a} {b})"),
+                1 => format!("(or {a} {b})"),
+                2 => format!("(not {a})"),
+                3 => format!("(=> {a} {b})"),
+                // Two truths can be the same, as two numbers can.
+                _ => format!("(= {a} {b})"),
+            };
+        }
+        // As much is said of a truth as of a number: that it is so, or the same as another.
+        if !truths.is_empty() && dice.below(names.len()) < truths.len() {
+            let one = truths[dice.below(truths.len())].clone();
+            return match dice.below(2) {
+                0 => one,
+                _ => format!("(= {one} {})", truths[dice.below(truths.len())]),
+            };
+        }
+        let how = ["=", "<", "<=", ">", ">="][dice.below(5)];
+        format!(
+            "({how} {} {})",
+            number(dice, names, deep),
+            number(dice, names, deep)
+        )
+    }
+
     /// A term with everything it asks of a list worked out over these items.
     fn worked_out(lists: &Lists, term: &str, items: &[[String; 3]]) -> String {
         renamed(term, &mut |name| {
@@ -1101,18 +1182,8 @@ mod tests {
                     ),
                 });
             }
-            let terms: Vec<String> = names
-                .iter()
-                .map(|(name, truth)| {
-                    if *truth {
-                        name.clone()
-                    } else {
-                        format!(
-                            "(<= {name} (+ (* 2 {}) 1))",
-                            names.iter().rev().find(|(_, truth)| !truth).unwrap().0
-                        )
-                    }
-                })
+            let terms: Vec<String> = (0..2 + dice.below(3))
+                .map(|_| formula(&mut dice, &names, 2))
                 .collect();
             let (goal, path) = terms.split_last().unwrap();
             let path: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -1160,6 +1231,10 @@ mod tests {
             for fact in &told.held {
                 script.push_str(&format!("(assert {fact})\n"));
             }
+            // Read too, and not said: these may well not be so of this list.
+            for term in &terms {
+                script.push_str(&format!("(assert (or true {term}))\n"));
+            }
             script.push_str("(check-sat)\n(pop)\n");
             asked.push((seed, items));
         }
@@ -1182,6 +1257,49 @@ mod tests {
             wrong.len(),
             asked.len(),
             &wrong[..wrong.len().min(3)]
+        );
+    }
+
+    /// Two things said of an item that are taken never to be so at once are so of no item at
+    /// once: what is kept by both is counted once for it.
+    #[test]
+    fn what_is_never_both_is_so_of_no_item() {
+        let mut script = String::from(
+            "(declare-const s~1~0 String)\n(declare-const s~1~1 Int)\n(declare-const s~1~2 Bool)\n",
+        );
+        let mut taken = 0;
+        for seed in 0..4_000u64 {
+            let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut lists = Lists::default();
+            let mut kept = || {
+                let mut all_of: Vec<String> = Vec::new();
+                for _ in 0..1 + dice.below(3) {
+                    let so = match dice.below(3) {
+                        0 => format!("(= {} {})", slot(1, 1), dice.below(3)),
+                        _ => body(&mut lists, &mut dice, 0, 1, false),
+                    };
+                    all_of.push(if dice.below(2) == 0 {
+                        so
+                    } else {
+                        format!("(not {so})")
+                    });
+                }
+                all(&all_of)
+            };
+            let (a, b) = (kept(), kept());
+            if never_both(&a, &b) {
+                taken += 1;
+                script.push_str(&format!(
+                    "(push)\n(assert {a})\n(assert {b})\n(check-sat)\n(pop)\n"
+                ));
+            }
+        }
+        assert!(taken > 200, "{taken} are told apart");
+        let said = crate::prove::solved("z3", script).expect("the solver runs");
+        assert_eq!(
+            said.lines().filter(|line| *line == "unsat").count(),
+            taken,
+            "{said:.400}"
         );
     }
 }
