@@ -11,6 +11,7 @@ import type * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -331,6 +332,117 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
         const body = yield* op("DownloadBlob", { blob: "download.txt" });
         expectOk(body);
         expect(body.result.body).toEqual({ $text: "hello download" });
+      }),
+      T,
+    );
+  });
+
+  // SAS: Storage Blob Data Reader + custom `blobs/write`, `blobs/add/action` on
+  // the `signed` container, and the delegation-key action on its account.
+
+  describe("PresignUploadBlockBlob / PresignDownloadBlob", () => {
+    test(
+      "a create-only upload URL and a download URL signed with a user delegation key",
+      Effect.gen(function* () {
+        const name = "signed/upload & more.txt";
+        const content = "hello through a SAS";
+        const minted = yield* op("PresignUploadBlockBlob", {
+          blob: name,
+          overwrite: false,
+          expiresIn: 600,
+        });
+        expectOk(minted);
+        const upload = minted.result as {
+          method: string;
+          url: string;
+          headers: Record<string, string>;
+        };
+        expect(upload.method).toBe("PUT");
+        expect(upload.headers).toEqual({ "x-ms-blob-type": "BlockBlob" });
+        const query = new URL(upload.url).searchParams;
+        expect(query.get("sp")).toBe("c");
+        expect(query.get("skoid")).toMatch(/^[0-9a-f-]{36}$/);
+
+        const put = (url: string, headers: Record<string, string>) =>
+          HttpClient.execute(
+            HttpClientRequest.put(url).pipe(
+              HttpClientRequest.setHeaders(headers),
+              HttpClientRequest.bodyText(content, "text/plain"),
+            ),
+          );
+        // No credentials: the SAS alone authorizes the upload, once the
+        // signer's container role has propagated.
+        const created = yield* put(upload.url, upload.headers).pipe(
+          Effect.filterOrFail(
+            (response) => response.status === 201,
+            (response) => `status ${response.status}`,
+          ),
+          Effect.retry({ schedule: Schedule.spaced("10 seconds"), times: 30 }),
+        );
+        expect(created.status).toBe(201);
+        // Create-only: the same URL cannot replace the blob it created; a
+        // `c` SAS does not permit an overwrite.
+        const overwrite = yield* put(upload.url, upload.headers);
+        expect({ status: overwrite.status, body: yield* overwrite.text }).toMatchObject({
+          status: 403,
+          body: expect.stringContaining("UnauthorizedBlobOverwrite"),
+        });
+        // A tampered signature is refused.
+        const tampered = new URL(upload.url);
+        tampered.searchParams.set("sig", "AAAA" + (tampered.searchParams.get("sig") ?? ""));
+        expect((yield* put(tampered.href, upload.headers)).status).toBe(403);
+
+        const signedGet = yield* op("PresignDownloadBlob", {
+          blob: name,
+          contentDisposition: 'attachment; filename="upload.txt"',
+        });
+        expectOk(signedGet);
+        const download = signedGet.result as { method: string; url: string };
+        expect(download.method).toBe("GET");
+        const response = yield* HttpClient.get(download.url);
+        expect(response.status).toBe(200);
+        expect(response.headers["content-disposition"]).toBe('attachment; filename="upload.txt"');
+        expect(yield* response.text).toBe(content);
+
+        // The delegation-key action is granted on the account, not wider.
+        const { principalId, ids } = yield* outputs;
+        const accountId = ids.signed.slice(0, ids.signed.indexOf("/blobServices/"));
+        const actions = yield* Effect.gen(function* () {
+          const { subscriptionId } = yield* Azure.AzureEnvironment.current;
+          const assigned = yield* authorization
+            .ListRoleAssignmentForSubscription({
+              subscriptionId,
+              _filter: `principalId eq '${principalId}'`,
+            })
+            .pipe(
+              Effect.map((page) => [
+                ...new Set(
+                  page.value
+                    .filter((a) => a.properties?.scope?.toLowerCase() === accountId.toLowerCase())
+                    .map((a) => a.properties?.roleDefinitionId ?? ""),
+                ),
+              ]),
+              // The subscription-wide list trails new assignments by a minute or more.
+              Effect.repeat({
+                schedule: Schedule.spaced("10 seconds"),
+                until: (roles) => roles.length > 0,
+                times: 18,
+              }),
+            );
+          return yield* Effect.forEach(assigned, (roleDefinitionId) =>
+            authorization
+              .GetRoleDefinition({
+                scope: `/subscriptions/${subscriptionId}`,
+                roleDefinitionId: roleDefinitionId.split("/").pop() ?? roleDefinitionId,
+              })
+              .pipe(
+                Effect.map((d) =>
+                  (d.properties?.permissions ?? []).flatMap((p) => p.actions ?? []),
+                ),
+              ),
+          );
+        }).pipe(Effect.provide(azure));
+        expect([...new Set(actions.flat())]).toEqual([DELEGATION_KEY]);
       }),
       T,
     );
@@ -1628,6 +1740,7 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
               "write",
             ],
             leases: ["write"],
+            signed: [DELEGATION_KEY, "blobs/add/action", "blobs/read", "blobs/write", "read"],
             clients: [
               DELEGATION_KEY,
               "blobs/add/action",

@@ -664,6 +664,38 @@ export const PutRecordLive = Layer.effect(
 
 Provide the implementation layer on the **Function/Worker** Effect (`Effect.provide(PutRecordLive)`).
 
+### Binding granularity follows the platform's permissions
+
+A binding is as fine-grained as the smallest grant the platform can make, so binding a capability grants exactly what it uses:
+
+- **Per action** (AWS IAM `s3:GetObject`, Azure RBAC data actions `blobs/read`): one binding per API operation, named after the operation (`AWS.S3.GetObject`, `Azure.Storage.DownloadBlob`), taking that operation's input minus what the bound resource supplies.
+- **Per level** (Cloudflare token permission groups, GCP roles, Neon `storage:read`/`storage:write`, Prisma `read`/`read_write` and Spaces `read`/`readwrite` keys): `Read` / `Write` / `ReadWrite` clients (see below). Offer only the levels the platform can grant; a level it can't (Prisma has no write-only key) is enforced client-side and documented.
+- A platform may offer both, as GCP and Azure do. Don't add access clients to a per-action platform for symmetry: they bundle actions and grant more than the operations used.
+
+Names, nouns and fields are the platform's own (`Bucket` / `BlobContainer`, S3's `ContentType`, GCS's `contentType`). What is shared across platforms is the shape: the same three layers, the same method names on access clients (`get`, `head`, `list`, `put`, `delete`), typed errors that are never collapsed into one catch-all.
+
+### Presigned URLs
+
+A URL that authorizes one request without credentials is a **presign** on every platform, whatever its docs call it (S3 presigned URL, GCS signed URL, Azure SAS):
+
+```ts
+// per-action platforms: Presign + the operation the URL authorizes
+const presignPut = yield* AWS.S3.PresignPutObject(bucket);
+const upload = yield* presignPut({ Key, ContentType, ContentLength: size, IfNoneMatch: "*" });
+// access clients: presignGet / presignPut
+const upload = yield* files.presignPut(key, { ContentType });
+// both return the request to send
+fetch(upload.url, { method: upload.method, headers: upload.headers, body });
+```
+
+- **`Presign<Operation>`** takes the operation's input plus `expiresIn`, and signs every field it sets. Where the platform's URL signs less (an Azure SAS signs no request headers), it takes only the fields the URL can carry and says so in its JSDoc.
+- **Every presign returns `{ method, url, headers }`.** `headers` holds the signed headers the client must send as they are.
+- **S3-compatible stores sign through distilled's `Presign.presignOperation(S3.<op>)`**, passed to the provider's existing S3 binding builder. Never hand-roll SigV4.
+- **The signer's permissions bound the URL.** Grant what the operation needs; grant permissions only optional fields need (S3 ACLs, Object Lock) on opt-in.
+- **Sign with the host's identity** where the platform allows it (GCS `signBlob`, an Azure user delegation key), per **Federated identity over keys**.
+
+References: [AWS.S3.PresignPutObject](./packages/aws/src/S3/PresignPutObject.ts), [Fly.PresignPutObject](./packages/fly/src/PresignPutObject.ts), [Azure.Storage.PresignUploadBlockBlob](./packages/azure/src/Storage/PresignUploadBlockBlob.ts), [Neon WriteBucket](./packages/neon/src/WriteBucket.ts).
+
 ### Read/Write/ReadWrite binding convention
 
 When a capability's API distinguishes access levels (R2 `head`/`get`/`list` vs `put`/`delete`; KV `get`/`getWithMetadata`/`list` vs `put`/`delete`), split it into three `Binding.Service`s so consumers can request least privilege, each with two interchangeable implementations:
