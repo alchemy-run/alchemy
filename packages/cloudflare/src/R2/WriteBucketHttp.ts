@@ -1,4 +1,5 @@
 import * as r2 from "@distilled.cloud/cloudflare/r2";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -24,6 +25,9 @@ export const WriteBucketHttp = Layer.effect(
   WriteBucket,
   Effect.suspend(() => makeS3BucketBinding("write", makeWriteS3Client)),
 );
+
+/** R2's bulk delete endpoint accepts 1 to 1,000 keys per request. */
+const BULK_DELETE_MAX_KEYS = 1000;
 
 /** Build the write half of the HTTP-backed {@link ReadWrite} client. */
 export const makeWriteR2HttpClient = (
@@ -85,18 +89,26 @@ export const makeWriteR2HttpClient = (
         ),
         Effect.mapError(toR2Error),
       )) as any,
-    delete: (keys: string | string[]) =>
-      scope.pipe(
+    delete: (keys: string | string[]) => {
+      if (Array.isArray(keys) && keys.length === 0) {
+        return Effect.void;
+      }
+      return scope.pipe(
         Effect.flatMap(({ accountId, bucketName, jurisdiction }) =>
           Array.isArray(keys)
-            ? authorize(
-                r2.bulkDeleteObjects({
-                  accountId,
-                  bucketName,
-                  jurisdiction,
-                  body: keys,
-                }),
-              ).pipe(Effect.asVoid, Effect.mapError(toR2Error))
+            ? Effect.forEach(
+                Arr.chunksOf(keys, BULK_DELETE_MAX_KEYS),
+                (chunk) =>
+                  authorize(
+                    r2.bulkDeleteObjects({
+                      accountId,
+                      bucketName,
+                      jurisdiction,
+                      body: chunk,
+                    }),
+                  ),
+                { discard: true },
+              ).pipe(Effect.mapError(toR2Error))
             : authorize(
                 r2.deleteObject({
                   accountId,
@@ -113,7 +125,8 @@ export const makeWriteR2HttpClient = (
                 Effect.mapError(toR2Error),
               ),
         ),
-      ),
+      );
+    },
     createMultipartUpload: () =>
       Effect.die(
         new R2Error({
