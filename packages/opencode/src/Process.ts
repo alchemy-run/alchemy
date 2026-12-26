@@ -6,6 +6,7 @@ import {
   type Engine,
   type EngineSession,
   type Harness as AiHarness,
+  type Reply as AiReply,
   type SendOptions,
   type SessionEvent,
 } from "@alchemy.run/ai/Harness";
@@ -28,6 +29,25 @@ const failed = (error: OpenCodeError | NotOnHarness) =>
         : error.message,
     cause: error,
   });
+
+/** A prompt OpenCode did not answer in full: the part of an answer it has, or how it failed. */
+const unanswered = (
+  error: OpenCodeError | NotOnHarness,
+): Effect.Effect<AiReply, EngineTurnFailed | HarnessError> => {
+  if (error._tag === "NotOnHarness" || error.outcome === undefined) {
+    return Effect.fail(failed(error));
+  }
+  // A cut-off answer is still an answer.
+  if (error.outcome === "truncated") {
+    return Effect.succeed({ text: error.text ?? "", stopReason: "max_tokens" });
+  }
+  return Effect.fail(
+    new EngineTurnFailed({
+      stopReason: error.outcome === "interrupted" ? "cancelled" : "error",
+      message: error.message,
+    }),
+  );
+};
 
 /** How the last step of an answer ended. */
 const stopOf = (reply: Reply) => {
@@ -120,14 +140,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                   Effect.flatMap(optionsOf(sent), (options) =>
                     opencode.prompt(text, options).pipe(
                       Effect.map((reply) => ({ text: reply.text, stopReason: stopOf(reply) })),
-                      Effect.mapError((error) =>
-                        error._tag === "OpenCodeError" && error.outcome !== undefined
-                          ? new EngineTurnFailed({
-                              stopReason: error.outcome === "interrupted" ? "cancelled" : "error",
-                              message: error.message,
-                            })
-                          : failed(error),
-                      ),
+                      Effect.catch(unanswered),
                     ),
                   ),
                 interrupt: whenStarted(opencode.abort, undefined),

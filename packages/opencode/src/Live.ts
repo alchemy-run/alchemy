@@ -29,6 +29,9 @@ export interface Stopped {
   readonly error?: string;
 }
 
+/** The type of the error OpenCode ends a turn with when its answer never fit the output limit. */
+export const OUTPUT_LIMIT = "output-limit";
+
 /** How an answer ended, by how the model ended its last step. */
 export const stopOfFinish = (finish: string | undefined): "end_turn" | "max_tokens" | "refusal" =>
   finish === "length" ? "max_tokens" : finish === "content-filter" ? "refusal" : "end_turn";
@@ -159,10 +162,12 @@ export const inFlight = (sizeOf: (model: string) => number | undefined = () => u
         tools.clear();
         stopped =
           event.type === "session.execution.failed"
-            ? {
-                stopReason: "error",
-                ...(typeof data.error?.message === "string" ? { error: data.error.message } : {}),
-              }
+            ? data.error?.type === OUTPUT_LIMIT
+              ? { stopReason: "max_tokens" }
+              : {
+                  stopReason: "error",
+                  ...(typeof data.error?.message === "string" ? { error: data.error.message } : {}),
+                }
             : event.type === "session.execution.interrupted"
               ? { stopReason: "cancelled" }
               : { stopReason: stopOfFinish(finish) };

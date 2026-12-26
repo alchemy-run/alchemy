@@ -68,6 +68,7 @@ import {
   inFlight,
   logReader,
   NOTHING,
+  OUTPUT_LIMIT,
   says,
   throttled,
   WRITING,
@@ -1723,7 +1724,7 @@ export const Harness = <
           const idle = messages.findLast((message) => message.type === "idle") as
             | (Message & {
                 readonly outcome: "succeeded" | "failed" | "interrupted";
-                readonly error?: { readonly message?: string };
+                readonly error?: { readonly type?: string; readonly message?: string };
               })
             | undefined;
           if (idle !== undefined && idle.outcome !== "succeeded") {
@@ -1731,7 +1732,9 @@ export const Harness = <
               message:
                 idle.error?.message ??
                 (idle.outcome === "failed" ? "The prompt failed" : "The prompt was interrupted"),
-              outcome: idle.outcome,
+              ...(idle.error?.type === OUTPUT_LIMIT
+                ? { outcome: "truncated", text: textOf(messages) }
+                : { outcome: idle.outcome }),
               ...(idle.error === undefined ? {} : { cause: idle.error }),
             });
           }
