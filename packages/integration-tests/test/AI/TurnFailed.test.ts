@@ -187,9 +187,14 @@ describe("AI: how a prompt's turn ends, on Claude Code", { tags: ["unit"] }, () 
         const command = path.join(dir, "claude");
         yield* fs.writeFileString(command, `#!/bin/sh\n${body}\n`);
         yield* fs.chmod(command, 0o755);
+        // A sandbox's image need not have `pkill`: AgentCore's has none.
+        const bin = path.join(dir, "bin");
+        yield* fs.makeDirectory(bin);
+        yield* fs.writeFileString(path.join(bin, "pkill"), "#!/bin/sh\nexit 127\n");
+        yield* fs.chmod(path.join(bin, "pkill"), 0o755);
         const model = Layer.succeed(LanguageModel.LanguageModel, undefined as never);
         return Layer.mergeAll(
-          ClaudeCode.Harness({ command, env: {} }).pipe(
+          ClaudeCode.Harness({ command, env: { PATH: `${bin}:/usr/bin:/bin` } }).pipe(
             Layer.provide(AI.LocalSandboxes()),
             Layer.provide(AI.DirectoryWorkspaces(path.join(dir, "sandboxes"), { lasting: false })),
           ),
@@ -255,14 +260,20 @@ describe("AI: how a prompt's turn ends, on Claude Code", { tags: ["unit"] }, () 
     Effect.gen(function* () {
       const session = (yield* Helper).get("a");
       const waiting = yield* Effect.forkChild(seen(session.prompt("Hello")));
-      yield* working(session);
-      // The status says working before the command has started.
-      yield* Effect.sleep("1 second");
+      // The turn has started. Its command may not have: it is stopped even so.
+      yield* Effect.sleep("200 millis");
       yield* session.interrupt;
       expect(yield* Fiber.join(waiting)).toMatchObject({
         _tag: "TurnFailed",
         stopReason: "cancelled",
       });
-    }).pipe(Effect.provide(claude("exec sleep 20"))),
+    }).pipe(
+      Effect.provide(
+        claude(
+          // It answers when nothing stops it.
+          `sleep 20 >/dev/null 2>&1; ${prints({ type: "result", subtype: "success", result: "Hi" })}`,
+        ),
+      ),
+    ),
   );
 });

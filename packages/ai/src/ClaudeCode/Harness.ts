@@ -269,6 +269,8 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       working: boolean;
       /** Whether the turn that is running was asked to stop. */
       interrupted: boolean;
+      /** The file the running turn's process id is in, once the turn is started in the sandbox. */
+      pid: string | undefined;
       worker: Fiber.Fiber<void> | undefined;
       readonly requests: Map<string, Pending["done"]>;
       started: boolean | undefined;
@@ -285,6 +287,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           queue: [],
           working: false,
           interrupted: false,
+          pid: undefined,
           worker: undefined,
           requests: new Map(),
           started: undefined,
@@ -534,20 +537,26 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
             : [session.instructions, tools.programs].join("\n\n"),
           ...(allowed.length === 0 ? [] : ["--allowedTools", allowed.join(",")]),
         ];
+        const asking = `${(yield* Clock.currentTimeMillis).toString(36)}${turns++}`;
+        const pid = `"$CLAUDE_CONFIG_DIR/turn-${asking}.pid"`;
         const line = [
+          // Claude Code takes the place of a shell that wrote its process id
+          // down, so a turn can be stopped with nothing but a shell.
+          `mkdir -p "$CLAUDE_CONFIG_DIR"\nsh -c 'echo $$ > "$0"; exec "$@"' ${pid}`,
           args.map(shellQuote).join(" "),
           // The host's tools are the only MCP server Claude Code is given.
           ...(hosted ? [`--mcp-config ${HOST_DIR}/mcp.json --strict-mcp-config`] : []),
           // A tool list takes every word after it: the prompt is set apart.
-          `-- ${shellQuote(text)} </dev/null`,
+          `-- ${shellQuote(text)} </dev/null\ncode=$?; rm -f ${pid}; exit $code`,
         ].join(" ");
-        const asking = `${(yield* Clock.currentTimeMillis).toString(36)}${turns++}`;
         // Stopped, Claude Code ends with an error or with no result at all, or
         // the command that ran it is killed with it.
         const stopped = new EngineTurnFailed({
           stopReason: "cancelled",
           message: "The turn was interrupted.",
         });
+        if (state.interrupted) return yield* stopped;
+        state.pid = pid;
         const working = run(hosted ? `${offered(asking)}\n${line}` : line, 30 * 60_000).pipe(
           Effect.mapError((error) => (state.interrupted ? stopped : error)),
         );
@@ -598,6 +607,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           const next = state.queue.shift()!;
           state.working = true;
           state.interrupted = false;
+          state.pid = undefined;
           yield* Deferred.completeWith(next.done, yield* Effect.exit(turn(next.text, next.model)));
         }
         state.working = false;
@@ -659,9 +669,16 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         interrupt: Effect.gen(function* () {
           if (!state.working) return;
           state.interrupted = true;
-          const { id } = yield* yield* identity;
-          // Its own process, named by the session it was started for.
-          yield* run(`pkill -f ${shellQuote(id)} || true`);
+          const { pid } = state;
+          // Not in the sandbox yet: the turn stops before it is.
+          if (pid === undefined) return;
+          // The turn may be on its way into the sandbox, or over by now.
+          yield* run(
+            [
+              `i=0; while [ ! -s ${pid} ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done`,
+              `if [ -s ${pid} ]; then kill "$(cat ${pid})" 2>/dev/null || true; fi`,
+            ].join("\n"),
+          );
         }),
         events: (options) => {
           let emitted = options?.after ?? 0;
