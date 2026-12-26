@@ -197,6 +197,16 @@ export const make = (
   // Deliveries and saga runs, in the order they were queued.
   const pending: Array<Work> = [];
   let draining = false;
+  // The context of the fiber that built the hosted model. Every delivery,
+  // saga run and timer runs in it, as on a deployed host: never in the
+  // context of whichever request happened to queue it.
+  let hostContext: Context.Context<never> | undefined;
+  const asHost = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.suspend(() =>
+      hostContext === undefined
+        ? effect
+        : Effect.updateContext(effect, () => hostContext as Context.Context<R>),
+    );
   // Forked runs, how many of them are waiting (on an external call, a lock,
   // or their turn, or polling for another run's work), and how many of those
   // are polling. A run counts once, however many of its fibers wait at once.
@@ -508,10 +518,10 @@ export const make = (
 
   const enqueueWork = (work: ReadonlyArray<Work>) =>
     Effect.suspend(() => {
-      pending.push(...work);
+      pending.push(...work.map((item) => ({ ...item, run: asHost(item.run) })));
       if (options.manual || draining || pending.length === 0) return Effect.void;
       draining = true;
-      return Effect.forkDetach(drain).pipe(Effect.asVoid);
+      return drain.pipe(Effect.forkDetach, asHost, Effect.asVoid);
     });
 
   const enqueue = (
@@ -564,7 +574,7 @@ export const make = (
         const left = at - now();
         return left > 0 ? Effect.sleep(left).pipe(Effect.andThen(wait)) : fireDue;
       });
-      return Effect.forkDetach(wait).pipe(Effect.asVoid);
+      return wait.pipe(Effect.forkDetach, asHost, Effect.asVoid);
     });
 
   const workflows = InMemoryWorkflows.make({
@@ -2272,7 +2282,11 @@ export const make = (
   const claim = hostedModels({ release: true });
   const keys = memoryKeys();
   const platform = Platform.of({
-    model: ({ modelName, id }) => Effect.as(claim(modelName, id), hostFor(modelName)),
+    model: ({ modelName, id }) =>
+      Effect.contextWith((context: Context.Context<never>) => {
+        hostContext = context;
+        return Effect.as(claim(modelName, id), hostFor(modelName));
+      }),
     keys: Effect.succeed(keys),
   });
 

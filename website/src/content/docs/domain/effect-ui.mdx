@@ -80,7 +80,7 @@ export const Deposit = Html.component({
 
 Leave `commandId` out. The Command makes a new id each time it runs, so two instances that hydrate one server page, or an instance that history restore brings back, never send the same id twice. A Command defect produces `Unknown`. Retry `Unknown` with the id it returns, because the write can have committed: the Retry button above sends it back.
 
-`Bank.DepositMoney.error` is the Schema of the failure, so a Message and the Model can hold it. Interruption ends the Command without a failure.
+`Bank.DepositMoney.error` is the Schema of the failure, so a Message and the Model can hold it. It is a tagged union: `error.cases.Rejected.make({ commandId, rejection })` builds a failure (in a test, say), and `error.guards` and `error.match` tell them apart. Interruption ends the Command without a failure.
 
 ## Wait for the views
 

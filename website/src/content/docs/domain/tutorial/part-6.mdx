@@ -385,7 +385,10 @@ describe("the bank app", () => {
       const s = yield* HtmlScene.make(BankNoDeps, props);
       s.loaded("summary", summary("c-2", 0))
         .click(HtmlLocator.role("button", { name: "Deposit 10.00" }))
-        .fail(BankUI.DepositMoney, { _tag: "Rejected", commandId: "page:0", rejection: new NotOpen() })
+        .fail(
+          BankUI.DepositMoney,
+          BankUI.DepositMoney.error.cases.Rejected.make({ commandId: "page:0", rejection: new NotOpen() }),
+        )
         .expect(HtmlLocator.role("alert"))
         .toHaveText("Rejected");
     }),
