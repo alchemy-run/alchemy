@@ -9,6 +9,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { Action } from "@/Action";
@@ -43,6 +44,7 @@ import {
   ArtifactProbe,
   BindingTarget,
   ByteSizeResource,
+  CapturedConfigHost,
   capturedConfigHost,
   CollisionRegistry,
   DeleteFirstResource,
@@ -740,6 +742,65 @@ describe("Platform Init-captured config", { tags: ["unit", "local"] }, () => {
       expect(actionOfPlan(yield* stack.plan(capturedConfigHost("a")), "Host")).toBe("noop");
       expect((yield* stack.deploy(capturedConfigHost("b"))).mode).toBe("b");
       expect(actionOfPlan(yield* stack.plan(capturedConfigHost("b")), "Host")).toBe("noop");
+    }),
+  );
+});
+
+describe("Outputs a host reads as environment variables", { tags: ["unit", "local"] }, () => {
+  /** A host whose Init reads each Output, so each is bound into its environment. */
+  const hostReading = (...outputs: Output.Output<string, never>[]) =>
+    CapturedConfigHost(
+      "Host",
+      { main: "index.ts" },
+      Effect.gen(function* () {
+        for (const output of outputs) yield* output;
+        return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+      }),
+    );
+  const bucket = (region: string) =>
+    TestResource("Uploads", { string: region }).pipe(Namespace.push(region));
+
+  test.provider("two resources with one logical ID can't share one variable", (stack) =>
+    Effect.gen(function* () {
+      const clash = yield* Effect.gen(function* () {
+        const east = yield* bucket("East");
+        const west = yield* bucket("West");
+        return yield* hostReading(east.string, west.string);
+      }).pipe(stack.deploy, Effect.exit);
+      assert(Exit.isFailure(clash));
+      expect(Cause.pretty(clash.cause)).toContain("bound to this host as Uploads_string");
+    }),
+  );
+
+  test.provider("names that differ in punctuation can't share one variable", (stack) =>
+    Effect.gen(function* () {
+      const clash = yield* Effect.gen(function* () {
+        const east = yield* bucket("East");
+        const west = yield* bucket("West");
+        return yield* hostReading(
+          Output.named(east.string, "CAPTURED-MODE"),
+          Output.named(west.string, "CAPTURED_MODE"),
+        );
+      }).pipe(stack.deploy, Effect.exit);
+      assert(Exit.isFailure(clash));
+      expect(Cause.pretty(clash.cause)).toContain("bound to this host as CAPTURED_MODE");
+    }),
+  );
+
+  test.provider("one Output read twice and a renamed one still deploy", (stack) =>
+    Effect.gen(function* () {
+      const host = Effect.gen(function* () {
+        const east = yield* bucket("East");
+        const west = yield* bucket("West");
+        return yield* hostReading(
+          east.string,
+          east.string,
+          east.string.pipe(Output.map((region) => region.toUpperCase())),
+          Output.named(west.string, "CAPTURED_MODE"),
+        );
+      });
+      expect((yield* stack.deploy(host)).mode).toBe("West");
+      expect(actionOfPlan(yield* stack.plan(host), "Host")).toBe("noop");
     }),
   );
 });
