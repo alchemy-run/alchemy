@@ -4,6 +4,7 @@ export * from "./DurableObjectChatPersistence.ts";
 export * from "./Evaluation.ts";
 export * from "./Gateway.ts";
 export * from "./GatewayDynamicRouting.ts";
+export * from "./GatewayPolicy.ts";
 export * from "./GatewayProvider.ts";
 export * from "./LanguageModel.ts";
 export * from "./Model.ts";
