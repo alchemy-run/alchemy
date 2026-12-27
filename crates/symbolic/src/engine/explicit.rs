@@ -58,6 +58,44 @@ struct Task {
     again: Option<Arc<Again>>,
 }
 
+/// A reaction as the models it waits in hold it: one for all of them, and its number worked
+/// out once. How many wait grows as a search goes on, and each step leaves all but one be.
+#[derive(Clone)]
+struct Held {
+    task: Arc<Task>,
+    print: u128,
+}
+
+impl From<Task> for Held {
+    fn from(task: Task) -> Self {
+        let print = print_of(&task);
+        Held {
+            task: Arc::new(task),
+            print,
+        }
+    }
+}
+
+impl std::ops::Deref for Held {
+    type Target = Task;
+    fn deref(&self) -> &Task {
+        &self.task
+    }
+}
+
+impl PartialEq for Held {
+    fn eq(&self, other: &Self) -> bool {
+        self.print == other.print && self.task == other.task
+    }
+}
+impl Eq for Held {}
+
+impl std::hash::Hash for Held {
+    fn hash<H: std::hash::Hasher>(&self, into: &mut H) {
+        self.print.hash(into);
+    }
+}
+
 /// What is run a second time, and which commands were taken the first: a command's id comes
 /// from the delivery or the step and its place in it, so the instance that took one then
 /// does nothing more now.
@@ -86,7 +124,7 @@ pub(super) struct State {
     /// By aggregate and id, in order: the same model is the same value however it was reached.
     /// Each is held by every model it is the same in: a step copies the one it changes.
     instances: Vec<Arc<Instance>>,
-    tasks: Vec<Task>,
+    tasks: Vec<Held>,
     /// The saga runs that have started, each once.
     started: Vec<(Sym, Arc<str>)>,
     /// What each saga's run was given, by saga, key and name: the first of each stands.
@@ -604,7 +642,7 @@ impl Host for Step<'_> {
                     .iter()
                     .position(|one| one.name == saga)
                     .ok_or_else(|| no(format!("{} is not one of the model's sagas", names.text(saga))))?;
-            self.state.tasks.push(Task {
+            self.state.tasks.push(Held::from(Task {
                 by: by as u32,
                 key: key.clone(),
                 source: Arc::from(""),
@@ -612,7 +650,7 @@ impl Host for Step<'_> {
                 journal: Arc::new(Vec::new()),
                 waiting: None,
                 again: None,
-            });
+            }));
         }
         Ok(Value::Undef)
     }
@@ -754,22 +792,25 @@ fn reactor(model: &Model, task: &Task) -> Sym {
     }
 }
 
-/// Whether a reaction waits for its turn. A policy runs what comes to one key one at a time,
+/// Which reactions wait for their turn. A policy runs what comes to one key one at a time,
 /// and what one instance recorded in the order it did: what two instances recorded comes to
 /// a key in any order. Nothing keeps two keys, or two policies, from running at once.
-fn queued(model: &Model, state: &State, index: usize) -> bool {
-    let task = &state.tasks[index];
-    if task.by as usize >= model.policies.len() {
-        return false;
+///
+/// They are in line, so what comes to one key of a policy is side by side, and what one
+/// instance recorded is within that.
+fn queued(model: &Model, state: &State) -> Vec<bool> {
+    let mut waits = Vec::with_capacity(state.tasks.len());
+    let alike = |one: &Held, two: &Held| reactor(model, one) == reactor(model, two) && one.key == two.key;
+    for line in state.tasks.chunk_by(alike) {
+        let is_policy = |task: &Held| (task.by as usize) < model.policies.len();
+        let begun = |task: &Held| !task.journal.is_empty() || task.again.is_some();
+        let running = line.iter().filter(|task| begun(task)).count();
+        for (at, task) in line.iter().enumerate() {
+            let after = at > 0 && line[at - 1].source == task.source;
+            waits.push(is_policy(task) && (after || running > usize::from(begun(task))));
+        }
     }
-    state.tasks.iter().enumerate().any(|(at, other)| {
-        at != index
-            && other.key == task.key
-            && reactor(model, other) == reactor(model, task)
-            && ((at < index && other.source == task.source)
-                || !other.journal.is_empty()
-                || other.again.is_some())
-    })
+    waits
 }
 
 /// Queue each policy that reacts to an event, under each key it goes to.
@@ -833,7 +874,7 @@ fn react(
                 waiting: None,
                 again: None,
             };
-            state.tasks.push(task);
+            state.tasks.push(task.into());
         }
     }
     Ok(())
@@ -2254,12 +2295,15 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
             let mut journal = task.journal.as_ref().clone();
             journal.extend(added.iter().cloned());
             journal.truncate(began);
-            other.tasks[index].journal = Arc::new(journal);
-            other.tasks[index].waiting = None;
-            other.tasks[index].again = Some(Arc::new(Again {
-                step: Some(step),
-                took,
-            }));
+            other.tasks[index] = Held::from(Task {
+                journal: Arc::new(journal),
+                waiting: None,
+                again: Some(Arc::new(Again {
+                    step: Some(step),
+                    took,
+                })),
+                ..Task::clone(task)
+            });
             other.reran = true;
             Some(other)
         }
@@ -2268,11 +2312,16 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
     let extended = |next: &mut State, waiting: Option<Arc<str>>| {
         let mut journal = task.journal.as_ref().clone();
         journal.extend(added.iter().cloned());
-        next.tasks[index].journal = Arc::new(journal);
-        next.tasks[index].waiting = waiting;
-        if settled {
-            next.tasks[index].again = None;
-        }
+        next.tasks[index] = Held::from(Task {
+            journal: Arc::new(journal),
+            waiting,
+            again: if settled {
+                None
+            } else {
+                next.tasks[index].again.clone()
+            },
+            ..Task::clone(task)
+        });
     };
     match ran {
         Err(Stop::Suspend) => extended(&mut next, None),
@@ -2289,12 +2338,12 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
                 let mut other = next.clone();
                 other.tasks.insert(
                     index,
-                    Task {
+                    Held::from(Task {
                         journal: Arc::new(Vec::new()),
                         waiting: None,
                         again: Some(Arc::new(Again { step: None, took })),
-                        ..done
-                    },
+                        ..Task::clone(&done)
+                    }),
                 );
                 return Stepped::Moved(Box::new(next), Some(Box::new(other)), saw);
             }
@@ -2310,8 +2359,7 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
 /// The model is gone over once, and each word of it is mixed into both numbers, each its
 /// own way: going over it is most of what a number costs, and a second time for a second
 /// number was a third of a search's time.
-fn print_of(state: &State) -> u128 {
-    use std::hash::Hash;
+fn print_of(state: &impl std::hash::Hash) -> u128 {
     let mut both = Twofold::default();
     state.hash(&mut both);
     both.print()
@@ -2671,8 +2719,8 @@ impl Search<'_> {
         let waiting: Vec<bool> = state
             .tasks
             .iter()
-            .enumerate()
-            .map(|(at, task)| !ready(model, state, task) || queued(model, state, at))
+            .zip(queued(model, state))
+            .map(|(task, waits)| waits || !ready(model, state, task))
             .collect();
         // Nothing is left to react, and every view holds what it has been given.
         if waiting.iter().all(|waits| *waits) && state.behind.is_empty() {
@@ -2891,7 +2939,7 @@ impl Search<'_> {
                     waiting: None,
                     again: None,
                 };
-                next.tasks.push(task);
+                next.tasks.push(task.into());
                 out.next.push((
                     next,
                     Arc::from(format!("  ▶ {} on {key}", program.names.text(saga.name))),
