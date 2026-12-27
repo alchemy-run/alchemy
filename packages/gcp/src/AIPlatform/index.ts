@@ -6,6 +6,8 @@ export * from "./CancelTrainingPipeline.ts";
 export * from "./CancelTrainingPipelineHttp.ts";
 export * from "./CreateMessage.ts";
 export * from "./CreateMessageHttp.ts";
+export * from "./CreateResponse.ts";
+export * from "./CreateResponseHttp.ts";
 export * from "./CustomJob.ts";
 export * from "./DataLabelingJob.ts";
 export * from "./Dataset.ts";
