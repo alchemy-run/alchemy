@@ -1,6 +1,7 @@
 import type * as runtime from "@cloudflare/workers-types";
 import * as Output from "alchemy/Output";
 import { defaultProviderMode, type ProviderMode } from "alchemy/ProviderMode";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,7 +23,7 @@ export const ConnectBinding = Layer.effect(
           bindings: [
             {
               type: "hyperdrive",
-              name: connection.LogicalId,
+              name: bindingName(connection),
               id: connection.hyperdriveId as unknown as string,
             },
           ],
@@ -31,7 +32,7 @@ export const ConnectBinding = Layer.effect(
       }
 
       const hd = Effect.sync(
-        () => (env as Record<string, runtime.Hyperdrive>)[connection.LogicalId]!,
+        () => (env as Record<string, runtime.Hyperdrive>)[bindingName(connection)]!,
       );
 
       return {

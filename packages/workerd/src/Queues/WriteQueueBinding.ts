@@ -1,3 +1,4 @@
+import { bindingName } from "alchemy/Util/BindingName";
 import { makeQueueHelpers, makeWriteQueueClient } from "alchemy/Workers/Workerd/Queues";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +13,7 @@ export const WriteQueueBinding = Layer.effect(
     makeNativeBinding({
       binding: (queue: Queue) => ({
         type: "queue",
-        name: queue.LogicalId,
+        name: bindingName(queue),
         queue: queue.queueName,
       }),
       makeClient: (env, name) => makeWriteQueueClient(makeQueueHelpers(env, name)),

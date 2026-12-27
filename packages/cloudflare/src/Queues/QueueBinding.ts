@@ -1,3 +1,4 @@
+import { bindingName } from "alchemy/Util/BindingName";
 import { makeQueueHelpers as makeWorkerdQueueHelpers } from "alchemy/Workers/Workerd/Queues";
 import * as Effect from "effect/Effect";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -41,7 +42,7 @@ export const makeQueueBinding = <Client>(options: {
           bindings: [
             {
               type: "queue",
-              name: queue.LogicalId,
+              name: bindingName(queue),
               queueName: queue.queueName,
               // Alchemy-only mode discriminator for dev (stripped before
               // upload): a `dev:` id keeps the local broker, a real id
@@ -58,4 +59,4 @@ export const makeQueueBinding = <Client>(options: {
   });
 
 export const makeQueueHelpers = (env: Record<string, any>, queue: Queue) =>
-  makeWorkerdQueueHelpers(env, queue.LogicalId);
+  makeWorkerdQueueHelpers(env, bindingName(queue));

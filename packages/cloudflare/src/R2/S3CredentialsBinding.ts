@@ -55,7 +55,7 @@ export const bindS3Credentials = Effect.fn(function* (
   // One binding id per bucket + access level: bindings sharing an id
   // collapse to one, which would drop a write grant when a read binding
   // targets the same bucket (and vice versa).
-  yield* token.bind`Cloudflare.R2.S3Credentials(${bucket.LogicalId}, ${access})`({
+  yield* token.bind`Cloudflare.R2.S3Credentials(${bucket}, ${access})`({
     policies: [
       Output.all(bucket.bucketName, bucket.jurisdiction).pipe(
         Output.map(([bucketName, jurisdiction]) =>

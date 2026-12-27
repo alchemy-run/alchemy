@@ -1,6 +1,7 @@
 import type * as Output from "alchemy/Output";
 import { defaultProviderMode, remote, type ProviderMode } from "alchemy/ProviderMode";
 import { Random } from "alchemy/Random";
+import { bindingName } from "alchemy/Util/BindingName";
 /**
  * Dev-mode remote-producer shim for `Alchemy.remote()` queues.
  *
@@ -174,8 +175,8 @@ export const maybeQueueShim = Effect.fn(function* (
   if (hostMode !== "local" || queueMode !== "live") {
     return undefined;
   }
-  const token = yield* Random(`${queue.LogicalId}ShimToken`);
-  const shim = yield* Worker(`${queue.LogicalId}Shim`, {
+  const token = yield* Random(`${bindingName(queue)}ShimToken`);
+  const shim = yield* Worker(`${bindingName(queue)}Shim`, {
     script: QUEUE_SHIM_SCRIPT,
     env: {
       QUEUE: queue,

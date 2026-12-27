@@ -46,7 +46,7 @@ export const makeK2HttpAuth = Effect.gen(function* () {
     const token = yield* Token(`${self.LogicalId}Token`);
     if (!globalThis.__ALCHEMY_RUNTIME__) {
       const { accountId } = yield* CloudflareEnvironment.current;
-      yield* token.bind`${resource.LogicalId}`({
+      yield* token.bind`${resource}`({
         policies: [
           {
             effect: "allow",

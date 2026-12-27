@@ -33,7 +33,7 @@ export const makeHttpKVNamespaceBinding = <Client>(options: {
       const token = yield* Token(`${self.LogicalId}Token`);
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const { accountId } = yield* CloudflareEnvironment.current;
-        yield* token.bind`${namespace.LogicalId}`({
+        yield* token.bind`${namespace}`({
           policies: [
             {
               effect: "allow",

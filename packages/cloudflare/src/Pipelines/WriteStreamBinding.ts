@@ -1,3 +1,4 @@
+import { bindingName } from "alchemy/Util/BindingName";
 import type { Pipeline } from "cloudflare:pipelines";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -38,7 +39,7 @@ export const WriteStreamBinding = Layer.effect(
           bindings: [
             {
               type: "pipelines",
-              name: stream.LogicalId,
+              name: bindingName(stream),
               // A stream is bound by id; a legacy pipeline by name (the
               // API identifier of the legacy generation).
               pipeline: isLegacyPipeline(stream) ? stream.name : stream.streamId,
@@ -57,7 +58,7 @@ export const makeWriteStreamClient = (
   env: Record<string, any>,
   stream: Stream<any> | LegacyPipeline,
 ): WriteStreamClient<any> => {
-  const raw = Effect.sync(() => (env as Record<string, Pipeline>)[stream.LogicalId]!);
+  const raw = Effect.sync(() => (env as Record<string, Pipeline>)[bindingName(stream)]!);
   return makeStreamClient({
     schema: recordSchemaOf(stream),
     raw,

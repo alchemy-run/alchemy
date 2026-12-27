@@ -1,3 +1,4 @@
+import { bindingName } from "alchemy/Util/BindingName";
 import { makeKVNamespaceHelpers, makeReadWriteKVClient } from "alchemy/Workers/Workerd/KV";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +13,7 @@ export const ReadWriteNamespaceBinding = Layer.effect(
     makeNativeBinding({
       binding: (namespace: Namespace) => ({
         type: "kv_namespace",
-        name: namespace.LogicalId,
+        name: bindingName(namespace),
         namespace: namespace.namespaceName,
       }),
       makeClient: (env, name) => makeReadWriteKVClient(makeKVNamespaceHelpers(env, name)),

@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -22,14 +23,14 @@ export const QueryGatewayBinding = Layer.effect(
           bindings: [
             {
               type: "ai",
-              name: gateway.LogicalId,
+              name: bindingName(gateway),
             },
           ],
         });
       }
 
       const gatewayIdAccessor = yield* gateway.gatewayId;
-      const ai = Effect.sync(() => (env as Record<string, Ai>)[gateway.LogicalId]!);
+      const ai = Effect.sync(() => (env as Record<string, Ai>)[bindingName(gateway)]!);
       const runtimeGateway = yield* Effect.zip(ai, gatewayIdAccessor).pipe(
         Effect.map(([ai, gatewayId]) => ai.gateway(gatewayId)),
         Effect.cached,

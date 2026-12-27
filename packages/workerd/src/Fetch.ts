@@ -1,6 +1,7 @@
 import type * as runtime from "@cloudflare/workers-types";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bindingName } from "alchemy/Util/BindingName";
 import { fetchWithFetcher } from "alchemy/Workers/Workerd/FetcherRequest";
 import * as Effect from "effect/Effect";
 import type * as HttpClientError from "effect/http/HttpClientError";
@@ -68,12 +69,12 @@ export const FetchBinding = Layer.effect(
     return Effect.fn(function* (worker: Worker) {
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* host.bind`${worker}`({
-          bindings: [{ type: "service", name: worker.LogicalId, service: worker.workerName }],
+          bindings: [{ type: "service", name: bindingName(worker), service: worker.workerName }],
         });
       }
       // Lazy — the binding is not in `env` until the Worker runs.
       const fetcher = Effect.sync(
-        () => (env as Record<string, runtime.Fetcher>)[worker.LogicalId]!,
+        () => (env as Record<string, runtime.Fetcher>)[bindingName(worker)]!,
       ) as Effect.Effect<runtime.Fetcher, never, RuntimeContext>;
 
       return (request: HttpClientRequest.HttpClientRequest) =>

@@ -26,7 +26,7 @@ import type * as scheduler from "@distilled.cloud/aws/scheduler";
 import * as Binding from "alchemy/Binding";
 import type { InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
-import type { ResourceLike } from "alchemy/Resource";
+import { isHostResource, type ResourceLike } from "alchemy/Resource";
 import { readEnvString } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
@@ -366,7 +366,7 @@ export const makeScheduleWriteHttpBinding = <
       const host = yield* Binding.Host;
       // A Function can't bind its own ARN into its env (a cycle). Calling
       // back into the host is what `Alchemy.makeCallback` is for.
-      if (!isQueue(target) && host !== undefined && host.LogicalId === target.LogicalId) {
+      if (!isQueue(target) && host !== undefined && (yield* isHostResource(target, host))) {
         return yield* Effect.die(
           new ScheduleTargetIsHostError({
             message: `${options.tag} can't target "${host.LogicalId}", the Function it runs in. Use Alchemy.makeCallback with AWS.Scheduler.SchedulerCallbacks to call this Function back later.`,

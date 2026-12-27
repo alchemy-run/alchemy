@@ -1,4 +1,5 @@
 import type * as runtime from "@cloudflare/workers-types";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -20,7 +21,7 @@ export const QuerySearchBinding = Layer.effect(
           bindings: [
             {
               type: "ai_search",
-              name: instance.LogicalId,
+              name: bindingName(instance),
               instanceName: instance.instanceId,
               namespace: instance.namespace,
             },
@@ -29,7 +30,7 @@ export const QuerySearchBinding = Layer.effect(
       }
 
       const rawEff = Effect.sync(
-        () => (env as Record<string, runtime.AiSearchInstance>)[instance.LogicalId]!,
+        () => (env as Record<string, runtime.AiSearchInstance>)[bindingName(instance)]!,
       );
       return makeClient(rawEff);
     });

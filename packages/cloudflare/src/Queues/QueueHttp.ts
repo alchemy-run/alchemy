@@ -50,7 +50,7 @@ export const makeHttpQueueBinding = <Client>(options: {
       const token = yield* Token(`${self.LogicalId}Token`);
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const { accountId } = yield* CloudflareEnvironment.current;
-        yield* token.bind`${queue.LogicalId}`({
+        yield* token.bind`${queue}`({
           policies: [
             {
               effect: "allow",

@@ -2,6 +2,7 @@ import { DEFAULT_REGION } from "@distilled.cloud/archil/Credentials";
 import * as Binding from "alchemy/Binding";
 import type { MountBinding, MountCapability } from "alchemy/Mount";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -422,7 +423,7 @@ export const MountDiskLive = Layer.effect(
       if (host?.Type === "Archil.Sandbox") {
         // The sandbox mounts the disk itself: add it to the sandbox's mounts.
         if (!globalThis.__ALCHEMY_RUNTIME__) {
-          yield* host.bind(`Archil.MountDisk(${disk.LogicalId})`, {
+          yield* host.bind(`Archil.MountDisk(${bindingName(disk)})`, {
             mounts: [
               {
                 diskId: disk.diskId,

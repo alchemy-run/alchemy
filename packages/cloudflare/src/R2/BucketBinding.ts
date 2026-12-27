@@ -1,4 +1,5 @@
 import * as Output from "alchemy/Output";
+import { bindingName } from "alchemy/Util/BindingName";
 import { makeR2BucketHelpers } from "alchemy/Workers/Workerd/R2";
 import * as Effect from "effect/Effect";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
@@ -24,7 +25,7 @@ export const makeBucketBinding = <Client>(options: {
           bindings: [
             {
               type: "r2_bucket",
-              name: bucket.LogicalId,
+              name: bindingName(bucket),
               bucketName: bucket.bucketName,
               jurisdiction: bucket.jurisdiction.pipe(
                 Output.map((jurisdiction) =>
@@ -43,4 +44,4 @@ export const makeBucketBinding = <Client>(options: {
 export { fromRuntimeError, makeR2ObjectWrappers } from "alchemy/Workers/Workerd/R2";
 
 export const makeHelpers = (env: Record<string, any>, bucket: Bucket) =>
-  makeR2BucketHelpers(env, bucket.LogicalId);
+  makeR2BucketHelpers(env, bindingName(bucket));

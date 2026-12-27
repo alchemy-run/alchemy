@@ -1,6 +1,7 @@
 import type * as runtime from "@cloudflare/workers-types";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
@@ -27,7 +28,7 @@ export const FetchBinding = Layer.effect(
             bindings: [
               {
                 type: "mtls_certificate",
-                name: certificate.LogicalId,
+                name: bindingName(certificate),
                 certificateId: certificate.mtlsCertificateId,
               },
             ],
@@ -36,7 +37,7 @@ export const FetchBinding = Layer.effect(
       }
       // Lazy: `WorkerEnvironment` bindings are only populated at runtime.
       const fetcher = Effect.sync(
-        () => (env as Record<string, runtime.Fetcher>)[certificate.LogicalId]!,
+        () => (env as Record<string, runtime.Fetcher>)[bindingName(certificate)]!,
       ) as Effect.Effect<runtime.Fetcher, never, RuntimeContext>;
 
       return (request: HttpClientRequest.HttpClientRequest) =>

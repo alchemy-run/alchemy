@@ -1,4 +1,5 @@
 import type { Output as OutputType } from "alchemy/Output";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import * as AWSBindings from "../AWSBindings.ts";
 import type { Function } from "./Function.ts";
@@ -53,7 +54,7 @@ export const makeFunctionHttpBinding = <I extends { FunctionName?: string }, A, 
           // expression's source text), with a readable key; typed like the
           // iterator, whose RuntimeContext the host always provides.
           // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the host provides RuntimeContext at runtime
-          yield* target.bind(`${func.LogicalId}.qualifiedArn`) as Effect.Effect<
+          yield* target.bind(`${bindingName(func)}.qualifiedArn`) as Effect.Effect<
             Effect.Effect<string>
           >
         : yield* func.functionArn;

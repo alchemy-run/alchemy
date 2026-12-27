@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import { expectUrlContains } from "../Utils/Http.ts";
+import { refStageBindings } from "./fixtures/ref-stage-bindings/suite.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -303,3 +304,17 @@ for (const [name, prefix, before] of cycleScenarios) {
     },
   );
 }
+
+/**
+ * A ref keeps its target's logical id, so a resource and its ref from another
+ * stage used to share one binding: a Worker reading both only ever reached one
+ * of them (#2879).
+ */
+test.provider(
+  "a resource and its ref from another stage keep separate bindings",
+  (scratch) => refStageBindings(scratch, { dev: false }),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 300_000,
+  },
+);

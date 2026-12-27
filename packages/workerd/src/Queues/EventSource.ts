@@ -1,4 +1,5 @@
 import * as Namespace from "alchemy/Namespace";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as DurationUtil from "alchemy/Util/Duration";
 import { listenQueue, type QueueMessage } from "alchemy/Workers/Workerd/EventSources";
 import * as Context from "effect/Context";
@@ -138,7 +139,7 @@ export const EventSourceLive = Layer.effect(
             : props.deadLetterQueue?.queueName;
         yield* Namespace.push(
           host.LogicalId,
-          host.bind(`Consumer(${queue.LogicalId})`, {
+          host.bind(`Consumer(${bindingName(queue)})`, {
             queueConsumers: [
               {
                 queue: queue.queueName,
