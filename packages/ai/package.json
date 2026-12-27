@@ -139,6 +139,7 @@
         "default": "./lib/Rivet/index.js"
       },
       "./AWS/internal/*": null,
+      "./Cloudflare/internal/*": null,
       "./internal/*": null,
       "./*": {
         "types": "./lib/*.d.ts",

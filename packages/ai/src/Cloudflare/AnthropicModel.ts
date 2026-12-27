@@ -4,18 +4,16 @@
  * @module
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
-import type * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import type { AnthropicParameters } from "../internal/anthropic.ts";
 import { loadAnthropic } from "../internal/loadProvider.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
+import { type ApiKey, throughGateway } from "./internal/gateway.ts";
 
 /** An Anthropic API key, or the `Config` that reads one. */
-export type AnthropicApiKey = Config.Config<Redacted.Redacted<string>> | Redacted.Redacted<string>;
+export type AnthropicApiKey = ApiKey;
 
 /** Which Claude answers, through which gateway, and with what parameters. */
 export interface AnthropicModelOptions<
@@ -47,14 +45,6 @@ export interface AnthropicModelOptions<
    */
   readonly parameters?: AnthropicParameters;
 }
-
-/** The key itself. Only one read from `Config` can fail. */
-const readKey = <Key extends AnthropicApiKey | undefined>(key: AnthropicApiKey | undefined) =>
-  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the error is there exactly when the key is a Config
-  (key === undefined || Redacted.isRedacted(key) ? Effect.succeed(key) : key) as Effect.Effect<
-    Redacted.Redacted<string> | undefined,
-    Key extends Config.Config<unknown> ? Config.ConfigError : never
-  >;
 
 /**
  * Back a model with one of Anthropic's, through a Cloudflare AI Gateway. It
@@ -121,29 +111,14 @@ export const AnthropicModel = <
   Layer.unwrap(
     Effect.gen(function* () {
       const { hostedLanguageModel } = yield* loadAnthropic("AICloudflare.AnthropicModel");
-      // Read here, while the runtime is constructed: that is what binds the secret.
-      const key = yield* readKey<Key>(apiKey);
-      const client = yield* Cloudflare.AI.QueryGateway(yield* gateway);
-      const claude = Layer.unwrap(
-        Effect.context<RuntimeContext>().pipe(
-          Effect.map((runtime) =>
-            hostedLanguageModel(id, parameters, ({ body, headers }) =>
-              client
-                .run({
-                  provider: "anthropic",
-                  endpoint: "v1/messages",
-                  headers: {
-                    "content-type": "application/json",
-                    ...headers,
-                    ...(key === undefined ? {} : { "x-api-key": Redacted.value(key) }),
-                  },
-                  query: JSON.parse(body) as unknown,
-                })
-                .pipe(Effect.provide(runtime)),
-            ),
-          ),
-        ),
-      );
+      const claude = yield* throughGateway<Key, E, R>({
+        gateway,
+        apiKey,
+        provider: "anthropic",
+        endpoint: "v1/messages",
+        authorize: (key) => ({ "x-api-key": key }),
+        make: (send) => hostedLanguageModel(id, parameters, send),
+      });
       return model.layer(claude, harness);
     }),
   ).pipe(Layer.provide(Cloudflare.AI.QueryGatewayBinding));
