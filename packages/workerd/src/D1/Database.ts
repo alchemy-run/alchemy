@@ -28,8 +28,8 @@ export interface DatabaseProps {
    * can't be edited or removed.
    *
    * On D1's SQLite, `source` can select a custom Drizzle journal table
-   * (`{ tool: "drizzle", table }`) or a Prisma/wrangler journal; a drizzle
-   * `schema` does not apply to SQLite.
+   * (`{ table }`) or a Prisma/wrangler journal; a drizzle `schema` does
+   * not apply to SQLite.
    */
   migrations?: MigrationsInput;
 }

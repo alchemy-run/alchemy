@@ -96,7 +96,7 @@ export type { SqlMigrationsInput } from "@alchemy.run/sql/Migrations/EmbeddedCap
  * const migrations = yield* Cloudflare.SqlMigrations({
  *   dir: "./drizzle",
  *   table: "app_migrations",
- *   source: { tool: "drizzle", table: "custom_journal" },
+ *   source: { table: "custom_journal" },
  * });
  * ```
  *

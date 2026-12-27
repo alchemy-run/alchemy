@@ -54,9 +54,9 @@ export type MigrationsInput =
       table?: string;
       /**
        * Adopt history from a specific migration tool's journal instead of
-       * auto-detecting. Drizzle accepts `schema` (PostgreSQL and T-SQL) and
-       * `table` (PostgreSQL, T-SQL, MySQL, and SQLite); Prisma and wrangler
-       * select their own journals.
+       * auto-detecting. A source without `tool` is Drizzle; Drizzle accepts
+       * `schema` (PostgreSQL and T-SQL) and `table` (PostgreSQL, T-SQL,
+       * MySQL, and SQLite). Prisma and wrangler select their own journals.
        */
       source?: MigrationSource;
     }

@@ -20,7 +20,7 @@ export interface DurableObjectMigrations {
    * Table Drizzle's own migrator records applied migrations in. Only
    * configures Drizzle's migrator for a `migrations.js` bundle; with
    * `Cloudflare.SqlMigrations`, name the custom journal with
-   * `source: { tool: "drizzle", table }` in `SqlMigrations` instead.
+   * `source: { table }` in `SqlMigrations` instead.
    */
   readonly migrationsTable?: string | undefined;
 }
@@ -33,7 +33,7 @@ export interface DurableObjectConfig<
    * from `Cloudflare.SqlMigrations(dir)`: SQL is read during construction
    * and applied with Alchemy's `__alchemy_migrations` bookkeeping. With
    * `Cloudflare.SqlMigrations`, a custom Drizzle journal table is named
-   * with `source: { tool: "drizzle", table }` in `SqlMigrations`;
+   * with `source: { table }` in `SqlMigrations`;
    * `migrationsTable` on a `migrations.js` bundle only configures Drizzle's
    * own migrator.
    * The generated Drizzle `migrations.js` input remains supported and uses

@@ -10,12 +10,14 @@ import type { DrizzleSourceOptions } from "@alchemy.run/sql/Migrations";
  *   dir: "./drizzle",
  *   table: "__alchemy_migrations",
  *   source: {
- *     tool: "drizzle",
  *     schema: "app_migrations",
  *     table: "custom_journal",
  *   },
  * };
  * ```
+ *
+ * The tool is inferred from this type, so `source` only names the Drizzle
+ * journal location.
  */
 export type MigrationInput = {
   /** Directory containing the migration files. */
@@ -23,5 +25,5 @@ export type MigrationInput = {
   /** Override the applied-migrations table name. */
   table?: string;
   /** The Drizzle journal to adopt. */
-  source: { tool: "drizzle" } & DrizzleSourceOptions;
+  source?: DrizzleSourceOptions;
 };

@@ -177,7 +177,6 @@ migrations: {
   dir: "./drizzle",
   table: "my_migrations", // Alchemy's bookkeeping table
   source: {
-    tool: "drizzle",
     schema: "app_migrations", // drizzle journal schema (PostgreSQL and SQL Server)
     table: "custom_journal", // drizzle journal table
   },
@@ -185,10 +184,11 @@ migrations: {
 ```
 
 `table` is the table Alchemy writes its own bookkeeping to; `source`
-names the migration tool and journal to adopt. `source` can also select
-`{ tool: "prisma" }` or `{ tool: "wrangler" }`; omitting it auto-detects
-Drizzle, Prisma, and wrangler. Drizzle-specific options live in
-`Drizzle.MigrationInput` from `@alchemy.run/drizzle`.
+names the journal to adopt. A `source` without `tool` is Drizzle;
+`source` can also select `{ tool: "prisma" }` or `{ tool: "wrangler" }`.
+Omitting `source` auto-detects Drizzle, Prisma, and wrangler.
+Drizzle-specific options live in `Drizzle.MigrationInput` from
+`@alchemy.run/drizzle`.
 
 Only that journal is then read during the initial adoption. If it is
 missing or isn't the selected tool's journal, the deploy fails with
@@ -311,7 +311,7 @@ Drizzle journal table to adopt:
 const migrations = yield* Cloudflare.SqlMigrations({
   dir: "./drizzle",
   table: "app_migrations", // default: "__alchemy_migrations"
-  source: { tool: "drizzle", table: "custom_journal" }, // Drizzle journal table to adopt (SQLite)
+  source: { table: "custom_journal" }, // Drizzle journal table to adopt (SQLite)
 });
 ```
 
@@ -340,7 +340,7 @@ Adoption is one-way: keep the historical SQL files and use only Alchemy's
 migrator afterward; the old table stays frozen. Changing `migrationsTable`
 on a `migrations.js` bundle only configures Drizzle's own migrator; it does
 not switch engines or convert history. With `Cloudflare.SqlMigrations`, name
-a custom Drizzle journal with `source: { tool: "drizzle", table }`.
+a custom Drizzle journal with `source: { table }`.
 
 ### Upgrade legacy Drizzle files
 

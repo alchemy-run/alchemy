@@ -175,7 +175,7 @@ const migrations = yield* Cloudflare.SqlMigrations({
 const migrations = yield* Cloudflare.SqlMigrations({
   dir: "./drizzle",
   table: "app_migrations",
-  source: { tool: "drizzle", table: "custom_journal" },
+  source: { table: "custom_journal" },
 });
 ```
 
@@ -221,7 +221,7 @@ __drizzle_migrations → copy matching history → __alchemy_migrations
 ```
 
 :::caution[One-way adoption]
-Keep every historical SQL file and stop using Drizzle's migrator after adoption. Missing matches fail with `MigrationHistoryConflictError`. `migrationsTable` on a `migrations.js` bundle only configures Drizzle's own migrator; it does not switch engines or convert history. With `Cloudflare.SqlMigrations`, name a custom Drizzle journal with `source: { tool: "drizzle", table }` instead. If the configured journal is the same table as the destination and that table does not exist yet, it is created and the migrations are applied (fresh bootstrap).
+Keep every historical SQL file and stop using Drizzle's migrator after adoption. Missing matches fail with `MigrationHistoryConflictError`. `migrationsTable` on a `migrations.js` bundle only configures Drizzle's own migrator; it does not switch engines or convert history. With `Cloudflare.SqlMigrations`, name a custom Drizzle journal with `source: { table }` instead. If the configured journal is the same table as the destination and that table does not exist yet, it is created and the migrations are applied (fresh bootstrap).
 :::
 
 For the legacy `meta/_journal.json` layout, upgrade before planning:
@@ -240,7 +240,7 @@ drizzle-orm 1.0 does.
 
 If drizzle kept its journal under a custom `migrationsTable` (or
 `migrationsSchema` on PostgreSQL and SQL Server), select it with
-`source: { tool: "drizzle", table, schema }` when adopting; see
+`source: { table, schema }` when adopting; see
 [Adopting an existing database](/sql/effect-sql/migrations#adopting-an-existing-database).
 Durable Objects run SQLite, so only `table` applies there.
 

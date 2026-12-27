@@ -132,7 +132,7 @@ describe("postgres drizzle adoption from a custom journal location (#4828)", (it
           resolved: {
             dir: fixturesDir,
             table: "__alchemy_migrations",
-            source: { tool: "drizzle", schema: "app_migrations" },
+            source: { schema: "app_migrations" },
           },
           executor: pg.executor,
         });
@@ -1066,6 +1066,8 @@ describe("drizzle options public API (#4828)", (it) => {
           schema: "app_migrations",
           table: "custom_journal",
         });
+        const inferred: MigrationSource = options;
+        expect(inferred).toEqual(options);
       }),
     { tags: ["unit", "local"] },
   );
@@ -1077,7 +1079,7 @@ describe("drizzle options public API (#4828)", (it) => {
         const input: DrizzleMigrationInput = {
           dir: "./drizzle",
           table: "__alchemy_migrations",
-          source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
+          source: { schema: "app_migrations", table: "custom_journal" },
         };
         const generic: MigrationsInput = input;
         expect(generic).toEqual(input);
@@ -1103,7 +1105,7 @@ describe("drizzle options public API (#4828)", (it) => {
         const input = normalizeMigrationsInput({
           dir,
           table: "__alchemy_migrations",
-          source: { tool: "drizzle", table: "my_journal" },
+          source: { table: "my_journal" },
         });
         const run = yield* runMigrations({
           input,
@@ -1113,7 +1115,7 @@ describe("drizzle options public API (#4828)", (it) => {
         expect(run.resolved).toEqual({
           dir,
           table: "__alchemy_migrations",
-          source: { tool: "drizzle", table: "my_journal" },
+          source: { table: "my_journal" },
         });
         expect(run.hashes).toEqual(yield* hashMigrations(dir));
         const ours = rowsOf(db, "__alchemy_migrations");

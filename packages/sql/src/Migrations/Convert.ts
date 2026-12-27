@@ -62,11 +62,20 @@ export interface DrizzleSourceOptions {
   table?: string;
 }
 
-/** The migration tool whose journal to adopt. */
+/**
+ * The migration tool whose journal to adopt. A source without a `tool` is
+ * drizzle, so `Drizzle.MigrationInput` can narrow `source` to
+ * `DrizzleSourceOptions` without repeating `tool: "drizzle"`.
+ */
 export type MigrationSource =
-  | ({ tool: "drizzle" } & DrizzleSourceOptions)
+  | ({ tool?: "drizzle" } & DrizzleSourceOptions)
   | { tool: "prisma" }
   | { tool: "wrangler" };
+
+const isDrizzleSource = (
+  source: MigrationSource,
+): source is { tool?: "drizzle" } & DrizzleSourceOptions =>
+  source.tool === undefined || source.tool === "drizzle";
 
 /** Dialects where drizzle keeps its journal in a schema of its own. */
 const hasDrizzleJournalSchema = (dialect: SqlExecutor["dialect"]) =>
@@ -81,7 +90,7 @@ export const validateMigrationSourceNames = (
   source: MigrationSource | undefined,
 ): Effect.Effect<void, MigrationError> =>
   Effect.gen(function* () {
-    if (source?.tool !== "drizzle") return;
+    if (source === undefined || !isDrizzleSource(source)) return;
     if (source.schema !== undefined && source.schema.trim().length === 0) {
       return yield* new MigrationError({
         message: "`source.schema` must name the schema holding the drizzle journal; it is blank.",
@@ -110,7 +119,7 @@ export const validateMigrationSource = (
   Effect.gen(function* () {
     yield* validateMigrationSourceNames(source);
     if (source === undefined) return;
-    if (source.tool === "drizzle") {
+    if (isDrizzleSource(source)) {
       if (migrationTableId === "spanner") {
         return yield* new MigrationError({
           message:
@@ -347,15 +356,16 @@ const findWranglerHistory = (options: {
  *   and T-SQL) — drizzle's columns are Alchemy's columns, so rows copy
  *   verbatim. A drizzle-orm 0.x table records no name: each row is matched
  *   to a local record as drizzle-orm 1.0 upgrades that table (see
- *   `readDrizzleV0Rows`). A `source` of `{ tool: "drizzle", schema?, table? }`
- *   names a journal drizzle kept elsewhere (its `migrationsSchema` /
- *   `migrationsTable`); then only that journal is read, and a missing or
- *   incompatible one fails with `MigrationError` instead of falling back
- *   to the default location, Prisma, or wrangler. Drizzle does not support
- *   Cloud Spanner, so a drizzle source is rejected there. A journal that
- *   is the resolved Alchemy table itself is not foreign: it is adopted in
- *   place, and when that table does not exist yet it is created and the
- *   migrations are applied (fresh bootstrap).
+ *   `readDrizzleV0Rows`). A `source` of `{ schema?, table? }` (or
+ *   `{ tool: "drizzle", schema?, table? }`) names a journal drizzle kept
+ *   elsewhere (its `migrationsSchema` / `migrationsTable`); then only that
+ *   journal is read, and a missing or incompatible one fails with
+ *   `MigrationError` instead of falling back to the default location,
+ *   Prisma, or wrangler. Drizzle does not support Cloud Spanner, so a
+ *   drizzle source is rejected there. A journal that is the resolved
+ *   Alchemy table itself is not foreign: it is adopted in place, and when
+ *   that table does not exist yet it is created and the migrations are
+ *   applied (fresh bootstrap).
  * - prisma: `_prisma_migrations` — `migration_name`/`checksum` map to
  *   `name`/`hash` (both are sha256 of `migration.sql`). A failed migration
  *   (`finished_at IS NULL`, not rolled back) aborts the conversion: it must
@@ -385,7 +395,7 @@ export const findForeignHistory = (options: {
     const dialect = executor.dialect;
 
     if (source !== undefined) {
-      if (source.tool === "drizzle") {
+      if (isDrizzleSource(source)) {
         return yield* findDrizzleHistory({ executor, table, records, source });
       }
       if (source.tool === "prisma") {

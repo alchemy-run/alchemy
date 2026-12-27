@@ -22,8 +22,8 @@ export interface SqlMigrationSnapshot {
   readonly table: string;
   /**
    * Migration source to adopt on SQLite, when the journal is not at the
-   * default location. Durable Objects run SQLite, so only `table` applies
-   * to a drizzle source.
+   * default location. A source without `tool` is Drizzle; Durable Objects
+   * run SQLite, so only `table` applies to a drizzle source.
    */
   readonly source?: MigrationSource;
   /** Ordered SQL records, including their content hashes. */

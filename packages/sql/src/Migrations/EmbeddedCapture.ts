@@ -25,9 +25,10 @@ export type SqlMigrationsInput =
       /** Applied-migrations table. Defaults to `__alchemy_migrations`. */
       readonly table?: string;
       /**
-       * Migration source to adopt on SQLite. Durable Objects run SQLite, so
-       * a drizzle source can name a custom `table` but not `schema`; Prisma
-       * and wrangler sources are also supported.
+       * Migration source to adopt on SQLite. A source without `tool` is
+       * Drizzle; Durable Objects run SQLite, so a drizzle source can name a
+       * custom `table` but not `schema`. Prisma and wrangler sources are
+       * also supported.
        */
       readonly source?: MigrationSource;
     };
