@@ -283,9 +283,11 @@ export class Chime extends Domain.View("Chime", {
   },
 }) {}
 
+/** Files each chime under what the view held as it told of it. */
 export class Chimes extends Domain.Projection("Chimes", {
   from: [Chime],
-  key: Gate,
+  key: Schema.String,
+  keyOf: { Raised: ({ state }) => (state?.times === 1 ? "first" : "later") },
   on: [Raised],
 }) {}
 export const ChimesLive = Chimes.toLayer(Effect.succeed(() => Effect.void));
@@ -300,7 +302,7 @@ export class Drills extends Domain.Model("Drills", {
     // Whichever of the two is recorded last can be heard of first.
     TheHornIsNeverTheFirst: (drills) => drills.Rings.every((ring) => ring.event.times !== 1),
     TheHornIsNeverTheSecond: (drills) => drills.Rings.every((ring) => ring.event.times !== 2),
-    NorIsItsChimeTheFirst: (drills) => drills.Chimes.every((chime) => chime.state?.times !== 1),
+    NorIsItsChimeTheFirst: (drills) => drills.Chimes.every((chime) => chime.id !== "first"),
     // What is told is the same either way, whatever was held.
     AChimeIsOfAHorn: (drills) => drills.Chimes.every((chime) => chime.event._tag === "Raised"),
   },

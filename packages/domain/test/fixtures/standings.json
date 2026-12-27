@@ -41,6 +41,25 @@
       "Sign is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
     ]
   },
+  "Arrivals.Drills": {
+    "TheBellCounts": "proved",
+    "TheHornIsNeverTheFirst": "broken",
+    "TheHornIsNeverTheSecond": "broken",
+    "NorIsItsChimeTheFirst": "broken",
+    "AChimeIsOfAHorn": "proved",
+    "models reached": 18,
+    "taken for granted": [
+      "Chimes is told of no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone",
+      "Rings is told of no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
+    ]
+  },
+  "Arrivals.Square": {
+    "EveryClockHasADial": "checked (not-followed): what Sign holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "models reached": 1768,
+    "taken for granted": [
+      "Sign is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
+    ]
+  },
   "Basket.Baskets": {
     "Basket.CountIsNotBelowNothing": "proved",
     "Basket.EveryItemIsAbove": "proved",
@@ -284,7 +303,7 @@
     "NoGarageHoldsTwo": "broken",
     "taken for granted": [
       "Garages is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone",
-      "Notices is given what several instances record in the order they recorded it: a platform keeps the order of each instance alone, and a rule that reads which came first is not held to the others"
+      "Notices is told of no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
     ]
   },
   "Forget.Patrons": {
@@ -730,6 +749,15 @@
     "models reached": 73,
     "taken for granted": [
       "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Pairs.Writing": {
+    "Slate.CountsWhatIsWritten": "proved",
+    "Write.TheLastWordStands": "proved",
+    "Write.TheFirstWordStands": "broken",
+    "models reached": 5,
+    "taken for granted": [
+      "no instance of Slate records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
   "Pantry.Pantries": {
