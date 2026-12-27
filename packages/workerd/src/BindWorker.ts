@@ -1,5 +1,7 @@
+import { isDeclaration } from "alchemy/Declared";
+import { isHostResource } from "alchemy/Resource";
 import type { Rpc } from "alchemy/Rpc";
-import { bindingName, isDeclaration, isHostResource } from "alchemy/Util/BindingName";
+import { bindingName } from "alchemy/Util/BindingName";
 import workerdModule from "alchemy/Workers/Workerd/Module";
 import * as Effect from "effect/Effect";
 import { makeRpcStub } from "./Rpc.ts";
@@ -57,7 +59,7 @@ export const bindWorker = Effect.fn(function* <Shape, Req = never>(
   }
   const worker = isDeclaration(workerEff)
     ? yield* workerEff as Effect.Effect<Worker & Rpc<Shape>, never, Req>
-    : workerEff;
+    : (workerEff as Worker & Rpc<Shape>);
   yield* self.bind`${worker}`({
     bindings: [{ type: "service", name: bindingName(worker), service: worker.workerName }],
   });

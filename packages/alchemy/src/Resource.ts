@@ -196,6 +196,48 @@ export const isResource = (value: any): value is ResourceLike =>
   typeof value === "object" && value !== null && "Type" in value && "FQN" in value;
 
 /**
+ * Whether `value` carries a logical id: a resource, a ref to one, or a
+ * declaration such as a Worker class, which has its id before it is yielded.
+ */
+export const hasLogicalId = (value: unknown): value is { readonly LogicalId: LogicalId } =>
+  (typeof value === "object" || typeof value === "function") &&
+  value !== null &&
+  "LogicalId" in value &&
+  typeof value.LogicalId === "string";
+
+/**
+ * Whether `value` declares a resource that hasn't been yielded, such as a
+ * Worker class. It has a logical id, but no FQN until it is registered.
+ */
+export const isResourceDeclaration = (value: unknown): value is { readonly LogicalId: LogicalId } =>
+  hasLogicalId(value) && !isResource(value) && !Output.isRefExpr(value);
+
+/** Whether `ref` points into the current stack and stage. */
+const isRefToCurrentStack = Effect.fnUntraced(function* (ref: Output.RefExpr<unknown>) {
+  const current = Option.getOrUndefined(yield* Effect.serviceOption(StackContext));
+  return (
+    (ref.stack === undefined || ref.stack === current?.name) &&
+    (ref.stage === undefined || ref.stage === current?.stage)
+  );
+});
+
+/**
+ * Whether `target` is the `host` it is being bound to: the host itself, its
+ * declaration, or a ref to it. A ref to the same logical id in another stack
+ * or stage is a different resource.
+ */
+export const isHostResource = Effect.fnUntraced(function* (
+  target: unknown,
+  host: Pick<ResourceLike, "FQN" | "LogicalId">,
+) {
+  if (isResource(target)) return target.FQN === host.FQN;
+  if (Output.isRefExpr(target)) {
+    return target.resourceId === host.LogicalId && (yield* isRefToCurrentStack(target));
+  }
+  return isResourceDeclaration(target) && target.LogicalId === host.LogicalId;
+});
+
+/**
  * Does `value` reference an instance of the resource type `type` —
  * either a locally-declared resource or a `Resource.ref(...)` to one?
  *
@@ -545,13 +587,13 @@ export function Resource<R extends ResourceLike>(
                     .join(", ");
                 }
 
-                if (arg && (typeof arg === "object" || typeof arg === "function")) {
-                  if ("LogicalId" in arg && typeof arg.LogicalId === "string") {
-                    // Not the bare id: rows with the same `sid` collapse to
-                    // one, and a ref shares its target's logical id.
-                    return bindingName(arg);
-                  }
+                if (hasLogicalId(arg)) {
+                  // Not the bare id: rows with the same `sid` collapse to
+                  // one, and a ref shares its target's logical id.
+                  return bindingName(arg);
+                }
 
+                if (arg && (typeof arg === "object" || typeof arg === "function")) {
                   if ("id" in arg && typeof arg.id === "string") {
                     return arg.id;
                   }

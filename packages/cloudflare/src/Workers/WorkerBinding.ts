@@ -1,7 +1,8 @@
 import type * as workers from "@distilled.cloud/cloudflare/workers";
+import { isDeclaration } from "alchemy/Declared";
 import type * as Output from "alchemy/Output";
+import { isHostResource } from "alchemy/Resource";
 import type { Rpc } from "alchemy/Rpc";
-import { isDeclaration, isHostResource } from "alchemy/Util/BindingName";
 import { reveal, revealDeep } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -374,7 +375,7 @@ export const bindWorkerSource = Effect.fn(function* <Req = never>(
   }
   const worker = isDeclaration(workerEff)
     ? yield* workerEff as Effect.Effect<Worker, never, Req>
-    : workerEff;
+    : (workerEff as Worker);
   const name = yield* declareServiceBinding(
     self,
     worker,
@@ -409,7 +410,7 @@ export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
   }
   const worker = isDeclaration(workerEff)
     ? yield* workerEff as Effect.Effect<Worker, never, Req>
-    : workerEff;
+    : (workerEff as Worker);
   const name = yield* declareServiceBinding(self, worker, options);
 
   // `bindWorker` runs at *init* phase (both at plantime and at runtime

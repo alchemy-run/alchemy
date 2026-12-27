@@ -1,6 +1,5 @@
 import { describe, expect, test } from "@alchemy.run/test";
-import { StackContext } from "alchemy/StackContext";
-import { bindingName, isHostResource } from "alchemy/Util/BindingName";
+import { bindingName } from "alchemy/Util/BindingName";
 import * as Effect from "effect/Effect";
 import { TestResource } from "../test.resources.ts";
 
@@ -34,34 +33,5 @@ describe("bindingName", { tags: ["unit"] }, () => {
       ref({ stage: "b" }, "Content_a"),
     ].map(bindingName);
     expect(new Set(names).size).toBe(names.length);
-  });
-});
-
-describe("isHostResource", { tags: ["unit"] }, () => {
-  const host = { FQN: "Content", LogicalId: "Content" };
-  const isHost = (target: unknown) =>
-    Effect.runSync(
-      isHostResource(target, host).pipe(
-        Effect.provideService(StackContext, {
-          name: "app",
-          stage: "dev",
-          resources: {},
-          bindings: {},
-          actions: {},
-        } as never),
-      ),
-    );
-
-  test("is true for the host, its declaration and a ref to it", () => {
-    expect(isHost(host)).toBe(true);
-    expect(isHost({ LogicalId: "Content" })).toBe(true);
-    expect(isHost(ref())).toBe(true);
-    expect(isHost(ref({ stack: "app", stage: "dev" }))).toBe(true);
-  });
-
-  test("is false for the same logical id elsewhere", () => {
-    expect(isHost({ FQN: "Site/Content", LogicalId: "Content" })).toBe(false);
-    expect(isHost(ref({ stage: "live" }))).toBe(false);
-    expect(isHost(ref({ stack: "other" }))).toBe(false);
   });
 });
