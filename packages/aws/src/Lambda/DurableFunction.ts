@@ -1,7 +1,6 @@
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
 import type { InputProps } from "alchemy/Input";
-import * as Output from "alchemy/Output";
 import type { PlatformServices } from "alchemy/Platform";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { toSeconds, toWireDays } from "alchemy/Util/Duration";
@@ -17,6 +16,7 @@ import * as Option from "effect/Option";
 import type { Scope } from "effect/Scope";
 import type { DurableExecutionContext, DurableStep } from "./Durable.ts";
 import { DURABLE_SDK_MODULE, encodeDurableEnvelope, makeDurableListener } from "./DurableBridge.ts";
+import { durableFunctionPolicyStatements } from "./DurablePolicy.ts";
 import { Function, type FunctionProps, type FunctionServices } from "./Function.ts";
 import type { HandlerContext } from "./InvocationDeadline.ts";
 import { qualifierOf } from "./QualifiedArn.ts";
@@ -385,39 +385,17 @@ const composeDurableImpl = (
     if (!globalThis.__ALCHEMY_RUNTIME__) {
       // Self-binding: the statements land on this function's own execution
       // role through the standard bindings channel (precreate makes the stub,
-      // reconcile applies the collected bindings).
+      // reconcile applies the collected bindings). Checkpoint/replay is driven
+      // by the Durable Execution SDK inside the handler; invoke covers
+      // self-start (handle.start) and chained self-invokes; manage covers the
+      // management-plane handle methods.
       yield* host.bind`Allow(${host}, AWS.Lambda.DurableFunction(${name}))`({
-        policyStatements: [
-          // The checkpoint/replay protocol the Durable Execution SDK
-          // drives from inside the handler.
-          {
-            Effect: "Allow",
-            Action: ["lambda:CheckpointDurableExecution", "lambda:GetDurableExecutionState"],
-            Resource: [host.functionArn, Output.interpolate`${host.functionArn}:*`],
-          },
-          // Self-start (handle.start) and chained self-invokes.
-          {
-            Effect: "Allow",
-            Action: ["lambda:InvokeFunction"],
-            Resource: [host.functionArn, Output.interpolate`${host.functionArn}:*`],
-          },
-          // Management-plane handle methods. Durable execution ARNs are
-          // a distinct resource shape from the function ARN, so these
-          // stay account-wide for now.
-          {
-            Effect: "Allow",
-            Action: [
-              "lambda:GetDurableExecution",
-              "lambda:GetDurableExecutionHistory",
-              "lambda:ListDurableExecutionsByFunction",
-              "lambda:StopDurableExecution",
-              "lambda:SendDurableExecutionCallbackSuccess",
-              "lambda:SendDurableExecutionCallbackFailure",
-              "lambda:SendDurableExecutionCallbackHeartbeat",
-            ],
-            Resource: ["*"],
-          },
-        ],
+        policyStatements: durableFunctionPolicyStatements(host.functionArn, {
+          checkpoint: true,
+          invoke: true,
+          manage: true,
+          heartbeat: true,
+        }),
       });
     }
 
