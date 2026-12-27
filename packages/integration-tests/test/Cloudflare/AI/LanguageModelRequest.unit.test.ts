@@ -1,4 +1,7 @@
-import { makeLanguageModel } from "@alchemy.run/cloudflare/AI/LanguageModel";
+import {
+  CurrentWorkersAiParameters,
+  makeLanguageModel,
+} from "@alchemy.run/cloudflare/AI/LanguageModel";
 /// <reference types="@cloudflare/workers-types" />
 import { describe, expect, test } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -19,6 +22,8 @@ interface WireBody {
   tools?: WireTool[];
   tool_choice?: string;
   stream?: boolean;
+  max_tokens?: number;
+  temperature?: number;
 }
 
 // Capture requests at the public adapter boundary, including the real Effect
@@ -48,6 +53,30 @@ const capture = (onRequest?: (body: WireBody, index: number) => void) => {
 };
 
 describe("Workers AI request preparation", () => {
+  test.effect(
+    "a call's own parameters reach the request, on both methods",
+    () => {
+      const { requests, layer } = capture();
+      return Effect.gen(function* () {
+        const parameters = { maxTokens: 50, temperature: 0.1 };
+        yield* LanguageModel.generateText({ prompt: "Hi." }).pipe(
+          Effect.provideService(CurrentWorkersAiParameters, parameters),
+        );
+        yield* LanguageModel.streamText({ prompt: "Hi." }).pipe(
+          Stream.runDrain,
+          Effect.provideService(CurrentWorkersAiParameters, parameters),
+        );
+        yield* LanguageModel.generateText({ prompt: "Hi." });
+        expect(requests.map(({ max_tokens, temperature }) => [max_tokens, temperature])).toEqual([
+          [50, 0.1],
+          [50, 0.1],
+          [undefined, undefined],
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+    { tags },
+  );
+
   for (const native of [true, false]) {
     test.effect(
       `${native ? "native" : "fallback"} image encoding preserves offsets, all bytes and padding`,
