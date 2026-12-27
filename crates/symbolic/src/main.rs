@@ -327,6 +327,62 @@ fn run() {
         depth: (model.depth != u32::MAX).then_some(model.depth),
     };
     let watched = std::mem::take(&mut report.watched);
+    // A search that ran out of room before it ran out of models leaves the longer sequences
+    // untried: some of those are walked. A rule one breaks is searched for again, with only
+    // the commands it was broken by, for the shortest sequence of them that does.
+    if model.open && !report.complete {
+        let unsettled = |report: &model::Report| -> Vec<bool> {
+            report
+                .rules
+                .iter()
+                .map(|rule| !matches!(rule.standing, "checked" | "unreached"))
+                .zip(settled.iter().chain(std::iter::repeat(&false)))
+                .map(|(stands, settled)| stands || *settled)
+                .collect()
+        };
+        let (depth, limit) = (model.depth, model.limit);
+        model.relevant = None;
+        model.settled = unsettled(&report);
+        if model.settled.iter().any(|settled| !settled) {
+            model.depth = depth.min(engine::walk::LONGEST);
+            let walks = (limit / 64).min(MOST_WALKS) as u64;
+            for (at, trace) in engine::walk::swarm(&model, walks) {
+                let sent: Vec<String> = trace
+                    .iter()
+                    .filter(|step| !step.starts_with("  "))
+                    .map(|step| step.to_string())
+                    .collect();
+                let Some(rule) = report.rules.get_mut(at) else {
+                    continue;
+                };
+                model.settled = (0..settled.len()).map(|other| other != at).collect();
+                // What an operator does is one more thing sent, and is shown as a step.
+                let reacts = |step: &str| {
+                    ["  ↳", "  ⏲", "  ⟳", "  ⏱"]
+                        .iter()
+                        .any(|one| step.starts_with(one))
+                };
+                model.depth = trace.iter().filter(|step| !reacts(step)).count() as u32;
+                model.sent = Some(sent);
+                model.limit = limit.min(SHORTEN);
+                let short = engine::named(None).map(|explicit| explicit.check(&model)).ok();
+                let short = short
+                    .and_then(|mut short| (at < short.rules.len()).then(|| short.rules.swap_remove(at)))
+                    .filter(|short| matches!(short.standing, "broken" | "reached"));
+                rule.standing = match rule.standing {
+                    "unreached" => "reached",
+                    _ => "broken",
+                };
+                rule.trace = match short {
+                    Some(short) => short.trace,
+                    None => trace.iter().map(|step| step.to_string()).collect(),
+                };
+            }
+            lap("walked");
+        }
+        model.sent = None;
+        (model.depth, model.limit) = (depth, limit);
+    }
     // What only a number past the exact ones breaks is searched for with such numbers: each
     // field of a command that takes a whole number is tried with the most JavaScript holds
     // exactly, for three commands. Two take a sum past it, and a third adds one more.
@@ -556,6 +612,10 @@ fn run() {
     println!("{}", serde_json::to_string(&report).unwrap());
 }
 
+/// The most walks taken past what a search had room for.
+const MOST_WALKS: usize = 16_384;
+/// How many models a search for a shorter sequence than a walk's holds, at most.
+const SHORTEN: usize = 200_000;
 /// How many models the search that looks at proved rules again holds, at most.
 const SECOND_LOOK: usize = 2_000;
 

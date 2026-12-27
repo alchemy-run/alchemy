@@ -9,6 +9,7 @@ import {
   Response,
   Tool,
 } from "effect/ai";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { Base64 } from "effect/encoding";
 import * as Sse from "effect/encoding/Sse";
@@ -46,7 +47,7 @@ export interface LanguageModelOptions {
   readonly client: LanguageModelClient;
   /** Workers AI model id, e.g. `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. */
   readonly model: string;
-  /** Optional per-call defaults; overridable per request via `providerOptions`. */
+  /** Parameters every call is made with. */
   readonly parameters?: {
     readonly temperature?: number;
     readonly maxTokens?: number;
@@ -57,6 +58,15 @@ export interface LanguageModelOptions {
     readonly presencePenalty?: number;
   };
 }
+
+/**
+ * Parameters for the calls made while it is provided, over the model's own.
+ *
+ * @internal
+ */
+export const CurrentWorkersAiParameters = Context.Reference<
+  NonNullable<LanguageModelOptions["parameters"]>
+>("Cloudflare.AI.CurrentWorkersAiParameters", { defaultValue: () => ({}) });
 
 /**
  * Provide a {@link AiLanguageModel.LanguageModel} layer backed by the supplied
@@ -107,7 +117,12 @@ export const makeLanguageModel = ({
     return yield* AiLanguageModel.make({
       generateText: (options) =>
         Effect.gen(function* () {
-          const body = toRequestBody({ options, parameters, stream: false });
+          const call = yield* CurrentWorkersAiParameters;
+          const body = toRequestBody({
+            options,
+            parameters: { ...parameters, ...call },
+            stream: false,
+          });
           const resp = yield* callRaw(body, "generateText");
           const json = yield* Effect.tryPromise({
             try: () => resp.json() as Promise<Record<string, unknown>>,
@@ -119,7 +134,12 @@ export const makeLanguageModel = ({
         Stream.unwrap(
           Effect.gen(function* () {
             const idGen = yield* IdGenerator.IdGenerator;
-            const body = toRequestBody({ options, parameters, stream: true });
+            const call = yield* CurrentWorkersAiParameters;
+            const body = toRequestBody({
+              options,
+              parameters: { ...parameters, ...call },
+              stream: true,
+            });
             const resp = yield* callRaw(body, "streamText");
             const hasTools = options.tools.length > 0 && options.toolChoice !== "none";
             return parseStreamText(resp, idGen, hasTools, startsInThink);

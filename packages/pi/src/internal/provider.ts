@@ -7,12 +7,21 @@
  * @internal
  */
 import type { ModelOptions } from "@alchemy.run/ai/Model";
+import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
+import {
+  CurrentRoundSettings,
+  DEFAULT_MAX_TOKENS,
+  maxTokensOf,
+  type RoundSettings,
+} from "@alchemy.run/ai/RoundSettings";
 import type {
   AssistantMessage,
   AssistantMessageEvent,
+  CacheRetention,
   Message,
   Model,
   Provider,
+  SimpleStreamOptions,
   StopReason,
   TextContent,
   ThinkingContent,
@@ -21,6 +30,7 @@ import type {
   TranscriptContext,
   Usage,
 } from "@earendil-works/pi-ai";
+import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { applyOpenRouterReportedCost } from "@earendil-works/pi-ai/utils/openrouter-cost";
@@ -188,10 +198,23 @@ const optionsOf = (signature: string | undefined): { readonly options?: Prompt.P
     onSome: (kept) => ({ options: kept[API] }),
   });
 
-export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Prompt.RawInput => {
+/**
+ * Pi says how long to cache for (`cacheRetention`) and leaves where to its
+ * providers. The breakpoints are where Pi's own Anthropic provider puts them:
+ * the system prompt, which the tools come before, and the newest message.
+ */
+export const promptOf = (
+  messages: ReadonlyArray<Message>,
+  provider: string,
+  cacheRetention: CacheRetention = "short",
+): Prompt.RawInput => {
+  const breakpoint =
+    cacheRetention === "none"
+      ? {}
+      : { options: cacheBreakpoint(cacheRetention === "long" ? "1h" : undefined) };
   const prompt = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
-  if (prompt.length > 0) out.push({ role: "system", content: prompt });
+  if (prompt.length > 0) out.push({ role: "system", content: prompt, ...breakpoint });
   for (const message of messages) {
     switch (message.role) {
       case "system":
@@ -252,6 +275,10 @@ export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Pr
         break;
     }
   }
+  const newest = out.at(-1);
+  if (newest?.role === "user" || newest?.role === "tool") {
+    out[out.length - 1] = { ...newest, ...breakpoint };
+  }
   return out;
 };
 
@@ -275,7 +302,11 @@ const contentKeyOf = (part: Response.StreamPartEncoded): string | undefined => {
   }
 };
 
-/** The tools Pi offers, as an Effect toolkit that is declared but never run. */
+/**
+ * The tools Pi offers, as an Effect toolkit that is declared but never run.
+ * They are not `strict`, as Pi's own providers send them: a provider refuses
+ * a strict tool whose schema leaves anything open, as an MCP server's may.
+ */
 const toolkitOf = (
   tools: ReadonlyArray<PiTool>,
 ): Toolkit.WithHandler<Record<string, AiTool.Any>> => ({
@@ -285,7 +316,7 @@ const toolkitOf = (
       AiTool.dynamic(tool.name, {
         description: tool.description,
         parameters: tool.parameters as never,
-      }),
+      }).annotate(AiTool.Strict, false),
     ]),
   ) as Record<string, AiTool.Any>,
   handle: (() => Effect.die(new Error("Pi runs tool calls itself"))) as never,
@@ -444,16 +475,33 @@ export const makeAssistant = (
   };
 };
 
+/** What Pi asks of a round, as the model's Layer reads it. */
+const settingsOf = (
+  model: Model<string>,
+  context: TranscriptContext,
+  limits: ModelOptions,
+  options: SimpleStreamOptions = {},
+): RoundSettings => {
+  const maxTokens = maxTokensOf(options.maxTokens, limits);
+  return {
+    maxTokens:
+      maxTokens === undefined ? undefined : clampMaxTokensToContext(model, context, maxTokens),
+    temperature: options.temperature,
+    reasoning: options.reasoning,
+  };
+};
+
 /**
  * Stream one answer from an Effect `LanguageModel` as Pi's events.
  */
 const streamWith =
-  (languageModel: LanguageModel.LanguageModel, run: RunModel, round: RoundModel | undefined) =>
   (
-    model: Model<string>,
-    context: TranscriptContext,
-    options?: { readonly signal?: AbortSignal; readonly sessionId?: string },
-  ) => {
+    languageModel: LanguageModel.LanguageModel,
+    run: RunModel,
+    limits: ModelOptions,
+    round: RoundModel | undefined,
+  ) =>
+  (model: Model<string>, context: TranscriptContext, options?: SimpleStreamOptions) => {
     const events = createAssistantMessageEventStream();
     const push = (event: AssistantMessageEvent) => events.push(event);
     const { partial, onPart } = makeAssistant(model, push);
@@ -462,8 +510,9 @@ const streamWith =
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
     const streamed = languageModel
       .streamText({
-        prompt: promptOf(context.messages, model.provider),
+        prompt: promptOf(context.messages, model.provider, options?.cacheRetention),
         toolkit: toolkitOf(tools),
+        toolChoice: options?.toolChoice ?? "auto",
         disableToolCallResolution: true,
         toolCallValidation: "deferred",
       })
@@ -471,6 +520,7 @@ const streamWith =
         Stream.runForEach((part) =>
           Effect.sync(() => onPart(part as unknown as Response.StreamPartEncoded)),
         ),
+        Effect.provideService(CurrentRoundSettings, settingsOf(model, context, limits, options)),
       ) as Effect.Effect<void, unknown>;
     const request = round === undefined ? streamed : round(options?.sessionId)(streamed);
 
@@ -503,7 +553,7 @@ export const makeProvider = (
   options: ModelOptions = {},
   round?: RoundModel,
 ): Provider => {
-  const stream = streamWith(languageModel, run, round);
+  const stream = streamWith(languageModel, run, options, round);
   return createProvider({
     id: name,
     name,
@@ -524,7 +574,7 @@ export const makeProvider = (
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         reasoning: false,
         contextWindow: options.contextWindow ?? 128_000,
-        maxTokens: options.maxTokens ?? 8192,
+        maxTokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
       },
     ],
     api: { stream, streamSimple: stream },

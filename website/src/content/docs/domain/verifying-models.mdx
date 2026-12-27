@@ -348,6 +348,17 @@ A command changes one instance, and what the rule makes of all the others is the
 
 A sum that no one command keeps is proved across everything one reaction sends. The bank's `TransfersLoseNoMoney` holds because each transfer's saga credits or refunds exactly what it debited, wherever each of its commands lands.
 
+A rule can hold because of what a saga had already done. Take a saga that draws from a till and then finishes the fare it runs for:
+
+```typescript
+DoneMeansATillWasOpened: (m) =>
+  m.Fare.every(
+    (fare) => fare.state._tag !== "Done" || m.Till.some((till) => till.state._tag !== "New"),
+  ),
+```
+
+`FinishFare` says nothing of a till. The rule is proved because only the saga sends it, the saga had drawn from a till by then, and no command makes a till new again. Let a till go back to `New` and the rule is **Broken**.
+
 A rule a command breaks until a policy has reacted is proved where the policy always has the last word. A policy that hands the instance to a saga is followed into it, through what the saga undoes where it fails, what it runs at its end, and what it waits for. That proves the bank's `NoTransferLeftPending`. `EveryTransferEnds` is proved too, since a transfer nobody approves is expired by the command its deadline schedules.
 
 A rule that reads a view is proved through the view's own `evolve`, and a projection is a row for each event it was given.
@@ -840,6 +851,23 @@ Verify.model(Switches, {
 ```
 
 A model that counts or adds never runs out of new models, and the search stops at `limit`. The report then says it stopped at the most it holds.
+
+Before it gives up on a rule, it tries longer sequences at random, each with a few of your commands and values. They are the same every time, so a report doesn't change between runs. A rule one of them breaks is reported with the fewest commands that do it:
+
+```text
+  ✗ Fares.DoneWasDrawn: broken by
+      AskFare {"_tag":"AskFare","amount":1,"from":"till-1","id":"fare-1"}
+        ↳ FareRunner
+      OpenTill {"_tag":"OpenTill","amount":1,"id":"till-1"}
+        ↳ FareRun
+      DropFare {"_tag":"DropFare","id":"fare-1"}
+      AskFare {"_tag":"AskFare","amount":1000,"from":"till-1","id":"fare-1"}
+        ↳ FareRun
+        ↳ FareRun
+        ↳ FareRunner
+```
+
+The saga draws 1 for the first fare, the fare is dropped and asked for again at 1000, and the first run finishes it.
 
 The `walk` engine goes far past where there is room to reach every model. It keeps nothing: it follows one thing that can happen after another for `depth` commands, many times over, from a seed that picks the same sequences again.
 

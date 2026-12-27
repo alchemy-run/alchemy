@@ -92,6 +92,8 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
               return yield* HttpServerResponse.json(yield* session.toolsUsed(name!));
             case "state":
               return yield* HttpServerResponse.json({ state: yield* session.sandboxState(name!) });
+            case "daemons":
+              return yield* HttpServerResponse.json(yield* session.daemons(name!));
             case "suspend":
               yield* session.suspend(name!);
               return yield* HttpServerResponse.json({ ok: true });
@@ -103,7 +105,7 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
         switch (action) {
           case "create":
             return yield* HttpServerResponse.json({
-              id: yield* session.create(name!, body.tools, body.reviseTools),
+              id: yield* session.create(name!, body.tools, body.reviseTools, body.publish),
             });
           case "prompt":
             return yield* HttpServerResponse.json(
@@ -113,6 +115,9 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
             return yield* HttpServerResponse.json({
               submission: yield* session.start(name!, body.text, body.requestId),
             });
+          case "restore":
+            yield* session.restore();
+            return yield* HttpServerResponse.json({ ok: true });
           case "crash":
             yield* session.crash().pipe(Effect.ignore);
             return yield* HttpServerResponse.json({ ok: true });

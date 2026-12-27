@@ -22,6 +22,7 @@ const STEPS = [
   "each",
   "across",
   "tally",
+  "earned",
   "settled",
   "kinds",
   "decisions",
