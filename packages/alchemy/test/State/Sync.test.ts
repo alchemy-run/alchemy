@@ -49,6 +49,32 @@ describe("syncState", { tags: ["unit", "local"] }, () => {
       expect(yield* destination.listStacks()).toEqual(["app"]);
     }),
   );
+
+  it.effect("only writes and deletes the selected stacks", () =>
+    Effect.gen(function* () {
+      const sourceA = resource("resource-a", { value: "source-a" });
+      const destinationB = resource("resource-b", { value: "destination-b" });
+      const destinationC = resource("resource-c", { value: "destination-c" });
+
+      const source = yield* InMemoryService({
+        app: { dev: { "resource-a": sourceA } },
+        blog: { dev: { "resource-b": resource("resource-b", { value: "source-b" }) } },
+        docs: { dev: { "resource-d": resource("resource-d", { value: "source-d" }) } },
+      });
+      const destination = yield* InMemoryService({
+        blog: { dev: { "resource-b": destinationB } },
+        team: { dev: { "resource-c": destinationC } },
+        oldApp: { dev: { "resource-d": resource("resource-d", { value: "destination-d" }) } },
+      });
+
+      yield* syncState(source, destination, { stacks: ["app", "oldApp"] });
+
+      yield* expectStage(destination, "app", "dev", { "resource-a": sourceA });
+      yield* expectStage(destination, "blog", "dev", { "resource-b": destinationB });
+      yield* expectStage(destination, "team", "dev", { "resource-c": destinationC });
+      expect([...(yield* destination.listStacks())].sort()).toEqual(["app", "blog", "team"]);
+    }),
+  );
 });
 
 const resource = (fqn: string, attr: Record<string, unknown>): ResourceState => ({
