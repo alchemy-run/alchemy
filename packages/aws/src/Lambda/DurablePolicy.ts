@@ -3,8 +3,15 @@ import * as Output from "alchemy/Output";
 import type { PolicyStatement } from "../IAM/Policy.ts";
 
 /**
+ * Shared IAM policy statements for the Lambda durable bindings.
+ *
+ * NOT exported from `index.ts` — the bindings and their unit test import it
+ * directly.
+ */
+
+/**
  * Which durable-function permissions to include in a policy. Every flag is
- * opt-in so a caller grants only the actions it actually calls.
+ * opt-in so a caller grants only the permission groups it needs.
  */
 export interface DurableFunctionPolicyOptions {
   /** Checkpoint/replay protocol driven by the Durable Execution SDK inside the handler. */
@@ -13,7 +20,10 @@ export interface DurableFunctionPolicyOptions {
   readonly invoke?: boolean;
   /** Read, list, stop, and signal durable executions. */
   readonly manage?: boolean;
-  /** Send callback heartbeats (host handle only; the engine never calls it). */
+  /**
+   * Send callback heartbeats (requires `manage: true`; host handle only; the
+   * engine never calls it).
+   */
   readonly heartbeat?: boolean;
 }
 

@@ -216,7 +216,7 @@ export const DurableFunctionEngine = <
       const fn = yield* host;
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         // The engine invokes the host and manages its durable executions; the
-        // host's own role holds the checkpoint and callback permissions.
+        // host's own role holds the checkpoint and callback-heartbeat permissions.
         yield* bind`AWS.Lambda.DurableFunctionEngine(${fn})`({
           policyStatements: durableFunctionPolicyStatements(fn.functionArn, {
             invoke: true,

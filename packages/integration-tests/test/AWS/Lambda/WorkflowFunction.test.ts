@@ -3,6 +3,7 @@ import { executionNameOf } from "@alchemy.run/aws/Lambda/WorkflowFunction";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import * as iam from "@distilled.cloud/aws/iam";
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { Status } from "alchemy/Workflows";
 import * as Data from "effect/Data";
@@ -44,6 +45,44 @@ const request = <T>(target: string, method: "GET" | "POST" = "GET") =>
 const freshId = (prefix: string) =>
   Effect.sync(() => `${prefix}-${crypto.randomUUID().slice(0, 8)}`);
 
+interface InlinePolicyStatement {
+  Effect: string;
+  Action?: string | string[];
+  Resource?: string | string[];
+}
+
+const inlinePolicyStatements = (roleName: string) =>
+  Effect.gen(function* () {
+    const { PolicyNames } = yield* iam.listRolePolicies({ RoleName: roleName });
+    const policies = yield* Effect.forEach(
+      PolicyNames.filter((name) => name !== "AlchemyDenyLogGroupCreate"),
+      (PolicyName) => iam.getRolePolicy({ RoleName: roleName, PolicyName }),
+    );
+    return policies.flatMap((policy) => {
+      const parsed = JSON.parse(decodeURIComponent(policy.PolicyDocument)) as {
+        Statement?: InlinePolicyStatement | InlinePolicyStatement[];
+      };
+      return parsed.Statement === undefined
+        ? []
+        : Array.isArray(parsed.Statement)
+          ? parsed.Statement
+          : [parsed.Statement];
+    });
+  });
+
+const durableGrants = (statements: InlinePolicyStatement[], actions: ReadonlySet<string>) =>
+  statements
+    .filter((statement) => statement.Effect === "Allow")
+    .flatMap((statement) => {
+      const statementActions =
+        typeof statement.Action === "string" ? [statement.Action] : (statement.Action ?? []);
+      const statementResources =
+        typeof statement.Resource === "string" ? [statement.Resource] : (statement.Resource ?? []);
+      return statementActions
+        .filter((action) => actions.has(action))
+        .flatMap((action) => statementResources.map((resource) => ({ action, resource })));
+    });
+
 describe(
   "Lambda WorkflowFunction",
   { tags: ["provider:aws", "provider:aws:lambda", "live"] },
@@ -59,6 +98,9 @@ describe(
               functionName: host.functionName,
               version: host.version,
               url: caller.functionUrl,
+              hostFunctionArn: host.functionArn,
+              hostRoleName: host.roleName,
+              callerRoleName: caller.roleName,
             };
           }).pipe(Effect.provide(Layer.mergeAll(HostLive, CallerLive))),
         );
@@ -67,11 +109,100 @@ describe(
         yield* request(`${url}/ready`).pipe(
           Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 30 }),
         );
-        return { functionName: outputs.functionName, aliasVersion: outputs.version!, url };
+        return {
+          functionName: outputs.functionName,
+          aliasVersion: outputs.version!,
+          url,
+          hostFunctionArn: outputs.hostFunctionArn,
+          hostRoleName: outputs.hostRoleName,
+          callerRoleName: outputs.callerRoleName,
+        };
       }),
       { timeout: 600_000 },
     );
     afterAll(sharedStack.destroy(), { timeout: 120_000 });
+
+    test.provider(
+      "durable IAM policies are scoped to the host function",
+      (_stack) =>
+        Effect.gen(function* () {
+          const { hostFunctionArn, hostRoleName, callerRoleName } = yield* deployed;
+          const qualifiedArn = `${hostFunctionArn}:*`;
+          const durableActions = new Set([
+            "lambda:CheckpointDurableExecution",
+            "lambda:GetDurableExecutionState",
+            "lambda:InvokeFunction",
+            "lambda:ListDurableExecutionsByFunction",
+            "lambda:GetDurableExecution",
+            "lambda:GetDurableExecutionHistory",
+            "lambda:StopDurableExecution",
+            "lambda:SendDurableExecutionCallbackSuccess",
+            "lambda:SendDurableExecutionCallbackFailure",
+            "lambda:SendDurableExecutionCallbackHeartbeat",
+          ]);
+          const grantsOf = (statements: InlinePolicyStatement[]) => {
+            const grants = durableGrants(statements, durableActions);
+            return {
+              all: grants,
+              resources: (action: string) =>
+                Array.from(
+                  new Set(
+                    grants
+                      .filter((grant) => grant.action === action)
+                      .map((grant) => grant.resource),
+                  ),
+                ).sort(),
+            };
+          };
+
+          const host = grantsOf(yield* inlinePolicyStatements(hostRoleName));
+          expect(host.all.every((grant) => grant.resource !== "*")).toBe(true);
+          for (const action of [
+            "lambda:CheckpointDurableExecution",
+            "lambda:GetDurableExecutionState",
+            "lambda:GetDurableExecution",
+            "lambda:GetDurableExecutionHistory",
+            "lambda:StopDurableExecution",
+            "lambda:SendDurableExecutionCallbackSuccess",
+            "lambda:SendDurableExecutionCallbackFailure",
+            "lambda:SendDurableExecutionCallbackHeartbeat",
+          ]) {
+            expect(host.resources(action)).toEqual([qualifiedArn]);
+          }
+          for (const action of [
+            "lambda:InvokeFunction",
+            "lambda:ListDurableExecutionsByFunction",
+          ]) {
+            expect(host.resources(action)).toEqual([hostFunctionArn, qualifiedArn].sort());
+          }
+
+          const caller = grantsOf(yield* inlinePolicyStatements(callerRoleName));
+          expect(caller.all.every((grant) => grant.resource !== "*")).toBe(true);
+          for (const action of [
+            "lambda:GetDurableExecution",
+            "lambda:GetDurableExecutionHistory",
+            "lambda:StopDurableExecution",
+            "lambda:SendDurableExecutionCallbackSuccess",
+            "lambda:SendDurableExecutionCallbackFailure",
+          ]) {
+            expect(caller.resources(action)).toEqual([qualifiedArn]);
+          }
+          for (const action of [
+            "lambda:InvokeFunction",
+            "lambda:ListDurableExecutionsByFunction",
+          ]) {
+            expect(caller.resources(action)).toEqual([hostFunctionArn, qualifiedArn].sort());
+          }
+          for (const action of [
+            "lambda:CheckpointDurableExecution",
+            "lambda:GetDurableExecutionState",
+            "lambda:SendDurableExecutionCallbackHeartbeat",
+          ]) {
+            expect(caller.resources(action)).toEqual([]);
+          }
+        }),
+      { timeout: 30_000 },
+    );
 
     conformance({
       test,

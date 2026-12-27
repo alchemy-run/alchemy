@@ -341,10 +341,11 @@ const resolveDurableHandle = (id: string) => (instance: unknown) => {
 
 /**
  * Compose the user's orchestrator init effect into the owned Function's init
- * effect: resolve the durable management-plane clients, self-bind the
- * checkpoint-protocol IAM onto the function's own execution role, register
- * the durable listener on the owned entrypoint, and stash the typed handle
- * for `yield* MyDurableFunction`.
+ * effect: resolve the durable management-plane clients, self-bind the durable
+ * IAM (checkpoint, invoke, management, and callback actions, scoped to the
+ * function) onto the function's own execution role, register the durable
+ * listener on the owned entrypoint, and stash the typed handle for
+ * `yield* MyDurableFunction`.
  */
 const composeDurableImpl = (
   name: string,
@@ -388,7 +389,7 @@ const composeDurableImpl = (
       // reconcile applies the collected bindings). Checkpoint/replay is driven
       // by the Durable Execution SDK inside the handler; invoke covers
       // self-start (handle.start) and chained self-invokes; manage covers the
-      // management-plane handle methods.
+      // management-plane handle methods; heartbeat covers sendCallbackHeartbeat.
       yield* host.bind`Allow(${host}, AWS.Lambda.DurableFunction(${name}))`({
         policyStatements: durableFunctionPolicyStatements(host.functionArn, {
           checkpoint: true,
@@ -483,10 +484,10 @@ const composeDurableImpl = (
  * wrapper of {@link Function}: it owns the underlying Lambda function,
  * configures its `DurableConfig` at `CreateFunction` (durability is a
  * create-time property — a DurableFunction is always durable), registers the
- * durable-execution listener on the owned entrypoint, self-binds the
- * checkpoint-protocol IAM (`lambda:CheckpointDurableExecution`,
- * `lambda:GetDurableExecutionState`) onto the execution role, and vendors the
- * open-source `@aws/durable-execution-sdk-js` into the artifact (install it
+ * durable-execution listener on the owned entrypoint, self-binds the durable
+ * IAM (checkpoint, invoke, management, and callback actions, scoped to the
+ * function) onto the execution role, and vendors the open-source
+ * `@aws/durable-execution-sdk-js` into the artifact (install it
  * in your project: `npm i @aws/durable-execution-sdk-js`).
  *
  * Executions progress by checkpoint + replay: a `Durable.sleep` or
