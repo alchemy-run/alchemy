@@ -1,6 +1,7 @@
 import * as messaging from "@distilled.cloud/azure/servicebus-messaging";
 import * as queues from "@distilled.cloud/azure/storage-queue";
 import * as Output from "alchemy/Output";
+import { withEventScope } from "alchemy/Runtime/EventScope";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -109,7 +110,7 @@ export const schedule = <Req = never>(cron: string, handler: Effect.Effect<void,
     if (!globalThis.__ALCHEMY_RUNTIME__) {
       yield* host.bind`Allow(${host}, Azure.ContainerApps.schedule(${cron}))`({ schedule: cron });
     }
-    yield* host.run(Effect.scoped(handler));
+    yield* host.run(withEventScope(handler));
   });
 
 /**
@@ -184,7 +185,7 @@ export const JobStorageQueueEventSource = Layer.effect(
                 dequeueCount: message.DequeueCount,
                 insertionTime: message.InsertionTime,
                 metadata: { ...message },
-              }).pipe(Effect.scoped);
+              }).pipe(withEventScope);
               // A message that is not deleted reappears after the visibility timeout.
               yield* retryLogged(
                 `${label} delete of message ${message.MessageId}`,
@@ -287,7 +288,7 @@ export const JobServiceBusQueueEventSource = Layer.effect(
               enqueuedTimeUtc: props.enqueuedTimeUtc,
               applicationProperties,
               metadata: { ...props },
-            }).pipe(Effect.scoped);
+            }).pipe(withEventScope);
             const messageId = props.messageId ?? String(props.sequenceNumber ?? "");
             // A message that is not completed is redelivered when its lock expires.
             yield* retryLogged(

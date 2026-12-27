@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import * as Namespace from "alchemy/Namespace";
+import { withEventScope } from "alchemy/Runtime/EventScope";
 import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -102,7 +103,7 @@ export const TopicPullEventSource = Layer.effect(
               })),
             ),
             // Each batch gets its own scope, as a push delivery does.
-          ).pipe(Effect.scoped);
+          ).pipe(withEventScope);
           yield* ackBatch({ ackIds: received.map((item) => item.ackId!) });
         }).pipe(
           // A failed pull, ack, or handler must not end the consumer; the

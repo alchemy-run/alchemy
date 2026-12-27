@@ -1,3 +1,4 @@
+import { withEventScope } from "alchemy/Runtime/EventScope";
 import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Clock from "effect/Clock";
@@ -133,7 +134,7 @@ export const AppStorageQueueEventSource = Layer.effect(
                 metadata: { PopReceipt: message.popReceipt },
               };
               const handled = yield* handler(delivered).pipe(
-                Effect.scoped,
+                withEventScope,
                 Effect.as(true),
                 Effect.catchCause((cause) =>
                   Effect.logError(`queue message ${message.messageId} failed`, cause).pipe(
@@ -174,7 +175,7 @@ const serviceBusIteration = <Req>(
     const message = yield* client.receive({ timeoutSeconds: 20 });
     if (message === undefined) return false;
     const handled = yield* handler(toServiceBusMessage(message)).pipe(
-      Effect.scoped,
+      withEventScope,
       Effect.as(true),
       Effect.catchCause((cause) =>
         Effect.logError(`${label} message ${message.messageId} failed`, cause).pipe(
@@ -352,7 +353,7 @@ export const appSchedule = <Req = never>(
         const next = Cron.next(parsed, now);
         yield* Effect.sleep(Duration.millis(Math.max(0, next.getTime() - now)));
         yield* handler({ scheduledTime: next.toISOString() }).pipe(
-          Effect.scoped,
+          withEventScope,
           Effect.catchCause((cause) => Effect.logError(`schedule ${name} failed`, cause)),
         );
       }).pipe(Effect.forever);

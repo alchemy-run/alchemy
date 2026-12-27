@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import { withEventScope } from "alchemy/Runtime/EventScope";
 import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import type { HostRuntimeContext } from "alchemy/Runtime/Process";
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
@@ -105,8 +106,8 @@ export const CronLive = Layer.succeed(
     if (runtime === undefined || !("run" in runtime)) return;
     yield* (runtime as HostRuntimeContext).run(
       handler().pipe(
-        // Finalizers run before the exit below.
-        Effect.scoped,
+        // Finalizers run before the exit below, and can't change its code.
+        withEventScope,
         Effect.tapCause(Effect.logError),
         Effect.exit,
         Effect.flatMap((exit) => Effect.sync(() => process.exit(exit._tag === "Success" ? 0 : 1))),
