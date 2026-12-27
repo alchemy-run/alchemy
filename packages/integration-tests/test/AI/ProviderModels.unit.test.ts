@@ -1,6 +1,7 @@
 import * as AI from "@alchemy.run/ai";
 import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
 import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AIGCP from "@alchemy.run/ai/GCP";
 import type { ModelService } from "@alchemy.run/ai/Model";
 import * as AIOpenAI from "@alchemy.run/ai/OpenAI";
 import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
@@ -13,6 +14,7 @@ import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import { describe, expect, test } from "@alchemy.run/test";
 import { Credentials } from "@distilled.cloud/aws/Credentials";
 import { Region } from "@distilled.cloud/aws/Region";
+import { Credentials as GcpCredentials } from "@distilled.cloud/gcp/Credentials";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -431,6 +433,57 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
           ...anthropic?.body,
           model: "us.anthropic.claude-opus-5-5",
         });
+      }),
+  );
+
+  test.effect(
+    "Claude on Vertex AI is sent what Claude on Anthropic is, as Vertex AI takes it",
+    () =>
+      Effect.gen(function* () {
+        const parameters = { cache_control: { type: "ephemeral", ttl: "1h" } } as const;
+        const prompt: Prompt.RawInput = [
+          { role: "system", content: "Be brief.", options: cacheBreakpoint() },
+          { role: "user", content: "Hello." },
+        ];
+        const settings: RoundSettings = { maxTokens: 4000, reasoning: "high" };
+        const host = Layer.mergeAll(
+          Layer.succeed(
+            GcpCredentials,
+            Effect.succeed({ accessToken: Redacted.make("token"), project: "acme" }),
+          ),
+          FetchHttpClient.layer,
+        );
+        const vertex = (location?: string) =>
+          ask(
+            Smart,
+            AIGCP.AnthropicModel(Smart, { model: "claude-opus-5-5", location, parameters }).pipe(
+              Layer.provide(host),
+            ),
+            {},
+            prompt,
+            settings,
+          );
+        const [request] = yield* vertex();
+        const [anthropic] = yield* ask(
+          Smart,
+          AIAnthropic.Model(Smart, { model: "claude-opus-5-5", parameters }),
+          { ANTHROPIC_API_KEY: "sk-ant-test" },
+          prompt,
+          settings,
+        );
+        const { model: _, ...body } = anthropic!.body;
+        expect(request?.body).toEqual({ ...body, anthropic_version: "vertex-2023-10-16" });
+        expect(request?.headers.authorization).toBe("Bearer token");
+        expect(request?.headers["anthropic-version"]).toBe(undefined);
+        const path = (location: string) =>
+          `/v1/projects/acme/locations/${location}/publishers/anthropic/models/claude-opus-5-5:rawPredict`;
+        expect(request?.url).toBe(`https://aiplatform.googleapis.com${path("global")}`);
+        expect((yield* vertex("eu"))[0]?.url).toBe(
+          `https://aiplatform.eu.rep.googleapis.com${path("eu")}`,
+        );
+        expect((yield* vertex("us-east5"))[0]?.url).toBe(
+          `https://us-east5-aiplatform.googleapis.com${path("us-east5")}`,
+        );
       }),
   );
 

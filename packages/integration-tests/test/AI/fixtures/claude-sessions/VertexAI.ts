@@ -1,0 +1,32 @@
+/**
+ * The sessions with Claude on Vertex AI, in a Worker, which signs in as the
+ * service account Alchemy creates for it.
+ */
+import * as AIGCP from "@alchemy.run/ai/GCP";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { accounts, Claude, OnOpenCode, OnPi, serve } from "./Sessions.ts";
+
+const ClaudeLive = AIGCP.AnthropicModel(Claude, { model: "claude-haiku-5-5" });
+
+export class PiVertex extends Cloudflare.DurableObject<PiVertex>()(
+  "PiVertex",
+  accounts.pipe(Effect.provide(OnPi.pipe(Layer.provide(ClaudeLive)))),
+) {}
+
+export class OpenCodeVertex extends Cloudflare.DurableObject<OpenCodeVertex>()(
+  "OpenCodeVertex",
+  accounts.pipe(Effect.provide(OnOpenCode.pipe(Layer.provide(ClaudeLive)))),
+) {}
+
+export default class VertexSessions extends Cloudflare.Worker<VertexSessions>()(
+  "VertexSessions",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return serve({
+      "pi/claude": yield* PiVertex,
+      "opencode/claude": yield* OpenCodeVertex,
+    });
+  }),
+) {}

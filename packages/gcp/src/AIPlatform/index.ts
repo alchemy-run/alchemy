@@ -4,6 +4,8 @@ export * from "./BatchPredictionJob.ts";
 export * from "./CachedContent.ts";
 export * from "./CancelTrainingPipeline.ts";
 export * from "./CancelTrainingPipelineHttp.ts";
+export * from "./CreateMessage.ts";
+export * from "./CreateMessageHttp.ts";
 export * from "./CustomJob.ts";
 export * from "./DataLabelingJob.ts";
 export * from "./Dataset.ts";
