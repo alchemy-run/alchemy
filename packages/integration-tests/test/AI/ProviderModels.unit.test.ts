@@ -85,6 +85,18 @@ const ask = <Self>(
     return sent;
   });
 
+const gptPrompt: Prompt.RawInput = [
+  { role: "system", content: "Be brief." },
+  { role: "user", content: "Hello." },
+];
+
+/** The request `AIOpenAI.Model` makes, which a cloud's `OpenAIModel` is to make too. */
+const openaiSent = (options: AIOpenAI.ModelOptions, settings: RoundSettings) =>
+  Effect.map(
+    ask(Fast, AIOpenAI.Model(Fast, options), { OPENAI_API_KEY: "sk-test" }, gptPrompt, settings),
+    ([request]) => request!,
+  );
+
 /** Run `effect` as a deployed host does: nothing is bound, only read back. */
 const runtimeMode = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
@@ -99,6 +111,25 @@ const runtimeMode = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         globalThis.__ALCHEMY_RUNTIME__ = previous;
       }),
   );
+
+/** Where a request to AWS is signed from. */
+const accessKeyId = Redacted.make("AKIATEST");
+const secretAccessKey = Redacted.make("secret");
+const region = "us-west-2";
+const awsHost = Layer.mergeAll(
+  Layer.succeed(
+    Credentials,
+    Effect.succeed({
+      accessKeyId,
+      secretAccessKey,
+      sessionToken: undefined,
+      region: Effect.succeed(region),
+    }) as never,
+  ),
+  Layer.succeed(Region, Effect.succeed(region) as never),
+  Layer.succeed(AWSEnvironment, Effect.succeed({ accountId: "123456789012", region }) as never),
+  FetchHttpClient.layer,
+);
 
 describe("AI models on Anthropic and OpenAI", { tags }, () => {
   test.effect("an Anthropic model sends the id and the key read from ANTHROPIC_API_KEY", () =>
@@ -403,30 +434,10 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
           { role: "user", content: "Hello." },
         ];
         const settings: RoundSettings = { maxTokens: 4000, temperature: 0.2, reasoning: "high" };
-        const accessKeyId = Redacted.make("AKIATEST");
-        const secretAccessKey = Redacted.make("secret");
-        const region = "us-west-2";
-        const host = Layer.mergeAll(
-          Layer.succeed(
-            Credentials,
-            Effect.succeed({
-              accessKeyId,
-              secretAccessKey,
-              sessionToken: undefined,
-              region: Effect.succeed(region),
-            }) as never,
-          ),
-          Layer.succeed(Region, Effect.succeed(region) as never),
-          Layer.succeed(
-            AWSEnvironment,
-            Effect.succeed({ accountId: "123456789012", region }) as never,
-          ),
-          FetchHttpClient.layer,
-        );
         const [bedrock] = yield* ask(
           Smart,
           AIAWS.AnthropicModel(Smart, { model: "us.anthropic.claude-opus-5-5", parameters }).pipe(
-            Layer.provide(host),
+            Layer.provide(awsHost),
           ),
           {},
           prompt,
@@ -451,6 +462,41 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
         expect(bedrock?.body).toEqual({
           ...anthropic?.body,
           model: "us.anthropic.claude-opus-5-5",
+        });
+      }),
+  );
+
+  test.effect(
+    "an OpenAI model on Bedrock is sent what one on OpenAI is, signed and without a key",
+    () =>
+      Effect.gen(function* () {
+        const asked: RoundSettings = { maxTokens: 4000, temperature: 0.2, reasoning: "max" };
+        const both = Effect.fn(function* (id: string, model: string) {
+          const parameters = { store: false };
+          const [bedrock] = yield* ask(
+            Fast,
+            AIAWS.OpenAIModel(Fast, { model: id, parameters }).pipe(Layer.provide(awsHost)),
+            {},
+            gptPrompt,
+            asked,
+          );
+          return { bedrock, openai: yield* openaiSent({ model, parameters }, asked) };
+        });
+        const { bedrock, openai } = yield* both("us.openai.gpt-5.6-luna", "gpt-5.6-luna");
+        expect(bedrock?.url).toBe(
+          "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1/responses",
+        );
+        expect(bedrock?.headers.authorization).toMatch(
+          /^AWS4-HMAC-SHA256 Credential=AKIATEST\/\d{8}\/us-west-2\/bedrock\/aws4_request/,
+        );
+        expect(openai.body).toMatchObject({ reasoning: { effort: "max" }, store: false });
+        expect(bedrock?.body).toEqual({ ...openai.body, model: "us.openai.gpt-5.6-luna" });
+        // What a model takes is known by its name under Bedrock's prefix.
+        const older = yield* both("us-gov.openai.gpt-5.4", "gpt-5.4");
+        expect(older.openai.body).toMatchObject({ reasoning: { effort: "xhigh" } });
+        expect(older.bedrock?.body).toEqual({
+          ...older.openai.body,
+          model: "us-gov.openai.gpt-5.4",
         });
       }),
   );

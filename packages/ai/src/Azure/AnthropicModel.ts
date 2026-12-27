@@ -8,7 +8,8 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { AnthropicParameters } from "../internal/anthropic.ts";
-import { loadAnthropic } from "../internal/loadAnthropic.ts";
+import { responseOf } from "../internal/hosted.ts";
+import { loadAnthropic } from "../internal/loadProvider.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
@@ -90,7 +91,7 @@ export const AnthropicModel = <Self, E = never, R = never, const Ms extends List
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const { hostedLanguageModel, responseOf } = yield* loadAnthropic("AIAzure.AnthropicModel");
+      const { hostedLanguageModel } = yield* loadAnthropic("AIAzure.AnthropicModel");
       const createMessage = yield* CognitiveServices.AnthropicCreateMessage(yield* account);
       const claude = Layer.unwrap(
         Effect.context<RuntimeContext>().pipe(

@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import type { AnthropicParameters } from "../internal/anthropic.ts";
-import { loadAnthropic } from "../internal/loadAnthropic.ts";
+import { loadAnthropic } from "../internal/loadProvider.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 

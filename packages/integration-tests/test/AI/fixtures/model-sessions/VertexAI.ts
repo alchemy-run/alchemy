@@ -6,9 +6,9 @@ import * as AIGCP from "@alchemy.run/ai/GCP";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { accounts, Claude, OnOpenCode, OnPi, serve } from "./Sessions.ts";
+import { accounts, Answering, OnOpenCode, OnPi, serve } from "./Sessions.ts";
 
-const ClaudeLive = AIGCP.AnthropicModel(Claude, { model: "claude-haiku-5-5" });
+const ClaudeLive = AIGCP.AnthropicModel(Answering, { model: "claude-haiku-5-5" });
 
 export class PiVertex extends Cloudflare.DurableObject<PiVertex>()(
   "PiVertex",

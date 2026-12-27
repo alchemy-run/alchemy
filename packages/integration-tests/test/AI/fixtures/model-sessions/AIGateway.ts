@@ -8,7 +8,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { accounts, Claude, OnOpenCode, OnPi, serve } from "./Sessions.ts";
+import { accounts, Answering, OnOpenCode, OnPi, serve } from "./Sessions.ts";
 
 const model = "claude-haiku-5-5";
 
@@ -37,13 +37,13 @@ export const StoredKey = Effect.gen(function* () {
   });
 });
 
-const OwnLive = AICloudflare.AnthropicModel(Claude, {
+const OwnLive = AICloudflare.AnthropicModel(Answering, {
   model,
   gateway: Keyless,
   apiKey: Config.Redacted("ANTHROPIC_API_KEY"),
 }).pipe(Layer.orDie);
-const StoredLive = AICloudflare.AnthropicModel(Claude, { model, gateway: Keeper });
-const BilledLive = AICloudflare.AnthropicModel(Claude, { model, gateway: Keyless });
+const StoredLive = AICloudflare.AnthropicModel(Answering, { model, gateway: Keeper });
+const BilledLive = AICloudflare.AnthropicModel(Answering, { model, gateway: Keyless });
 
 export class PiOwn extends Cloudflare.DurableObject<PiOwn>()(
   "PiOwn",

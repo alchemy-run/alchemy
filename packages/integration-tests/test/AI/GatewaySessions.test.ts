@@ -5,7 +5,7 @@ import * as Alchemy from "alchemy";
 import { ProcessEnv } from "alchemy/Secrets/ProcessEnv";
 import * as Effect from "effect/Effect";
 import { converses } from "./converses.ts";
-import GatewaySessions, { StoredKey } from "./fixtures/claude-sessions/AIGateway.ts";
+import GatewaySessions, { StoredKey } from "./fixtures/model-sessions/AIGateway.ts";
 import { AnthropicProfileKey } from "./profileKey.ts";
 
 const providers = Cloudflare.providers();
