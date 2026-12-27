@@ -1,11 +1,10 @@
 import type * as cf from "@cloudflare/workers-types";
 import * as Namespace from "alchemy/Namespace";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import { listenCron } from "alchemy/Workers/Workerd/EventSources";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Scope from "effect/Scope";
 import { Worker } from "./Worker.ts";
 
 /**
@@ -203,13 +202,13 @@ import { Worker } from "./Worker.ts";
 export const cron = <Req = never, E = never>(
   expression: string,
   process: (controller: cf.ScheduledController) => Effect.Effect<void, E, Req>,
-): Effect.Effect<void, never, CronEventSource | Exclude<Req, RuntimeContext | Scope.Scope>> =>
+): Effect.Effect<void, never, CronEventSource | HandlerRequirements<Req>> =>
   CronEventSource.use((source) => source(expression, process));
 
 export type CronEventSourceService = <Req = never, E = never>(
   expression: string,
   process: (controller: cf.ScheduledController) => Effect.Effect<void, E, Req>,
-) => Effect.Effect<void, never, Exclude<Req, RuntimeContext | Scope.Scope>>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 export class CronEventSource extends Context.Service<CronEventSource, CronEventSourceService>()(
   "Cloudflare.Workers.CronEventSource",
