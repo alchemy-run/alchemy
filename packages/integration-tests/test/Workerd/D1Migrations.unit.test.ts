@@ -97,7 +97,7 @@ describe("Workerd D1 migrations options", (it) => {
             migrations: {
               dir: "./migrations",
               table: "custom_table",
-              source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
+              source: { schema: "app_migrations", table: "custom_journal" },
             },
           },
           olds: undefined,
@@ -111,7 +111,7 @@ describe("Workerd D1 migrations options", (it) => {
           migrations: {
             dir: "./migrations",
             table: "custom_table",
-            source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
+            source: { schema: "app_migrations", table: "custom_journal" },
           },
         });
       }).pipe(
@@ -155,7 +155,7 @@ describe("Workerd D1 migrations options", (it) => {
                 database: "app-db",
                 dir: fixturesDir,
                 table: "__alchemy_migrations",
-                source: { tool: "drizzle", table: "my_journal" },
+                source: { table: "my_journal" },
               },
             ],
           },
@@ -253,6 +253,8 @@ describe("Workerd D1 migrations options", (it) => {
         for (const blank of [
           { source: { tool: "drizzle", schema: "" } },
           { source: { tool: "drizzle", table: "   " } },
+          { source: { schema: "" } },
+          { source: { table: "   " } },
         ] as const) {
           const news = {
             url: "http://127.0.0.1:1",
@@ -290,6 +292,44 @@ describe("Workerd D1 migrations options", (it) => {
           if (Result.isFailure(result)) {
             expect(result.failure._tag).toBe("MigrationError");
           }
+        }
+      }).pipe(Effect.provide(DatabaseMigrationsProvider()), Effect.provide(NodeServices.layer)),
+    { tags: ["unit", "provider:workerd", "local"] },
+  );
+
+  it.effect(
+    "DatabaseMigrationsProvider reconcile rejects a blank source before probing the database",
+    () =>
+      Effect.gen(function* () {
+        const provider = yield* Provider<DatabaseMigrations>("Workerd.D1.Migrations");
+        const result = yield* Effect.result(
+          provider.reconcile({
+            id: "AppMigrations",
+            fqn: "AppMigrations",
+            instanceId: "0123456789abcdef0123456789abcdef",
+            news: {
+              url: "http://127.0.0.1:1",
+              token: Redacted.make("test-token"),
+              databases: [
+                {
+                  database: "app-db",
+                  dir: fixturesDir,
+                  table: "__alchemy_migrations",
+                  source: { table: "   " },
+                },
+              ],
+            },
+            olds: undefined,
+            output: undefined,
+            session: { note: () => Effect.void },
+            bindings: [],
+          } as never),
+        );
+
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure._tag).toBe("MigrationError");
+          expect(result.failure.message).toContain("source.table");
         }
       }).pipe(Effect.provide(DatabaseMigrationsProvider()), Effect.provide(NodeServices.layer)),
     { tags: ["unit", "provider:workerd", "local"] },

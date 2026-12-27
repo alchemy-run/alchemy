@@ -47,7 +47,7 @@ const applySqlMigrations: (
  * an instance has not run yet each time it is activated.
  *
  * It takes a directory of `.sql` files, a drizzle-kit or Prisma migrations
- * directory, or `{ dir, table, source }`. Durable Objects run SQLite, so a
+ * directory, or `{ dir, table?, source? }`. Durable Objects run SQLite, so a
  * drizzle source can name a custom `table` but not `schema`; Prisma and
  * wrangler sources are also supported.
  *

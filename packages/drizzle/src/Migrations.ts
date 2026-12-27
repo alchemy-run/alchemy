@@ -25,5 +25,5 @@ export type MigrationInput = {
   /** Override the applied-migrations table name. */
   table?: string;
   /** The Drizzle journal to adopt. */
-  source?: DrizzleSourceOptions;
+  source?: DrizzleSourceOptions & { tool?: never };
 };

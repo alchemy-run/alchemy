@@ -192,6 +192,7 @@ describe("drizzle journal discovery on T-SQL", (it) => {
         });
 
         expect(history).toBeUndefined();
+        expect(fake.statements.length).toBeGreaterThan(0);
         expect(fake.statements.every((sql) => /SCHEMA_NAME\(\)/i.test(sql))).toBe(true);
       }),
     { tags: ["unit", "local"] },
@@ -211,7 +212,7 @@ describe("drizzle journal discovery on T-SQL", (it) => {
           executor: fake.executor,
           table: "__alchemy_migrations",
           records,
-          source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
+          source: { schema: "app_migrations", table: "custom_journal" },
         });
 
         expect(history?.tool).toBe("drizzle");
@@ -240,7 +241,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
           executor: fake.executor,
           table: "__alchemy_migrations",
           records,
-          source: { tool: "drizzle", table: "custom_journal" },
+          source: { table: "custom_journal" },
         });
 
         expect(history?.tool).toBe("drizzle");
@@ -369,6 +370,10 @@ describe("drizzle journal discovery on MySQL", (it) => {
     { source: { tool: "drizzle", schema: "   " } },
     { source: { tool: "drizzle", table: "" } },
     { source: { tool: "drizzle", table: "  " } },
+    { source: { schema: "" } },
+    { source: { schema: "   " } },
+    { source: { table: "" } },
+    { source: { table: "  " } },
   ] as const) {
     it.effect(
       `rejects ${JSON.stringify(blank)} before running any SQL`,
@@ -487,6 +492,10 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
     { source: { tool: "drizzle", schema: "   " } },
     { source: { tool: "drizzle", table: "" } },
     { source: { tool: "drizzle", table: "  " } },
+    { source: { schema: "" } },
+    { source: { schema: "   " } },
+    { source: { table: "" } },
+    { source: { table: "  " } },
   ] as const) {
     it.effect(
       `rejects ${JSON.stringify(blank)} on GoogleSQL before running any SQL`,
@@ -652,6 +661,30 @@ describe("explicit prisma and wrangler sources", (it) => {
         if (Result.isFailure(result)) {
           expect(result.failure._tag).toBe("MigrationError");
           expect(result.failure.message.toLowerCase()).toContain("spanner");
+        }
+        expect(fake.statements).toEqual([]);
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "rejects an unknown runtime source tool before running any SQL",
+    () =>
+      Effect.gen(function* () {
+        const records = yield* readMigrationRecords(fixturesDir);
+        const fake = makeFakeExecutor({ dialect: "sqlite" });
+        const result = yield* Effect.result(
+          findForeignHistory({
+            executor: fake.executor,
+            table: "__alchemy_migrations",
+            records,
+            source: { tool: "unknown" } as never,
+          }),
+        );
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure._tag).toBe("MigrationError");
+          expect(result.failure.message).toContain("Unknown migration source tool");
         }
         expect(fake.statements).toEqual([]);
       }),

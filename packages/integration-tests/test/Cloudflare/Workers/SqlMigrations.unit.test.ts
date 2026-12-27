@@ -260,17 +260,17 @@ layer(NodeServices.layer)("Cloudflare.SqlMigrations construction", (it) => {
         const { snapshot, exports, worker } = yield* capture({
           dir,
           table: "runtime_history",
-          source: { tool: "drizzle", table: "my_journal" },
+          source: { table: "my_journal" },
         });
 
         expect(snapshot.table).toBe("runtime_history");
-        expect(snapshot.source).toEqual({ tool: "drizzle", table: "my_journal" });
+        expect(snapshot.source).toEqual({ table: "my_journal" });
         const exported = Object.values(exports);
         expect(exported).toHaveLength(1);
         const entry = exported[0]!;
         expect(entry.kind).toBe("sqlMigrations");
         if (entry.kind === "sqlMigrations") {
-          expect(entry.snapshot.source).toEqual({ tool: "drizzle", table: "my_journal" });
+          expect(entry.snapshot.source).toEqual({ table: "my_journal" });
           expect(entry.snapshot).not.toHaveProperty("apply");
         }
         expect(worker.env).toEqual({});
@@ -380,7 +380,7 @@ layer(NodeServices.layer)("Cloudflare.SqlMigrations construction", (it) => {
         const { snapshot } = yield* capture({
           dir: fixturesDir,
           table: "__alchemy_migrations",
-          source: { tool: "drizzle", table: "my_journal" },
+          source: { table: "my_journal" },
         });
         const storage: NativeSyncSqlStorage = {
           sql: {
@@ -442,6 +442,56 @@ layer(NodeServices.layer)("Cloudflare.SqlMigrations construction", (it) => {
           const error = Cause.squash(exit.cause);
           expect(error).toBeInstanceOf(MigrationError);
           expect(error).toMatchObject({ message: expect.stringContaining("source.table") });
+        }
+        expect(Object.keys(yield* worker.exports)).toEqual(["default"]);
+        expect(worker.env).toEqual({});
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
+
+  it.effect(
+    "fails construction for a blank tool-less source.table before registering exports",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* writeMigrations({
+          "0001_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+        });
+        const worker = makeWorkerRuntimeContext("blank-drizzle-table-inferred");
+        const exit = yield* SqlMigrations({ dir, source: { table: "   " } }).pipe(
+          Effect.provideService(WorkerHost, worker),
+          Effect.exit,
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          expect(error).toBeInstanceOf(MigrationError);
+          expect(error).toMatchObject({ message: expect.stringContaining("source.table") });
+        }
+        expect(Object.keys(yield* worker.exports)).toEqual(["default"]);
+        expect(worker.env).toEqual({});
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
+
+  it.effect(
+    "fails construction for a drizzle source.schema on SQLite before registering exports",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* writeMigrations({
+          "0001_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+        });
+        const worker = makeWorkerRuntimeContext("drizzle-schema-on-sqlite");
+        const exit = yield* SqlMigrations({ dir, source: { schema: "app_migrations" } }).pipe(
+          Effect.provideService(WorkerHost, worker),
+          Effect.exit,
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          expect(error).toBeInstanceOf(MigrationError);
+          expect(error).toMatchObject({ message: expect.stringContaining("source.schema") });
         }
         expect(Object.keys(yield* worker.exports)).toEqual(["default"]);
         expect(worker.env).toEqual({});

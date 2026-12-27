@@ -38,7 +38,7 @@ export type { SqlMigrationsInput } from "@alchemy.run/sql/Migrations/EmbeddedCap
  *
  * Files are ordered and hashed using Alchemy's shared SQL migration format.
  * Flat SQL files and modern drizzle-kit migration directories are supported.
- * The input is a directory or `{ dir, table, source }`. Paths are
+ * The input is a directory or `{ dir, table?, source? }`. Paths are
  * relative to the directory where Alchemy runs, not this module.
  * The records are embedded in the Worker JavaScript bundle, so they do not
  * consume environment-variable bindings. The runtime never reads the directory.

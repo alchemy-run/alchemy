@@ -238,11 +238,11 @@ table, which records no migration names. The first deploy converts it,
 matching each row to a migration by its timestamp and then its hash, as
 drizzle-orm 1.0 does.
 
-If drizzle kept its journal under a custom `migrationsTable` (or
-`migrationsSchema` on PostgreSQL and SQL Server), select it with
-`source: { table, schema }` when adopting; see
+If drizzle kept its journal under a custom `migrationsTable`, select it
+with `source: { table }` when adopting; see
 [Adopting an existing database](/sql/effect-sql/migrations#adopting-an-existing-database).
-Durable Objects run SQLite, so only `table` applies there.
+Durable Objects run SQLite, so only `table` applies there;
+`migrationsSchema` is for PostgreSQL and SQL Server.
 
 See the [complete Worker example](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-durable-object-sql) for named-object POST and GET routes.
 

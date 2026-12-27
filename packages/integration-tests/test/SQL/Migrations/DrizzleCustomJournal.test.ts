@@ -5,7 +5,6 @@ import {
   MigrationError,
   migrationsAttrs,
   normalizeMigrationsInput,
-  readDrizzleDirRecords,
   runMigrations,
   stampedOf,
   type DrizzleSourceOptions,
@@ -431,6 +430,10 @@ describe("postgres drizzle adoption from a custom journal location (#4828)", (it
     { source: { tool: "drizzle", schema: "   " } },
     { source: { tool: "drizzle", table: "" } },
     { source: { tool: "drizzle", table: "   " } },
+    { source: { schema: "" } },
+    { source: { schema: "   " } },
+    { source: { table: "" } },
+    { source: { table: "   " } },
   ] as const) {
     it.effect(
       `rejects ${JSON.stringify(blank)} before running any SQL`,
@@ -862,6 +865,10 @@ describe("sqlite drizzle adoption options (#4828)", (it) => {
   for (const blank of [
     { source: { tool: "drizzle", schema: "" } },
     { source: { tool: "drizzle", schema: "   " } },
+    { source: { schema: "" } },
+    { source: { schema: "   " } },
+    { source: { table: "" } },
+    { source: { table: "   " } },
   ] as const) {
     it.effect(
       `rejects ${JSON.stringify(blank)} on sqlite before running any SQL`,

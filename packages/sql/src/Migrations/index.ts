@@ -2,6 +2,7 @@ export { ALCHEMY_DEFAULT_TABLE, applyAlchemyFormat } from "./AlchemyFormat.ts";
 export {
   findForeignHistory,
   matchForeignRows,
+  validateMigrationSource,
   type ConvertedRow,
   type DrizzleSourceOptions,
   type ForeignHistory,

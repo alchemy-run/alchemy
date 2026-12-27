@@ -192,14 +192,15 @@ Drizzle-specific options live in `Drizzle.MigrationInput` from
 
 Only that journal is then read during the initial adoption. If it is
 missing or isn't the selected tool's journal, the deploy fails with
-`MigrationError` before `__alchemy_migrations` is created, rather
+`MigrationError` before the destination table is created, rather
 than replaying migrations that already ran. The one exception is when
 the configured journal is the same table as the destination and that
 table does not exist yet: it is created and the migrations are applied
-(fresh bootstrap). A drizzle `schema` is rejected on SQLite, MySQL,
-GoogleSQL, and Spanner; a drizzle `source` is rejected on GoogleSQL and
-Spanner, which Drizzle does not support. Once Alchemy's table exists,
-the journal is no longer read.
+(fresh bootstrap). A drizzle `source` is rejected on GoogleSQL and
+Spanner, which Drizzle does not support; `source.schema` is rejected on
+SQLite and MySQL. `{ tool: "wrangler" }` is SQLite-only, and
+`{ tool: "prisma" }` is rejected on GoogleSQL and Spanner. Once
+Alchemy's table exists, the journal is no longer read.
 
 Two guard rails:
 

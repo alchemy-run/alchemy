@@ -268,6 +268,10 @@ describe("drizzle option validation in plan and runMigrations", (it) => {
     { source: { tool: "drizzle", schema: "   " } },
     { source: { tool: "drizzle", table: "" } },
     { source: { tool: "drizzle", table: "  " } },
+    { source: { schema: "" } },
+    { source: { schema: "   " } },
+    { source: { table: "" } },
+    { source: { table: "  " } },
   ] as const;
 
   for (const blank of blanks) {

@@ -4,6 +4,7 @@ import {
   migrationsAttrs,
   runMigrations,
   stampedOf,
+  validateMigrationSource,
   type MigrationAttributes,
   type MigrationSource,
   type SqlExecutor,
@@ -128,10 +129,16 @@ export const DatabaseMigrationsProvider = () =>
       Effect.gen(function* () {
         // `nodes` is unresolved whenever the nodes roll out; the rest decides.
         const props = news as { [K in keyof DatabaseMigrationsProps]: unknown };
-        if (output === undefined || !isResolved(props.databases) || !isResolved(props.url)) {
+        if (!isResolved(props.databases)) {
           return undefined;
         }
         const databases = props.databases as DatabaseMigrationsTarget[];
+        for (const target of databases) {
+          yield* validateMigrationSource("sqlite", target.source);
+        }
+        if (output === undefined || !isResolved(props.url)) {
+          return undefined;
+        }
         for (const target of databases) {
           const pending = yield* diffMigrations({
             news: {
@@ -161,6 +168,7 @@ export const DatabaseMigrationsProvider = () =>
             source: target.source,
           };
           const prior = output?.databases[target.database];
+          yield* validateMigrationSource("sqlite", target.source);
           yield* waitUntilServed(news, target.database);
           const run = yield* runMigrations({
             input,

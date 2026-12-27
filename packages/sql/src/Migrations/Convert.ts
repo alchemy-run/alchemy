@@ -151,11 +151,17 @@ export const validateMigrationSource = (
       }
       return;
     }
-    if (dialect !== "sqlite") {
-      return yield* new MigrationError({
-        message: `Wrangler migrations only apply to SQLite, not ${dialect}.`,
-      });
+    if (source.tool === "wrangler") {
+      if (dialect !== "sqlite") {
+        return yield* new MigrationError({
+          message: `Wrangler migrations only apply to SQLite, not ${dialect}.`,
+        });
+      }
+      return;
     }
+    return yield* new MigrationError({
+      message: `Unknown migration source tool "${String((source as { tool?: unknown }).tool)}".`,
+    });
   });
 
 /**
@@ -401,7 +407,12 @@ export const findForeignHistory = (options: {
       if (source.tool === "prisma") {
         return yield* findPrismaHistory({ executor, table, explicit: true });
       }
-      return yield* findWranglerHistory({ executor, table, explicit: true });
+      if (source.tool === "wrangler") {
+        return yield* findWranglerHistory({ executor, table, explicit: true });
+      }
+      return yield* new MigrationError({
+        message: `Unknown migration source tool "${String((source as { tool?: unknown }).tool)}".`,
+      });
     }
 
     // drizzle
