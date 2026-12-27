@@ -7,7 +7,7 @@ import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
-import { claudeSettings } from "../internal/claude.ts";
+import { claudeSettings, withClaudeTools } from "../internal/claude.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 import { providing, type RoundSettings, withRoundSettings } from "../RoundSettings.ts";
 
@@ -26,6 +26,8 @@ export interface ModelOptions extends HarnessOptions {
   readonly parameters?: Bedrock.LanguageModelParameters;
 }
 
+const isClaude = (modelId: string) => modelId.includes("anthropic.claude-");
+
 /** What a harness asks of a round, less what `parameters` already says, as Converse takes it. */
 const parametersOf = (
   modelId: string,
@@ -34,7 +36,7 @@ const parametersOf = (
 ): Bedrock.LanguageModelCallParameters => {
   const given = parameters.additionalModelRequestFields;
   const fields = Predicate.isObject(given) ? given : {};
-  if (!modelId.includes("anthropic.claude-")) {
+  if (!isClaude(modelId)) {
     const { maxTokens, temperature, topP } = settings;
     return {
       ...(parameters.maxTokens === undefined && maxTokens !== undefined ? { maxTokens } : {}),
@@ -66,6 +68,10 @@ const parametersOf = (
  *
  * The model must be enabled for the account in the Bedrock console (Model
  * access), or its calls fail with `AccessDeniedException`.
+ *
+ * It calls Bedrock's Converse API, which every conversational model on
+ * Bedrock answers. For Claude with the parameters of Anthropic's own API, use
+ * `AIAWS.AnthropicModel`.
  *
  * **Example:** Claude on Bedrock
  * ```typescript
@@ -105,8 +111,10 @@ export const Model = <Self>(
   Layer.unwrap(
     Effect.gen(function* () {
       const languageModel = yield* Bedrock.LanguageModel(modelId, { parameters });
-      const settled = withRoundSettings(languageModel, (settings) =>
-        providing(Bedrock.CurrentModelParameters, parametersOf(modelId, settings, parameters)),
+      const settled = withRoundSettings(
+        isClaude(modelId) ? withClaudeTools(languageModel) : languageModel,
+        (settings) =>
+          providing(Bedrock.CurrentModelParameters, parametersOf(modelId, settings, parameters)),
       );
       return model.layer(settled, { contextWindow, maxTokens, images, id: modelId });
     }),

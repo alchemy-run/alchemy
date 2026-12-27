@@ -719,10 +719,15 @@ const toResponseParts = (response: bedrock.ConverseResponse): Array<Response.Par
 // per-event `parts` buffer is mutable but scoped to one event.
 // ---------------------------------------------------------------------------
 
-interface OpenBlock {
-  readonly kind: "text" | "reasoning" | "tool";
-  readonly id: string;
-}
+type OpenBlock =
+  | { readonly kind: "text" | "reasoning"; readonly id: string }
+  | {
+      readonly kind: "tool";
+      readonly id: string;
+      readonly name: string;
+      /** The JSON of the arguments, as far as it has arrived. */
+      readonly input: string;
+    };
 
 interface StreamState {
   readonly blocks: ReadonlyMap<number, OpenBlock>;
@@ -743,7 +748,7 @@ type StreamParts = Array<Response.StreamPartEncoded>;
 const openBlock = (
   state: StreamState,
   index: number,
-  block: OpenBlock & { readonly kind: "text" | "reasoning" },
+  block: Exclude<OpenBlock, { readonly kind: "tool" }>,
   parts: StreamParts,
 ): StreamState => {
   parts.push(
@@ -784,7 +789,12 @@ const handleBlockStart = (
     name: toolUse.name,
   });
   const blocks = new Map(state.blocks);
-  blocks.set(event.contentBlockIndex, { kind: "tool", id: toolUse.toolUseId });
+  blocks.set(event.contentBlockIndex, {
+    kind: "tool",
+    id: toolUse.toolUseId,
+    name: toolUse.name,
+    input: "",
+  });
   return { ...state, blocks };
 };
 
@@ -836,17 +846,48 @@ const handleBlockDelta = (
 
     if (delta.toolUse !== undefined) {
       const block = s.blocks.get(index);
-      if (block !== undefined && delta.toolUse.input.length > 0) {
-        parts.push({
-          type: "tool-params-delta",
-          id: block.id,
-          delta: delta.toolUse.input,
-        });
-      }
-      return s;
+      if (block?.kind !== "tool" || delta.toolUse.input.length === 0) return s;
+      parts.push({
+        type: "tool-params-delta",
+        id: block.id,
+        delta: delta.toolUse.input,
+      });
+      const blocks = new Map(s.blocks);
+      blocks.set(index, { ...block, input: block.input + delta.toolUse.input });
+      return { ...s, blocks };
     }
 
     return s;
+  });
+
+/**
+ * The call a finished tool block makes, which is what runs the tool. A tool
+ * that takes nothing may be called with no input at all.
+ */
+const toolCallOf = ({
+  id,
+  name,
+  input,
+}: Extract<OpenBlock, { readonly kind: "tool" }>): Effect.Effect<
+  Response.StreamPartEncoded,
+  AiError.AiError
+> =>
+  Effect.try({
+    try: (): Response.StreamPartEncoded => ({
+      type: "tool-call",
+      id,
+      name,
+      params: input.trim() === "" ? {} : JSON.parse(input),
+    }),
+    catch: (cause) =>
+      AiError.AiError.make({
+        module: "AWS.Bedrock.LanguageModel",
+        method: "streamText",
+        reason: AiError.ToolParameterValidationError.make({
+          toolName: name,
+          description: `The arguments are not whole JSON: ${String(cause)}`,
+        }),
+      }),
   });
 
 const streamExceptionOf = (event: bedrock.ConverseStreamOutput): unknown =>
@@ -876,7 +917,10 @@ const handleStreamEvent = (
     } else if (event.contentBlockDelta !== undefined) {
       s = yield* handleBlockDelta(s, event.contentBlockDelta, parts, idGen);
     } else if (event.contentBlockStop !== undefined) {
-      s = closeBlock(s, event.contentBlockStop.contentBlockIndex, parts);
+      const index = event.contentBlockStop.contentBlockIndex;
+      const block = s.blocks.get(index);
+      s = closeBlock(s, index, parts);
+      if (block?.kind === "tool") parts.push(yield* toolCallOf(block));
     } else if (event.messageStop !== undefined) {
       s = { ...s, stopReason: event.messageStop.stopReason };
     } else if (event.metadata !== undefined) {

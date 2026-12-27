@@ -1,5 +1,6 @@
 import * as AI from "@alchemy.run/ai";
 import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+import * as AIAWS from "@alchemy.run/ai/AWS";
 import type { ModelService } from "@alchemy.run/ai/Model";
 import * as AIOpenAI from "@alchemy.run/ai/OpenAI";
 import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
@@ -8,15 +9,19 @@ import {
   maxTokensOf,
   type RoundSettings,
 } from "@alchemy.run/ai/RoundSettings";
+import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import { describe, expect, test } from "@alchemy.run/test";
+import { Credentials } from "@distilled.cloud/aws/Credentials";
+import { Region } from "@distilled.cloud/aws/Region";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { LanguageModel, type Prompt } from "effect/ai";
+import { LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
 import * as ConfigProvider from "effect/ConfigProvider";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 
 const tags = ["unit"];
 
@@ -44,6 +49,7 @@ const ask = <Self>(
   env: Record<string, string>,
   prompt: Prompt.RawInput = "Say hello.",
   settings: RoundSettings = {},
+  toolkit?: Toolkit.WithHandler<Record<string, Tool.Any>>,
 ) =>
   Effect.gen(function* () {
     const sent: Array<Sent> = [];
@@ -61,7 +67,10 @@ const ask = <Self>(
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
       Effect.provideService(FetchHttpClient.Fetch, fetch),
     );
-    yield* LanguageModel.generateText({ prompt }).pipe(
+    yield* LanguageModel.generateText({
+      prompt,
+      ...(toolkit === undefined ? {} : { toolkit, disableToolCallResolution: true }),
+    } as { readonly prompt: Prompt.RawInput }).pipe(
       Effect.provideService(CurrentRoundSettings, settings),
       Effect.provide(service.languageModel),
       Effect.provideService(RuntimeContext, {} as never),
@@ -337,6 +346,92 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
       expect(maxTokensOf(8192, { maxTokens: 8192 })).toBe(8192);
       expect(maxTokensOf(2000, { maxTokens: 32_000 })).toBe(2000);
     }),
+  );
+
+  test.effect("Claude is told a number is a number, and OpenAI what the harness says", () =>
+    Effect.gen(function* () {
+      const parameters = Tool.getJsonSchemaFromSchema(Schema.Struct({ a: Schema.Number }));
+      const toolkit = {
+        // As Pi and OpenCode describe a tool: JSON Schema, which nothing here runs.
+        tools: { add: Tool.dynamic("add", { parameters }).annotate(Tool.Strict, false) },
+        handle: () => Effect.die("never run"),
+      } as unknown as Toolkit.WithHandler<Record<string, Tool.Any>>;
+      const toolsOf = Effect.fn(function* <Self>(
+        model: AI.ModelClass<Self, string>,
+        live: Layer.Layer<Self, unknown>,
+      ) {
+        const env = { ANTHROPIC_API_KEY: "sk-ant-test", OPENAI_API_KEY: "sk-test" };
+        const [request] = yield* ask(model, live, env, undefined, undefined, toolkit);
+        return JSON.stringify((request!.body as { readonly tools?: unknown }).tools);
+      });
+      const claude = yield* toolsOf(Smart, AIAnthropic.Model(Smart, { model: "claude-opus-5-5" }));
+      expect(claude).toContain('"a":{"type":"number"}');
+      expect(claude).not.toContain("NaN");
+      const openai = yield* toolsOf(Fast, AIOpenAI.Model(Fast, { model: "gpt-5.4-mini" }));
+      expect(openai).toContain("NaN");
+    }),
+  );
+
+  test.effect(
+    "Claude on Bedrock is sent what Claude on Anthropic is, signed and without a key",
+    () =>
+      Effect.gen(function* () {
+        const parameters = { cache_control: { type: "ephemeral", ttl: "1h" } } as const;
+        const prompt: Prompt.RawInput = [
+          { role: "system", content: "Be brief.", options: cacheBreakpoint() },
+          { role: "user", content: "Hello." },
+        ];
+        const settings: RoundSettings = { maxTokens: 4000, temperature: 0.2, reasoning: "high" };
+        const accessKeyId = Redacted.make("AKIATEST");
+        const secretAccessKey = Redacted.make("secret");
+        const region = "us-west-2";
+        const host = Layer.mergeAll(
+          Layer.succeed(
+            Credentials,
+            Effect.succeed({
+              accessKeyId,
+              secretAccessKey,
+              sessionToken: undefined,
+              region: Effect.succeed(region),
+            }) as never,
+          ),
+          Layer.succeed(Region, Effect.succeed(region) as never),
+          Layer.succeed(
+            AWSEnvironment,
+            Effect.succeed({ accountId: "123456789012", region }) as never,
+          ),
+          FetchHttpClient.layer,
+        );
+        const [bedrock] = yield* ask(
+          Smart,
+          AIAWS.AnthropicModel(Smart, { model: "us.anthropic.claude-opus-5-5", parameters }).pipe(
+            Layer.provide(host),
+          ),
+          {},
+          prompt,
+          settings,
+        );
+        const [anthropic] = yield* ask(
+          Smart,
+          AIAnthropic.Model(Smart, { model: "claude-opus-5-5", parameters }),
+          { ANTHROPIC_API_KEY: "sk-ant-test" },
+          prompt,
+          settings,
+        );
+        expect(bedrock?.url).toBe(
+          "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages",
+        );
+        expect(bedrock?.headers.authorization).toMatch(
+          /^AWS4-HMAC-SHA256 Credential=AKIATEST\/\d{8}\/us-west-2\/bedrock\/aws4_request/,
+        );
+        expect(bedrock?.headers["anthropic-version"]).toBe("2023-06-01");
+        expect(bedrock?.headers["x-api-key"]).toBe(undefined);
+        expect(anthropic?.body.system).toMatchObject([{ cache_control: parameters.cache_control }]);
+        expect(bedrock?.body).toEqual({
+          ...anthropic?.body,
+          model: "us.anthropic.claude-opus-5-5",
+        });
+      }),
   );
 
   test.effect("a missing key fails where the Layer is built", () =>

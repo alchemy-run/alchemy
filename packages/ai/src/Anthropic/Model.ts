@@ -3,17 +3,15 @@
  *
  * @module
  */
-import { AnthropicClient, AnthropicLanguageModel } from "@effect/ai-anthropic";
+import { AnthropicClient, type AnthropicLanguageModel } from "@effect/ai-anthropic";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { claudeSettings } from "../internal/claude.ts";
+import { anthropicLanguageModel, type AnthropicParameters } from "../internal/anthropic.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
-import { governCache } from "../PromptCache.ts";
-import { providing, type RoundSettings, withRoundSettings } from "../RoundSettings.ts";
 
 /** Which of Anthropic's models answers, and with what key and parameters. */
 export interface ModelOptions extends HarnessOptions {
@@ -38,30 +36,8 @@ export interface ModelOptions extends HarnessOptions {
    * harness caches lives, and `null` turns its caching off. What you set
    * here wins over what the harness asks for.
    */
-  readonly parameters?: Omit<typeof AnthropicLanguageModel.Config.Service, "model">;
+  readonly parameters?: AnthropicParameters;
 }
-
-/** What a harness asks of a round, less what `parameters` already says, as Anthropic takes it. */
-const configOf = (
-  model: string,
-  settings: RoundSettings,
-  parameters: ModelOptions["parameters"] = {},
-): typeof AnthropicLanguageModel.Config.Service => {
-  const { maxTokens, temperature, topP, thinking, effort } = claudeSettings(model, settings, {
-    maxTokens: parameters.max_tokens,
-    samples: [parameters.temperature, parameters.top_p, parameters.top_k].some(
-      (each) => each != null,
-    ),
-    thinks: parameters.thinking != null || parameters.output_config?.effort != null,
-  });
-  return {
-    ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
-    ...(temperature !== undefined ? { temperature } : {}),
-    ...(topP !== undefined ? { top_p: topP } : {}),
-    ...(thinking !== undefined ? { thinking } : {}),
-    ...(effort !== undefined ? { output_config: { ...parameters.output_config, effort } } : {}),
-  };
-};
 
 /**
  * Back a model with one of Anthropic's. The key is read from
@@ -140,14 +116,9 @@ export const Model = <Self, const Ms extends List = List>(
     Effect.gen(function* () {
       // Read here, while the runtime is constructed: that is what binds the secret.
       const key = Redacted.isRedacted(apiKey) ? apiKey : yield* apiKey;
-      const claude = withRoundSettings(
-        AnthropicLanguageModel.layer({ model: id, config: parameters }).pipe(
-          Layer.provide(AnthropicClient.layer({ apiKey: key, apiUrl })),
-          Layer.provide(FetchHttpClient.layer),
-        ),
-        (settings) => providing(AnthropicLanguageModel.Config, configOf(id, settings, parameters)),
+      const client = AnthropicClient.layer({ apiKey: key, apiUrl }).pipe(
+        Layer.provide(FetchHttpClient.layer),
       );
-      const caching = parameters?.cache_control;
-      return model.layer(caching === undefined ? claude : governCache(claude, caching), harness);
+      return model.layer(anthropicLanguageModel(id, parameters, client), harness);
     }),
   );
