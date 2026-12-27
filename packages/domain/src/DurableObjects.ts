@@ -1094,8 +1094,10 @@ interface Expiry {
  * The instance's {@link Expiry}: one durable callback, due at the soonest
  * `validUntil` among its sockets. It wakes a hibernated object even when its
  * key has no commits, closes each read whose verdict has run out with
- * {@link REAUTHORIZE_CLOSE_CODE}, and arms itself for the next. The client
- * reconnects from its cursor, through the read's middleware.
+ * {@link REAUTHORIZE_CLOSE_CODE}, and arms itself for the next. Each
+ * self-rearm reports progress past the pending job's, so the scheduler resets
+ * its retry budget instead of delaying the next expiry. The client reconnects
+ * from its cursor, through the read's middleware.
  */
 const makeExpiry = Effect.gen(function* () {
   const state = yield* ObjectState;
@@ -1118,7 +1120,15 @@ const makeExpiry = Effect.gen(function* () {
       }),
     ).pipe(Effect.orDie),
   );
-  rearm = (at) => callback.schedule(JOB, { at, payload: {} }).pipe(Effect.orDie);
+  // Each rearm is for the next verdict, not a retry of the last: report progress
+  // past the pending job's so the scheduler resets its retry budget instead of
+  // delaying the next expiry.
+  rearm = (at) =>
+    Effect.gen(function* () {
+      const pending = yield* callback.getStatus(JOB);
+      const progress = (pending?.progress ?? -1) + 1;
+      yield* callback.schedule(JOB, { at, payload: {}, progress });
+    }).pipe(Effect.orDie);
   const expiry: Expiry = {
     arm: Effect.fn(function* (at) {
       const pending = yield* callback.getStatus(JOB);

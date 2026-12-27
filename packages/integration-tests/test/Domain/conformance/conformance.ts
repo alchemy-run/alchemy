@@ -139,6 +139,35 @@ export const liveFrames = Effect.fn(
   Effect.provide(Socket.layerWebSocketConstructorGlobal),
 );
 
+/** A client whose live reads send `ticket` (see `Ticket`): Bun's WebSocket takes headers. */
+const clientWith = (base: string, ticket: string) =>
+  ConformanceApi.clientWebSocket(`${base}/api`).pipe(
+    Effect.provideService(Socket.WebSocketConstructor, (socketUrl, protocols) => {
+      const init = { protocols, headers: { "x-ticket": ticket } };
+      return new WebSocket(socketUrl, init as unknown as string[]);
+    }),
+  );
+
+/** Open a ticketed live read of a counter's total, and wait for its first frame (or one with `first`). */
+const watchTicketed = Effect.fn(function* (
+  api: Effect.Success<ReturnType<typeof clientWith>>,
+  id: string,
+  first: number | undefined,
+  within: number,
+) {
+  const seen = yield* Queue.unbounded<number | undefined>();
+  const read = yield* api.TicketedTotal.watch(id).pipe(
+    Stream.runForEach((frame) => Queue.offer(seen, frame.state?.total)),
+    Effect.flip,
+    Effect.forkScoped,
+  );
+  // The view folds the increment eventually: frames before it carry less.
+  const next = Queue.take(seen).pipe(Effect.timeout(within));
+  let total = yield* next;
+  while (first !== undefined && total !== first) total = yield* next;
+  return { seen, read };
+});
+
 /** Inputs in the backlog case, each a second's work for one projection key. */
 const BACKLOG_INPUTS = 150;
 
@@ -389,47 +418,52 @@ export const conformance = ({
       const id = fresh("ticket");
       yield* call(`/increment/${id}?by=1`);
       const base = yield* url;
-      /** A client whose live reads send `ticket` (see `Ticket`): Bun's WebSocket takes headers. */
-      const clientWith = (ticket: string) =>
-        ConformanceApi.clientWebSocket(`${base}/api`).pipe(
-          Effect.provideService(Socket.WebSocketConstructor, (socketUrl, protocols) => {
-            const init = { protocols, headers: { "x-ticket": ticket } };
-            return new WebSocket(socketUrl, init as unknown as string[]);
-          }),
-        );
-      const watch = Effect.fn(function* (
-        api: Effect.Success<ReturnType<typeof clientWith>>,
-        first: number,
-      ) {
-        const seen = yield* Queue.unbounded<number | undefined>();
-        const read = yield* api.TicketedTotal.watch(id).pipe(
-          Stream.runForEach((frame) => Queue.offer(seen, frame.state?.total)),
-          Effect.flip,
-          Effect.forkScoped,
-        );
-        // The view folds the increment eventually: frames before it carry less.
-        const next = Queue.take(seen).pipe(Effect.timeout(within));
-        let total = yield* next;
-        while (total !== first) total = yield* next;
-        return { seen, read };
-      });
 
       // Still signed in: each verdict holds 2 seconds, and the read rides over every close.
-      const signedIn = yield* watch(yield* clientWith("for:2000"), 1);
+      const signedIn = yield* watchTicketed(yield* clientWith(base, "for:2000"), id, 1, within);
       yield* Effect.sleep("6 seconds");
       expect(yield* Queue.size(signedIn.seen)).toBe(0);
       yield* call(`/increment/${id}?by=2`);
       expect(yield* Queue.take(signedIn.seen).pipe(Effect.timeout(within))).toBe(3);
 
       // A ticket that expires: once it has, the read ends with the middleware's rejection.
-      const expiring = yield* watch(
-        yield* clientWith(`until:${(yield* Clock.currentTimeMillis) + 5_000}`),
+      const expiring = yield* watchTicketed(
+        yield* clientWith(base, `until:${(yield* Clock.currentTimeMillis) + 5_000}`),
+        id,
         3,
+        within,
       );
       const ended = yield* Fiber.join(expiring.read).pipe(Effect.timeout(within));
       expect(ended._tag).toBe("Expired");
       expect(yield* Queue.size(expiring.seen)).toBe(0);
       expect(yield* Queue.size(signedIn.seen)).toBe(0);
+    }).pipe(Effect.scoped),
+    options,
+  );
+
+  test(
+    "each live read on one key closes when its own verdict runs out",
+    Effect.gen(function* () {
+      const id = fresh("shared-ticket");
+      yield* call(`/increment/${id}?by=1`);
+      const base = yield* url;
+      const start = yield* Clock.currentTimeMillis;
+      const offsets = [6_000, 8_000, 10_000, 12_000, 14_000];
+      yield* Effect.forEach(
+        offsets,
+        (offset) =>
+          Effect.gen(function* () {
+            const until = start + offset;
+            const api = yield* clientWith(base, `until:${until}`);
+            const { read } = yield* watchTicketed(api, id, undefined, within);
+            const ended = yield* Fiber.join(read).pipe(Effect.timeout(within));
+            const endedAt = yield* Clock.currentTimeMillis;
+            expect(ended._tag).toBe("Expired");
+            expect(endedAt).toBeGreaterThanOrEqual(until);
+            expect(endedAt - until).toBeLessThan(5_000);
+          }),
+        { concurrency: "unbounded", discard: true },
+      );
     }).pipe(Effect.scoped),
     options,
   );

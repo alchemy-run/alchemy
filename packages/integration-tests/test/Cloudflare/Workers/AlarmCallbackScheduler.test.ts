@@ -361,6 +361,43 @@ describe(
       );
     }
 
+    it.effect("runs a future-dated self-rearm that reports progress on time", () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAlarmScheduler;
+        let deliveries = 0;
+        const callback: AlarmCallback<null> = yield* fixture.register(
+          "expiry",
+          () =>
+            Effect.gen(function* () {
+              deliveries++;
+              const pending = yield* callback.getStatus("a");
+              yield* callback.schedule("a", {
+                at: (yield* Clock.currentTimeMillis) + 1_500,
+                payload: null,
+                progress: (pending?.progress ?? -1) + 1,
+              });
+            }),
+          { delay: "1 second", maxAttempts: 8 },
+        );
+        fixture.seal();
+        yield* callback.schedule("a", { after: 0, payload: null });
+        const start = fixture.alarm!;
+        for (let i = 0; i < 3; i++) {
+          yield* fixture.fire;
+          const due = start + 1_500 + i * 1_500;
+          expect(yield* callback.getStatus("a")).toEqual({
+            scheduledAt: due,
+            retryAt: undefined,
+            attempts: 0,
+            parked: false,
+            progress: i,
+          });
+          expect(fixture.alarm).toBe(due);
+        }
+        expect(deliveries).toBe(3);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
     it.effect(
       "rolls back application progress and self-rearms together without undoing the persisted recovery attempt",
       () =>
