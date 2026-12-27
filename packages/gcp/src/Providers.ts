@@ -2173,6 +2173,7 @@ import {
   Container as RunContainer,
   ContainerProvider as RunContainerProvider,
 } from "./Run/Container.ts";
+import { DomainMapping, DomainMappingProvider } from "./Run/DomainMapping.ts";
 import { GetServiceHttp } from "./Run/GetServiceHttp.ts";
 import { GetWorkerPoolHttp } from "./Run/GetWorkerPoolHttp.ts";
 import { Job as CloudRunJob, JobProvider as CloudRunJobProvider } from "./Run/Job.ts";
@@ -2830,6 +2831,7 @@ const makeProviders = () =>
           Job,
           CloudRunJob,
           RunContainer,
+          DomainMapping,
           Service,
           WebsiteServer,
           WorkerPool,
@@ -3712,6 +3714,7 @@ const makeProviders = () =>
           JobProvider(),
           CloudRunJobProvider(),
           RunContainerProvider(),
+          DomainMappingProvider(),
           ServiceProvider(),
           WebsiteServerProvider(),
           WorkerPoolProvider(),

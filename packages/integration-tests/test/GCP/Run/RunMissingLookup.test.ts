@@ -17,6 +17,10 @@ test.provider(
       yield* stack.destroy();
       const name = missingName(stack.stage);
       yield* expectAllMissing(stack, {
+        "missing-mapping": GCP.Run.DomainMapping.lookup({
+          domain: name + ".example.com",
+          location: "us-central1",
+        }).name,
         "missing-job": GCP.Run.Job.lookup({ jobId: name }).name,
         "missing-service": GCP.Run.Service.lookup({ serviceId: name }).name,
         "missing-worker-pool": GCP.Run.WorkerPool.lookup({ workerPoolId: name }).name,
