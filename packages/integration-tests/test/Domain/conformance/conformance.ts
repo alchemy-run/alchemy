@@ -459,7 +459,8 @@ export const conformance = ({
             const ended = yield* Fiber.join(read).pipe(Effect.timeout(within));
             const endedAt = yield* Clock.currentTimeMillis;
             expect(ended._tag).toBe("Expired");
-            expect(endedAt).toBeGreaterThanOrEqual(until);
+            // Allow for clock skew between the runner and a live host.
+            expect(endedAt).toBeGreaterThanOrEqual(until - 1_000);
             expect(endedAt - until).toBeLessThan(5_000);
           }),
         { concurrency: "unbounded", discard: true },

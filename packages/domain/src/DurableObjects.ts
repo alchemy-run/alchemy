@@ -1095,9 +1095,10 @@ interface Expiry {
  * `validUntil` among its sockets. It wakes a hibernated object even when its
  * key has no commits, closes each read whose verdict has run out with
  * {@link REAUTHORIZE_CLOSE_CODE}, and arms itself for the next. Each
- * self-rearm reports progress past the pending job's, so the scheduler resets
- * its retry budget instead of delaying the next expiry. The client reconnects
- * from its cursor, through the read's middleware.
+ * self-rearm reports progress past the pending job's, so schedulers that carry
+ * attempts across self-rearms reset their retry budget instead of delaying the
+ * next expiry. The client reconnects from its cursor, through the read's
+ * middleware.
  */
 const makeExpiry = Effect.gen(function* () {
   const state = yield* ObjectState;
