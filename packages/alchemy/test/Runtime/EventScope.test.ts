@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
-import { withEventScope } from "../../src/Runtime/EventScope.ts";
+import { withEventScope } from "@/Runtime/EventScope.ts";
 
 describe("withEventScope", { tags: ["unit"] }, () => {
   it.effect("runs finalizers before it returns, not on the surrounding scope", () =>
