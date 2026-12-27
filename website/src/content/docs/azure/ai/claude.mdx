@@ -1,0 +1,73 @@
+---
+title: Claude
+description: Call Anthropic's Claude on a Microsoft Foundry account from an Azure Function or any other runtime, with its own identity and no API key.
+---
+
+Microsoft Foundry hosts Anthropic's Claude behind Anthropic's own Messages API. Your runtime calls it as its own identity, so there is no API key to store or rotate.
+
+## Create an account
+
+```typescript
+// src/resources.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Foundry = Azure.CognitiveServices.Account("Foundry", {
+  location: "eastus2",
+});
+```
+
+The account is billed per call and costs nothing while idle. Claude is only in [some regions](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-from-partners#region-availability-by-deployment-type).
+
+## Deploy a Claude model
+
+Deploy your stack, then deploy the model on the account in the [Foundry portal](https://ai.azure.com). The portal asks for your organization's industry and has you accept Anthropic's Marketplace terms, which `Azure.CognitiveServices.Deployment` cannot do for you yet.
+
+Keep the name the portal suggests, which is the model's id. Your subscription also needs [quota for the model](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/claude-models-quotas-limits), and some subscription types start with none.
+
+## Back an AI model with it
+
+In an [AI process](/ai/processes), back a [model](/ai/models) with the account:
+
+```typescript
+import * as AI from "@alchemy.run/ai";
+import * as AIAzure from "@alchemy.run/ai/Azure";
+import { Foundry } from "./resources.ts";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIAzure.AnthropicModel(Smart, {
+  model: "claude-opus-5-5",
+  account: Foundry,
+});
+```
+
+It takes the same `parameters` as [`AIAnthropic.Model`](/ai/models#use-anthropic).
+
+## Call the Messages API
+
+`AnthropicCreateMessage` is the binding under it. It takes a request as Anthropic's API does and returns the HTTP response, so any Anthropic client can sit on top:
+
+```typescript
+// init
+const createMessage = yield* Azure.CognitiveServices.AnthropicCreateMessage(account);
+
+// runtime
+const { status, body } = yield* createMessage({
+  body: JSON.stringify({
+    model: "claude-opus-5-5", // the deployment's name
+    max_tokens: 1024,
+    messages: [{ role: "user", content: prompt }],
+  }),
+});
+```
+
+Provide it with `Azure.CognitiveServices.AnthropicCreateMessageHttp`. A deployment the account doesn't have answers 404.
+
+## The first requests after a deploy
+
+The binding assigns your runtime's identity a custom role with one data action, `AIServices/providers/action`, on this account only. Azure takes a few minutes to apply a new role, and calls answer 401 until it does.
+
+## Where next
+
+- [Models](/ai/models) for prompt caching, output limits and the other clouds.
+- [Identity & bindings](/azure/security/identity) for how the custom roles work.

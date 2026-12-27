@@ -10610,6 +10610,9 @@ importers:
       '@alchemy.run/aws':
         specifier: workspace:*
         version: link:../aws
+      '@alchemy.run/azure':
+        specifier: workspace:*
+        version: link:../azure
       '@alchemy.run/boat':
         specifier: workspace:*
         version: link:../boat

@@ -122,6 +122,15 @@ On Google Cloud's Vertex AI, it signs in as the host's service account:
 export const SmartLive = AIGCP.AnthropicModel(Smart, { model: "claude-opus-5-5" });
 ```
 
+On Microsoft Foundry, it signs in as the host's identity. The model has to be deployed on the account first:
+
+```typescript
+export const SmartLive = AIAzure.AnthropicModel(Smart, {
+  model: "claude-opus-5-5",
+  account: Foundry,
+});
+```
+
 Pi and OpenCode cache their prompts on Claude by themselves, for 5 minutes. Pass `parameters: { cache_control: { type: "ephemeral", ttl: "1h" } }` to keep them for an hour, or `cache_control: null` to turn it off.
 
 On OpenAI, use `AIOpenAI.Model` from `@alchemy.run/ai/OpenAI`, with `@effect/ai-openai` installed. The key is read from `OPENAI_API_KEY`:

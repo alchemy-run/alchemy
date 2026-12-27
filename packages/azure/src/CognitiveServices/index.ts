@@ -174,6 +174,8 @@ export * from "./AnalyzeImageData.ts";
 export * from "./AnalyzeImageDataHttp.ts";
 export * from "./AnalyzeImageFromUrl.ts";
 export * from "./AnalyzeImageFromUrlHttp.ts";
+export * from "./AnthropicCreateMessage.ts";
+export * from "./AnthropicCreateMessageHttp.ts";
 export * from "./AuthorizeDocumentClassifierCopy.ts";
 export * from "./AuthorizeDocumentClassifierCopyHttp.ts";
 export * from "./AuthorizeDocumentModelCopy.ts";
