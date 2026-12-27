@@ -24,7 +24,7 @@ export interface ModelOptions {
   /**
    * The LLM's id at its provider. A harness whose agent loop runs at the
    * provider (Claude Managed Agents on Bedrock) names the model by it. The
-   * provider's own Layer (`AIAWS.Model`) sets it.
+   * provider's own Layer (`AIAWS.Model`, `AIAWS.AnthropicModel`) sets it.
    */
   readonly id?: string;
 }

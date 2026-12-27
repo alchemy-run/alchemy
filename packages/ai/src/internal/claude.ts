@@ -1,11 +1,15 @@
 /**
- * The settings of a round as Claude takes them, on Anthropic and on Amazon
- * Bedrock alike. What a model accepts depends on its release, and it refuses
- * a request with a setting it does not.
+ * What a round needs to be for Claude, on Anthropic and on Amazon Bedrock
+ * alike: its settings, and the schemas of its tools. What settings a model
+ * accepts depends on its release, and it refuses a request with one it does not.
  *
  * @internal
  */
+import { LanguageModel, Tool } from "effect/ai";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type { ReasoningLevel, RoundSettings } from "../RoundSettings.ts";
+import { plainNumbers } from "./plainNumbers.ts";
 
 /** What the user set on the model, which the harness never overrides. */
 export interface ClaudeOwn {
@@ -83,3 +87,52 @@ export const claudeSettings = (
     thinking: { type: "enabled", budget_tokens },
   };
 };
+
+/** `tool` with its numbers offered as numbers only, if a harness described it as JSON Schema. */
+const withPlainNumbers = (tool: Tool.Any): Tool.Any =>
+  Tool.isDynamic(tool) && tool.jsonSchema !== undefined
+    ? Object.assign(Object.create(Object.getPrototypeOf(tool)), tool, {
+        jsonSchema: plainNumbers(tool.jsonSchema),
+      })
+    : tool;
+
+/**
+ * `model` with the tools a harness offers it described as Claude reads them
+ * right: told a number may also be the string `"NaN"`, Claude sends every
+ * number as a string, and the tool refuses it.
+ */
+export const withClaudeTools = <E, R>(
+  model: Layer.Layer<LanguageModel.LanguageModel, E, R>,
+): Layer.Layer<LanguageModel.LanguageModel, E, R> =>
+  Layer.effect(
+    LanguageModel.LanguageModel,
+    LanguageModel.LanguageModel.pipe(
+      Effect.map((service) => {
+        // Each method keeps its own overloads: only the toolkit it is given changes.
+        const plain = <Method>(method: Method): Method =>
+          ((options: { readonly toolkit?: { readonly tools?: Record<string, Tool.Any> } }) => {
+            const { toolkit } = options;
+            const tools = Effect.isEffect(toolkit) ? undefined : toolkit?.tools;
+            return (method as (options: object) => unknown)(
+              tools === undefined
+                ? options
+                : {
+                    ...options,
+                    toolkit: {
+                      ...toolkit,
+                      tools: Object.fromEntries(
+                        Object.entries(tools).map(([name, tool]) => [name, withPlainNumbers(tool)]),
+                      ),
+                    },
+                  },
+            );
+          }) as Method;
+        return {
+          ...service,
+          generateText: plain(service.generateText),
+          generateObject: plain(service.generateObject),
+          streamText: plain(service.streamText),
+        };
+      }),
+    ),
+  ).pipe(Layer.provide(model));

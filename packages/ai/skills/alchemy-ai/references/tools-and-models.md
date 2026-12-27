@@ -101,6 +101,12 @@ On Anthropic, use `AIAnthropic.Model` from `@alchemy.run/ai/Anthropic`, with `@e
 export const SmartLive = AIAnthropic.Model(Smart, { model: "claude-opus-5-5" });
 ```
 
+Claude on Amazon Bedrock takes the same `parameters`, and signs with the host's IAM role instead of a key. Use `AIAWS.Model` for Bedrock's other models:
+
+```typescript
+export const SmartLive = AIAWS.AnthropicModel(Smart, { model: "us.anthropic.claude-opus-5-5" });
+```
+
 Pi and OpenCode cache their prompts on Claude by themselves, for 5 minutes. Pass `parameters: { cache_control: { type: "ephemeral", ttl: "1h" } }` to keep them for an hour, or `cache_control: null` to turn it off.
 
 On OpenAI, use `AIOpenAI.Model` from `@alchemy.run/ai/OpenAI`, with `@effect/ai-openai` installed. The key is read from `OPENAI_API_KEY`:

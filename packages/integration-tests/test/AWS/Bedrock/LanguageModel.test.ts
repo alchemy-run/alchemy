@@ -237,6 +237,103 @@ describe(
       { timeout: 120_000 },
     );
 
+    const anthropic = <A>(route: string, query: Record<string, string>) =>
+      send(
+        HttpClientRequest.get(`${baseUrl}/anthropic/${route}?${new URLSearchParams(query)}`),
+      ).pipe(Effect.flatMap((r) => r.json)) as Effect.Effect<A, unknown, HttpClient.HttpClient>;
+
+    const anthropicCached = (model: string) =>
+      anthropic<ReadonlyArray<{ cacheRead: number; cacheWrite: number; hour: number }>>("cached", {
+        model,
+        run: crypto.randomUUID(),
+      });
+
+    test.provider(
+      "AnthropicModel caches what a harness marks for five minutes",
+      (_stack) =>
+        Effect.gen(function* () {
+          const [first, second] = yield* anthropicCached("anthropic");
+          expect(first!.cacheWrite).toBeGreaterThan(512);
+          expect(first!.hour).toBe(0);
+          expect(second!.cacheRead).toBe(first!.cacheWrite);
+        }),
+      { timeout: 120_000 },
+    );
+
+    test.provider(
+      "AnthropicModel's cache_control keeps it for an hour, or not at all",
+      (_stack) =>
+        Effect.gen(function* () {
+          const [first, second] = yield* anthropicCached("anthropic-hour");
+          expect(first!.hour).toBeGreaterThan(512);
+          expect(second!.cacheRead).toBe(first!.hour);
+
+          const uncached = yield* anthropicCached("anthropic-uncached");
+          expect(uncached.map(({ cacheRead, cacheWrite }) => [cacheRead, cacheWrite])).toEqual([
+            [0, 0],
+            [0, 0],
+          ]);
+        }),
+      { timeout: 120_000 },
+    );
+
+    test.provider(
+      "AnthropicModel answers as a harness asks",
+      (_stack) =>
+        Effect.gen(function* () {
+          const answer = yield* settled(
+            "anthropic",
+            { maxTokens: 6000, temperature: 0.2, reasoning: "high" },
+            "How many primes are there between 100 and 150? Work it out carefully, answer with the number.",
+          );
+          expect(answer).toMatchObject({ finishReason: "stop", thought: true });
+          expect(answer.text).toContain("10");
+        }),
+      { timeout: 120_000 },
+    );
+
+    test.provider(
+      "AnthropicModel streams a tool call and its result",
+      (_stack) =>
+        Effect.gen(function* () {
+          const query = new URLSearchParams({
+            model: "anthropic",
+            prompt: "What's the weather in Portland?",
+          });
+          const sse = yield* send(
+            HttpClientRequest.get(`${baseUrl}/anthropic/tool-stream?${query}`),
+          ).pipe(Effect.flatMap((r) => r.text));
+          const parts = parseSse(sse);
+          expect(parts.find((part) => part.type === "tool-call")).toMatchObject({
+            name: "get_weather",
+            params: { city: expect.stringContaining("Portland") },
+          });
+          expect(parts.find((part) => part.type === "tool-result")).toMatchObject({
+            result: { temperatureF: 72 },
+          });
+        }),
+      { timeout: 120_000 },
+    );
+
+    test.provider(
+      "CreateMessage answers with Anthropic's own response, and its errors",
+      (_stack) =>
+        Effect.gen(function* () {
+          type Raw = { readonly status: number; readonly body: { readonly type: string } };
+          expect(yield* anthropic<Raw>("raw", { prompt: "Say pong." })).toMatchObject({
+            status: 200,
+            body: { type: "message", role: "assistant" },
+          });
+          // Only the bound model is granted, so another is refused.
+          const refused = yield* anthropic<Raw>("raw", {
+            prompt: "Say pong.",
+            id: "us.anthropic.claude-sonnet-5-5",
+          });
+          expect(refused).toMatchObject({ status: 403, body: { type: "error" } });
+        }),
+      { timeout: 120_000 },
+    );
+
     test.provider(
       "streamText emits ordered parts: text-start → text-delta+ → text-end → finish",
       (_stack) =>
@@ -318,7 +415,7 @@ describe(
     );
 
     test.provider(
-      "streamText emits tool-params parts whose deltas concatenate to the arguments",
+      "streamText emits a tool's arguments as they arrive, then calls it",
       (_stack) =>
         Effect.gen(function* () {
           const sse = yield* send(
@@ -350,6 +447,17 @@ describe(
           });
           expect(typeof args.city).toBe("string");
           expect(args.city!.toLowerCase()).toContain("portland");
+
+          // The finished call follows, and the toolkit's handler answers it.
+          expect(parts.find((part) => part.type === "tool-call")).toMatchObject({
+            id: firstId,
+            name: "get_weather",
+            params: args,
+          });
+          expect(parts.find((part) => part.type === "tool-result")).toMatchObject({
+            id: firstId,
+            result: { temperatureF: 72 },
+          });
 
           expect(parts[parts.length - 1]?.type).toBe("finish");
         }),

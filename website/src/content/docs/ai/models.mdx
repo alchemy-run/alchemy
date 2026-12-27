@@ -91,7 +91,7 @@ export const SmartLive = AIAnthropic.Model(Smart, {
 
 ### Prompt caching
 
-Pi and OpenCode send the whole conversation to the model on every round, and mark what Claude should cache. Each round reads what the last one sent from the cache, at a tenth of the input price or less, with nothing to set. The same goes for Claude on Amazon Bedrock with `AIAWS.Model`.
+Pi and OpenCode send the whole conversation to the model on every round, and mark what Claude should cache. Each round reads what the last one sent from the cache, at a tenth of the input price or less, with nothing to set. The same goes for [Claude on Amazon Bedrock](#use-claude-on-amazon-bedrock).
 
 What is cached lives for 5 minutes after its last use. When people take longer than that to reply, keep it for an hour with `cache_control`:
 
@@ -108,6 +108,24 @@ export const SmartLive = AIAnthropic.Model(Smart, {
 ```
 
 Writing to the cache costs twice the input price for an hour, and 1.25 times for 5 minutes. `cache_control: null` turns caching off. See Anthropic's [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+
+## Use Claude on Amazon Bedrock
+
+`AIAWS.AnthropicModel` backs a model with a Claude that Amazon Bedrock hosts. Bedrock answers Anthropic's own API, so it takes the same `parameters` as `AIAnthropic.Model`. It needs `@effect/ai-anthropic` too:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIAWS.AnthropicModel(Smart, {
+  model: "us.anthropic.claude-opus-5-5",
+  parameters: { cache_control: { type: "ephemeral", ttl: "1h" } },
+});
+```
+
+There is no key: requests are signed with an IAM role that may call this model alone. For the other models Bedrock hosts, such as Amazon Nova, use `AIAWS.Model`. See [Models on Bedrock](/aws/bedrock/models).
 
 ## Use OpenAI
 
@@ -167,7 +185,7 @@ A harness may also say how to answer. Pi keeps a thinking level for each convers
 yield* harness.createConversation({ name: "review", thinkingLevel: "high" });
 ```
 
-`AIAnthropic.Model`, `AIAWS.Model` and `AIOpenAI.Model` say it the way their LLM takes it: an effort on newer Claude and OpenAI models, a thinking budget on older Claude ones. What you set in `parameters` wins over the harness.
+`AIAnthropic.Model`, `AIAWS.AnthropicModel`, `AIAWS.Model` and `AIOpenAI.Model` say it the way their LLM takes it: an effort on newer Claude and OpenAI models, a thinking budget on older Claude ones. What you set in `parameters` wins over the harness.
 
 ## Use another provider
 
