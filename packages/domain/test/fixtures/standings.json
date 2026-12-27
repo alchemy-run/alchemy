@@ -687,9 +687,10 @@
     "models reached": 1
   },
   "Pairs.Pouring": {
-    "HoldsWhatWasFilled": "checked (not-followed): the proof is not followed through Fill: line 45, `jars.reduce(…)` is something only a search runs",
+    "HoldsWhatWasFilled": "proved",
     "Jar.NeverNegative": "proved",
     "Pour.NoneIsLost": "proved",
+    "models reached": 1,
     "taken for granted": [
       "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
@@ -707,11 +708,26 @@
     "Jar.NeverNegative": "broken",
     "models reached": 23
   },
-  "Pairs.Tipping": {
-    "TheSharedJarIsEmpty": "broken",
-    "HoldsWhatWasFilled": "checked (not-followed): the proof is not followed through Fill: line 45, `jars.reduce(…)` is something only a search runs",
+  "Pairs.Counting": {
+    "MappedIsReduced": "proved",
+    "TakenAwayIsLess": "proved",
+    "FilledIsHeld": "proved",
+    "NoneHoldsMany": "broken",
+    "TheLastIsAllThereIs": "broken",
+    "DoublingIsNoSum": "broken",
     "Jar.NeverNegative": "proved",
     "Pour.NoneIsLost": "proved",
+    "models reached": 1217,
+    "taken for granted": [
+      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Pairs.Tipping": {
+    "TheSharedJarIsEmpty": "broken",
+    "HoldsWhatWasFilled": "proved",
+    "Jar.NeverNegative": "proved",
+    "Pour.NoneIsLost": "proved",
+    "models reached": 73,
     "taken for granted": [
       "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
@@ -920,7 +936,7 @@
   },
   "Safe.Mirrored": {
     "AHoldingSaysTheBalance": "checked (not-followed): the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
-    "ReservesAreTheBalances": "checked (not-followed): the proof is not followed through Open: line 128, `.reduce(…)` is something only a search runs",
+    "ReservesAreTheBalances": "checked (not-followed): the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
     "Coffer.NeverOverdrawn": "broken",
     "Coffer.CountsItsDeposits": "checked (schema-not-kept): a step is not shown to leave a state its schema allows"
   },

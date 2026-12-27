@@ -721,7 +721,6 @@ This shop holds an order the risk service calls risky, and a rule says no order 
   ✗ Shop.NoOrderIsHeld: broken by
       Place {"_tag":"Place","id":"order-1","total":100}
         ↳ Review
-        ↳ Review, handling its event again
 ```
 
 The policy holds an order whose score is past 1. That number is in the handler and in no schema, and the search found it by running the handler. If the vendor only answers between 0 and 1, say so in the schema, and no answer past it is tried.
@@ -730,9 +729,9 @@ The policy holds an order whose score is past 1. That number is in the handler a
 
 A model that is right when every event is handled once, in the order you wrote the policies, can be wrong on a real platform. A search runs what a platform can do.
 
-A caller's command lands between any two things a reaction does. Reactions that wait at the same time run in every order.
+A caller's command lands between any two things a reaction does.
 
-An event is delivered to a policy a second time, where that can come to something else. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is an external system's answer, and a command that was refused the first time and is decided again.
+An event can be delivered to a policy a second time, where that can come to something else. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is what the policy reads, an external system's answer, and a command that was refused the first time and is decided again.
 
 A saga can stop after a step ran and before what it gave was kept. It then runs the step again. A step's commands get ids from the step, so they are safe, and what an external system answers the second time is not:
 
@@ -755,6 +754,73 @@ Verify.model(Bank, {
   faults: { redeliver: false, rerun: false },
 });
 ```
+
+## Two things happen at once
+
+A policy handles the events of one key one at a time, and two keys at once. This one takes a room for whoever asks, if the room is free. It has no `key`, so each visitor is a key of its own:
+
+```typescript title="Admission.policy.ts"
+export class Admission extends Domain.Policy("Admission", {
+  from: Visitor,
+  on: [Asked],
+}) {}
+
+export const AdmissionLive = Admission.toLayer(
+  Effect.gen(function* () {
+    const rooms = yield* Room;
+    return Effect.fn(function* ({ event }) {
+      const room = yield* rooms.get(event.room);
+      if (room.taken === 0) yield* rooms.send(new Take({ id: event.room }));
+    });
+  }),
+);
+```
+
+Reading and sending are two moments, and anything can land between them. Two visitors who ask for one room both read that it's free:
+
+```text
+  ✗ Hotel.ARoomIsTakenOnce: broken by
+      Ask {"_tag":"Ask","id":"visitor-1","room":"room-1"}
+        ↳ Admission reads Room
+      Ask {"_tag":"Ask","id":"visitor-2","room":"room-1"}
+        ↳ Admission reads Room
+        ↳ Admission
+        ↳ Admission
+```
+
+Key the policy by the room, and the second visitor waits until the first has been dealt with:
+
+```diff lang="typescript" title="Admission.policy.ts"
+ export class Admission extends Domain.Policy("Admission", {
+   from: Visitor,
++  key: Schema.String,
++  keyOf: { Asked: ({ event }) => event.room },
+   on: [Asked],
+ }) {}
+```
+
+A key orders one policy. Two policies with the same key still run at the same time, and so do two sagas. When a rule must hold whoever sends the command, keep it in the aggregate: `Room` can refuse a second `Take`.
+
+## Events arrive in another order
+
+A view gets each instance's events in the order they were recorded. It can get two instances' events in either order. Here one decision closes a shop and raises its alarm, and a sign shows the last thing it heard:
+
+```text
+  ✗ Evacuation.ClosedIsWhatTheSignSays: broken by
+      EvacuateShop {"_tag":"EvacuateShop","id":"shop-1"}
+        ⇄ Sign hears of Closed before Raised
+```
+
+Give each source its own field, so the order makes no difference, and rules that read the view can be proved:
+
+```typescript title="Board.view.ts"
+evolve: {
+  Closed: (board) => ({ ...board, open: false }),
+  Raised: (board) => ({ ...board, raised: true }),
+},
+```
+
+A search tries every order of the last three events. It doesn't in a model where a policy or a saga reads a view or reacts to one: the report says so under **Assumed**.
 
 ## What an operator runs
 

@@ -230,7 +230,7 @@ export const LookerLive = Looker.toLayer(
     const takings = yield* Takings;
     const rooms = yield* Room;
     return Effect.fn(function* () {
-      const seen = Option.getOrUndefined(yield* takings.get("only").pipe(Effect.orDie));
+      const seen = Option.getOrUndefined(yield* takings.get(Room.ref("only")).pipe(Effect.orDie));
       if (seen === undefined) yield* rooms.send(new Take({ id: "only" }));
     });
   }),

@@ -53,7 +53,7 @@ export class Alarm extends Domain.Aggregate("Alarm", {
 export class Sign extends Domain.View("Sign", {
   from: [Shop, Alarm],
   key: Shop,
-  keyOf: { Raised: ({ source }) => ({ aggregate: "Shop" as const, id: source.id }) },
+  keyOf: { Raised: ({ source }) => Shop.ref(source.id) },
   state: Schema.Struct({ says: Schema.Literals(["", "open", "closed", "alarm"]) }),
   initial: { says: "" },
   evolve: {
@@ -67,7 +67,7 @@ export class Sign extends Domain.View("Sign", {
 export class Board extends Domain.View("Board", {
   from: [Shop, Alarm],
   key: Shop,
-  keyOf: { Raised: ({ source }) => ({ aggregate: "Shop" as const, id: source.id }) },
+  keyOf: { Raised: ({ source }) => Shop.ref(source.id) },
   state: Schema.Struct({ open: Schema.Boolean, raised: Schema.Boolean }),
   initial: { open: false, raised: false },
   evolve: {

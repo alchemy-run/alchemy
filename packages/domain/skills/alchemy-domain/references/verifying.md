@@ -77,6 +77,10 @@ More: [Verifying a model: Refine the model from its report](https://alchemy.run/
 
 `rule.trace` is the shortest sequence that breaks it, with what reacted (`↳`). Decide which is wrong. If the sequence is something the business forbids, fix `decide` (refuse it) or the policy (make it idempotent). If the business allows it, the rule said too much: fix the rule, and tell the user you changed what the model promises. Never weaken a rule just to get a pass.
 
+A line names what a reaction did: `↳ Admission reads Room` is a read, and anything can land before its next `↳ Admission`. When two of one policy's reactions interleave, give the policy a `key`: it handles one key's events one at a time. A key does not order two policies, or two sagas, so a rule that must hold whoever sends the command belongs in the aggregate. `⇄ Sign hears of Closed before Raised` is a view given two instances' events in the other order: fold each source into its own field.
+
+More: [Verifying a model: Two things happen at once](https://alchemy.run/domain/verifying-models#two-things-happen-at-once).
+
 More: [Verifying a model: Fix what breaks](https://alchemy.run/domain/verifying-models#fix-what-breaks).
 
 ## `proved` with `inferred`: declare it

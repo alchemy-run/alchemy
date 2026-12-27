@@ -36,7 +36,8 @@ const example = (
 example("a decision on two instances of one aggregate is proved, as two and as one", () =>
   Effect.gen(function* () {
     const pouring = yield* check("Pairs", "Pouring");
-    expect(pouring.rules).toMatchObject({
+    expect(pouring.rules).toEqual({
+      HoldsWhatWasFilled: "proved",
       "Jar.NeverNegative": "proved",
       "Pour.NoneIsLost": "proved",
     });
@@ -69,6 +70,21 @@ example("a rule of the model is proved through a decision on two instances", () 
       HoldsWhatWasStocked: "broken",
       "Till.NeverNegative": "proved",
       "Skim.MoneyIsConserved": "broken",
+    });
+  }),
+);
+
+example("a sum over every instance is proved however it is written, and no other fold is", () =>
+  Effect.gen(function* () {
+    expect((yield* check("Pairs", "Counting")).rules).toEqual({
+      MappedIsReduced: "proved",
+      TakenAwayIsLess: "proved",
+      FilledIsHeld: "proved",
+      NoneHoldsMany: "broken",
+      TheLastIsAllThereIs: "broken",
+      DoublingIsNoSum: "broken",
+      "Jar.NeverNegative": "proved",
+      "Pour.NoneIsLost": "proved",
     });
   }),
 );

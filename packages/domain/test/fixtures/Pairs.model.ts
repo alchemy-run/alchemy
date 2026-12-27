@@ -189,6 +189,50 @@ export class ChargingApi extends Domain.Api("ChargingApi", {
   queries: [],
 }) {}
 
+type Jars = ReadonlyArray<{ readonly state: { readonly coins: number } }>;
+const many = (jars: Jars) =>
+  jars.reduce((sum, jar) => {
+    if (jar.state.coins > 10) return sum + 1;
+    return sum;
+  }, 0);
+
+/** What the jars add up to, written the ways a sum is written. */
+export class Counting extends Domain.Model("Counting", {
+  aggregates: [Jar],
+  decisions: [Pour],
+  invariants: {
+    MappedIsReduced: (counting) =>
+      coins(counting.Jar) ===
+      counting.Jar.map((jar) => jar.state.coins).reduce((sum, one) => sum + one, 0),
+    TakenAwayIsLess: (counting) =>
+      counting.Jar.reduce((sum, jar) => sum - jar.state.coins, 0) === -coins(counting.Jar),
+    FilledIsHeld: (counting) =>
+      counting.Jar.reduce(
+        (sum, jar) =>
+          jar.events.reduce(
+            (own, event) => (event._tag === "Filled" ? event.amount + own : own),
+            0,
+          ) + sum,
+        0,
+      ) === coins(counting.Jar),
+    // Not so: a jar can hold more than ten.
+    NoneHoldsMany: (counting) => many(counting.Jar) === 0,
+    // Not so: the last jar is not what they add up to, and is not followed as a sum.
+    TheLastIsAllThereIs: (counting) =>
+      counting.Jar.reduce((_, jar) => jar.state.coins, 0) === coins(counting.Jar),
+    // Not so: twice what was there is not a sum.
+    DoublingIsNoSum: (counting) =>
+      counting.Jar.reduce((sum, jar) => sum + sum + jar.state.coins, 0) === coins(counting.Jar),
+  },
+}) {}
+export class CountingApi extends Domain.Api("CountingApi", {
+  model: Counting,
+  commands: ["Fill", "PourCoins"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
 /** Whenever a jar is filled, a coin of it is poured into the one everybody shares. */
 export class Tip extends Domain.Policy("Tip", { from: Jar, on: [Filled] }) {}
 export const TipLive = Tip.toLayer(

@@ -1843,6 +1843,24 @@ impl<'m> Run<'m> {
                             };
                             Ok(S::Eff(Arc::new(SEff::Handle(*saga, key))))
                         }
+                        // `Aggregate.ref(id)`: the instance it addresses.
+                        Lib::Method(Value::Lib(of), name)
+                            if self.program.names.text(*name) == "ref"
+                                && matches!(&**of, Lib::Class(of) if self.program.kind(*of) == Kind::Aggregate) =>
+                        {
+                            let Lib::Class(aggregate) = &**of else {
+                                return Err(gave_up());
+                            };
+                            let id = args.into_iter().next().ok_or_else(gave_up)?;
+                            let names = &self.program.names;
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: vec![
+                                    (names.met("aggregate"), S::Val(Value::str(names.text(*aggregate)))),
+                                    (self.program.id, id),
+                                ],
+                            })))
+                        }
                         // `client.schedule(command, when)`: sent some time from now.
                         Lib::Method(Value::Lib(of), name)
                             if self.program.names.text(*name) == "schedule"
@@ -4422,6 +4440,100 @@ impl<'m> Run<'m> {
     }
 }
 
+/// `(sum, item) => sum + f(item)`, however it is written: what it adds for each item, as a
+/// function of the item alone. It is the function itself, of nothing so far. Nothing where
+/// what it gives is not what it was given with something added.
+///
+/// One written in the model's files is one function each time it is asked for: what it makes
+/// of a part that is not known goes by which function it is.
+fn each_added(function: &S) -> Option<S> {
+    type Made = (Arc<Function>, Option<Arc<Function>>);
+    static MADE: std::sync::Mutex<Vec<Made>> = std::sync::Mutex::new(Vec::new());
+    let inner = match function {
+        S::Fn(inner, _) => inner,
+        S::Val(Value::Fn(closure)) => &closure.function,
+        _ => return None,
+    };
+    if inner.written == 0 {
+        return None;
+    }
+    let made = {
+        let mut known = MADE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match known.iter().find(|(of, _)| Arc::ptr_eq(of, inner)) {
+            Some((_, made)) => made.clone(),
+            None => {
+                let made = adding(inner).map(Arc::new);
+                known.push((inner.clone(), made.clone()));
+                made
+            }
+        }
+    }?;
+    Some(match function {
+        S::Fn(_, scope) => S::Fn(made, scope.clone()),
+        S::Val(Value::Fn(closure)) => S::Val(Value::Fn(Arc::new(crate::ir::Closure {
+            function: made,
+            env: closure.env.clone(),
+        }))),
+        _ => return None,
+    })
+}
+
+/// The function of the item alone: see `each_added`.
+fn adding(function: &Function) -> Option<Function> {
+    /// An expression that is the sum with something added, with nothing for the sum.
+    fn expr(of: &Expr, sum: Sym) -> Option<Expr> {
+        match of {
+            Expr::Var(name, _) if *name == sum => Some(Expr::Lit(Value::Num(0.0))),
+            Expr::Binary(Binary::Add, left, right) if !mentions(right, sum) => Some(Expr::Binary(
+                Binary::Add,
+                Box::new(expr(left, sum)?),
+                right.clone(),
+            )),
+            Expr::Binary(Binary::Add, left, right) if !mentions(left, sum) => Some(Expr::Binary(
+                Binary::Add,
+                left.clone(),
+                Box::new(expr(right, sum)?),
+            )),
+            Expr::Binary(Binary::Sub, left, right) if !mentions(right, sum) => Some(Expr::Binary(
+                Binary::Sub,
+                Box::new(expr(left, sum)?),
+                right.clone(),
+            )),
+            Expr::Cond(test, yes, no) if !mentions(test, sum) => Some(Expr::Cond(
+                test.clone(),
+                Box::new(expr(yes, sum)?),
+                Box::new(expr(no, sum)?),
+            )),
+            _ => None,
+        }
+    }
+    fn block(of: &[Stmt], sum: Sym) -> Option<Vec<Stmt>> {
+        of.iter()
+            .map(|one| match one {
+                Stmt::Return(Some(given)) => Some(Stmt::Return(Some(expr(given, sum)?))),
+                Stmt::If(test, yes, no) if !mentions(test, sum) => {
+                    Some(Stmt::If(test.clone(), block(yes, sum)?, block(no, sum)?))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    let ([Pattern::Name(sum), item], None) = (function.params.as_slice(), &function.rest) else {
+        return None;
+    };
+    Some(Function {
+        params: vec![item.clone()],
+        rest: None,
+        body: match &function.body {
+            Body::Expr(given) => Body::Expr(expr(given, *sum)?),
+            Body::Block(given) => Body::Block(block(given, *sum)?),
+        },
+        generator: function.generator,
+        // Two written the same add the same, and neither is the function it was made of.
+        written: (function.written ^ 0x9e37_79b9_7f4a_7c15).max(1),
+    })
+}
+
 /// Whether a function makes the same of each event a rewrite changes as of the event it
 /// was: asked once of each function and rewrite, of any event and any input.
 fn unmoved(model: &Model, given: &Given, by: usize, method: &str, named: usize, function: &S) -> bool {
@@ -5794,6 +5906,46 @@ impl Run<'_> {
         }
     }
 
+    /// A sum so far, and what each part of a list that is not known adds up to. The items that
+    /// are known are in the sum.
+    fn added_up(&mut self, list: &SList, mut sum: S) -> P<S> {
+        if self.noted.is_some() && !list.rests.is_empty() {
+            let mut known = S::Val(Value::Num(0.0));
+            for item in &list.items {
+                known = self.binary(Binary::Add, known, item.clone())?;
+            }
+            for rest in &list.rests {
+                if let Some(noted) = self.noted.as_mut() {
+                    noted.push((format!("sum {rest}"), known.clone()));
+                }
+            }
+        }
+        for rest in &list.rests {
+            let fresh = !self
+                .unknown
+                .iter()
+                .any(|(known, _)| *known == format!("sum {rest}"));
+            // Whole numbers add up to a whole number.
+            let whole = self
+                .typed
+                .iter()
+                .any(|(name, ty)| name == rest && matches!(ty, Type::Num { int: true, .. }));
+            let name = self.taken("sum", rest, if whole { "Int" } else { "Real" });
+            // Numbers none of which is below nothing come to no less than nothing.
+            if fresh {
+                let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
+                if let Some((_, of, function)) = made
+                    && !self.loose
+                    && none_below(self.model, &self.given, rest, of, &function)
+                {
+                    self.path.push(against(">=", (&name, whole), ("0", true)));
+                }
+            }
+            sum = self.binary(Binary::Add, sum, S::Num(name, whole))?;
+        }
+        Ok(sum)
+    }
+
     /// What a function is, as part of the name of what it makes of a part that is not known.
     fn named(&self, function: &S) -> P<usize> {
         match function {
@@ -6114,6 +6266,27 @@ impl Run<'_> {
                     }
                     return Ok(made);
                 }
+                // One that adds something made of each item: what it makes of each, added up.
+                if !added
+                    && let [start] = args.as_slice()
+                    && self.numeric(start).is_some()
+                    && let Some(each) = each_added(&function)
+                {
+                    let map = self.program.names.met("map");
+                    let made = self.listed(list, map, vec![each], line)?;
+                    let S::List(made) = made else {
+                        return Err(gave_up());
+                    };
+                    let mut sum = args.remove(0);
+                    for item in &made.items {
+                        sum = self.binary(Binary::Add, sum, item.clone())?;
+                    }
+                    let others = SList {
+                        items: Vec::new(),
+                        rests: made.rests.clone(),
+                    };
+                    return self.added_up(&others, sum);
+                }
                 if !added || args.is_empty() {
                     return Err(gave_up());
                 }
@@ -6121,41 +6294,7 @@ impl Run<'_> {
                 for item in &list.items {
                     sum = self.binary(Binary::Add, sum, item.clone())?;
                 }
-                if self.noted.is_some() && !list.rests.is_empty() {
-                    let mut known = S::Val(Value::Num(0.0));
-                    for item in &list.items {
-                        known = self.binary(Binary::Add, known, item.clone())?;
-                    }
-                    for rest in &list.rests {
-                        if let Some(noted) = self.noted.as_mut() {
-                            noted.push((format!("sum {rest}"), known.clone()));
-                        }
-                    }
-                }
-                for rest in &list.rests {
-                    let fresh = !self
-                        .unknown
-                        .iter()
-                        .any(|(known, _)| *known == format!("sum {rest}"));
-                    // Whole numbers add up to a whole number.
-                    let whole = self
-                        .typed
-                        .iter()
-                        .any(|(name, ty)| name == rest && matches!(ty, Type::Num { int: true, .. }));
-                    let name = self.taken("sum", rest, if whole { "Int" } else { "Real" });
-                    // Numbers none of which is below nothing come to no less than nothing.
-                    if fresh {
-                        let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
-                        if let Some((_, of, function)) = made
-                            && !self.loose
-                            && none_below(self.model, &self.given, rest, of, &function)
-                        {
-                            self.path.push(against(">=", (&name, whole), ("0", true)));
-                        }
-                    }
-                    sum = self.binary(Binary::Add, sum, S::Num(name, whole))?;
-                }
-                Ok(sum)
+                self.added_up(list, sum)
             }
             "concat" => {
                 let mut items = list.items.clone();
