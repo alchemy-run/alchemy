@@ -83,6 +83,7 @@ import {
   type WireWorkerBinding,
   type WorkerBinding,
   type WorkerSettingsBinding,
+  holdsPlaintextKey,
   toUploadBindings,
 } from "./WorkerBinding.ts";
 import { createWorkerName } from "./WorkerName.ts";
@@ -4938,7 +4939,15 @@ export const LiveWorkerProvider = () =>
               ),
             );
           }),
-        diff: Effect.fn(function* ({ id, fqn, news: desired, olds, output, newBindings }) {
+        diff: Effect.fn(function* ({
+          id,
+          fqn,
+          news: desired,
+          olds,
+          output,
+          oldBindings,
+          newBindings,
+        }) {
           const { accountId } = yield* yield* CloudflareEnvironment;
           // Effect-valued `env` entries (tagged Worker classes / resource
           // Effects — the circular-bindings pattern) never resolve at plan
@@ -5142,6 +5151,12 @@ export const LiveWorkerProvider = () =>
           // update even when nothing else changed, so reconcile re-records
           // the immutable Worker ID.
           const legacyWorkerId = cachedWorkerId(output.workerId, output.workerName) === undefined;
+          // Records written by older releases hold `secret_key` material in
+          // plain text. The metadata hash compares secrets by value, so plan
+          // one update for reconcile to store it `Redacted`.
+          const plaintextKeyStored = oldBindings.some((binding) =>
+            binding.data.bindings?.some(holdsPlaintextKey),
+          );
           // Previews deployed by older releases recorded no namespaces, so
           // their classes' container applications never attached. Plan one
           // update so reconcile records them.
@@ -5155,6 +5170,7 @@ export const LiveWorkerProvider = () =>
               .some(({ className }) => className in (output.durableObjectNamespaces ?? {}));
           if (
             legacyWorkerId ||
+            plaintextKeyStored ||
             previewNamespacesMissing ||
             retirementPending ||
             domainsChanged ||

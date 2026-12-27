@@ -17,7 +17,7 @@ import {
   type ToolHandler,
   type ToolSpec,
 } from "@alchemy.run/ai/Tool";
-import type { JsonValue } from "@earendil-works/chord";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type {
   ToolExecutionApi,
   ToolExecutionResult,
