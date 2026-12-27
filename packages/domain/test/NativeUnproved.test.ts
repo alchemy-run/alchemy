@@ -79,14 +79,13 @@ it.effect(
       expect(real.invariants.NeverOnFive!({ at })).toBe(true);
       expect(real.invariants.NeverOnFive!(real.evolve.Stepped!({ at }, {}))).toBe(false);
 
-      // One a proof does not follow says where it stops: here in the rule, which asks how
-      // long a text is.
+      // One a proof does not follow says where it stops: here in the rule, which divides.
       expect(rules["Tag.NeverLong"]).toMatchObject({
         name: "Tag.NeverLong",
         kind: "aggregate",
         standing: "checked",
         unproved:
-          "the proof is not followed through the rule: line 43, `.length` is something only a search runs",
+          "the proof is not followed through the rule: line 43, `/` is something only a search runs",
         why: { reason: "not-followed" },
       });
 

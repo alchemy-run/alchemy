@@ -76,9 +76,7 @@ it.effect(
         "Face.LeftIsWithinFive": "proved",
         "Face.LeftIsNotBelowNothing": "broken",
         "Face.LabelSaysDial": "proved",
-        // How long a text is counts halves of sixteen bits, which the solver does not.
-        "Face.LabelIsShort":
-          "checked: the proof is not followed through the rule: line 36, `.length` is something only a search runs",
+        "Face.LabelIsShort": "proved",
         "Face.LabelIsOnlyTheWord": "broken",
       });
     }).pipe(Effect.provide(NodeServices.layer)),

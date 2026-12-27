@@ -640,7 +640,9 @@ interface Writer {
 /** What a schema says a value is, as far as the engine's proofs read it. */
 type Type =
   /** `decimal` is a `BigDecimal`: a proof reads it as the exact number it is, and its scale. */
-  | { readonly t: "string" | "bool" | "null" | "undef" | "decimal" | "any" }
+  | { readonly t: "bool" | "null" | "undef" | "decimal" | "any" }
+  /** A text, and how long its schema holds it to be, as `text.length` counts it. */
+  | { readonly t: "string"; readonly min?: number; readonly max?: number }
   /** A list: `of` is what each thing in it is, or anything where its places differ. */
   | { readonly t: "list"; readonly of: Type }
   | { readonly t: "lit"; readonly value: string | number | boolean | null }
@@ -665,7 +667,7 @@ type Type =
   | { readonly t: "struct"; readonly fields: Readonly<Record<string, Type>> }
   | { readonly t: "union"; readonly of: ReadonlyArray<Type> };
 
-/** A check on a number, as the schema keeps it. */
+/** A check on a number or a text, as the schema keeps it. */
 interface Check {
   readonly annotations?: {
     readonly representation?: {
@@ -675,6 +677,8 @@ interface Check {
         readonly maximum?: number;
         readonly exclusiveMinimum?: number;
         readonly exclusiveMaximum?: number;
+        readonly minLength?: number;
+        readonly maxLength?: number;
       } | null;
     };
   };
@@ -704,8 +708,24 @@ const typeOf = (ast: unknown): Type => {
       }
     | undefined;
   switch (node?._tag) {
-    case "String":
-      return { t: "string" };
+    case "String": {
+      let min = 0;
+      let max = Infinity;
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        if (id === "effect/schema/isMinLength") min = Math.max(min, payload?.minLength ?? 0);
+        if (id === "effect/schema/isMaxLength") max = Math.min(max, payload?.maxLength ?? Infinity);
+        if (id === "effect/schema/isBetweenLength") {
+          min = Math.max(min, payload?.minimum ?? 0);
+          max = Math.min(max, payload?.maximum ?? Infinity);
+        }
+      }
+      return {
+        t: "string",
+        ...(min > 0 ? { min } : {}),
+        ...(max === Infinity ? {} : { max }),
+      };
+    }
     case "Boolean":
       return { t: "bool" };
     case "Null":

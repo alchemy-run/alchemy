@@ -418,12 +418,12 @@ it.effect(
       const strides = yield* check(new URL("Stride.model.ts", fixtures), "Strides");
       expect(strides.rules["Tag.NeverLong"]?.why).toEqual({
         reason: "not-followed",
-        at: { file: "Stride.model.ts", line: 43, code: ".length" },
+        at: { file: "Stride.model.ts", line: 43, code: "/" },
         fixes: [
           {
             fix: "rewrite",
-            at: { file: "Stride.model.ts", line: 43, code: ".length" },
-            instead: expect.stringContaining("how long a text is is not followed"),
+            at: { file: "Stride.model.ts", line: 43, code: "/" },
+            instead: expect.stringContaining("dividing is not followed"),
           },
         ],
       });

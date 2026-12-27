@@ -661,15 +661,15 @@ fn solver_of_request(request: &model::Request) -> String {
 /// more multiplies the commands a search sends.
 const MOST_ADDED: usize = 3;
 
-/// Give a search the numbers the proofs' examples named, each for the fields it could be
+/// Give a search the values the proofs' examples named, each for the fields it could be
 /// sent in: ones whose schema lets it through, and that do not try it already. What the
 /// search then sends is said in `tried`, as the rest is.
 fn try_what_proofs_found(
     model: &mut model::Model,
     tried: &mut serde_json::Value,
-    found: Vec<(ir::Sym, Option<String>, f64)>,
+    found: Vec<(ir::Sym, Option<String>, ir::Value)>,
 ) {
-    let mut added: Vec<(String, String, f64)> = Vec::new();
+    let mut added: Vec<(String, String, ir::Value)> = Vec::new();
     let names = &model.program.names;
     let commands = model
         .aggregates
@@ -685,15 +685,7 @@ fn try_what_proofs_found(
         };
         for (name, values) in command.fields.iter_mut() {
             let key = names.text(*name).to_string();
-            let Some(model::Type::Num {
-                int,
-                min,
-                max,
-                xmin,
-                xmax,
-                ..
-            }) = types.get(&key)
-            else {
+            let Some(ty @ (model::Type::Num { .. } | model::Type::String { .. })) = types.get(&key) else {
                 continue;
             };
             let mut more = 0;
@@ -701,26 +693,24 @@ fn try_what_proofs_found(
                 if *class != command.class || field.as_ref().is_some_and(|field| *field != key) {
                     continue;
                 }
-                let fits = (!*int || value.fract() == 0.0)
-                    && min.is_none_or(|bound| *value >= bound)
-                    && max.is_none_or(|bound| *value <= bound)
-                    && xmin.is_none_or(|bound| *value > bound)
-                    && xmax.is_none_or(|bound| *value < bound)
-                    && value.abs() <= 9_007_199_254_740_991.0;
-                let known = values
-                    .iter()
-                    .any(|one| matches!(one, ir::Value::Num(known) if known == value));
-                if !fits || known || more >= MOST_ADDED {
+                let exact = !matches!(value, ir::Value::Num(held) if held.abs() > MOST_EXACT);
+                let fits = exact && eval::allows(ty, value, names) == Some(true);
+                if !fits || values.contains(value) || more >= MOST_ADDED {
                     continue;
                 }
                 more += 1;
-                values.push(ir::Value::Num(*value));
-                added.push((names.text(command.class).to_string(), key.clone(), *value));
+                values.push(value.clone());
+                added.push((names.text(command.class).to_string(), key.clone(), value.clone()));
             }
         }
     }
     if std::env::var_os("SYMBOLIC_SCOPE").is_some() {
-        eprintln!("; tried because a proof's example named it: {added:?}");
+        for (command, field, value) in &added {
+            eprintln!(
+                "; tried because a proof's example named it: {command}.{field} {}",
+                value.shown(names)
+            );
+        }
     }
     // Which of what was tried a solver named: another solver names other numbers.
     if !added.is_empty() {
@@ -747,7 +737,12 @@ fn try_what_proofs_found(
         else {
             continue;
         };
-        if let Some(number) = serde_json::Number::from_f64(value) {
+        if let ir::Value::Str(text) = &value {
+            fields.push(serde_json::Value::String(text.to_string()));
+        }
+        if let ir::Value::Num(value) = value
+            && let Some(number) = serde_json::Number::from_f64(value)
+        {
             // A whole number is written as one: `100`, not `100.0`.
             let written = if value.fract() == 0.0 && value.abs() < 9e15 {
                 serde_json::Value::from(value as i64)

@@ -37,10 +37,6 @@ pub fn at(model: &Model, said: &str) -> Option<At> {
 pub fn instead(code: &str) -> Option<String> {
     let known: &[(&str, &str)] = &[
         (
-            ".length",
-            "how long a text is is not followed: compare the text itself, or keep the count in the state as a whole number",
-        ),
-        (
             "/",
             "dividing is not followed, since it rounds: keep the number undivided and multiply the other side",
         ),
@@ -83,7 +79,7 @@ fn value_of(written: &str) -> serde_json::Value {
         _ => {}
     }
     if let Some(text) = written.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
-        return serde_json::Value::String(text.replace("\"\"", "\""));
+        return serde_json::Value::String(prove::untext(text));
     }
     if let Ok(whole) = written.parse::<i64>() {
         return serde_json::Value::from(whole);
@@ -546,7 +542,7 @@ fn term(sexp: &Sexp, known: &[(String, T, bool)]) -> Option<(T, bool)> {
                 if text.contains("\\u") {
                     return None;
                 }
-                return Some((T::Str(text.replace("\"\"", "\"")), false));
+                return Some((T::Str(prove::untext(text)), false));
             }
             let number: f64 = word.parse().ok()?;
             Some((T::Num(number), !word.contains('.')))

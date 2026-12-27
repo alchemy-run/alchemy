@@ -2343,7 +2343,7 @@ impl Program {
             Lib::Schema(described) => described.ty.clone(),
             Lib::Member(module, member) if self.names.text(*module) == "Schema" => {
                 match self.names.text(*member) {
-                    "String" => Type::String,
+                    "String" => Type::TEXT,
                     "Boolean" => Type::Bool,
                     "Null" => Type::Null,
                     "Undefined" => Type::Undef,
@@ -2433,7 +2433,7 @@ impl Program {
                     "RationalFromString" => Some(Shape::Made(Made::From(
                         "Rational",
                         "isRational",
-                        Box::new(Shape::Ty(Type::String)),
+                        Box::new(Shape::Ty(Type::TEXT)),
                         ("fromString", true),
                         ("format", false),
                     ))),
@@ -2441,18 +2441,18 @@ impl Program {
                     "DurationFromString" => Some(Shape::Made(Made::From(
                         "Duration",
                         "isDuration",
-                        Box::new(Shape::Ty(Type::String)),
+                        Box::new(Shape::Ty(Type::TEXT)),
                         ("fromInput", true),
                         ("", false),
                     ))),
                     "BigDecimalFromString" => Some(Shape::Made(Made::From(
                         "BigDecimal",
                         "isBigDecimal",
-                        Box::new(Shape::Ty(Type::String)),
+                        Box::new(Shape::Ty(Type::TEXT)),
                         ("fromString", true),
                         ("format", false),
                     ))),
-                    "StringForLiteralAutocomplete" => Some(Shape::Ty(Type::String)),
+                    "StringForLiteralAutocomplete" => Some(Shape::Ty(Type::TEXT)),
                     "TrueLiterals" | "FalseLiterals" => Some(Shape::Union(
                         if self.names.text(*member) == "TrueLiterals" {
                             ["true", "yes", "on", "1", "y"]
@@ -2482,7 +2482,7 @@ impl Program {
                     "ObjectKeyword" => Some(Shape::Object),
                     "BigInt" => Some(Shape::Big(Vec::new())),
                     "PropertyKey" => Some(Shape::Union(vec![
-                        Shape::Ty(Type::String),
+                        Shape::Ty(Type::TEXT),
                         Shape::Ty(Type::Num {
                             int: false,
                             finite: true,
@@ -2589,7 +2589,7 @@ impl Program {
                     _ => None,
                 };
                 match self.shaped(&args[0])? {
-                    Shape::Ty(Type::String) => Some(Shape::Record(Box::new(of), 0, None)),
+                    Shape::Ty(Type::TEXT) => Some(Shape::Record(Box::new(of), 0, None)),
                     Shape::Ty(key @ Type::Lit { .. }) => Some(Shape::Struct(vec![named(&key)?])),
                     Shape::Ty(Type::Union { of: keys }) if !keys.is_empty() => {
                         keys.iter().map(named).collect::<Option<_>>().map(Shape::Struct)
@@ -2990,7 +2990,14 @@ impl Program {
                     Shape::Big(checks)
                 }
                 (_, Check::BigBound(..)) => return None,
-                (Shape::Ty(Type::String), check) => Shape::Str(vec![check.clone()]),
+                (Shape::Ty(Type::String { min, max }), check) => {
+                    let mut checks = Vec::new();
+                    if min.is_some() || max.is_some() {
+                        checks.push(Check::Len(min.unwrap_or(0), max));
+                    }
+                    checks.push(check.clone());
+                    Shape::Str(checks)
+                }
                 (Shape::Str(mut checks), check) => {
                     checks.push(check.clone());
                     Shape::Str(checks)
@@ -5637,7 +5644,11 @@ const SCHEMA_ANSWERS: &[&str] = &[
 pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
     Some(match (ty, value) {
         (Type::Any, _) => return None,
-        (Type::String, value) => matches!(value, Value::Str(_)),
+        (Type::String { min, max }, Value::Str(held)) => {
+            let long = held.encode_utf16().count();
+            min.is_none_or(|least| long >= least) && max.is_none_or(|most| long <= most)
+        }
+        (Type::String { .. }, _) => false,
         (Type::Bool, value) => matches!(value, Value::Bool(_)),
         (Type::Null, value) => matches!(value, Value::Null),
         (Type::Undef, value) => matches!(value, Value::Undef),

@@ -149,7 +149,12 @@ pub struct AnswerShapes {
 #[derive(Deserialize, Clone, PartialEq)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Type {
-    String,
+    /// A text, and how long its schema holds it to be, in the halves of sixteen bits that
+    /// JavaScript counts.
+    String {
+        min: Option<usize>,
+        max: Option<usize>,
+    },
     Bool,
     Null,
     Undef,
@@ -192,6 +197,11 @@ pub enum Type {
     },
     /// Something a proof does not read: nothing is proved of an aggregate that holds one.
     Any,
+}
+
+impl Type {
+    /// Any text at all.
+    pub const TEXT: Type = Type::String { min: None, max: None };
 }
 
 /// The most things tried of one aggregate that nobody wrote: see where they are made.

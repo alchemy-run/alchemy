@@ -494,8 +494,8 @@ The report names the command, the field and the check. See [Keep whole numbers e
 
 ```text
   ✓ Tag.NeverLong: checked, not proved: the proof does not follow some of the code
-      the proof is not followed through the rule: line 43, `.length` is something only a search runs
-        to prove it: how long a text is is not followed: compare the text itself, or keep the count in the state as a whole number
+      the proof is not followed through the rule: line 43, `/` is something only a search runs
+        to prove it: dividing is not followed, since it rounds: keep the number undivided and multiply the other side
 ```
 
 A search still runs that code, so the rule is checked. Rewrite the line it names, or accept checked for a rule that needs it. Code the engine doesn't run at all is listed under **It did not run**, with what to write where the engine knows:
