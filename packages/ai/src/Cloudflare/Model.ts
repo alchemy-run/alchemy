@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
+import { providing, type RoundSettings, withRoundSettings } from "../RoundSettings.ts";
 
 /** Which of Cloudflare's hosted models answers, and with what parameters. */
 export type ModelOptions<E = never, R = never> = Parameters<
@@ -20,6 +21,19 @@ export type ModelOptions<E = never, R = never> = Parameters<
    */
   gateway?: Effect.Effect<Cloudflare.AI.Gateway, E, R>;
 } & HarnessOptions;
+
+type WorkersAiOptions = Parameters<Cloudflare.Workers.AIClient["model"]>[0];
+type WorkersAiParameters = NonNullable<WorkersAiOptions["parameters"]>;
+
+/** What a harness asks of a round, less what `parameters` already says, as Workers AI takes it. */
+const parametersOf = (
+  { maxTokens, temperature, topP }: RoundSettings,
+  parameters: WorkersAiParameters = {},
+): WorkersAiParameters => ({
+  ...(maxTokens !== undefined && parameters.maxTokens === undefined ? { maxTokens } : {}),
+  ...(temperature !== undefined && parameters.temperature === undefined ? { temperature } : {}),
+  ...(topP !== undefined && parameters.topP === undefined ? { topP } : {}),
+});
 
 /**
  * Back a model with one of the models Cloudflare hosts (the `@cf/...` ids).
@@ -42,9 +56,6 @@ export type ModelOptions<E = never, R = never> = Parameters<
  * import * as AI from "@alchemy.run/ai";
  * import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
  * import * as Cloudflare from "@alchemy.run/cloudflare";
-import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
-import type { CodemodeRemote } from "@earendil-works/pi-codemode";
-import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
  *
  * export const Gateway = Cloudflare.AI.Gateway("Gateway", { collectLogs: true });
  *
@@ -65,17 +76,24 @@ export const Model = <Self, E = never, R = never, const Ms extends List = List>(
   { gateway, contextWindow, maxTokens, images, ...options }: ModelOptions<E, R>,
 ) => {
   const harness: HarnessOptions = { contextWindow, maxTokens, images };
+  const settled = (client: Pick<Cloudflare.Workers.AIClient, "model">) =>
+    withRoundSettings(client.model(options), (settings) =>
+      providing(
+        Cloudflare.AI.CurrentWorkersAiParameters,
+        parametersOf(settings, options.parameters),
+      ),
+    );
   return gateway === undefined
     ? Layer.unwrap(
         Effect.gen(function* () {
           const ai = yield* Cloudflare.Workers.AI();
-          return model.layer(ai.model(options), harness);
+          return model.layer(settled(ai), harness);
         }),
       ).pipe(Layer.provide(Cloudflare.Workers.AIBinding))
     : Layer.unwrap(
         Effect.gen(function* () {
           const client = yield* Cloudflare.AI.QueryGateway(yield* gateway);
-          return model.layer(client.model(options), harness);
+          return model.layer(settled(client), harness);
         }),
       ).pipe(Layer.provide(Cloudflare.AI.QueryGatewayBinding));
 };

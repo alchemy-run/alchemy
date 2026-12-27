@@ -62,6 +62,15 @@ Your app provides `Sessions` and reaches a session by its key: `engineer.get("pr
 export const SmartLive = AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" });
 ```
 
+Pi and OpenCode call the model themselves. Under them, back it with `AIAWS.AnthropicModel`, which takes the parameters of Anthropic's own API:
+
+```typescript
+export const SmartLive = AIAWS.AnthropicModel(Smart, {
+  model: "us.anthropic.claude-sonnet-5-5",
+  parameters: { cache_control: { type: "ephemeral", ttl: "1h" } },
+});
+```
+
 See [Models](/aws/bedrock/models).
 
 ## The Harness

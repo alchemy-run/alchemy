@@ -240,12 +240,6 @@ const isGone = (project: CloudProject | undefined) =>
 
 const readProject = Query.fn((id: string) => projectFields(Railway.project({ id })));
 
-const getById = (projectId: string) =>
-  readProject(projectId).pipe(
-    Effect.map((project) => (isGone(project) ? undefined : project)),
-    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
-  );
-
 const currentWorkspaceId = Effect.fn(function* () {
   const env = yield* yield* RailwayEnvironment;
   return env.workspaceId;
@@ -299,6 +293,28 @@ const findByName = (workspaceId: string, name: string) =>
   );
 
 /**
+ * The project, or `undefined` once it is deleted. Railway answers a deleted
+ * project's id with Not Authorized, the same as a token without access, so
+ * the workspace's own list decides: the project is gone when the token can
+ * list the workspace and the project isn't in it. Otherwise the error stands.
+ */
+const getById = (projectId: string, workspaceId: string) =>
+  readProject(projectId).pipe(
+    Effect.map((project) => (isGone(project) ? undefined : project)),
+    Effect.catchTags({
+      RailwayNotFound: () => Effect.undefined,
+      RailwayForbidden: (error) =>
+        workspaceProjects(workspaceId).pipe(
+          Stream.filter((project) => project.id === projectId && !isGone(project)),
+          Stream.runHead,
+          Effect.flatMap((listed) =>
+            listed._tag === "Some" ? Effect.fail(error) : Effect.undefined,
+          ),
+        ),
+    }),
+  );
+
+/**
  * Workspace projects Alchemy owns. Distilled `projects.items` plus the
  * physical-name filter — Railway has no tags. No lock, no retry override.
  */
@@ -349,7 +365,7 @@ const readProjectAttributes = Effect.fn(function* ({
   const name = yield* resolveName(id, olds?.name, output?.name);
   const workspaceId = output?.workspaceId ?? olds?.workspaceId ?? (yield* currentWorkspaceId());
   const found =
-    (output?.projectId !== undefined ? yield* getById(output.projectId) : undefined) ??
+    (output?.projectId !== undefined ? yield* getById(output.projectId, workspaceId) : undefined) ??
     (yield* findByName(workspaceId, name));
   if (found === undefined) return undefined;
   const attrs = yield* fillEnvironmentId(
@@ -393,7 +409,7 @@ export const ProjectProvider = () =>
       const workspaceId = props.workspaceId ?? output?.workspaceId ?? (yield* currentWorkspaceId());
 
       let current: CloudProject | undefined =
-        output?.projectId !== undefined ? yield* getById(output.projectId) : undefined;
+        output?.projectId !== undefined ? yield* getById(output.projectId, workspaceId) : undefined;
       if (current === undefined) {
         current = yield* findByName(workspaceId, name);
       }
@@ -431,13 +447,24 @@ export const ProjectProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      const projectId = output.projectId;
+      const { projectId, workspaceId } = output;
       if (projectId.length === 0) return;
-      yield* projectDelete(projectId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
+      yield* projectDelete(projectId).pipe(
+        Effect.catchTags({
+          RailwayNotFound: () => Effect.void,
+          // What an already deleted project answers too.
+          RailwayForbidden: (error) =>
+            getById(projectId, workspaceId).pipe(
+              Effect.flatMap((project) =>
+                project === undefined ? Effect.void : Effect.fail(error),
+              ),
+            ),
+        }),
+      );
       yield* waitUntilDeleted(
         "Project",
         projectId,
-        getById(projectId).pipe(Effect.map((project) => project === undefined)),
+        getById(projectId, workspaceId).pipe(Effect.map((project) => project === undefined)),
       );
     }),
   });
