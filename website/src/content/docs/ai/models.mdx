@@ -127,6 +127,100 @@ export const SmartLive = AIAWS.AnthropicModel(Smart, {
 
 There is no key: requests are signed with an IAM role that may call this model alone. For the other models Bedrock hosts, such as Amazon Nova, use `AIAWS.Model`. See [Models on Bedrock](/aws/bedrock/models).
 
+## Use Claude through Cloudflare AI Gateway
+
+`AICloudflare.AnthropicModel` sends each request to Anthropic through an [AI Gateway](/cloudflare/ai/ai-gateway), which logs, caches and rate-limits it. It takes the same `parameters` as `AIAnthropic.Model`, and needs `@effect/ai-anthropic` too:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export const Gateway = Cloudflare.AI.Gateway("Gateway", { collectLogs: true });
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AICloudflare.AnthropicModel(Smart, {
+  model: "claude-opus-5-5",
+  gateway: Gateway,
+});
+```
+
+You choose who pays Anthropic. The gateway looks for a key on the request, then for one stored on it, then uses your account's Unified Billing credits. As written above, there is no key anywhere, and the credits pay.
+
+### Send the key from your Worker
+
+Pass `apiKey`, and the deploy binds it to your Worker as a secret:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Config from "effect/Config";
+
+export const Gateway = Cloudflare.AI.Gateway("Gateway", { collectLogs: true });
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AICloudflare.AnthropicModel(Smart, {
+  model: "claude-opus-5-5",
+  gateway: Gateway,
+  apiKey: Config.Redacted("ANTHROPIC_API_KEY"),
+});
+```
+
+### Keep the key on the gateway
+
+Leave `apiKey` out and declare a [`ProviderKey`](/providers/cloudflare/ai#providerkey). The deploy puts the key in Cloudflare's Secrets Store, where the gateway reads it, and your Worker never holds it:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+
+export const Store = Cloudflare.SecretsStore.Store("Store");
+
+export const Gateway = Effect.gen(function* () {
+  const store = yield* Store;
+  return yield* Cloudflare.AI.Gateway("Gateway", {
+    collectLogs: true,
+    storeId: store.storeId,
+  });
+});
+
+export const AnthropicKey = Effect.gen(function* () {
+  const store = yield* Store;
+  const gateway = yield* Gateway;
+  return yield* Cloudflare.AI.ProviderKey("AnthropicKey", {
+    store,
+    gatewayId: gateway.gatewayId,
+    providerSlug: "anthropic",
+    value: yield* Config.Redacted("ANTHROPIC_API_KEY"),
+  });
+});
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AICloudflare.AnthropicModel(Smart, {
+  model: "claude-opus-5-5",
+  gateway: Gateway,
+});
+```
+
+Nothing in the Worker refers to the key, so add it to your Stack yourself:
+
+```diff lang="typescript" title="alchemy.run.ts"
++import { AnthropicKey } from "./src/models.ts";
+
+ Effect.gen(function* () {
++  yield* AnthropicKey;
+   const worker = yield* Worker;
+   return { url: worker.url };
+ }),
+```
+
 ## Use OpenAI
 
 `AIOpenAI.Model` backs a model with one of OpenAI's, through Effect AI's `@effect/ai-openai`:
@@ -185,7 +279,7 @@ A harness may also say how to answer. Pi keeps a thinking level for each convers
 yield* harness.createConversation({ name: "review", thinkingLevel: "high" });
 ```
 
-`AIAnthropic.Model`, `AIAWS.AnthropicModel`, `AIAWS.Model` and `AIOpenAI.Model` say it the way their LLM takes it: an effort on newer Claude and OpenAI models, a thinking budget on older Claude ones. What you set in `parameters` wins over the harness.
+`AIAnthropic.Model`, each cloud's `AnthropicModel`, `AIAWS.Model` and `AIOpenAI.Model` say it the way their LLM takes it: an effort on newer Claude and OpenAI models, a thinking budget on older Claude ones. What you set in `parameters` wins over the harness.
 
 ## Use another provider
 

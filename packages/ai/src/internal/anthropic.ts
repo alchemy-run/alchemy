@@ -1,12 +1,17 @@
 /**
  * Claude behind Anthropic's Messages API, which Anthropic serves itself and
- * Amazon Bedrock serves too: the same parameters, wherever the request goes.
+ * clouds serve too: the same parameters, wherever the request goes.
  *
  * @internal
  */
-import { type AnthropicClient, AnthropicLanguageModel } from "@effect/ai-anthropic";
+import { AnthropicClient, AnthropicLanguageModel } from "@effect/ai-anthropic";
 import type { LanguageModel } from "effect/ai";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { governCache } from "../PromptCache.ts";
 import { providing, type RoundSettings, withRoundSettings } from "../RoundSettings.ts";
 import { claudeSettings, withClaudeTools } from "./claude.ts";
@@ -55,3 +60,66 @@ export const anthropicLanguageModel = <E, R>(
   const caching = parameters?.cache_control;
   return caching === undefined ? claude : governCache(claude, caching);
 };
+
+/** One request to `POST /v1/messages`: its JSON, and Anthropic's own headers. */
+export interface MessagesRequest {
+  readonly body: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+/** Sends a request the way a cloud takes it, and gives its response whatever the status. */
+export type SendMessages = (
+  request: MessagesRequest,
+) => Effect.Effect<Response, { readonly message: string }>;
+
+/** A cloud binding's answer, whose body is a `Stream`, as the web's `Response`. */
+export const responseOf = <E>({
+  status,
+  headers,
+  body,
+}: {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: Stream.Stream<Uint8Array, E>;
+}): Effect.Effect<Response> =>
+  Effect.map(
+    Stream.toReadableStreamEffect(body),
+    (stream) => new Response(stream, { status, headers }),
+  );
+
+/** An HTTP client whose every request is a message: the only one Effect AI's model makes. */
+const httpClient = (send: SendMessages) =>
+  HttpClient.make((request) =>
+    send({
+      body: request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+      headers: Object.fromEntries(
+        Object.entries(request.headers).filter(([name]) => name.startsWith("anthropic-")),
+      ),
+    }).pipe(
+      Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+      Effect.mapError(
+        (cause) =>
+          new HttpClientError.HttpClientError({
+            reason: new HttpClientError.TransportError({
+              request,
+              cause,
+              description: cause.message,
+            }),
+          }),
+      ),
+    ),
+  );
+
+/** The Claude named `model` on a cloud, whose requests go out through `send`. */
+export const hostedLanguageModel = (
+  model: string,
+  parameters: AnthropicParameters | undefined,
+  send: SendMessages,
+): Layer.Layer<LanguageModel.LanguageModel> =>
+  anthropicLanguageModel(
+    model,
+    parameters,
+    AnthropicClient.layer({}).pipe(
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient(send))),
+    ),
+  );

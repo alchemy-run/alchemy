@@ -5,10 +5,10 @@
  * @module
  */
 import * as Bedrock from "@alchemy.run/aws/Bedrock";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { AnthropicParameters } from "../internal/anthropic.ts";
+import { loadAnthropic } from "../internal/loadAnthropic.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
@@ -28,26 +28,6 @@ export interface AnthropicModelOptions extends HarnessOptions {
    */
   readonly parameters?: AnthropicParameters;
 }
-
-/** `AIAWS.AnthropicModel` needs `@effect/ai-anthropic`, which could not be loaded. */
-export class AnthropicPackageMissing extends Data.TaggedError("AnthropicPackageMissing")<{
-  readonly message: string;
-  readonly cause: unknown;
-}> {}
-
-/**
- * Loaded only when a model is built, so that the rest of this module works
- * without the optional `@effect/ai-anthropic`.
- */
-const load = Effect.tryPromise({
-  try: () => import("./internal/anthropic.ts"),
-  catch: (cause) =>
-    new AnthropicPackageMissing({
-      message:
-        "AIAWS.AnthropicModel could not load @effect/ai-anthropic. Install it in the project that declares the model.",
-      cause,
-    }),
-}).pipe(Effect.orDie);
 
 /**
  * Back a model with a Claude on Amazon Bedrock, with the parameters of
@@ -99,8 +79,11 @@ export const AnthropicModel = <Self, const Ms extends List = List>(
 ): Layer.Layer<Self> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const { bedrockLanguageModel } = yield* load;
+      const { hostedLanguageModel, responseOf } = yield* loadAnthropic("AIAWS.AnthropicModel");
       const createMessage = yield* Bedrock.CreateMessage(id);
-      return model.layer(bedrockLanguageModel(id, parameters, createMessage), { ...harness, id });
+      const claude = hostedLanguageModel(id, parameters, (request) =>
+        Effect.flatMap(createMessage(request), responseOf),
+      );
+      return model.layer(claude, { ...harness, id });
     }),
   ).pipe(Layer.provide(Bedrock.CreateMessageHttp));

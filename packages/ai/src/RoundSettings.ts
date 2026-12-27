@@ -41,7 +41,7 @@ export interface RoundSettings {
 /**
  * The settings of the round being run. The Layers that back a model with a
  * provider's (`AIAnthropic.Model`, `AIOpenAI.Model`, `AIAWS.Model`,
- * `AIAWS.AnthropicModel`, `AICloudflare.Model`) read it; a `LanguageModel` of
+ * `AICloudflare.Model`, each cloud's `AnthropicModel`) read it; a `LanguageModel` of
  * your own may too.
  */
 export const CurrentRoundSettings = Context.Reference<RoundSettings>("alchemy/AI/RoundSettings", {
