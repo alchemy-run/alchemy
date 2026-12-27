@@ -280,4 +280,52 @@ describe("AI: how a prompt's turn ends, on Claude Code", { tags: ["unit"] }, () 
       ),
     ),
   );
+
+  it.live("a session's first turn is in its history as it runs, and is resumed once stopped", () =>
+    Effect.gen(function* () {
+      const session = (yield* Helper).get("a");
+      const waiting = yield* Effect.forkChild(seen(session.prompt("Hello")));
+      // The turn began before Claude Code had written anything.
+      const { items } = yield* session.history().pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("50 millis"),
+          until: ({ items }) => items.length > 0,
+          times: 60,
+        }),
+      );
+      expect(items.map(({ item }) => item)).toMatchObject([
+        { type: "assistant", toolCalls: [{ name: "Bash" }] },
+      ]);
+      yield* session.interrupt;
+      expect(yield* Fiber.join(waiting)).toMatchObject({ _tag: "TurnCancelled" });
+      expect(yield* seen(session.prompt("Go on"))).toEqual({
+        text: "resumed",
+        stopReason: "end_turn",
+      });
+    }).pipe(
+      Effect.provide(
+        claude(
+          // Claude Code refuses to start a session it already has: it must be resumed.
+          `while [ $# -gt 0 ]; do
+  case "$1" in
+    --resume) ${prints({ type: "result", subtype: "success", result: "resumed" })}; exit 0 ;;
+    --session-id) id="$2" ;;
+  esac
+  shift
+done
+sleep 1
+mkdir -p "$CLAUDE_CONFIG_DIR/projects/p"
+if [ -e "$CLAUDE_CONFIG_DIR/projects/p/$id.jsonl" ]; then echo "Session ID is already in use" >&2; exit 1; fi
+${prints({
+  type: "assistant",
+  message: {
+    role: "assistant",
+    content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "sleep 45" } }],
+  },
+})} > "$CLAUDE_CONFIG_DIR/projects/p/$id.jsonl"
+exec sleep 20 >/dev/null 2>&1`,
+        ),
+      ),
+    ),
+  );
 });

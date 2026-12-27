@@ -276,7 +276,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       pid: string | undefined;
       worker: Fiber.Fiber<void> | undefined;
       readonly requests: Map<string, Pending["done"]>;
-      started: boolean | undefined;
+      started: boolean;
       /** Whether the session was opened, with or without a message. */
       opened: boolean;
     }
@@ -293,7 +293,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           pid: undefined,
           worker: undefined,
           requests: new Map(),
-          started: undefined,
+          started: false,
           opened: false,
         };
         states.set(name, state);
@@ -412,7 +412,9 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       });
 
       const exists = Effect.gen(function* () {
-        if (state.started !== undefined) return state.started;
+        // Only a transcript that is there is remembered: the running turn may
+        // be about to write the first of it.
+        if (state.started) return true;
         const { id } = yield* yield* identity;
         const found = yield* run(`ls ${transcript(id)} >/dev/null 2>&1`);
         state.started = found.exitCode === 0;
