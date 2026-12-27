@@ -234,6 +234,185 @@ fn imports_of(tree: &Json) -> FxHashMap<String, Imported> {
 struct Scope {
     declared: std::collections::HashSet<String>,
     shared: std::collections::HashSet<String>,
+    /// The lists it writes out and puts more in, each held under its one name while it does:
+    /// the name then stands for the list with that put in.
+    grown: std::collections::HashSet<String>,
+}
+
+/// What a function does with each of its names, for finding the lists it may put more in.
+#[derive(Default)]
+struct Uses {
+    /// How many times each name is declared, by whatever declares it.
+    declared: std::collections::HashMap<String, usize>,
+    /// The names declared as a list written out, with the loops each is in.
+    written: std::collections::HashMap<String, Vec<u64>>,
+    /// Where more is put in one, and where one is handed on whole: with the loops each is in.
+    put: Vec<(String, u64, Vec<u64>)>,
+    held: Vec<(String, u64, Vec<u64>)>,
+    /// The names something else is done with.
+    lost: std::collections::HashSet<String>,
+}
+
+/// The calls that go over a list there and then, and leave it as it is.
+const ASKED: [&str; 7] = ["map", "filter", "flatMap", "some", "every", "find", "reduce"];
+
+impl Uses {
+    /// The name a list goes by, under what only says its type.
+    fn name(node: &Json) -> Option<&str> {
+        match node["type"].as_str() {
+            Some("Identifier") => node["name"].as_str(),
+            Some("TSAsExpression" | "TSNonNullExpression" | "TSSatisfiesExpression") => {
+                Uses::name(&node["expression"])
+            }
+            _ => None,
+        }
+    }
+
+    fn declare(&mut self, pattern: &Json) {
+        let mut names = Default::default();
+        declared(pattern, &mut names);
+        for name in names {
+            *self.declared.entry(name).or_default() += 1;
+        }
+    }
+
+    fn each(&mut self, node: &Json, loops: &mut Vec<u64>, inside: bool) {
+        if let Json::Array(items) = node {
+            return items.iter().for_each(|item| self.each(item, loops, inside));
+        }
+        let Json::Object(fields) = node else { return };
+        let start = node["start"].as_u64().unwrap_or(0);
+        match node["type"].as_str().unwrap_or("") {
+            "Identifier" => {
+                if let Some(name) = Uses::name(node) {
+                    self.held.push((name.to_string(), start, loops.clone()));
+                }
+            }
+            // It may be called at any time.
+            "FunctionDeclaration" | "FunctionExpression" | "ArrowFunctionExpression" => {
+                named(node, &mut self.lost);
+            }
+            "VariableDeclarator" => {
+                self.declare(&node["id"]);
+                let mut made = &node["init"];
+                while matches!(
+                    made["type"].as_str(),
+                    Some("TSAsExpression" | "TSSatisfiesExpression")
+                ) {
+                    made = &made["expression"];
+                }
+                if made["type"] == "ArrayExpression"
+                    && let Some(name) = Uses::name(&node["id"])
+                {
+                    self.written.insert(name.to_string(), loops.clone());
+                }
+                self.each(&node["init"], loops, inside);
+            }
+            "AssignmentExpression" => {
+                named(&node["left"], &mut self.lost);
+                self.each(&node["right"], loops, inside);
+            }
+            "UpdateExpression" => named(&node["argument"], &mut self.lost),
+            "ExpressionStatement"
+                if node["expression"]["type"] == "CallExpression"
+                    && node["expression"]["callee"]["computed"] != true
+                    && matches!(
+                        node["expression"]["callee"]["property"]["name"].as_str(),
+                        Some("push" | "unshift")
+                    )
+                    && Uses::name(&node["expression"]["callee"]["object"]).is_some() =>
+            {
+                let call = &node["expression"];
+                if let Some(name) = Uses::name(&call["callee"]["object"]) {
+                    if inside {
+                        self.lost.insert(name.to_string());
+                    }
+                    self.put.push((name.to_string(), start, loops.clone()));
+                }
+                self.each(&call["arguments"], loops, inside);
+            }
+            // A function a list is asked with is called there and then.
+            "CallExpression"
+                if node["callee"]["computed"] != true
+                    && node["callee"]["property"]["name"]
+                        .as_str()
+                        .is_some_and(|name| ASKED.contains(&name)) =>
+            {
+                self.each(&node["callee"], loops, inside);
+                for argument in node["arguments"].as_array().into_iter().flatten() {
+                    if matches!(
+                        argument["type"].as_str(),
+                        Some("ArrowFunctionExpression" | "FunctionExpression")
+                    ) {
+                        for param in argument["params"].as_array().into_iter().flatten() {
+                            self.declare(param);
+                        }
+                        self.each(&argument["body"], loops, true);
+                    } else {
+                        self.each(argument, loops, inside);
+                    }
+                }
+            }
+            "MemberExpression" => {
+                let own = node["property"]["name"].as_str().unwrap_or("");
+                let reads = node["computed"] == true
+                    || ASKED.contains(&own)
+                    || matches!(own, "length" | "includes" | "at" | "concat" | "slice" | "join");
+                if !reads || Uses::name(&node["object"]).is_none() {
+                    self.each(&node["object"], loops, inside);
+                }
+                if node["computed"] == true {
+                    self.each(&node["property"], loops, inside);
+                }
+            }
+            // Written out again, it is another list.
+            "SpreadElement" if Uses::name(&node["argument"]).is_some() => {}
+            "Property" => {
+                if node["computed"] == true {
+                    self.each(&node["key"], loops, inside);
+                }
+                self.each(&node["value"], loops, inside);
+            }
+            kind @ ("ForOfStatement" | "ForInStatement" | "ForStatement" | "WhileStatement"
+            | "DoWhileStatement") => {
+                // What it goes over is held for as long as it does.
+                if kind == "ForOfStatement" {
+                    self.each(&node["right"], loops, inside);
+                }
+                loops.push(start);
+                for (key, value) in fields {
+                    if key != "right" || kind != "ForOfStatement" {
+                        self.each(value, loops, inside);
+                    }
+                }
+                loops.pop();
+            }
+            "TSTypeAnnotation" | "TSTypeParameterInstantiation" => {}
+            _ => fields.values().for_each(|value| self.each(value, loops, inside)),
+        }
+    }
+
+    /// The lists more may be put in: none is held by anything else by the time it is.
+    fn grown(self) -> std::collections::HashSet<String> {
+        self.written
+            .iter()
+            .filter(|(name, _)| self.declared.get(*name) == Some(&1) && !self.lost.contains(*name))
+            .filter(|(name, around)| {
+                let of = |uses: &[(String, u64, Vec<u64>)]| -> Vec<(u64, Vec<u64>)> {
+                    uses.iter()
+                        .filter(|(known, ..)| known == *name)
+                        .map(|(_, at, loops)| (*at, loops[around.len().min(loops.len())..].to_vec()))
+                        .collect()
+                };
+                let (put, held) = (of(&self.put), of(&self.held));
+                held.iter().all(|(at, loops)| {
+                    put.iter()
+                        .all(|(put, around)| at > put && !loops.iter().any(|one| around.contains(one)))
+                })
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
 }
 
 /// The names a pattern declares.
@@ -304,7 +483,7 @@ fn scope_of(function: &Json) -> Scope {
                     Some("CallExpression")
                         if matches!(
                             node["callee"]["property"]["name"].as_str(),
-                            Some("map" | "filter" | "flatMap" | "some" | "every" | "find" | "reduce")
+                            Some(name) if ASKED.contains(&name)
                         ) && node["callee"]["computed"] != true =>
                     {
                         walk(&node["callee"], scope, assigned, inner);
@@ -348,6 +527,12 @@ fn scope_of(function: &Json) -> Scope {
     let (mut assigned, mut inner) = Default::default();
     walk(&function["body"], &mut scope, &mut assigned, &mut inner);
     scope.shared = assigned.intersection(&inner).cloned().collect();
+    let mut uses = Uses::default();
+    for param in function["params"].as_array().into_iter().flatten() {
+        uses.declare(param);
+    }
+    uses.each(&function["body"], &mut Vec::new(), false);
+    scope.grown = uses.grown();
     scope
 }
 
@@ -903,9 +1088,9 @@ impl Lowering<'_> {
     /// In the prelude, a list or an object a function made is given another item or field
     /// in place: `out.push(item)`, `out[key] = value`. The name then stands for the list
     /// or object with that put in, which is the same to code that holds it under one name
-    /// only, as the prelude is written to.
+    /// only, as the prelude is written to. In a model's own code, only a list that is one of
+    /// those is.
     fn put(&mut self, node: &Json) -> Option<Stmt> {
-        self.prelude?;
         let expression = &node["expression"];
         let local = |lowering: &Self, target: &Json| -> Option<Sym> {
             let name = target["name"]
@@ -915,6 +1100,14 @@ impl Lowering<'_> {
             (scope.declared.contains(name) && !scope.shared.contains(name))
                 .then(|| lowering.names.find(name))?
         };
+        if self.prelude.is_none() {
+            let name = Uses::name(&expression["callee"]["object"])?;
+            if expression["callee"]["object"]["type"] != "Identifier"
+                || !self.scopes.last()?.grown.contains(name)
+            {
+                return None;
+            }
+        }
         match expression["type"].as_str() {
             Some("CallExpression")
                 if expression["callee"]["type"] == "MemberExpression"

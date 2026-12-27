@@ -52,9 +52,8 @@ it.effect(
         "Basket.TotalIsTheSum": "proved",
         "Basket.NoItemIsThree": "broken",
         "Basket.HoldsAtMostOne": "broken",
-        // One rule a proof does not follow no longer stops the rest.
-        "Basket.TheFirstIsAbove":
-          "checked: the proof is not followed through the rule: line 43, a value read by its place, `list[i]` is something only a search runs",
+        // The first of a list is one of its items, whichever that is.
+        "Basket.TheFirstIsAbove": "proved",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
   // A basket holds a list with no most to it: a search of one never runs out, and stops at its limit.
