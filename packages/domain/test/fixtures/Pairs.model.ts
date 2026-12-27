@@ -268,3 +268,52 @@ export class TippingApi extends Domain.Api("TippingApi", {
   streams: [],
   queries: [],
 }) {}
+
+export class Wrote extends Domain.Event("Wrote", { word: Schema.String }) {}
+
+/** Keeps the last word written on it, and how many were. */
+export class Slate extends Domain.Aggregate("Slate", {
+  id: Schema.String,
+  state: Schema.Struct({ word: Schema.String, words: Schema.Int }),
+  initial: { word: "", words: 0 },
+  transitions: {
+    CountsWhatIsWritten: ({ before, after, events }) =>
+      after.words === before.words + events.length,
+  },
+  commands: [],
+  events: [Wrote],
+  decide: {},
+  evolve: { Wrote: (slate, event) => ({ word: event.word, words: slate.words + 1 }) },
+}) {}
+
+export class WriteBoth extends Domain.Command("WriteBoth", {
+  input: { left: Schema.String, right: Schema.String },
+  events: [Wrote],
+}) {}
+/** Writes on the right one first. Where both are one slate, what the left was given stands. */
+export class Write extends Domain.Decision(WriteBoth, {
+  reads: { left: Slate, right: Slate },
+  keyOf: (cmd) => ({ left: cmd.left, right: cmd.right }),
+  decide: ({ left, right }) => [
+    right.record(new Wrote({ word: "first" })),
+    left.record(new Wrote({ word: "last" })),
+  ],
+  transitions: {
+    TheLastWordStands: ({ after }) => after.left.word === "last",
+    TheFirstWordStands: ({ command, after }) =>
+      command.left !== command.right || after.left.word === "first",
+  },
+}) {}
+
+export class Writing extends Domain.Model("Writing", {
+  aggregates: [Slate],
+  decisions: [Write],
+}) {}
+
+export class WritingApi extends Domain.Api("WritingApi", {
+  model: Writing,
+  commands: ["WriteBoth"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}

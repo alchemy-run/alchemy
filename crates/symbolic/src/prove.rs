@@ -14,7 +14,7 @@ use crate::eval::{Program, binary};
 use crate::ir::*;
 use crate::lists::{self, Base, Lists, What};
 use crate::lower::Kind;
-use crate::model::{Aggregate, Model, Type};
+use crate::model::{Aggregate, Model, Telling, Type};
 use std::io::Write;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
@@ -209,14 +209,48 @@ pub fn unordered(model: &Model, solver: &str) -> Vec<Sym> {
         .views
         .iter()
         .filter(|view| view.stateful && hears_several(model, view))
-        .filter(|view| followed(model, view).is_none() || !commutes(model, view, solver))
+        .filter(|view| followed(model, view).is_none() || !commutes(model, view, Alike::Held, solver))
         .map(|view| view.name)
+        .collect()
+}
+
+/// What a view that hears of two events in either order has to make the same of.
+#[derive(Clone, Copy, PartialEq)]
+enum Alike {
+    /// What it holds once it has heard of both.
+    Held,
+    /// What it emits of each.
+    Told,
+    /// What it holds as it emits of each: what hears of it is given that too.
+    Shown,
+}
+
+/// The views a projection hears of that come to the same whichever of two instances' events
+/// they are given first, and tell of them otherwise on the way. What such a view holds is
+/// followed, and what it tells is not.
+pub fn telling(model: &Model, solver: &str) -> Vec<(Sym, Telling)> {
+    model
+        .views
+        .iter()
+        .filter(|view| {
+            model
+                .projections
+                .iter()
+                .any(|one| !one.plain && one.from.contains(&view.name))
+        })
+        .filter(|view| hears_several(model, view) && followed(model, view).is_some())
+        .filter_map(|view| {
+            if !commutes(model, view, Alike::Told, solver) {
+                return Some((view.name, Telling::Otherwise));
+            }
+            (!commutes(model, view, Alike::Shown, solver)).then_some((view.name, Telling::Holding))
+        })
         .collect()
 }
 
 /// Whether a view that folds aggregates makes the same of any two events of two instances
 /// that go to one key, whichever comes first.
-fn commutes(model: &Model, view: &crate::model::View, solver: &str) -> bool {
+fn commutes(model: &Model, view: &crate::model::View, alike: Alike, solver: &str) -> bool {
     let kinds: Vec<(Sym, &(Sym, Sym, Type))> = model
         .aggregates
         .iter()
@@ -231,7 +265,7 @@ fn commutes(model: &Model, view: &crate::model::View, solver: &str) -> bool {
     for (at, one) in kinds.iter().enumerate() {
         for two in &kinds[at..] {
             let ran = ways(model, &Given::default(), &mut queries, |run, queries| {
-                run.either_way(view, *one, *two, queries)
+                run.either_way(view, *one, *two, alike, queries)
             });
             if ran.is_err() {
                 return false;
@@ -6700,6 +6734,7 @@ impl Run<'_> {
         view: &crate::model::View,
         one: (Sym, &(Sym, Sym, Type)),
         two: (Sym, &(Sym, Sym, Type)),
+        alike: Alike,
         queries: &mut Vec<Query>,
     ) -> P<()> {
         let program = self.program;
@@ -6755,16 +6790,16 @@ impl Run<'_> {
                 Some(of) => instance(of, key.clone()),
                 None => key.clone(),
             };
-            let context = record(vec![
+            let around = vec![
                 (names.met("key"), keyed),
                 (names.met("source"), source),
                 (names.met("state"), S::Val(Value::Undef)),
                 (names.met("envelope"), envelope),
                 (names.met("at"), at),
-            ]);
+            ];
             ids.push(id);
             keys.push(key);
-            given.push((evolve, event, context));
+            given.push((*tag, evolve, pick(&view.emit), event, around));
         }
         // The two go to one key, and are from two instances.
         match self.same(&keys[0], &keys[1])? {
@@ -6781,25 +6816,106 @@ impl Run<'_> {
         }
         let held = self.any(view.state.as_ref().ok_or_else(gave_up)?, "row", true)?;
         let mut left = Vec::with_capacity(2);
+        // What it told of each event, and held then, one way and the other.
+        let mut told: [Vec<(Vec<S>, S)>; 2] = [Vec::new(), Vec::new()];
         for order in [[0, 1], [1, 0]] {
             let mut state = held.clone();
             for at in order {
-                let (evolve, event, context) = &given[at];
+                let (tag, evolve, emit, event, around) = &given[at];
+                let before = state.clone();
                 state = self.call(
                     &S::Val(evolve.clone()),
-                    vec![state, event.clone(), context.clone()],
+                    vec![state, event.clone(), record(around.clone())],
                     0,
                 )?;
                 // A key given nothing back is no longer held: that is not followed.
                 if matches!(state, S::Val(Value::Null | Value::Undef)) {
                     return Err(gave_up());
                 }
+                if alike != Alike::Held {
+                    let out = self
+                        .sends(
+                            view,
+                            *tag,
+                            emit.as_ref(),
+                            event,
+                            around.clone(),
+                            before,
+                            state.clone(),
+                        )?
+                        .ok_or_else(gave_up)?;
+                    told[at].push((out, state.clone()));
+                }
             }
             left.push(state);
         }
-        let same = self.same(&left[0], &left[1])?;
-        self.ask(0, same, queries);
+        if alike == Alike::Held {
+            let same = self.same(&left[0], &left[1])?;
+            self.ask(0, same, queries);
+            return Ok(());
+        }
+        for ways in &told {
+            let [(one, held), (two, holding)] = ways.as_slice() else {
+                return Err(gave_up());
+            };
+            if one.len() != two.len() {
+                self.ask(0, Truth::Known(false), queries);
+                continue;
+            }
+            if alike == Alike::Shown {
+                if !one.is_empty() {
+                    let same = self.same(held, holding)?;
+                    self.ask(0, same, queries);
+                }
+                continue;
+            }
+            for (one, two) in one.iter().zip(two) {
+                let same = self.same(one, two)?;
+                self.ask(0, same, queries);
+            }
+        }
         Ok(())
+    }
+
+    /// What a view emits of an event it folds, given what the key held before and holds now:
+    /// the event itself, where it declares none of its own. Nothing where that is not followed.
+    #[allow(clippy::too_many_arguments)]
+    fn sends(
+        &mut self,
+        view: &crate::model::View,
+        tag: Sym,
+        emit: Option<&Value>,
+        event: &S,
+        around: Vec<(Sym, S)>,
+        before: S,
+        now: S,
+    ) -> P<Option<Vec<S>>> {
+        let names = &self.program.names;
+        let out: Vec<S> = match (&view.declared, emit) {
+            (None, _) => vec![event.clone()],
+            (Some(_), Some(emit)) => {
+                let mut fields = around;
+                fields.push((names.met("before"), before));
+                fields.push((names.met("after"), now));
+                let given = S::Obj(Arc::new(SObj { class: None, fields }));
+                match self.call(&S::Val(emit.clone()), vec![event.clone(), given], 0)? {
+                    S::Arr(several) => several.to_vec(),
+                    S::Val(Value::Arr(several)) => several.iter().cloned().map(S::Val).collect(),
+                    one => vec![one],
+                }
+            }
+            (Some(tags), None) if tags.contains(&tag) => vec![event.clone()],
+            (Some(_), None) => Vec::new(),
+        };
+        let mut sent = Vec::with_capacity(out.len());
+        for out in out {
+            match out {
+                S::Val(Value::Undef) => {}
+                out @ (S::Obj(_) | S::Val(Value::Obj(_))) => sent.push(out),
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(sent))
     }
 
     /// The rows of each view a step is on: what each key held before, and holds once every
@@ -6963,35 +7079,28 @@ impl Run<'_> {
                         made => (made.clone(), made),
                     };
                     mine[row].after = after;
-                    // What it emits: each event it folds, where it declares none of its own.
-                    let out: Vec<S> = match (&view.declared, pick(&view.emit)) {
-                        (None, _) => vec![event.clone()],
-                        (Some(_), Some(emit)) => {
-                            let mut fields = around;
-                            fields.push((names.met("before"), held));
-                            fields.push((names.met("after"), now.clone()));
-                            let given = S::Obj(Arc::new(SObj { class: None, fields }));
-                            match self.call(&S::Val(emit), vec![event.clone(), given], 0)? {
-                                S::Arr(several) => several.to_vec(),
-                                S::Val(Value::Arr(several)) => several.iter().cloned().map(S::Val).collect(),
-                                one => vec![one],
-                            }
-                        }
-                        (Some(tags), None) if tags.contains(&tag) => vec![event.clone()],
-                        (Some(_), None) => Vec::new(),
+                    let Some(out) = self.sends(
+                        view,
+                        tag,
+                        pick(&view.emit).as_ref(),
+                        event,
+                        around,
+                        held,
+                        now.clone(),
+                    )?
+                    else {
+                        lost = true;
+                        break 'hand;
                     };
-                    for out in out {
-                        match out {
-                            S::Val(Value::Undef) => {}
-                            out @ (S::Obj(_) | S::Val(Value::Obj(_))) => {
-                                sent.push((place, key.clone(), out, now.clone()));
-                            }
-                            _ => {
-                                lost = true;
-                                break 'hand;
-                            }
-                        }
-                    }
+                    // What is told with it turns on what was heard first: it can be anything.
+                    let shown = match model.telling.iter().find(|(of, _)| *of == view.name) {
+                        Some(_) if !out.is_empty() => self.any(state_type, "shown", true)?,
+                        _ => now,
+                    };
+                    sent.extend(
+                        out.into_iter()
+                            .map(|out| (place, key.clone(), out, shown.clone())),
+                    );
                 }
             }
             if lost {
@@ -7021,7 +7130,13 @@ impl Run<'_> {
                 .fields
                 .iter()
                 .any(|(_, to)| matches!(to, Value::Obj(_)));
-            if reads_left || routes || spared.is_some_and(|of| projection.from.contains(&of)) {
+            // Told otherwise where the events come the other way round: one step's order says
+            // nothing of what a platform gives it.
+            let turned = model
+                .telling
+                .iter()
+                .any(|(of, how)| *how == Telling::Otherwise && projection.from.contains(of));
+            if reads_left || turned || routes || spared.is_some_and(|of| projection.from.contains(&of)) {
                 lost.push(place);
                 continue;
             }
@@ -11038,7 +11153,32 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
     rules.retain(|at| {
         let read = lists_read(&model.rules[*at].1).unwrap_or_default();
         let Some(view) = model.unordered.iter().find(|view| read.contains(view)) else {
-            return true;
+            // Nor is one that reads what such a view tells a projection.
+            let told = model
+                .projections
+                .iter()
+                .filter(|one| !one.plain && read.contains(&one.name))
+                .find_map(|one| {
+                    let view = model.telling.iter().find(|(view, how)| {
+                        *how == Telling::Otherwise && one.from.contains(view)
+                    })?;
+                    Some((view.0, one.name))
+                });
+            let Some((view, projection)) = told else {
+                return true;
+            };
+            why(
+                Whom::Rule(*at),
+                Reason::Said(
+                    Code::NotFollowed,
+                    format!(
+                        "what {} tells {} is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+                        program.names.text(view),
+                        program.names.text(projection)
+                    ),
+                ),
+            );
+            return false;
         };
         why(
             Whom::Rule(*at),
@@ -15625,33 +15765,22 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
                     after => (Some(after.clone()), after),
                 };
                 held[at].1 = after;
-                // What it emits goes on to the views that fold it: each event it folds,
-                // where it declares none of its own.
-                let out: Vec<S> = match (&view.declared, pick(&view.emit)) {
-                    (None, _) => vec![event.clone()],
-                    (Some(_), Some(emit)) => {
-                        let mut fields = around;
-                        fields.push((names.met("before"), before));
-                        fields.push((names.met("after"), now.clone()));
-                        let given = S::Obj(Arc::new(SObj { class: None, fields }));
-                        match run.call(&S::Val(emit), vec![event.clone(), given], 0)? {
-                            S::Arr(several) => several.to_vec(),
-                            S::Val(Value::Arr(several)) => several.iter().cloned().map(S::Val).collect(),
-                            one => vec![one],
-                        }
-                    }
-                    (Some(tags), None) if tags.contains(&tag) => vec![event.clone()],
-                    (Some(_), None) => Vec::new(),
-                };
-                for out in out {
-                    match out {
-                        S::Val(Value::Undef) => {}
-                        out @ (S::Obj(_) | S::Val(Value::Obj(_))) => {
-                            queue.push_back((view.name, about.clone(), out, now.clone()));
-                        }
-                        _ => return Err(gave_up()),
-                    }
-                }
+                // What it emits goes on to the views that fold it.
+                let out = run
+                    .sends(
+                        view,
+                        tag,
+                        pick(&view.emit).as_ref(),
+                        &event,
+                        around,
+                        before,
+                        now.clone(),
+                    )?
+                    .ok_or_else(gave_up)?;
+                queue.extend(
+                    out.into_iter()
+                        .map(|out| (view.name, about.clone(), out, now.clone())),
+                );
             }
         }
         guard.extend(run.path.iter().cloned());

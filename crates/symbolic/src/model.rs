@@ -483,6 +483,15 @@ pub struct View {
     pub declared: Option<Vec<Sym>>,
 }
 
+/// How what a view tells of an event turns on what it was given first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Telling {
+    /// It emits something else.
+    Otherwise,
+    /// It emits the same, holding something else.
+    Holding,
+}
+
 pub struct Projection {
     pub name: Sym,
     pub from: Vec<Sym>,
@@ -571,6 +580,9 @@ pub struct Model {
     /// The views that can hold something else where they are given what two instances
     /// recorded the other way round: see `prove::unordered`.
     pub unordered: Vec<Sym>,
+    /// The views that hold the same either way, and tell a projection something else on the
+    /// way there: see `prove::telling`.
+    pub telling: Vec<(Sym, Telling)>,
     /// The times a command can be handled at: one where nothing in the model reads the time.
     pub times: Vec<f64>,
 }
@@ -2219,6 +2231,7 @@ impl Model {
             run_rewrites: request.run_rewrites,
             replayed,
             unordered: Vec::new(),
+            telling: Vec::new(),
             rewritten,
             checker: request.checker.clone().unwrap_or_else(|| "warpspec".to_string()),
             compactions,

@@ -161,6 +161,47 @@ example("a view is given what two instances recorded in either order", () =>
   }),
 );
 
+example("what a view tells on its way to the same end is not proved of one order", () =>
+  Effect.gen(function* () {
+    const { rules, steps } = yield* check("Arrivals", "Drills");
+    expect(rules).toEqual({
+      TheBellCounts: "proved",
+      TheHornIsNeverTheFirst: "broken",
+      TheHornIsNeverTheSecond: "broken",
+      NorIsItsChimeTheFirst: "broken",
+      AChimeIsOfAHorn: "proved",
+    });
+    expect(steps("TheHornIsNeverTheFirst")).toEqual([
+      "RunDrill",
+      "⇄ Bell hears of Raised before Closed",
+    ]);
+    // Nothing is searched, so only a proof speaks: it does not say what is false.
+    const alone = yield* check("Arrivals", "Drills", { depth: 0 });
+    expect(alone.rules).toMatchObject({
+      TheHornIsNeverTheFirst: "checked",
+      NorIsItsChimeTheFirst: "checked",
+    });
+  }),
+);
+
+example("a view given its events in another order leaves the other views as they were", () =>
+  Effect.gen(function* () {
+    const { rules } = yield* check("Arrivals", "Square");
+    expect(rules).toEqual({ EveryClockHasADial: "checked" });
+  }),
+);
+
+example("one instance under two names is given its events in the order they were recorded", () =>
+  Effect.gen(function* () {
+    const { rules } = yield* check("Pairs", "Writing");
+    expect(rules).toEqual({
+      "Slate.CountsWhatIsWritten": "proved",
+      "Write.TheLastWordStands": "proved",
+      "Write.TheFirstWordStands": "broken",
+    });
+  }),
+);
+
 example("rules that cannot hold together do not prove each other", () =>
   Effect.gen(function* () {
     // Nothing is sent, so only a proof speaks: what it says has to be so.

@@ -123,6 +123,7 @@ fn run() {
         .count();
     // Which views what comes first makes a difference to: a proof and a search both ask.
     model.unordered = prove::unordered(&model, &solver_of_request(&request));
+    model.telling = prove::telling(&model, &solver_of_request(&request));
     // What a proof settles is settled for every model, not only the ones reached: it is
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];

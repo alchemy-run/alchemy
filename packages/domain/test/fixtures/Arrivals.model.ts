@@ -1,4 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 // A view that hears from two aggregates is given what each recorded in the order it did, and
@@ -207,6 +208,141 @@ export class Evacuation extends Domain.Model("Evacuation", {
 export class EvacuationApi extends Domain.Api("EvacuationApi", {
   model: Evacuation,
   commands: ["EvacuateShop"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+/** A gate and a horn that only a drill touches, each once and both in one step. */
+export class Gate extends Domain.Aggregate("Gate", {
+  id: Schema.String,
+  state: Schema.Struct({ shut: Schema.Boolean }),
+  initial: { shut: false },
+  commands: [],
+  events: [Closed],
+  decide: {},
+  evolve: { Closed: () => ({ shut: true }) },
+}) {}
+export class Horn extends Domain.Aggregate("Horn", {
+  id: Schema.String,
+  state: Schema.Struct({ blown: Schema.Boolean }),
+  initial: { blown: false },
+  commands: [],
+  events: [Raised],
+  decide: {},
+  evolve: { Raised: () => ({ blown: true }) },
+}) {}
+export class RunDrill extends Domain.Command("RunDrill", {
+  input: { id: Schema.String },
+  events: [Closed, Raised],
+  rejects: [Refused],
+}) {}
+export class Drill extends Domain.Decision(RunDrill, {
+  reads: { gate: Gate, horn: Horn },
+  keyOf: (cmd) => ({ gate: cmd.id, horn: cmd.id }),
+  decide: ({ gate, horn }) =>
+    gate.state.shut || horn.state.blown
+      ? new Refused()
+      : [gate.record(new Closed({})), horn.record(new Raised({}))],
+}) {}
+
+export class Rang extends Domain.Event("Rang", { times: Schema.Int }) {}
+
+/**
+ * Counts what it hears: it comes to the same whichever it hears first. What it tells of the
+ * horn does not, for it tells how many it had heard by then.
+ */
+export class Bell extends Domain.View("Bell", {
+  from: [Gate, Horn],
+  key: Gate,
+  keyOf: { Raised: ({ source }) => Gate.ref(source.id) },
+  state: Schema.Struct({ times: Schema.Int }),
+  initial: { times: 0 },
+  evolve: {
+    Closed: (bell) => ({ times: bell.times + 1 }),
+    Raised: (bell) => ({ times: bell.times + 1 }),
+  },
+  events: [Rang],
+  emit: { Raised: (_, { after }) => new Rang({ times: after?.times ?? 0 }) },
+}) {}
+
+/** What the bell told, written outside the model. */
+export class Rings extends Domain.Projection("Rings", { from: [Bell], key: Gate, on: [Rang] }) {}
+export const RingsLive = Rings.toLayer(Effect.succeed(() => Effect.void));
+
+/** Tells what it hears as it is, and with it what it held. */
+export class Chime extends Domain.View("Chime", {
+  from: [Gate, Horn],
+  key: Gate,
+  keyOf: { Raised: ({ source }) => Gate.ref(source.id) },
+  state: Schema.Struct({ times: Schema.Int }),
+  initial: { times: 0 },
+  evolve: {
+    Closed: (chime) => ({ times: chime.times + 1 }),
+    Raised: (chime) => ({ times: chime.times + 1 }),
+  },
+}) {}
+
+export class Chimes extends Domain.Projection("Chimes", {
+  from: [Chime],
+  key: Gate,
+  on: [Raised],
+}) {}
+export const ChimesLive = Chimes.toLayer(Effect.succeed(() => Effect.void));
+
+export class Drills extends Domain.Model("Drills", {
+  aggregates: [Gate, Horn],
+  decisions: [Drill],
+  views: [Bell, Chime],
+  projections: [Rings, Chimes],
+  invariants: {
+    TheBellCounts: (drills) => drills.Bell.every((bell) => bell.state.times >= 0),
+    // Whichever of the two is recorded last can be heard of first.
+    TheHornIsNeverTheFirst: (drills) => drills.Rings.every((ring) => ring.event.times !== 1),
+    TheHornIsNeverTheSecond: (drills) => drills.Rings.every((ring) => ring.event.times !== 2),
+    NorIsItsChimeTheFirst: (drills) => drills.Chimes.every((chime) => chime.state?.times !== 1),
+    // What is told is the same either way, whatever was held.
+    AChimeIsOfAHorn: (drills) => drills.Chimes.every((chime) => chime.event._tag === "Raised"),
+  },
+}) {}
+
+export class DrillsApi extends Domain.Api("DrillsApi", {
+  model: Drills,
+  commands: ["RunDrill"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+/** Hears of one clock alone. */
+export class Dial extends Domain.View("Dial", {
+  from: [Clock],
+  key: Clock,
+  state: Schema.Struct({ tocks: Schema.Int }),
+  initial: { tocks: 0 },
+  evolve: { Tock: (dial) => ({ tocks: dial.tocks + 1 }) },
+}) {}
+
+export class Square extends Domain.Model("Square", {
+  aggregates: [Shop, Alarm, Clock],
+  decisions: [Evacuate],
+  views: [Sign, Dial],
+  invariants: {
+    // What a sign hears first makes no difference to what a dial has heard. The sign is read
+    // so that this is searched, and not proved alone.
+    EveryClockHasADial: (square) =>
+      square.Sign.some((sign) => sign.state.says === "open") ||
+      square.Clock.every(
+        (clock) =>
+          clock.state.beats === 0 ||
+          square.Dial.some((dial) => dial.id === clock.id && dial.state.tocks === 1),
+      ),
+  },
+}) {}
+
+export class SquareApi extends Domain.Api("SquareApi", {
+  model: Square,
+  commands: ["EvacuateShop", "Beat"],
   views: [],
   streams: [],
   queries: [],

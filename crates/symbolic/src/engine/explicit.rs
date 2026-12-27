@@ -74,6 +74,13 @@ type Took = Vec<Option<(Sym, Arc<str>)>>;
 /// An event as it was recorded: on which instance, and which of the model's times it was.
 type Recorded = (Sym, Arc<str>, Value, u8);
 
+/// What the views hold, and what the projections were given, once given some events.
+#[derive(Clone, PartialEq, Eq, Hash, Default)]
+struct Told {
+    views: Vec<(Sym, Arc<str>, Value)>,
+    fed: Vec<(Sym, Arc<str>, Value, Value)>,
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
 pub(super) struct State {
     /// By aggregate and id, in order: the same model is the same value however it was reached.
@@ -101,8 +108,8 @@ pub(super) struct State {
     /// What a view that what comes first makes a difference to was given last, in the order it
     /// was: each can still come before another. Kept where such a view is.
     recent: Vec<Recorded>,
-    /// What each view held before that.
-    earlier: Vec<(Sym, Arc<str>, Value)>,
+    /// What each such view held before that, and what each projection it tells was given.
+    earlier: Told,
     /// A saga's step was run again: one is, in a sequence.
     reran: bool,
     /// Which of the model's times it is.
@@ -913,7 +920,7 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
         react(model, state, aggregate, &source, event, None)?;
         deliver(model, state, aggregate, &source, &Value::Undef, event)?;
     }
-    if arrives_apart(model) && model.views.iter().any(|view| apart(model, view, aggregate)) {
+    if arrives_apart(model) && apart(model, aggregate) {
         let clock = state.clock;
         state.recent.extend(
             events
@@ -934,19 +941,41 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
 /// so many. What came before them it has been given.
 const LATE: usize = 3;
 
-/// Whether a view that what comes first makes a difference to folds what an aggregate records.
-fn apart(model: &Model, view: &crate::model::View, aggregate: Sym) -> bool {
-    model.unordered.contains(&view.name) && fed_by(model, view, aggregate)
+/// Whether what comes first makes a difference to what a view holds.
+fn sways(model: &Model, view: Sym) -> bool {
+    model.unordered.contains(&view)
 }
 
-/// What every view holds once it is given these too, in this order.
-fn folded<'e>(
-    model: &Model,
-    held: &[(Sym, Arc<str>, Value)],
-    events: impl Iterator<Item = &'e Recorded>,
-) -> Res<Vec<(Sym, Arc<str>, Value)>> {
+/// Whether what comes first makes a difference to what a projection is given: a view it hears
+/// of holds something else, or tells of it otherwise.
+fn swayed(model: &Model, projection: &crate::model::Projection) -> bool {
+    !projection.plain
+        && projection
+            .from
+            .iter()
+            .any(|from| sways(model, *from) || model.telling.iter().any(|(view, _)| view == from))
+}
+
+/// Whether what an aggregate records comes to a view, or a projection, that what comes first
+/// makes a difference to.
+fn apart(model: &Model, aggregate: Sym) -> bool {
+    model
+        .views
+        .iter()
+        .any(|view| sways(model, view.name) && fed_by(model, &view.from, aggregate))
+        || model
+            .projections
+            .iter()
+            .any(|one| swayed(model, one) && fed_by(model, &one.from, aggregate))
+}
+
+/// What the views hold and the projections were given, once given these too, in this order:
+/// of the ones what comes first makes a difference to. Every event the others are given is
+/// not among these.
+fn folded<'e>(model: &Model, held: &Told, events: impl Iterator<Item = &'e Recorded>) -> Res<Told> {
     let mut state = State {
-        views: held.to_vec(),
+        views: held.views.clone(),
+        fed: held.fed.clone(),
         ..State::default()
     };
     for (aggregate, id, event, at) in events {
@@ -954,7 +983,39 @@ fn folded<'e>(
         let source = reference(model, Some(*aggregate), id);
         deliver(model, &mut state, *aggregate, &source, &Value::Undef, event)?;
     }
-    Ok(state.views)
+    Ok(Told {
+        views: state.views,
+        fed: state.fed,
+    })
+}
+
+/// What a model comes to where the views and projections that what comes first makes a
+/// difference to were told this: the others are as they were.
+fn retold(model: &Model, state: &State, told: Told) -> Told {
+    let of = |name: Sym| {
+        model
+            .projections
+            .iter()
+            .any(|one| one.name == name && swayed(model, one))
+    };
+    let mut views: Vec<_> = state
+        .views
+        .iter()
+        .filter(|(view, ..)| !sways(model, *view))
+        .cloned()
+        .chain(told.views.into_iter().filter(|(view, ..)| sways(model, *view)))
+        .collect();
+    views.sort_by(|one, two| (one.0, &*one.1).cmp(&(two.0, &*two.1)));
+    let mut fed: Vec<_> = state
+        .fed
+        .iter()
+        .filter(|(name, ..)| !of(*name))
+        .cloned()
+        .chain(told.fed.into_iter().filter(|(name, ..)| of(*name)))
+        .collect();
+    // What was given under one key stays in the order it was.
+    fed.sort_by(|one, two| (one.0, &*one.1).cmp(&(two.0, &*two.1)));
+    Told { views, fed }
 }
 
 /// One instance, addressed: an aggregate's by its name and id, or the value that keys it.
@@ -1305,17 +1366,17 @@ fn rewrite_now(
 /// Where a reaction hears of a view, or reads one, what it did may have come of what the view
 /// was given first: that is then not tried the other way round.
 fn arrives_apart(model: &Model) -> bool {
-    !model.unordered.is_empty() && !heard(model)
+    (!model.unordered.is_empty() || !model.telling.is_empty()) && !heard(model)
 }
 
-/// Whether a view folds what an aggregate records, or what a view that does emits.
-fn fed_by(model: &Model, view: &crate::model::View, aggregate: Sym) -> bool {
-    view.from.iter().any(|from| {
+/// Whether what reads these is given what an aggregate records, or what a view that is emits.
+fn fed_by(model: &Model, from: &[Sym], aggregate: Sym) -> bool {
+    from.iter().any(|from| {
         *from == aggregate
             || model
                 .views
                 .iter()
-                .any(|one| one.name == *from && fed_by(model, one, aggregate))
+                .any(|one| one.name == *from && fed_by(model, &one.from, aggregate))
     })
 }
 
@@ -1348,6 +1409,12 @@ pub fn taken_in_order(model: &Model) -> Vec<String> {
         .iter()
         .filter(|projection| !projection.plain)
         .map(|projection| {
+            if swayed(model, projection) && !heard(model) {
+                return format!(
+                    "{} is told of no event after {LATE} that were recorded later: a search tries every order of the last {LATE}, and a platform keeps the order of each instance alone",
+                    names.text(projection.name)
+                );
+            }
             format!(
                 "{} is given what several instances record in the order they recorded it: a platform keeps the order of each instance alone, and a rule that reads which came first is not held to the others",
                 names.text(projection.name)
@@ -1380,9 +1447,12 @@ fn rebuild(model: &Model, state: &mut State) -> Res<()> {
     state.tasks = tasks;
     state.recent.clear();
     state.earlier = if arrives_apart(model) {
-        state.views.clone()
+        Told {
+            views: state.views.clone(),
+            fed: state.fed.clone(),
+        }
     } else {
-        Vec::new()
+        Told::default()
     };
     built
 }
@@ -1589,18 +1659,35 @@ fn apply_decision(
             ));
         }
     };
-    // What it recorded on each instance, in the order it recorded: all of it, or none.
-    for (slot, (_, aggregate)) in decision.reads.iter().enumerate() {
-        let events: Vec<Value> = recorded
+    // The first name of the instance in each place: two names can be one instance.
+    let first: Vec<usize> = (0..ids.len())
+        .map(|slot| {
+            (0..slot)
+                .find(|one| decision.reads[*one].1 == decision.reads[slot].1 && ids[*one] == ids[slot])
+                .unwrap_or(slot)
+        })
+        .collect();
+    // What was recorded on the instance in a place, under any of its names, in the order it was.
+    let on = |slot: usize| -> Vec<Value> {
+        recorded
             .iter()
             .filter_map(|one| match one {
                 Value::Arr(pair) => match (&pair[0], &pair[1]) {
-                    (Value::Num(of), event) if *of as usize == slot => Some(event.clone()),
+                    (Value::Num(of), event) if first.get(*of as usize) == Some(&first[slot]) => {
+                        Some(event.clone())
+                    }
                     _ => None,
                 },
                 _ => None,
             })
-            .collect();
+            .collect()
+    };
+    // What it recorded on each instance, in the order it recorded: all of it, or none.
+    for (slot, (_, aggregate)) in decision.reads.iter().enumerate() {
+        if first[slot] != slot {
+            continue;
+        }
+        let events = on(slot);
         if !events.is_empty() {
             commit(model, state, *aggregate, &ids[slot], &events)?;
             for event in &events {
@@ -1609,19 +1696,7 @@ fn apply_decision(
         }
     }
     if !model.checks.is_empty() && !recorded.is_empty() {
-        // What was recorded on one instance, and on any of them, in the order it was.
-        let on = |slot: usize| -> Vec<Value> {
-            recorded
-                .iter()
-                .filter_map(|one| match one {
-                    Value::Arr(pair) => match (&pair[0], &pair[1]) {
-                        (Value::Num(of), event) if *of as usize == slot => Some(event.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .collect()
-        };
+        // What was recorded on any of them, in the order it was.
         let all: Vec<Value> = recorded
             .iter()
             .filter_map(|one| match one {
@@ -1640,10 +1715,7 @@ fn apply_decision(
             };
             // What an aggregate says of each of its states holds of what a decision records too,
             // and what it says of each change holds of the instances the decision recorded on.
-            let wrote = recorded.iter().any(|one| match one {
-                Value::Arr(pair) => matches!(&pair[0], Value::Num(of) if *of as usize == slot),
-                _ => false,
-            });
+            let wrote = !on(slot).is_empty();
             for (at, check) in model.checks.iter().enumerate() {
                 if check.of != *aggregate
                     || (check.lifted.is_some() || check.helper)
@@ -2716,13 +2788,20 @@ impl Search<'_> {
                 let moved = recent.remove(late);
                 recent.insert(before, moved);
                 match folded(model, &state.earlier, recent.iter()) {
-                    // It makes no difference: it is not a model of its own.
-                    Ok(views) if views == state.views => {}
-                    Ok(views) => {
+                    Ok(told) => {
+                        let Told { views, fed } = retold(model, state, told);
+                        // It makes no difference: it is not a model of its own.
+                        if views == state.views && fed == state.fed {
+                            continue;
+                        }
                         let view = model
                             .views
                             .iter()
-                            .find(|view| apart(model, view, *aggregate))
+                            .filter(|view| {
+                                sways(model, view.name)
+                                    || model.telling.iter().any(|(of, _)| *of == view.name)
+                            })
+                            .find(|view| fed_by(model, &view.from, *aggregate))
                             .map_or("a view", |view| program.names.text(view.name));
                         let label = format!(
                             "  ⇄ {view} hears of {} before {}",
@@ -2733,6 +2812,7 @@ impl Search<'_> {
                         let next = State {
                             recent,
                             views,
+                            fed,
                             ..state.clone()
                         };
                         out.next.push((next, Arc::from(label), false));
