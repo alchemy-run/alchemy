@@ -335,6 +335,33 @@ describe(
     );
 
     test.provider(
+      "CreateResponse answers with OpenAI's own response, whole and streamed, and its errors",
+      (_stack) =>
+        Effect.gen(function* () {
+          const raw = Effect.fn(function* (query: Record<string, string>) {
+            const response = yield* send(
+              HttpClientRequest.get(`${baseUrl}/openai/raw?${new URLSearchParams(query)}`),
+            );
+            return (yield* response.json) as unknown as {
+              readonly status: number;
+              readonly body: string;
+            };
+          });
+          const whole = yield* raw({ prompt: "Say pong." });
+          expect(whole.status).toBe(200);
+          expect(JSON.parse(whole.body)).toMatchObject({ object: "response", store: false });
+          const streamed = yield* raw({ prompt: "Say pong.", stream: "" });
+          expect(streamed.status).toBe(200);
+          expect(streamed.body).toContain("response.output_text.delta");
+          // Only the bound model is granted, so another is refused.
+          const refused = yield* raw({ prompt: "Say pong.", id: "us.openai.gpt-5.6-luna" });
+          expect(refused.status).toBe(401);
+          expect(refused.body).toContain("is not authorized to perform: bedrock:InvokeModel");
+        }),
+      { timeout: 120_000 },
+    );
+
+    test.provider(
       "streamText emits ordered parts: text-start → text-delta+ → text-end → finish",
       (_stack) =>
         Effect.gen(function* () {

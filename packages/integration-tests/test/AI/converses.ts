@@ -9,7 +9,7 @@ interface Answer {
 }
 
 /**
- * A session at `<url>/<harness>/<model>` (`fixtures/claude-sessions`) calls its
+ * A session at `<url>/<harness>/<model>` (`fixtures/model-sessions`) calls its
  * tools over several turns, and reads what it sent before from the prompt cache.
  *
  * What the Worker signs in with takes a while to be accepted after a deploy,

@@ -25,6 +25,7 @@ const MODEL = "us.amazon.nova-micro-v1:0";
 const LITE_MODEL = "us.amazon.nova-lite-v1:0";
 // The cheapest model that takes cache points.
 const CLAUDE_MODEL = "us.anthropic.claude-haiku-5-5";
+const GPT_MODEL = "us.openai.gpt-6-luna";
 
 /** Longer than the 512 tokens Claude Haiku 5.5 needs to cache anything. */
 const HANDBOOK = Array.from(
@@ -85,6 +86,7 @@ export default BedrockLanguageModelFunction.make(
       "anthropic-uncached": (yield* AnthropicUncached).languageModel,
     };
     const createMessage = yield* Bedrock.CreateMessage(CLAUDE_MODEL);
+    const createResponse = yield* Bedrock.CreateResponse(GPT_MODEL);
 
     return {
       fetch: Effect.gen(function* () {
@@ -164,6 +166,19 @@ export default BedrockLanguageModelFunction.make(
             finishReason: response.finishReason,
             thought: response.content.some((part) => part.type === "reasoning"),
           });
+        }
+
+        if (pathname === "/openai/raw") {
+          const answer = yield* createResponse({
+            body: JSON.stringify({
+              model: url.searchParams.get("id") ?? GPT_MODEL,
+              stream: url.searchParams.has("stream"),
+              store: false,
+              input: prompt,
+            }),
+          }).pipe(Effect.orDie);
+          const body = yield* answer.body.pipe(Stream.decodeText(), Stream.mkString, Effect.orDie);
+          return yield* HttpServerResponse.json({ status: answer.status, body });
         }
 
         if (pathname.startsWith("/anthropic/")) {
@@ -283,6 +298,7 @@ export default BedrockLanguageModelFunction.make(
       Layer.mergeAll(
         Bedrock.LanguageModelHttp,
         Bedrock.CreateMessageHttp,
+        Bedrock.CreateResponseHttp,
         AIAWS.Model(Claude, { model: CLAUDE_MODEL }),
         AIAWS.Model(Nova, { model: MODEL }),
         AIAWS.AnthropicModel(Anthropic, { model: CLAUDE_MODEL }),

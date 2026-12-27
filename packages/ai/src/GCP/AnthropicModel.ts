@@ -7,7 +7,8 @@ import * as AIPlatform from "@alchemy.run/gcp/AIPlatform";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { AnthropicParameters } from "../internal/anthropic.ts";
-import { loadAnthropic } from "../internal/loadAnthropic.ts";
+import { responseOf } from "../internal/hosted.ts";
+import { loadAnthropic } from "../internal/loadProvider.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
@@ -81,7 +82,7 @@ export const AnthropicModel = <Self, const Ms extends List = List>(
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const { hostedLanguageModel, responseOf } = yield* loadAnthropic("AIGCP.AnthropicModel");
+      const { hostedLanguageModel } = yield* loadAnthropic("AIGCP.AnthropicModel");
       const createMessage = yield* AIPlatform.CreateMessage({ model: id, location });
       const claude = hostedLanguageModel(id, parameters, (request) =>
         Effect.flatMap(createMessage(request), responseOf),

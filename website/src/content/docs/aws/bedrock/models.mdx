@@ -94,6 +94,26 @@ export const SmartLive = AIAWS.AnthropicModel(Smart, {
 
 Claude Managed Agents, an AgentCore Harness and Claude Code call the model themselves and read only its id, so `parameters` have no effect there.
 
+## Use OpenAI's API for GPT
+
+Bedrock answers OpenAI's own Responses API for the GPT models. `AIAWS.OpenAIModel` calls it through Effect AI's `@effect/ai-openai`:
+
+<PackageManagers add="@effect/ai-openai" />
+
+```typescript title="src/Models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+
+export class Fast extends AI.Model<Fast>()("fast") {}
+
+export const FastLive = AIAWS.OpenAIModel(Fast, {
+  model: "us.openai.gpt-6-luna",
+  parameters: { store: false },
+});
+```
+
+`parameters` are the ones [`AIOpenAI.Model`](/ai/models#use-openai) takes. Bedrock stores each response for 30 days, as OpenAI does, and `store: false` has it keep nothing. The open-weight `gpt-oss` models don't answer this API on Bedrock: use `AIAWS.Model` for those.
+
 ## Meter and check a Turn
 
 A model's [middleware](/ai/models#run-every-round-through-middleware) runs as whoever the session acts as, so it can count a person's spend or refuse a turn:

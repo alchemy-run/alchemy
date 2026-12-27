@@ -6,7 +6,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { converses } from "./converses.ts";
-import VertexSessions from "./fixtures/claude-sessions/VertexAI.ts";
+import VertexSessions from "./fixtures/model-sessions/VertexAI.ts";
 
 const providers = Layer.mergeAll(GCP.providers(), Cloudflare.providers());
 
