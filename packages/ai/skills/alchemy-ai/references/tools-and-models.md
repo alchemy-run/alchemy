@@ -107,6 +107,15 @@ Claude on Amazon Bedrock takes the same `parameters`, and signs with the host's 
 export const SmartLive = AIAWS.AnthropicModel(Smart, { model: "us.anthropic.claude-opus-5-5" });
 ```
 
+Through a Cloudflare AI Gateway, it takes the same `parameters` again. The gateway pays with the key stored on it or Unified Billing, unless you pass `apiKey`:
+
+```typescript
+export const SmartLive = AICloudflare.AnthropicModel(Smart, {
+  model: "claude-opus-5-5",
+  gateway: Gateway,
+});
+```
+
 Pi and OpenCode cache their prompts on Claude by themselves, for 5 minutes. Pass `parameters: { cache_control: { type: "ephemeral", ttl: "1h" } }` to keep them for an hour, or `cache_control: null` to turn it off.
 
 On OpenAI, use `AIOpenAI.Model` from `@alchemy.run/ai/OpenAI`, with `@effect/ai-openai` installed. The key is read from `OPENAI_API_KEY`:
