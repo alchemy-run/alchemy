@@ -13,12 +13,13 @@ export type Diff = NoopDiff | UpdateDiff | ReplaceDiff;
 export interface NoopDiff {
   action: "noop";
   /**
-   * Properties that stay stable if `--force` upgrades this noop to an
-   * update. A plain noop exposes every persisted attribute downstream, so
-   * this only matters under `--force`, where the engine otherwise falls back
-   * to `provider.stables` and drops conditional stables (e.g. a
-   * rename-mutable `name` that is stable because the `name` prop is
-   * unchanged).
+   * Properties that stay stable when this noop is resumed as an update:
+   * under `--force`, or on an `updating` row whose interrupted update the
+   * next plan finishes. A plain noop on a settled row exposes every
+   * persisted attribute downstream, so this only matters in those cases,
+   * where the engine otherwise falls back to `provider.stables` and drops
+   * conditional stables (e.g. a rename-mutable `name` that is stable
+   * because the `name` prop is unchanged).
    */
   stables?: string[];
 }
