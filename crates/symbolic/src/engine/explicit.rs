@@ -45,6 +45,11 @@ enum Outcome {
 struct Task {
     /// The policy's place among the model's, or the saga's past them.
     by: u32,
+    /// The key it is run under, a policy's or a saga's: a policy takes the events of one
+    /// key one at a time, and those of two keys at once.
+    key: Arc<str>,
+    /// The instance the event is from: a policy is given the events of one in order.
+    source: Arc<str>,
     argument: Value,
     journal: Arc<Vec<Outcome>>,
     /// What a saga's run waits to be given, by name.
@@ -65,6 +70,9 @@ struct Again {
 
 /// Which instance took each command something sent, in order: none for one that was refused.
 type Took = Vec<Option<(Sym, Arc<str>)>>;
+
+/// An event as it was recorded: on which instance, and which of the model's times it was.
+type Recorded = (Sym, Arc<str>, Value, u8);
 
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
 pub(super) struct State {
@@ -89,7 +97,12 @@ pub(super) struct State {
     fed: Vec<(Sym, Arc<str>, Value, Value)>,
     /// What every instance recorded, in the order it was recorded, with the time it was:
     /// kept where a rewrite is followed by building views again.
-    log: Vec<(Sym, Arc<str>, Value, u8)>,
+    log: Vec<Recorded>,
+    /// What a view that what comes first makes a difference to was given last, in the order it
+    /// was: each can still come before another. Kept where such a view is.
+    recent: Vec<Recorded>,
+    /// What each view held before that.
+    earlier: Vec<(Sym, Arc<str>, Value)>,
     /// A saga's step was run again: one is, in a sequence.
     reran: bool,
     /// Which of the model's times it is.
@@ -209,6 +222,11 @@ struct Step<'m> {
     /// Run again, the scope can come to something else: an external system answered, or a
     /// command was refused.
     differs: bool,
+    /// The scope read something: where it had sent something too, it can come to something
+    /// else once it is run again, on what there is by then.
+    looked: bool,
+    /// What this step read, where that is what it did.
+    saw: Option<Sym>,
     /// The scope did something in this step that it had not done before.
     fresh: bool,
     /// The step that was run again has ended: from here on the run is as any other.
@@ -224,6 +242,36 @@ impl Step<'_> {
             .get(self.at)
             .or_else(|| self.added.get(self.at - self.journal.len()))
             .cloned()
+    }
+
+    /// What was read at this place before. A reaction goes on from what it read, whatever is
+    /// there by now: a read is a moment of its own, and what others do lands between it and
+    /// what the reaction does next.
+    fn had_read(&mut self) -> Res<Option<Value>> {
+        match self.before() {
+            Some(Outcome::Read(held)) => {
+                self.looked = true;
+                self.at += 1;
+                Ok(Some(held))
+            }
+            Some(_) => Err(no("something read where something else was done before")),
+            None if self.landed => Err(Stop::Suspend),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether the scope, run again, can come to something else than it did.
+    fn varies(&self) -> bool {
+        self.differs || (self.looked && !self.took.is_empty())
+    }
+
+    fn has_read(&mut self, of: Sym, held: Value) {
+        self.saw = Some(of);
+        self.landed = true;
+        self.fresh = true;
+        self.looked = true;
+        self.added.push(Outcome::Read(held));
+        self.at += 1;
     }
 }
 
@@ -313,16 +361,8 @@ impl Host for Step<'_> {
                 names.text(view)
             )));
         };
-        // What a saga read it has read: it goes on from that, whatever is there by now.
-        if self.run.is_some() {
-            match self.before() {
-                Some(Outcome::Read(held)) => {
-                    self.at += 1;
-                    return Ok((!matches!(held, Value::Undef)).then_some(held));
-                }
-                Some(_) => return Err(no("a view read where something else was done before")),
-                None => {}
-            }
+        if let Some(held) = self.had_read()? {
+            return Ok((!matches!(held, Value::Undef)).then_some(held));
         }
         // A view that has not caught up is read as it was before what it has yet to be given.
         let late = self
@@ -340,11 +380,7 @@ impl Host for Step<'_> {
                 .find(|(of, under, _)| *of == view && *under == key)
                 .map(|(.., held)| held.clone()),
         };
-        if self.run.is_some() {
-            self.added
-                .push(Outcome::Read(held.clone().unwrap_or(Value::Undef)));
-            self.at += 1;
-        }
+        self.has_read(view, held.clone().unwrap_or(Value::Undef));
         Ok(held)
     }
 
@@ -356,15 +392,8 @@ impl Host for Step<'_> {
                 names.text(aggregate)
             )));
         };
-        if self.run.is_some() {
-            match self.before() {
-                Some(Outcome::Read(held)) => {
-                    self.at += 1;
-                    return Ok(held);
-                }
-                Some(_) => return Err(no("an instance read where something else was done before")),
-                None => {}
-            }
+        if let Some(held) = self.had_read()? {
+            return Ok(held);
         }
         let Some(defined) = self.model.aggregates.iter().find(|one| one.name == aggregate) else {
             return Err(no(format!(
@@ -382,10 +411,7 @@ impl Host for Step<'_> {
             Ok(at) => self.state.instances[at].state.clone(),
             Err(_) => defined.initial.clone(),
         };
-        if self.run.is_some() {
-            self.added.push(Outcome::Read(held.clone()));
-            self.at += 1;
-        }
+        self.has_read(aggregate, held.clone());
         Ok(held)
     }
 
@@ -437,6 +463,7 @@ impl Host for Step<'_> {
         self.ordinal = 0;
         self.took.clear();
         self.differs = false;
+        self.looked = false;
         self.fresh = false;
     }
 
@@ -453,7 +480,7 @@ impl Host for Step<'_> {
             .as_ref()
             .is_some_and(|again| again.step.as_ref() == Some(step));
         self.settled = reran;
-        if self.model.faults.rerun && self.differs && !self.state.reran && !reran {
+        if self.model.faults.rerun && self.varies() && !self.state.reran && !reran {
             self.redo = Some((self.began, step.clone(), std::mem::take(&mut self.took)));
         }
         Err(Stop::Suspend)
@@ -572,6 +599,8 @@ impl Host for Step<'_> {
                     .ok_or_else(|| no(format!("{} is not one of the model's sagas", names.text(saga))))?;
             self.state.tasks.push(Task {
                 by: by as u32,
+                key: key.clone(),
+                source: Arc::from(""),
                 argument: object(fields),
                 journal: Arc::new(Vec::new()),
                 waiting: None,
@@ -582,8 +611,26 @@ impl Host for Step<'_> {
     }
 }
 
-/// The instance a command is sent to, where its `keyOf` says.
+/// The instance a command is sent to, where its `keyOf` says. A decision keeps that it took
+/// one with the first of the instances it reads.
 fn addressed(model: &Model, aggregate: Sym, command: &Value) -> Option<(Sym, Arc<str>)> {
+    if let Some(decision) = model.decisions.iter().find(|one| one.name == aggregate) {
+        let made = model
+            .program
+            .call(&decision.key_of, vec![command.clone()], 0, &mut None);
+        let Ok(Value::Obj(keys)) = made else { return None };
+        return decision
+            .reads
+            .iter()
+            .map(|(name, of)| match keys.get(*name) {
+                Some(Value::Str(id)) => Some((model.program.names.text(*of), id.clone())),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .min()
+            .map(|(of, id)| (aggregate, Arc::from(format!("{of}/{id}"))));
+    }
     let defined = model.aggregates.iter().find(|one| one.name == aggregate)?;
     match model
         .program
@@ -677,10 +724,60 @@ fn decided(
     }
 }
 
-/// Queue each policy that reacts to an event: behind what was already waiting.
-fn react(model: &Model, state: &mut State, from: Sym, source: &Value, event: &Value, held: Option<&Value>) {
+/// Put the reactions that wait in one order, once a step is done: two models that differ
+/// only by which of two keys was given something first are the same. What one key was given
+/// from one source stays in the order it was.
+fn in_line(model: &Model, state: &mut State) {
+    state
+        .tasks
+        .sort_by(|one, two| place(model, one).cmp(&place(model, two)));
+}
+
+/// Which line a reaction waits in: who runs it, under which key, and where it came from.
+fn place<'t>(model: &Model, task: &'t Task) -> (Sym, &'t str, &'t str) {
+    (reactor(model, task), &task.key, &task.source)
+}
+
+/// The policy or the saga a reaction is run by.
+fn reactor(model: &Model, task: &Task) -> Sym {
+    let by = task.by as usize;
+    match model.policies.get(by) {
+        Some(policy) => policy.name,
+        None => model.sagas[by - model.policies.len()].name,
+    }
+}
+
+/// Whether a reaction waits for its turn. A policy runs what comes to one key one at a time,
+/// and what one instance recorded in the order it did: what two instances recorded comes to
+/// a key in any order. Nothing keeps two keys, or two policies, from running at once.
+fn queued(model: &Model, state: &State, index: usize) -> bool {
+    let task = &state.tasks[index];
+    if task.by as usize >= model.policies.len() {
+        return false;
+    }
+    state.tasks.iter().enumerate().any(|(at, other)| {
+        at != index
+            && other.key == task.key
+            && reactor(model, other) == reactor(model, task)
+            && ((at < index && other.source == task.source)
+                || !other.journal.is_empty()
+                || other.again.is_some())
+    })
+}
+
+/// Queue each policy that reacts to an event, under each key it goes to.
+fn react(
+    model: &Model,
+    state: &mut State,
+    from: Sym,
+    source: &Value,
+    event: &Value,
+    held: Option<&Value>,
+) -> Res<()> {
     let names = &model.program.names;
-    let Value::Obj(recorded) = event else { return };
+    let Value::Obj(recorded) = event else {
+        return Ok(());
+    };
     for (by, policy) in model.policies.iter().enumerate() {
         if policy.from != from
             || matches!(policy.handler, Value::Undef)
@@ -688,22 +785,62 @@ fn react(model: &Model, state: &mut State, from: Sym, source: &Value, event: &Va
         {
             continue;
         }
-        let mut fields = vec![
-            (names.met("source"), source.clone()),
-            (names.met("key"), source.clone()),
-            (names.met("event"), event.clone()),
-        ];
-        if let Some(held) = held {
-            fields.push((names.met("state"), held.clone()));
+        let of = id_of(model, source).unwrap_or_else(|| Arc::from(""));
+        let to = if policy.keyed {
+            let Some(tag) = model.program.tag_of(event).and_then(|tag| names.find(&tag)) else {
+                continue;
+            };
+            let routing = object(vec![
+                (names.met("event"), event.clone()),
+                (names.met("source"), source.clone()),
+                (names.met("state"), held.cloned().unwrap_or(Value::Undef)),
+                (names.met("envelope"), envelope(model, state, source)),
+            ]);
+            let own: &[Sym] = if policy.own { &[from] } else { &[] };
+            routes(model, &policy.key_of, own, tag, from, source, &routing)?
+                .into_iter()
+                .map(|(route, key)| (route, reference(model, policy.key, &key), key))
+                .collect()
+        } else {
+            vec![(None, source.clone(), of.clone())]
+        };
+        for (route, keyed, key) in to {
+            let mut fields = vec![
+                (names.met("source"), source.clone()),
+                (names.met("key"), keyed),
+                (names.met("event"), event.clone()),
+            ];
+            if policy.keyed {
+                let route = route.map_or(Value::Undef, |route| Value::str(names.text(route)));
+                fields.push((names.met("route"), route));
+            }
+            if let Some(held) = held {
+                fields.push((names.met("state"), held.clone()));
+            }
+            let task = Task {
+                by: by as u32,
+                key,
+                source: Arc::from(format!("{}/{of}", names.text(from))),
+                argument: object(fields),
+                journal: Arc::new(Vec::new()),
+                waiting: None,
+                again: None,
+            };
+            state.tasks.push(task);
         }
-        state.tasks.push(Task {
-            by: by as u32,
-            argument: object(fields),
-            journal: Arc::new(Vec::new()),
-            waiting: None,
-            again: None,
-        });
     }
+    Ok(())
+}
+
+/// What a route is told of an event besides the event: whose it is, and when it was.
+fn envelope(model: &Model, state: &State, source: &Value) -> Value {
+    object(vec![
+        (
+            model.program.id,
+            id_of(model, source).map(Value::Str).unwrap_or(Value::Undef),
+        ),
+        (model.program.names.met("at"), moment(model, time(model, state))),
+    ])
 }
 
 /// Record events on an instance: fold them into its state, into the views that read it,
@@ -773,10 +910,51 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
 
     let source = reference(model, Some(aggregate), id);
     for event in events {
-        react(model, state, aggregate, &source, event, None);
+        react(model, state, aggregate, &source, event, None)?;
         deliver(model, state, aggregate, &source, &Value::Undef, event)?;
     }
+    if arrives_apart(model) && model.views.iter().any(|view| apart(model, view, aggregate)) {
+        let clock = state.clock;
+        state.recent.extend(
+            events
+                .iter()
+                .map(|event| (aggregate, id.clone(), event.clone(), clock)),
+        );
+        // The oldest is given by now, and nothing comes before it any more.
+        let given = state.recent.len().saturating_sub(LATE);
+        if given > 0 {
+            let given: Vec<Recorded> = state.recent.drain(..given).collect();
+            state.earlier = folded(model, &state.earlier, given.iter())?;
+        }
+    }
     Ok(())
+}
+
+/// How many events a view is given in any order that keeps each instance's own: the last
+/// so many. What came before them it has been given.
+const LATE: usize = 3;
+
+/// Whether a view that what comes first makes a difference to folds what an aggregate records.
+fn apart(model: &Model, view: &crate::model::View, aggregate: Sym) -> bool {
+    model.unordered.contains(&view.name) && fed_by(model, view, aggregate)
+}
+
+/// What every view holds once it is given these too, in this order.
+fn folded<'e>(
+    model: &Model,
+    held: &[(Sym, Arc<str>, Value)],
+    events: impl Iterator<Item = &'e Recorded>,
+) -> Res<Vec<(Sym, Arc<str>, Value)>> {
+    let mut state = State {
+        views: held.to_vec(),
+        ..State::default()
+    };
+    for (aggregate, id, event, at) in events {
+        state.clock = *at;
+        let source = reference(model, Some(*aggregate), id);
+        deliver(model, &mut state, *aggregate, &source, &Value::Undef, event)?;
+    }
+    Ok(state.views)
 }
 
 /// One instance, addressed: an aggregate's by its name and id, or the value that keys it.
@@ -881,13 +1059,7 @@ fn deliver(
         return Ok(());
     }
     let at = moment(model, time(model, state));
-    let envelope = object(vec![
-        (
-            program.id,
-            id_of(model, source).map(Value::Str).unwrap_or(Value::Undef),
-        ),
-        (names.met("at"), at.clone()),
-    ]);
+    let envelope = envelope(model, state, source);
     let (key_name, source_name, state_name, envelope_name, event_name) = (
         names.met("key"),
         names.met("source"),
@@ -983,17 +1155,11 @@ fn deliver(
                     .map(|(_, readers)| readers.as_slice())
                     .unwrap_or(&[]);
                 let awaited = state.tasks.iter().any(|task| {
-                    // One that waits for its turn, or for something it is given, reads
-                    // nothing until then.
+                    // One that waits for something it is given reads nothing until then.
                     if !ready(model, state, task) {
                         return false;
                     }
-                    let by = task.by as usize;
-                    let name = match model.policies.get(by) {
-                        Some(policy) => policy.name,
-                        None => model.sagas[by - model.policies.len()].name,
-                    };
-                    read_by.contains(&name)
+                    read_by.contains(&reactor(model, task))
                 });
                 // It is read as it was before the first of what it has yet to be given, and
                 // catches up with all of it at once.
@@ -1035,7 +1201,7 @@ fn deliver(
                 (Some(_), None) => Vec::new(),
             };
             for out in emitted.iter().filter(|out| !matches!(out, Value::Undef)) {
-                react(model, state, view.name, &keyed, out, Some(&now));
+                react(model, state, view.name, &keyed, out, Some(&now))?;
                 deliver(model, state, view.name, &keyed, &now, out)?;
             }
         }
@@ -1133,6 +1299,63 @@ fn rewrite_now(
     Ok(())
 }
 
+/// Whether some view can hold something else where what two instances recorded comes to it
+/// the other way round, and each such order is one a platform could take.
+///
+/// Where a reaction hears of a view, or reads one, what it did may have come of what the view
+/// was given first: that is then not tried the other way round.
+fn arrives_apart(model: &Model) -> bool {
+    !model.unordered.is_empty() && !heard(model)
+}
+
+/// Whether a view folds what an aggregate records, or what a view that does emits.
+fn fed_by(model: &Model, view: &crate::model::View, aggregate: Sym) -> bool {
+    view.from.iter().any(|from| {
+        *from == aggregate
+            || model
+                .views
+                .iter()
+                .any(|one| one.name == *from && fed_by(model, one, aggregate))
+    })
+}
+
+/// Whether a reaction hears of a view or reads one.
+fn heard(model: &Model) -> bool {
+    !model.lagged.is_empty()
+        || model
+            .policies
+            .iter()
+            .any(|policy| model.views.iter().any(|view| view.name == policy.from))
+}
+
+/// What a search takes for granted of the order views and projections are given events in.
+pub fn taken_in_order(model: &Model) -> Vec<String> {
+    let names = &model.program.names;
+    let views = model.unordered.iter().map(|view| {
+        let view = names.text(*view);
+        if heard(model) {
+            format!(
+                "{view} is given what several instances record in the order they recorded it: a platform keeps the order of each instance alone, and a reaction reads a view of this model, so a search does not try the others"
+            )
+        } else {
+            format!(
+                "{view} is given no event after {LATE} that were recorded later: a search tries every order of the last {LATE}, and a platform keeps the order of each instance alone"
+            )
+        }
+    });
+    let projections = model
+        .projections
+        .iter()
+        .filter(|projection| !projection.plain)
+        .map(|projection| {
+            format!(
+                "{} is given what several instances record in the order they recorded it: a platform keeps the order of each instance alone, and a rule that reads which came first is not held to the others",
+                names.text(projection.name)
+            )
+        });
+    views.chain(projections).collect()
+}
+
 /// Build every view and projection again from what the instances recorded, as the kernel
 /// does once a rewrite has changed it. What reacted to an event has reacted: nothing does again.
 fn rebuild(model: &Model, state: &mut State) -> Res<()> {
@@ -1155,6 +1378,12 @@ fn rebuild(model: &Model, state: &mut State) -> Res<()> {
     state.log = log;
     state.clock = clock;
     state.tasks = tasks;
+    state.recent.clear();
+    state.earlier = if arrives_apart(model) {
+        state.views.clone()
+    } else {
+        Vec::new()
+    };
     built
 }
 
@@ -1167,6 +1396,9 @@ fn apply(
     contexts: &[(Sym, Value)],
 ) -> Res<Outcome> {
     let program = &model.program;
+    if let Some(at) = model.decisions.iter().position(|one| one.name == aggregate) {
+        return apply_decision(model, state, at, command, contexts);
+    }
     let Some(defined) = model.aggregates.iter().find(|one| one.name == aggregate) else {
         return Err(no(format!(
             "{} is not one of the model's aggregates",
@@ -1822,13 +2054,24 @@ fn span(millis: f64) -> String {
     format!("{millis} milliseconds pass")
 }
 
+impl Expanded {
+    /// Each model reached, as it is told from another.
+    fn ordered(&mut self, model: &Model) {
+        for (next, ..) in &mut self.next {
+            in_line(model, next);
+        }
+        self.prints = self.next.iter().map(|(next, ..)| print_of(next)).collect();
+    }
+}
+
 /// How many models of a level are gone on from at once.
 const PART: usize = 16_384;
 
 /// How one step of a reaction ended.
 enum Stepped {
-    /// The model it left, and the one it left where a step of a saga runs again.
-    Moved(Box<State>, Option<Box<State>>),
+    /// The model it left, the one it left where something is run again, and what it read,
+    /// where all it did was read.
+    Moved(Box<State>, Option<Box<State>>, Option<Sym>),
     /// It called an external system for the first time: this many answers to try.
     Choose(usize),
     Unread(Stop),
@@ -1874,14 +2117,13 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
         ordinal: 0,
         took: Vec::new(),
         differs: false,
+        looked: false,
+        saw: None,
         fresh: false,
         settled: false,
         redo: None,
     };
-    crate::scope::reacting(Some(match model.policies.get(by) {
-        Some(policy) => policy.name,
-        None => model.sagas[by - model.policies.len()].name,
-    }));
+    crate::scope::reacting(Some(reactor(model, task)));
     let mut ran = {
         let mut held: Option<&mut dyn Host> = Some(&mut host);
         program
@@ -1928,8 +2170,9 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
             }
         }
     }
-    let (redo, differs, took) = (host.redo.take(), host.differs, std::mem::take(&mut host.took));
+    let (redo, differs, took) = (host.redo.take(), host.varies(), std::mem::take(&mut host.took));
     let settled = host.settled;
+    let saw = host.saw;
     let added = host.added;
     // The step ran, and the saga stopped before what it gave was kept: it runs again from
     // where the step began, and every instance that took a command of it does nothing more.
@@ -1966,22 +2209,27 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
         // It ran to its end, or failed: either way it has nothing more to do.
         Ok(_) | Err(Stop::Reject(_)) => {
             let done = next.tasks.remove(index);
-            // Delivery is at least once: the event comes again. The handler sends the same
-            // commands under the same ids, and every instance that took one does nothing
-            // more. What can change is what an external system answers, and a command that
-            // was refused the first time.
+            // Delivery is at least once: the event can come again, before what its key was
+            // given next. The handler sends the same commands under the same ids, and every
+            // instance that took one does nothing more. What can change is what it reads,
+            // what an external system answers, and a command refused the first time.
             if model.faults.redeliver && by < model.policies.len() && done.again.is_none() && differs {
-                next.tasks.push(Task {
-                    journal: Arc::new(Vec::new()),
-                    waiting: None,
-                    again: Some(Arc::new(Again { step: None, took })),
-                    ..done
-                });
+                let mut other = next.clone();
+                other.tasks.insert(
+                    index,
+                    Task {
+                        journal: Arc::new(Vec::new()),
+                        waiting: None,
+                        again: Some(Arc::new(Again { step: None, took })),
+                        ..done
+                    },
+                );
+                return Stepped::Moved(Box::new(next), Some(Box::new(other)), saw);
             }
         }
         Err(stop) => return Stepped::Unread(stop),
     }
-    Stepped::Moved(Box::new(next), other.map(Box::new))
+    Stepped::Moved(Box::new(next), other.map(Box::new), saw)
 }
 
 /// A model, as two numbers: two models are taken for the same when both agree. A search
@@ -2351,7 +2599,8 @@ impl Search<'_> {
         let waiting: Vec<bool> = state
             .tasks
             .iter()
-            .map(|task| !ready(model, state, task))
+            .enumerate()
+            .map(|(at, task)| !ready(model, state, task) || queued(model, state, at))
             .collect();
         // Nothing is left to react, and every view holds what it has been given.
         if waiting.iter().all(|waits| *waits) && state.behind.is_empty() {
@@ -2391,30 +2640,32 @@ impl Search<'_> {
             if waiting[index] {
                 continue;
             }
-            let by = state.tasks[index].by as usize;
-            let name = match model.policies.get(by) {
-                Some(policy) => policy.name,
-                None => model.sagas[by - model.policies.len()].name,
-            };
-            let name = match state.tasks[index].again.as_deref() {
-                None => program.names.text(name).to_string(),
-                Some(Again { step: None, .. }) => {
-                    format!("{}, handling its event again", program.names.text(name))
-                }
-                Some(Again { step: Some(step), .. }) => {
-                    format!("{}, running its step {step} again", program.names.text(name))
-                }
+            let name = program.names.text(reactor(model, &state.tasks[index]));
+            // What it runs a second time is said after what it does.
+            let again = match state.tasks[index].again.as_deref() {
+                None => String::new(),
+                Some(Again { step: None, .. }) => ", handling its event again".to_string(),
+                Some(Again { step: Some(step), .. }) => format!(", running its step {step} again"),
             };
             let mut trying: Vec<Vec<u32>> = vec![Vec::new()];
             while let Some(choices) = trying.pop() {
                 out.transitions += 1;
                 afresh();
                 match step(model, state, index, &choices) {
-                    Stepped::Moved(next, other) => {
+                    Stepped::Moved(next, other, saw) => {
+                        let name = match saw {
+                            Some(of) => format!("{name} reads {}{again}", program.names.text(of)),
+                            None => format!("{name}{again}"),
+                        };
                         out.next.push((*next, Arc::from(format!("  ↳ {name}")), false));
                         taken(&mut out);
                         if let Some(other) = other {
-                            let label = format!("  ↳ {name}, which stops before what its step gave is kept");
+                            // What a policy is given again is said where it handles it.
+                            let label = if (state.tasks[index].by as usize) < model.policies.len() {
+                                format!("  ↳ {name}")
+                            } else {
+                                format!("  ↳ {name}, which stops before what its step gave is kept")
+                            };
                             out.next.push((*other, Arc::from(label), false));
                         }
                     }
@@ -2452,6 +2703,46 @@ impl Search<'_> {
             out.next.push((next, Arc::from(label), false));
             taken(&mut out);
         }
+        // What one instance recorded comes to a view before what others did, though it was
+        // recorded after: each of the last events before each other, but for its instance's own.
+        for late in 1..state.recent.len() {
+            let (aggregate, id, event, _) = &state.recent[late];
+            for before in (0..late).rev() {
+                let other = &state.recent[before];
+                if (other.0, &other.1) == (*aggregate, id) {
+                    break;
+                }
+                let mut recent = state.recent.clone();
+                let moved = recent.remove(late);
+                recent.insert(before, moved);
+                match folded(model, &state.earlier, recent.iter()) {
+                    // It makes no difference: it is not a model of its own.
+                    Ok(views) if views == state.views => {}
+                    Ok(views) => {
+                        let view = model
+                            .views
+                            .iter()
+                            .find(|view| apart(model, view, *aggregate))
+                            .map_or("a view", |view| program.names.text(view.name));
+                        let label = format!(
+                            "  ⇄ {view} hears of {} before {}",
+                            program.tag_of(event).as_deref().unwrap_or("a later event"),
+                            program.tag_of(&other.2).as_deref().unwrap_or("an earlier one"),
+                        );
+                        out.transitions += 1;
+                        let next = State {
+                            recent,
+                            views,
+                            ..state.clone()
+                        };
+                        out.next.push((next, Arc::from(label), false));
+                        afresh();
+                        taken(&mut out);
+                    }
+                    Err(stop) => note(stop, &mut out.unread),
+                }
+            }
+        }
         // A command that was scheduled lands, at any time from now.
         for index in 0..state.timers.len() {
             let mut next = state.clone();
@@ -2469,7 +2760,7 @@ impl Search<'_> {
             }
         }
         if used >= model.depth {
-            out.prints = out.next.iter().map(|(next, ..)| print_of(next)).collect();
+            out.ordered(model);
             return out;
         }
         for (to, command, label) in &self.commands {
@@ -2511,13 +2802,16 @@ impl Search<'_> {
                 out.transitions += 1;
                 afresh();
                 next.started.insert(place, run);
-                next.tasks.push(Task {
+                let task = Task {
                     by: (model.policies.len() + at) as u32,
+                    key: key.clone(),
+                    source: Arc::from(""),
                     argument: object(vec![(program.names.met("key"), Value::Str(key.clone()))]),
                     journal: Arc::new(Vec::new()),
                     waiting: None,
                     again: None,
-                });
+                };
+                next.tasks.push(task);
                 out.next.push((
                     next,
                     Arc::from(format!("  ▶ {} on {key}", program.names.text(saga.name))),
@@ -2691,7 +2985,7 @@ impl Search<'_> {
                 taken(&mut out);
             }
         }
-        out.prints = out.next.iter().map(|(next, ..)| print_of(next)).collect();
+        out.ordered(model);
         out
     }
 }

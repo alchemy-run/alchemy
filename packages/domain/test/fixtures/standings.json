@@ -15,6 +15,32 @@
       "no instance of Abacus records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
   },
+  "Arrivals.Street": {
+    "AShopThatOpenedOverItsAlarmSaysSo": "checked (not-followed): what Sign holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "TheBoardSaysWhichAreOpen": "proved",
+    "TheDoorSaysWhichAreOpen": "proved",
+    "models reached": 2430,
+    "taken for granted": [
+      "Sign is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
+    ]
+  },
+  "Arrivals.Halls": {
+    "TheLastIsATock": "checked (not-followed): what Hall holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "TheHallHearsNoClockItHasNot": "checked (not-followed): what Hall holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "models reached": 10,
+    "taken for granted": [
+      "Hall is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
+    ]
+  },
+  "Arrivals.Evacuation": {
+    "AnAlarmIsWhatTheSignSays": "broken",
+    "ClosedIsWhatTheSignSays": "broken",
+    "TheBoardSaysTheAlarmIsRaised": "checked (not-inductive): a step is not shown to keep it",
+    "models reached": 563,
+    "taken for granted": [
+      "Sign is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
+    ]
+  },
   "Basket.Baskets": {
     "Basket.CountIsNotBelowNothing": "proved",
     "Basket.EveryItemIsAbove": "proved",
@@ -36,11 +62,11 @@
   },
   "Booking.Booking": {
     "OneTicketPerSeat": "broken",
-    "models reached": 61
+    "models reached": 60
   },
   "Booth.Booth": {
     "OneTicketPerSeat": "broken",
-    "models reached": 61
+    "models reached": 60
   },
   "Brim.Bar": {
     "Glass.ThreeGlassesAreNeverFiftySeven": "broken",
@@ -59,15 +85,15 @@
     "NoPaymentIsCharged": "broken",
     "NoPaymentIsRefused": "broken",
     "NoPaymentIsPostponed": "broken",
-    "models reached": 67
+    "models reached": 63
   },
   "Chore.Chores": {
     "EveryChoreIsDropped": "checked (starts-false): it does not hold of where an instance starts",
-    "models reached": 88
+    "models reached": 80
   },
   "Chore.Lingering": {
     "EveryChoreIsDropped": "broken",
-    "models reached": 13
+    "models reached": 12
   },
   "Club.Club": {
     "AMemberIsInTheirSeat": "proved",
@@ -86,6 +112,12 @@
     "AMemberIsOnTheirBench": "broken",
     "models reached": 19
   },
+  "Contrary.Contrary": {
+    "EveryTowerIsCracked": "broken",
+    "NoTowerIsCracked": "proved",
+    "EveryTowerIsSilent": "broken",
+    "models reached": 6
+  },
   "Counted.Tallies": {
     "Tally.ATallyIsNeverNegative": "proved",
     "models reached": 1
@@ -101,7 +133,7 @@
     "TicketDoneIsWhatWasDrawn": "proved, given exact-numbers",
     "TicketEndsOnce": "proved",
     "TicketAskedOfAStore": "proved, given exact-numbers",
-    "models reached": 3333,
+    "models reached": 3205,
     "taken for granted": [
       "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so"
     ]
@@ -120,7 +152,7 @@
     "ACrateIsLoaded": "reached",
     "AColdDepotOpens": "reached",
     "Crate.HoldsNoMoreThanItsLimit": "broken",
-    "models reached": 90,
+    "models reached": 82,
     "not run": [
       "SealDepot.seal is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried"
     ]
@@ -136,7 +168,7 @@
   "Echo.Echoes": {
     "CaughtNoMoreThanPoured": "proved",
     "EchoedIsWhatWasCalled": "broken",
-    "models reached": 329
+    "models reached": 257
   },
   "Emptied.Emptied": {
     "WhatIsKeptIsTheBalance": "checked (not-followed): the proof is not followed through DoubleDeposits: line 66, `.every(…)` is something only a search runs",
@@ -150,19 +182,19 @@
   },
   "Errand.Careless": {
     "NoErrandIsLeftAsked": "broken",
-    "models reached": 2123
+    "models reached": 1419
   },
   "Errand.Echoing": {
     "NoErrandIsLeftAsked": "broken",
-    "models reached": 1870
+    "models reached": 1150
   },
   "Errand.Crowded": {
     "NoErrandIsLeftAsked": "broken",
-    "models reached": 125
+    "models reached": 97
   },
   "Errand.Notes": {
     "NoNoteStaysLapsed": "broken",
-    "models reached": 25
+    "models reached": 24
   },
   "Errands.Errands": {
     "NoErrandLeftAsked": "proved",
@@ -170,7 +202,7 @@
   },
   "Errands.Stalled": {
     "NoErrandLeftAsked": "broken",
-    "models reached": 109
+    "models reached": 93
   },
   "Errands.Handed": {
     "NoErrandLeftAsked": "proved",
@@ -178,7 +210,7 @@
   },
   "Errands.Idle": {
     "NoErrandLeftAsked": "broken",
-    "models reached": 19
+    "models reached": 15
   },
   "Errands.Cried": {
     "NoErrandLeftAsked": "proved",
@@ -196,7 +228,7 @@
     "RungAtMostOnce": "broken",
     "NoMoreRingsThanDesks": "broken",
     "RungIsCounted": "proved",
-    "models reached": 101,
+    "models reached": 85,
     "taken for granted": [
       "no instance of Bell records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
     ]
@@ -206,7 +238,7 @@
     "DoneWasDrawn": "proved",
     "DoneIsWhatWasDrawn": "proved",
     "AFareIsFinished": "reached",
-    "models reached": 12938
+    "models reached": 7754
   },
   "Feedback.Wallets": {
     "Wallet.NeverOverdrawn": "proved, assuming HeldIsNotAboveBalance",
@@ -246,10 +278,14 @@
     "models reached": 8
   },
   "Fleet.Fleet": {
-    "AGarageHoldsItsVans": "checked (not-followed): the proof is not followed through ParkVan: line 111, `.some(…)` is something only a search runs",
-    "NoGarageIsKeptEmpty": "checked (not-followed): the proof is not followed through ParkVan: line 121, `.every(…)` is something only a search runs",
-    "AFullGarageWasNoticed": "checked (not-followed): the proof is not followed through ParkVan: line 123, `.every(…)` is something only a search runs",
-    "NoGarageHoldsTwo": "broken"
+    "AGarageHoldsItsVans": "checked (not-followed): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "NoGarageIsKeptEmpty": "checked (not-followed): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "AFullGarageWasNoticed": "checked (not-followed): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "NoGarageHoldsTwo": "broken",
+    "taken for granted": [
+      "Garages is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone",
+      "Notices is given what several instances record in the order they recorded it: a platform keeps the order of each instance alone, and a rule that reads which came first is not held to the others"
+    ]
   },
   "Forget.Patrons": {
     "WhoAskedIsForgotten": "checked (not-inductive): AskToForget is not shown to keep it",
@@ -260,7 +296,7 @@
     "NoPatronIsLeftQueued": "checked (not-inductive): ComeIn is not shown to keep it",
     "NoHallSeatsTwo": "broken",
     "AHallThatHadPatronsSeatedOne": "broken",
-    "models reached": 309
+    "models reached": 1317
   },
   "Funnel.Funnel": {
     "PurseNeverOverdrawn": "broken",
@@ -272,7 +308,7 @@
     "CrateClosedCount": "proved, given exact-numbers",
     "CrateDrawsNoMoreThanFills": "proved, given exact-numbers",
     "CrateFilledNoMoreThanPurseDrawn": "proved, given exact-numbers",
-    "models reached": 560,
+    "models reached": 568,
     "taken for granted": [
       "the whole numbers Crate holds stay ones JavaScript holds exactly, none past 9007199254740991: FillCrate is not shown to keep them so",
       "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so"
@@ -329,7 +365,7 @@
   },
   "Judge.Race": {
     "NobodyFinishesSecond": "broken",
-    "models reached": 239
+    "models reached": 182
   },
   "Kiosk.Kiosk": {
     "SomethingIsSold": "reached",
@@ -526,10 +562,13 @@
   "Mall.Mall": {
     "TakingsAreTheSales": "checked (not-followed): the proof is not followed through Sell: line 109, `.reduce(…)` is something only a search runs",
     "AShopWithASaleHasTakings": "proved",
-    "BestIsAtLeastNow": "checked (not-followed): the proof is not followed through Sell: line 130, `.some(…)` is something only a search runs",
+    "BestIsAtLeastNow": "checked (not-followed): what Best holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
     "EverySaleHasAReceipt": "proved",
     "TakingsNeverFall": "broken",
-    "models reached": 420
+    "models reached": 964,
+    "taken for granted": [
+      "Best is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
+    ]
   },
   "Meter.Meters": {
     "NeverOverTheCapInAll": "broken",
@@ -647,6 +686,36 @@
   "Outlet.Outlet": {
     "models reached": 1
   },
+  "Pairs.Pouring": {
+    "HoldsWhatWasFilled": "checked (not-followed): the proof is not followed through Fill: line 45, `jars.reduce(…)` is something only a search runs",
+    "Jar.NeverNegative": "proved",
+    "Pour.NoneIsLost": "proved",
+    "taken for granted": [
+      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Pairs.Overwriting": {
+    "Jar.NeverNegative": "proved",
+    "Overwrite.NoneIsMade": "broken",
+    "OverwriteTwo.NoneIsMadeOfTwo": "proved",
+    "models reached": 30,
+    "taken for granted": [
+      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Pairs.Charging": {
+    "Jar.NeverNegative": "broken",
+    "models reached": 23
+  },
+  "Pairs.Tipping": {
+    "TheSharedJarIsEmpty": "broken",
+    "HoldsWhatWasFilled": "checked (not-followed): the proof is not followed through Fill: line 45, `jars.reduce(…)` is something only a search runs",
+    "Jar.NeverNegative": "proved",
+    "Pour.NoneIsLost": "proved",
+    "taken for granted": [
+      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Pantry.Pantries": {
     "ALabelSaysWhatItsTinHolds": "proved, given exact-numbers",
     "NoLabelIsBelowNothing": "proved, given exact-numbers",
@@ -665,12 +734,16 @@
     "ASlipForEveryChange": "proved, given exact-numbers",
     "models reached": 1,
     "taken for granted": [
+      "Slips is given what several instances record in the order they recorded it: a platform keeps the order of each instance alone, and a rule that reads which came first is not held to the others",
       "the whole numbers Tin holds stay ones JavaScript holds exactly, none past 9007199254740991: FillTin is not shown to keep them so"
     ]
   },
   "Pantry.Unnoted": {
     "ASlipForEveryChange": "broken",
-    "models reached": 90
+    "models reached": 90,
+    "taken for granted": [
+      "Stubs is given what several instances record in the order they recorded it: a platform keeps the order of each instance alone, and a rule that reads which came first is not held to the others"
+    ]
   },
   "Pantry.Topped": {
     "TheMostIsAtLeastNow": "checked (not-followed): the proof is not followed through ShelveTin: line 277, `.every(…)` is something only a search runs",
@@ -684,12 +757,12 @@
   },
   "Patient.Patient": {
     "APlacedOrderIsHeld": "checked (not-inductive): Place is not shown to keep it",
-    "models reached": 26,
+    "models reached": 18,
     "not run": ["Patient.model.ts:17: Effect.race, which the engine has no model for"]
   },
   "Peal.Belfry": {
     "ChimedNoMoreThanRung": "broken",
-    "models reached": 1097
+    "models reached": 713
   },
   "Piles.Piles": {
     "Pile.IsSumNotNegative": "proved",
@@ -732,7 +805,7 @@
     "TicketDoneIsWhatWasDrawn": "proved, given exact-numbers",
     "TicketEndsOnce": "proved",
     "TicketAskedOfAStore": "proved, given exact-numbers",
-    "models reached": 8526,
+    "models reached": 7118,
     "taken for granted": [
       "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so"
     ]
@@ -747,7 +820,7 @@
   },
   "Relay.Spiteful": {
     "NobodyIsLeftRunning": "broken",
-    "models reached": 91
+    "models reached": 75
   },
   "Remit.Remit": {
     "NothingIsLost": "proved, given exact-numbers",
@@ -760,39 +833,39 @@
   },
   "Remit.Bare": {
     "NothingIsLost": "broken",
-    "models reached": 213758
+    "models reached": 94606
   },
   "Remit.Leaky": {
     "NothingIsLost": "broken",
-    "models reached": 49362
+    "models reached": 27986
   },
   "Remit.Stuck": {
     "NothingIsLost": "broken",
-    "models reached": 100679
+    "models reached": 41484
   },
   "Remit.Reopened": {
     "NoRemittanceLeftMoving": "checked (not-inductive): AskRemittance is not shown to keep it"
   },
   "Remit.Rushed": {
     "NoRemittanceLeftMoving": "broken",
-    "models reached": 9061
+    "models reached": 6461
   },
   "Remit.Unlapsed": {
     "EveryRemittanceEnds": "broken",
-    "models reached": 465
+    "models reached": 401
   },
   "Remit.Hasty": {
     "NoRemittanceLeftHeld": "broken",
-    "models reached": 1321
+    "models reached": 1105
   },
   "Remit.Deaf": {
     "NoRemittanceLeftMoving": "broken",
-    "models reached": 810
+    "models reached": 414
   },
   "Remit.Forgetful": {
     "NothingIsLost": "proved, given exact-numbers",
     "NoRemittanceLeftMoving": "broken",
-    "models reached": 333,
+    "models reached": 269,
     "taken for granted": [
       "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so"
     ]
@@ -828,7 +901,7 @@
     "OrderDoneIsWhatWasDrawn": "broken",
     "OrderEndsOnce": "proved",
     "OrderAskedOfAStore": "broken",
-    "models reached": 13790,
+    "models reached": 8518,
     "taken for granted": [
       "the whole numbers Crate holds stay ones JavaScript holds exactly, none past 9007199254740991: FillCrate is not shown to keep them so",
       "the whole numbers Depot holds stay ones JavaScript holds exactly, none past 9007199254740991: FillDepot is not shown to keep them so"
@@ -869,7 +942,7 @@
   },
   "Shop.Hasty": {
     "OnlyBigOrdersAreHeld": "broken",
-    "models reached": 49
+    "models reached": 40
   },
   "Sieve.Sieve": {
     "PurseNeverOverdrawn": "broken",
@@ -883,7 +956,7 @@
   },
   "Slips.Slips": {
     "PaidIsWhatWasDrawn": "broken",
-    "models reached": 69391
+    "models reached": 41375
   },
   "Split.Split": {
     "PurseNeverOverdrawn": "proved, given exact-numbers",
@@ -980,28 +1053,83 @@
   },
   "Tally.Tally": {
     "AnOpenRoundScoresTwo": "broken",
-    "models reached": 21
+    "models reached": 20
   },
   "Ticket.Tickets": {
     "OneTicketPerSeat": "broken",
-    "models reached": 25
+    "models reached": 24
   },
   "Till.Tills": {
-    "HoldsWhatWasStocked": "checked (not-followed): the proof is not followed through Move: it reads two instances of Till, which could be one and the same, and that is something only a search runs",
-    "Till.NeverNegative": "checked (not-followed): the proof is not followed through Move, which records on it: it reads two instances of Till, which could be one and the same, and that is something only a search runs",
-    "Move.MoneyIsConserved": "checked (not-followed): the proof is not followed through Move: it reads two instances of Till, which could be one and the same, and that is something only a search runs",
-    "not run": ["Tithe is left out: yield* Move, which is no aggregate or saga"]
+    "HoldsWhatWasStocked": "proved, given exact-numbers",
+    "Till.NeverNegative": "proved, given exact-numbers",
+    "Move.MoneyIsConserved": "proved, given exact-numbers",
+    "models reached": 1,
+    "taken for granted": [
+      "the whole numbers Till holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so"
+    ]
   },
   "Till.Leaky": {
     "HoldsWhatWasStocked": "broken",
-    "Till.NeverNegative": "checked (not-followed): the proof is not followed through Skim, which records on it: it reads two instances of Till, which could be one and the same, and that is something only a search runs",
-    "Skim.MoneyIsConserved": "broken"
+    "Till.NeverNegative": "proved, given exact-numbers",
+    "Skim.MoneyIsConserved": "broken",
+    "models reached": 199,
+    "taken for granted": [
+      "the whole numbers Till holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so"
+    ]
+  },
+  "Turns.Doored": {
+    "ARoomIsTakenOnce": "checked (not-inductive): Take is not shown to keep it",
+    "models reached": 262,
+    "taken for granted": [
+      "no instance of Room records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Turns.Gapped": {
+    "ARoomIsTakenOnce": "broken",
+    "models reached": 227,
+    "taken for granted": [
+      "no instance of Room records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Turns.TwoDoors": {
+    "ARoomIsTakenOnce": "broken",
+    "models reached": 941,
+    "taken for granted": [
+      "no instance of Room records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Turns.Echoed": {
+    "NoRoomIsTaken": "broken",
+    "models reached": 45,
+    "taken for granted": [
+      "no instance of Room records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Turns.Looked": {
+    "ARoomIsTakenOnce": "broken",
+    "models reached": 48,
+    "taken for granted": [
+      "no instance of Room records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Turns.Switched": {
+    "NoLampIsLeftLit": "broken",
+    "NoRoomIsDark": "broken",
+    "models reached": 46
+  },
+  "Turns.InOrder": {
+    "NoCardComesBack": "checked (not-inductive): Show is not shown to keep it",
+    "models reached": 72
+  },
+  "Turns.OutOfOrder": {
+    "NoCardComesBack": "broken",
+    "models reached": 33
   },
   "Usher.Theatre": {
     "NoGuestIsLeftWaiting": "checked (not-inductive): Arrive is not shown to keep it",
     "NoHallSeatsTwo": "broken",
     "AHallThatHadGuestsSeatedOne": "broken",
-    "models reached": 309
+    "models reached": 1317
   },
   "Vault.Vault": {
     "ASlipForEveryDeposit": "proved, given exact-numbers",
@@ -1051,7 +1179,7 @@
   },
   "Wary.Wary": {
     "APlacedOrderIsHeld": "checked (not-inductive): Place is not shown to keep it",
-    "models reached": 26,
+    "models reached": 18,
     "not run": ["Wary.model.ts:17: Effect.race, which the engine has no model for"]
   },
   "Wire.Wires": {
