@@ -1,6 +1,7 @@
 import * as AI from "@alchemy.run/ai";
 import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
 import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AIAzure from "@alchemy.run/ai/Azure";
 import * as AIGCP from "@alchemy.run/ai/GCP";
 import type { ModelService } from "@alchemy.run/ai/Model";
 import * as AIOpenAI from "@alchemy.run/ai/OpenAI";
@@ -11,10 +12,13 @@ import {
   type RoundSettings,
 } from "@alchemy.run/ai/RoundSettings";
 import { AWSEnvironment } from "@alchemy.run/aws/Environment";
+import type * as Azure from "@alchemy.run/azure";
 import { describe, expect, test } from "@alchemy.run/test";
 import { Credentials } from "@distilled.cloud/aws/Credentials";
 import { Region } from "@distilled.cloud/aws/Region";
+import { Credentials as AzureCredentials } from "@distilled.cloud/azure";
 import { Credentials as GcpCredentials } from "@distilled.cloud/gcp/Credentials";
+import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -80,6 +84,21 @@ const ask = <Self>(
     );
     return sent;
   });
+
+/** Run `effect` as a deployed host does: nothing is bound, only read back. */
+const runtimeMode = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const previous = globalThis.__ALCHEMY_RUNTIME__;
+      globalThis.__ALCHEMY_RUNTIME__ = true;
+      return previous;
+    }),
+    () => effect,
+    (previous) =>
+      Effect.sync(() => {
+        globalThis.__ALCHEMY_RUNTIME__ = previous;
+      }),
+  );
 
 describe("AI models on Anthropic and OpenAI", { tags }, () => {
   test.effect("an Anthropic model sends the id and the key read from ANTHROPIC_API_KEY", () =>
@@ -485,6 +504,78 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
           `https://us-east5-aiplatform.googleapis.com${path("us-east5")}`,
         );
       }),
+  );
+
+  test.effect(
+    "Claude on Microsoft Foundry is sent what Claude on Anthropic is, by its deployment's name",
+    () =>
+      Effect.gen(function* () {
+        const parameters = { cache_control: { type: "ephemeral", ttl: "1h" } } as const;
+        const prompt: Prompt.RawInput = [
+          { role: "system", content: "Be brief.", options: cacheBreakpoint() },
+          { role: "user", content: "Hello." },
+        ];
+        const settings: RoundSettings = { maxTokens: 4000, reasoning: "high" };
+        const scopes: Array<string> = [];
+        const subdomain = "acme.services.ai.azure.com";
+        const host = Layer.mergeAll(
+          Layer.succeed(
+            AzureCredentials,
+            Effect.succeed({
+              token: (scope: string) =>
+                Effect.sync(() => {
+                  scopes.push(scope);
+                  return Redacted.make("token");
+                }),
+              subscriptionId: "",
+              apiBaseUrl: "https://management.azure.com",
+            } as never),
+          ),
+          FetchHttpClient.layer,
+          // The deployed host's: it holds the account's host name, bound at deploy.
+          Layer.succeed(RuntimeContext, {
+            Type: "Azure.Functions.Function",
+            id: "Api",
+            env: {},
+            get: <T>(key: string) =>
+              Effect.succeed((key.includes("Foundry") ? subdomain : undefined) as T | undefined),
+            set: () => Effect.succeed("Foundry"),
+          }),
+        );
+        const account = Effect.succeed({
+          LogicalId: "Foundry",
+          customSubDomainName: Output.literal("acme"),
+        } as unknown as Azure.CognitiveServices.Account);
+        const foundry = (deployment?: string) =>
+          ask(
+            Smart,
+            AIAzure.AnthropicModel(Smart, {
+              model: "claude-opus-5-5",
+              account,
+              deployment,
+              parameters,
+            }).pipe(Layer.provide(host)),
+            {},
+            prompt,
+            settings,
+          ).pipe(runtimeMode, Effect.provide(host));
+        const [request] = yield* foundry();
+        const [anthropic] = yield* ask(
+          Smart,
+          AIAnthropic.Model(Smart, { model: "claude-opus-5-5", parameters }),
+          { ANTHROPIC_API_KEY: "sk-ant-test" },
+          prompt,
+          settings,
+        );
+        expect(request?.body).toEqual(anthropic!.body);
+        expect(request?.url).toBe(`https://${subdomain}/anthropic/v1/messages`);
+        expect(request?.headers.authorization).toBe("Bearer token");
+        expect(request?.headers["anthropic-version"]).toBe("2023-06-01");
+        expect(scopes).toEqual(["https://ai.azure.com/.default"]);
+        // The name only says where the request goes: the settings are the model's.
+        expect((yield* foundry("smart"))[0]?.body).toEqual({ ...anthropic!.body, model: "smart" });
+      }),
+    { exclusive: true },
   );
 
   test.effect("a missing key fails where the Layer is built", () =>

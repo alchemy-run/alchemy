@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { distilledFromSource } from "../../Functions/fixtures/distilled-source.ts";
 
 // Resources the fixture binds. Module-scope so the test stack yields the
@@ -140,6 +141,7 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
     yield* EmbedDeployment;
     yield* BatchDeployment;
 
+    const createMessage = yield* Azure.CognitiveServices.AnthropicCreateMessage(account);
     const chat = yield* Azure.CognitiveServices.OpenAICreateChatCompletion(account);
     const complete = yield* Azure.CognitiveServices.OpenAICreateCompletion(account);
     const embed = yield* Azure.CognitiveServices.OpenAICreateEmbedding(account);
@@ -195,6 +197,22 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
                 const choice = reply.choices[0];
                 const content = choice && "message" in choice ? choice.message.content : undefined;
                 return { object: reply.object, content, missing };
+              }),
+            );
+          case "/claude":
+            return yield* respond(
+              Effect.gen(function* () {
+                const response = yield* createMessage({
+                  body: JSON.stringify({
+                    model: MISSING_DEPLOYMENT,
+                    max_tokens: 16,
+                    messages: [{ role: "user", content: "hi" }],
+                  }),
+                });
+                const body = yield* response.body.pipe(Stream.decodeText(), Stream.mkString);
+                return response.status === 401 || response.status === 403
+                  ? yield* Effect.fail(new Error(body))
+                  : { status: response.status, body };
               }),
             );
           case "/completion":
@@ -390,6 +408,7 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
+        Azure.CognitiveServices.AnthropicCreateMessageHttp,
         Azure.CognitiveServices.OpenAICreateChatCompletionHttp,
         Azure.CognitiveServices.OpenAICreateCompletionHttp,
         Azure.CognitiveServices.OpenAICreateEmbeddingHttp,

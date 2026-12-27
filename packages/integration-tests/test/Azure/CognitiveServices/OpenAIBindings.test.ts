@@ -202,6 +202,21 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
     );
   });
 
+  // Claude needs quota and Anthropic's Marketplace terms accepted. Azure only
+  // looks for the deployment once the token and the role are right.
+  describe("CognitiveServices.AnthropicCreateMessage", () => {
+    test(
+      "is let in, and a missing deployment is a 404",
+      Effect.gen(function* () {
+        const body = yield* call("/claude");
+        expectOk(body);
+        expect(body.result.status).toEqual(404);
+        expect(body.result.body).toContain("DeploymentNotFound");
+      }),
+      { timeout: 420_000 },
+    );
+  });
+
   describe("CognitiveServices.OpenAICreateEmbedding", () => {
     test(
       "embeds two inputs with the embeddings deployment",
@@ -641,6 +656,7 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
             "fine-tunes/write",
             "fine-tunes/delete",
           ]
+            .concat("Microsoft.CognitiveServices/accounts/AIServices/providers/action")
             .map((action) => `${action} ${account}`)
             .sort(),
         );
