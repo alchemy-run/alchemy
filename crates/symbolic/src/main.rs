@@ -121,6 +121,9 @@ fn run() {
         .iter()
         .filter(|check| check.lifted.is_none() && !check.helper)
         .count();
+    // Which views what comes first makes a difference to: a proof and a search both ask.
+    model.unordered = prove::unordered(&model, &solver_of_request(&request));
+    model.telling = prove::telling(&model, &solver_of_request(&request));
     // What a proof settles is settled for every model, not only the ones reached: it is
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];
@@ -359,7 +362,7 @@ fn run() {
                 model.settled = (0..settled.len()).map(|other| other != at).collect();
                 // What an operator does is one more thing sent, and is shown as a step.
                 let reacts = |step: &str| {
-                    ["  ↳", "  ⏲", "  ⟳", "  ⏱"]
+                    ["  ↳", "  ⏲", "  ⟳", "  ⏱", "  ⇄"]
                         .iter()
                         .any(|one| step.starts_with(one))
                 };
@@ -602,6 +605,7 @@ fn run() {
     if request.engine.as_deref() == Some("tla") {
         assumed.extend(prove::read_as_caught_up(&model));
     }
+    assumed.extend(engine::explicit::taken_in_order(&model));
     report.assumed = assumed;
     if request.proofs {
         report.questions = Some(model::Questions {

@@ -1204,7 +1204,8 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
       readonly policies: ReadonlyArray<{
         readonly policyName: string;
         readonly definition: {
-          readonly from: { readonly aggregateName?: string; readonly viewName?: string };
+          readonly from: Source | ReadonlyArray<Source>;
+          readonly key?: Keyed;
           readonly on: ReadonlyArray<{ readonly name: string }>;
         };
       }>;
@@ -1436,17 +1437,17 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
           ),
         }
       : {}),
-    policies: definitions.definitions.policies.flatMap((policy) => {
-      const from = policy.definition.from.aggregateName ?? policy.definition.from.viewName;
-      return from === undefined
-        ? []
-        : [
-            {
-              name: policy.policyName,
-              from,
-              on: policy.definition.on.map((event) => event.name),
-            },
-          ];
+    policies: definitions.definitions.policies.map((policy) => {
+      const { from, key, on } = policy.definition;
+      const sources = [from].flat() as ReadonlyArray<Source>;
+      return {
+        name: policy.policyName,
+        from: sources.map(sourceName),
+        // One with no key has a key for each source instance.
+        ...(key === undefined ? {} : { keyed: true, own: own({ from: sources, key }) }),
+        ...keyOf(key),
+        on: on.map((event) => event.name),
+      };
     }),
     sagas: (definitions.sagas ?? []).map((saga) => saga.sagaName),
     // A saga that takes nothing but its key can be started by an operator, under each id:

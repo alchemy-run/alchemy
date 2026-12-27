@@ -933,6 +933,7 @@ fn lowered(
                     Kind::Aggregate
                     | Kind::Model
                     | Kind::Decision
+                    | Kind::Policy
                     | Kind::View
                     | Kind::Projection
                     | Kind::Rewrite

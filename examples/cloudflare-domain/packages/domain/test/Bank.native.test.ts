@@ -95,6 +95,8 @@ it.effect(
         apis: [CustomerApi, SupportApi],
         externals: [FraudCheck, Payments],
         depth: 3,
+        // A little over a million models, where the most a search reaches by itself is one.
+        limit: 2_000_000,
         scope,
         contexts,
       });

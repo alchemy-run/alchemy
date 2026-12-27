@@ -3432,9 +3432,9 @@ impl Program {
             };
         }
         match &**inner {
-            // `yield* Aggregate` and `yield* Saga` give the way to reach it.
+            // `yield* Aggregate`, `yield* Decision` and `yield* Saga` give the way to reach it.
             Lib::Class(class) => match self.kind(*class) {
-                Kind::Aggregate => Ok(lib(Lib::Client(*class))),
+                Kind::Aggregate | Kind::Decision => Ok(lib(Lib::Client(*class))),
                 Kind::Saga => Ok(lib(Lib::Runs(*class))),
                 Kind::External => Ok(lib(Lib::System(*class))),
                 Kind::View => Ok(lib(Lib::Reads(*class))),
@@ -3448,7 +3448,7 @@ impl Program {
                 _ => unread(
                     line,
                     format!(
-                        "yield* {}, which is no aggregate or saga",
+                        "yield* {}, which is no aggregate, decision or saga",
                         self.names.text(*class)
                     ),
                 ),
