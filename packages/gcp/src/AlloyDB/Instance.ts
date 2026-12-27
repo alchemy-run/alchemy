@@ -166,8 +166,9 @@ export type InstanceProps = {
   dataApiAccess?: alloydb.InstanceDataApiAccessEnum | (string & {});
   /**
    * SQL migrations to apply on deploy, once this instance is ready.
-   * PRIMARY instances only. Accepts a directory path, a `{ dir, table }`
-   * object, or a `Drizzle.Schema` output. Only pending migrations run;
+   * PRIMARY instances only. Accepts a directory path, a
+   * `{ dir, table?, drizzleSchema?, drizzleTable? }` object, or a
+   * `Drizzle.Schema` output. Only pending migrations run;
    * editing or removing an applied file fails the deploy.
    *
    * Migrations run through the AlloyDB Data API (`executeSql`), so the

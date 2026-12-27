@@ -77,7 +77,9 @@ export interface BaseDatabaseProps {
 
   /**
    * SQL migrations to apply against the default branch. Accepts a directory
-   * path, a `Drizzle.Schema` resource, or `{ dir, table? }`.
+   * path, a `Drizzle.Schema` resource, or `{ dir, table?, drizzleSchema?, drizzleTable? }`.
+   * `drizzleSchema` applies to PostgreSQL only; `drizzleTable` applies to
+   * PostgreSQL and MySQL.
    *
    * Bookkeeping always lives in Alchemy's `__alchemy_migrations` table. A
    * database previously migrated by drizzle-kit or Prisma is adopted by a

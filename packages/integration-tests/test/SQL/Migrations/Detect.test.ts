@@ -1,6 +1,7 @@
 import {
   detectLayout,
   inlineSqlParams,
+  migrationsInputOf,
   normalizeMigrationsInput,
   readDrizzleDirRecords,
   readFlatRecords,
@@ -136,6 +137,42 @@ plainDescribe("resolveMigrations", { tags: ["local"] }, () => {
     },
     { tags: ["unit"] },
   );
+
+  test(
+    "preserves drizzle options and table precedence",
+    () => {
+      const input = normalizeMigrationsInput({
+        dir: "./migrations",
+        table: "custom_table",
+        drizzleSchema: "app_migrations",
+        drizzleTable: "custom_journal",
+      });
+      expect(resolveMigrations({ input, stamped: { table: "stamped_table" } })).toEqual({
+        dir: "./migrations",
+        table: "custom_table",
+        drizzleSchema: "app_migrations",
+        drizzleTable: "custom_journal",
+      });
+      const defaulted = resolveMigrations({
+        input: normalizeMigrationsInput("./migrations"),
+        stamped: { table: "stamped_table" },
+      });
+      expect(defaulted).toEqual({ dir: "./migrations", table: "stamped_table" });
+      expect("drizzleSchema" in defaulted).toBe(false);
+      expect("drizzleTable" in defaulted).toBe(false);
+      const schemaOnly = resolveMigrations({
+        input: { dir: "./migrations", drizzleSchema: "app_migrations" },
+        stamped: {},
+      });
+      expect(schemaOnly).toEqual({
+        dir: "./migrations",
+        table: "__alchemy_migrations",
+        drizzleSchema: "app_migrations",
+      });
+      expect("drizzleTable" in schemaOnly).toBe(false);
+    },
+    { tags: ["unit"] },
+  );
 });
 
 plainDescribe("normalizeMigrationsInput", { tags: ["local"] }, () => {
@@ -160,6 +197,21 @@ plainDescribe("normalizeMigrationsInput", { tags: ["local"] }, () => {
         dir: "./m",
         table: "t",
       });
+    },
+    { tags: ["unit"] },
+  );
+  test(
+    "preserves drizzle options",
+    () => {
+      const input = {
+        dir: "./migrations",
+        table: "custom_table",
+        drizzleSchema: "app_migrations",
+        drizzleTable: "custom_journal",
+      };
+      expect(normalizeMigrationsInput(input)).toEqual(input);
+      expect(migrationsInputOf({ migrations: input })).toEqual(input);
+      expect(migrationsInputOf({})).toBeUndefined();
     },
     { tags: ["unit"] },
   );

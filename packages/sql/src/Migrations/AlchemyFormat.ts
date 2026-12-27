@@ -1,10 +1,12 @@
 import * as Effect from "effect/Effect";
 import {
   convertedRowInsertSql,
+  type DrizzleSourceOptions,
   findForeignHistory,
   matchForeignRows,
   readDrizzleV0Rows,
   toTimestampString,
+  validateDrizzleSourceOptions,
 } from "./Convert.ts";
 import {
   describeRewrittenHistory,
@@ -178,20 +180,33 @@ const rebuildInPlace = (
     ]);
   });
 
-const ensureTable = (options: {
-  executor: SqlExecutor;
-  table: string;
-  records: ReadonlyArray<MigrationRecord>;
-}) =>
+const ensureTable = (
+  options: {
+    executor: SqlExecutor;
+    table: string;
+    records: ReadonlyArray<MigrationRecord>;
+  } & DrizzleSourceOptions,
+) =>
   Effect.gen(function* () {
-    const { executor, table, records } = options;
+    const { executor, table, records, drizzleSchema, drizzleTable } = options;
+    yield* validateDrizzleSourceOptions(
+      executor.dialect,
+      { drizzleSchema, drizzleTable },
+      executor.migrationTableId,
+    );
     const shape = classifyTable(yield* tableColumns(executor, table));
     switch (shape) {
       case "absent": {
         // Greenfield for us — but possibly not for the database. Adopt any
         // history the previous tool (drizzle-kit / prisma / wrangler) left
         // behind: copy it into our table ONCE and freeze theirs. One-way.
-        const history = yield* findForeignHistory({ executor, table, records });
+        const history = yield* findForeignHistory({
+          executor,
+          table,
+          records,
+          drizzleSchema,
+          drizzleTable,
+        });
         const converted = history ? yield* matchForeignRows({ history, records }) : [];
         if (converted.length > 0 && executor.transactionalDdl === false) {
           return yield* new MigrationError({
@@ -266,16 +281,23 @@ const appliedHistory = (executor: SqlExecutor, table: string) =>
       `SELECT ${bookkeepingColumns(executor.dialect, "name", "hash")} FROM ${quoteIdentifier(table, executor.dialect)};`,
     )
     .pipe(
-      Effect.map((rows) => {
+      Effect.flatMap((rows) => {
+        const unnamed = rows.filter((row) => row.name === null || row.name === undefined).length;
+        if (unnamed > 0) {
+          return Effect.fail(
+            new MigrationError({
+              message: `Migrations table "${table}" has ${unnamed} row(s) with no migration name; refusing to guess applied history.`,
+            }),
+          );
+        }
         const byName = new Map<string, string | undefined>();
         for (const row of rows) {
-          if (row.name === null || row.name === undefined) continue;
           byName.set(
             scalarText(row.name),
             row.hash === null || row.hash === undefined ? undefined : scalarText(row.hash),
           );
         }
-        return byName;
+        return Effect.succeed(byName);
       }),
     );
 
@@ -373,14 +395,16 @@ const applyPending = (options: {
  * {@link NonLinearMigrationHistoryError}: fresh databases would run the
  * two in the opposite order.
  */
-export const applyAlchemyFormat = (options: {
-  executor: SqlExecutor;
-  table: string;
-  records: ReadonlyArray<MigrationRecord>;
-}): Effect.Effect<void, MigrationApplyError> =>
+export const applyAlchemyFormat = (
+  options: {
+    executor: SqlExecutor;
+    table: string;
+    records: ReadonlyArray<MigrationRecord>;
+  } & DrizzleSourceOptions,
+): Effect.Effect<void, MigrationApplyError> =>
   Effect.gen(function* () {
-    const { executor, table, records } = options;
-    yield* ensureTable({ executor, table, records });
+    const { executor, table, records, drizzleSchema, drizzleTable } = options;
+    yield* ensureTable({ executor, table, records, drizzleSchema, drizzleTable });
     const applied = yield* appliedHistory(executor, table);
     yield* carryRenames({ executor, table, records, applied });
     const localNames = new Set(records.flatMap((record) => aliasesOf(record.name)));
@@ -436,14 +460,16 @@ export const applyAlchemyFormat = (options: {
  * Object SQLite) where failing would take every instance down after a
  * deploy that already succeeded.
  */
-export const applyPendingAlchemyFormat = (options: {
-  executor: SqlExecutor;
-  table: string;
-  records: ReadonlyArray<MigrationRecord>;
-}): Effect.Effect<void, MigrationError | MigrationHistoryConflictError> =>
+export const applyPendingAlchemyFormat = (
+  options: {
+    executor: SqlExecutor;
+    table: string;
+    records: ReadonlyArray<MigrationRecord>;
+  } & DrizzleSourceOptions,
+): Effect.Effect<void, MigrationError | MigrationHistoryConflictError> =>
   Effect.gen(function* () {
-    const { executor, table, records } = options;
-    yield* ensureTable({ executor, table, records });
+    const { executor, table, records, drizzleSchema, drizzleTable } = options;
+    yield* ensureTable({ executor, table, records, drizzleSchema, drizzleTable });
     const applied = yield* appliedHistory(executor, table);
     yield* carryRenames({ executor, table, records, applied });
     yield* applyPending({ executor, table, records, applied });

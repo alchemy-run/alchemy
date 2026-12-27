@@ -162,7 +162,7 @@ export type ProjectProps = {
   /**
    * SQL migrations to apply against the default branch's primary database.
    * Accepts a directory path, a `Drizzle.Schema` resource, or
-   * `{ dir, table? }`.
+   * `{ dir, table?, drizzleSchema?, drizzleTable? }`.
    *
    * Bookkeeping always lives in Alchemy's `__alchemy_migrations` table. A
    * database previously migrated by drizzle-kit or Prisma is adopted by a

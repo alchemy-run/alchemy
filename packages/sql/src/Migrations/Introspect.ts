@@ -112,9 +112,11 @@ export const tableColumns = (
  * versioning trick drizzle uses (there is deliberately no version column):
  *
  * - `absent`         — no table
- * - `drizzle-shaped` — has `hash` and `name` (drizzle v1 / alchemy current)
+ * - `drizzle-shaped` — has `id`, `hash`, `created_at`, `name`, and
+ *   `applied_at` (drizzle v1 / alchemy current); a table with `hash` and
+ *   `name` but missing any of the other columns is `unknown`
  * - `drizzle-v0`     — drizzle-orm 0.x's `id`, `hash`, `created_at`, no
- *   `name`
+ *   `name`; any other `hash` table is `unknown`
  * - `legacy-alchemy` — `name` + `applied_at`, no `hash` (pre-registry Alchemy)
  * - `legacy-2col`    — two columns, no `name`/`hash` (oldest Alchemy shape,
  *   where the primary column carried the migration name)
@@ -134,9 +136,15 @@ export type TableShape =
 export const classifyTable = (columns: TableColumn[]): TableShape => {
   if (columns.length === 0) return "absent";
   const names = new Set(columns.map((c) => c.name));
-  if (names.has("hash") && names.has("name")) return "drizzle-shaped";
+  if (names.has("hash") && names.has("name")) {
+    return names.has("id") && names.has("created_at") && names.has("applied_at")
+      ? "drizzle-shaped"
+      : "unknown";
+  }
   if (names.has("hash")) {
-    return names.has("id") && names.has("created_at") ? "drizzle-v0" : "unknown";
+    return names.has("id") && names.has("created_at") && !names.has("name")
+      ? "drizzle-v0"
+      : "unknown";
   }
   if (names.has("name") && names.has("applied_at")) {
     const id = columns.find((c) => c.name === "id");

@@ -237,7 +237,7 @@ export interface DatabaseProps {
   tags?: Record<string, string>;
   /**
    * SQL migrations to apply on deploy, once the database is online.
-   * Accepts a directory, `{ dir, table }`, or a `Drizzle.Schema`'s output.
+   * Accepts a directory, `{ dir, table?, drizzleSchema?, drizzleTable? }`, or a `Drizzle.Schema`'s output.
    * Only pending migrations run, each in its own transaction; editing or
    * removing an applied file fails the deploy with
    * `RewrittenMigrationHistoryError`. Bookkeeping lives in Alchemy's

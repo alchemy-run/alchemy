@@ -62,7 +62,14 @@ export declare namespace WorkerBinding {
     name: string;
     database: string;
     /** The migrations the database declared, applied by the pool that serves it. */
-    migrations?: { dir: string; table?: string | undefined } | undefined;
+    migrations?:
+      | {
+          dir: string;
+          table?: string | undefined;
+          drizzleSchema?: string | undefined;
+          drizzleTable?: string | undefined;
+        }
+      | undefined;
   }
   interface Queue {
     type: "queue";

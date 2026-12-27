@@ -70,9 +70,10 @@ export type DatabaseProps = {
   extraStatements?: string[];
   /**
    * SQL migrations to apply on deploy, once the database is ready. Accepts
-   * a directory path, a `{ dir, table }` object, or a `Drizzle.Schema`
+   * a directory path, a `{ dir, table? }` object, or a `Drizzle.Schema`
    * output. Only pending migrations run; editing or removing an applied
-   * file fails the deploy. Works on both dialects.
+   * file fails the deploy. Works on both dialects. Drizzle does not support
+   * Cloud Spanner, so `drizzleSchema` and `drizzleTable` are rejected.
    *
    * Spanner can't commit DDL and DML together. A migration's DDL runs one
    * statement per schema operation, each named after the migration and

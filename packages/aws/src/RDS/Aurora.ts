@@ -197,7 +197,9 @@ export interface AuroraProps {
   /**
    * SQL migrations to apply to `databaseName` on deploy, once the writer is
    * available. Accepts a directory path, a `Drizzle.Schema` resource, or
-   * `{ dir, table? }`.
+   * `{ dir, table?, drizzleSchema?, drizzleTable? }`. `drizzleSchema`
+   * applies to PostgreSQL only; `drizzleTable` applies to PostgreSQL and
+   * MySQL.
    *
    * Bookkeeping always lives in Alchemy's `__alchemy_migrations` table. A
    * database previously migrated by drizzle-kit or Prisma is adopted by a

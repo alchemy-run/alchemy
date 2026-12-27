@@ -15,12 +15,16 @@ export interface DatabaseProps {
   name?: string;
   /**
    * SQL migrations to apply on deploy: a directory of `.sql` files (flat,
-   * drizzle-kit or Prisma layouts), `{ dir, table }`, or a `Drizzle.Schema`.
+   * drizzle-kit or Prisma layouts), `{ dir, table?, drizzleTable? }`, or a
+   * `Drizzle.Schema`.
    *
    * The pool that serves the database applies them once its nodes are
    * rolled out, through the pool's admin Worker, and keeps their history in
    * the database's `__alchemy_migrations` table. A file that was applied
    * can't be edited or removed.
+   *
+   * On D1's SQLite, `drizzleTable` names a custom Drizzle journal table to
+   * adopt; `drizzleSchema` does not apply to SQLite.
    */
   migrations?: MigrationsInput;
 }
@@ -32,7 +36,14 @@ export interface Database extends Resource<
     /** The database's name, as every Worker that binds it names it. */
     databaseName: string;
     /** The migrations the database declared, for the pool that serves it. */
-    migrations: { dir: string; table?: string | undefined } | undefined;
+    migrations:
+      | {
+          dir: string;
+          table?: string | undefined;
+          drizzleSchema?: string | undefined;
+          drizzleTable?: string | undefined;
+        }
+      | undefined;
   },
   never,
   Providers
@@ -122,7 +133,16 @@ export const DatabaseProvider = () =>
             migrations:
               migrations === undefined
                 ? undefined
-                : { dir: migrations.dir, table: migrations.table },
+                : {
+                    dir: migrations.dir,
+                    table: migrations.table,
+                    ...(migrations.drizzleSchema === undefined
+                      ? {}
+                      : { drizzleSchema: migrations.drizzleSchema }),
+                    ...(migrations.drizzleTable === undefined
+                      ? {}
+                      : { drizzleTable: migrations.drizzleTable }),
+                  },
           };
         }),
       ),

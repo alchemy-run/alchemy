@@ -51,6 +51,104 @@ const qualify = (table: string, dialect: SqlExecutor["dialect"], schema?: string
     ? `${quoteIdentifier(schema, dialect)}.${quoteIdentifier(table, dialect)}`
     : quoteIdentifier(table, dialect);
 
+/** Where a drizzle journal to adopt lives, when it isn't at drizzle's default location. */
+export interface DrizzleSourceOptions {
+  /** drizzle's `migrationsSchema` (PostgreSQL and T-SQL). */
+  drizzleSchema?: string;
+  /**
+   * drizzle's `migrationsTable` (PostgreSQL, T-SQL, MySQL, and SQLite;
+   * drizzle does not support GoogleSQL or Cloud Spanner).
+   */
+  drizzleTable?: string;
+}
+
+/** Dialects where drizzle keeps its journal in a schema of its own. */
+const hasDrizzleJournalSchema = (dialect: SqlExecutor["dialect"]) =>
+  dialect === "postgres" || dialect === "tsql";
+
+/**
+ * Reject a drizzle journal location whose names are blank, before any SQL
+ * runs. Valid names are kept exactly as given, since quoted identifiers are
+ * case-sensitive.
+ */
+export const validateDrizzleSourceOptionNames = (
+  options: DrizzleSourceOptions,
+): Effect.Effect<void, MigrationError> =>
+  Effect.gen(function* () {
+    const { drizzleSchema, drizzleTable } = options;
+    if (drizzleSchema !== undefined && drizzleSchema.trim().length === 0) {
+      return yield* new MigrationError({
+        message: "`drizzleSchema` must name the schema holding the drizzle journal; it is blank.",
+      });
+    }
+    if (drizzleTable !== undefined && drizzleTable.trim().length === 0) {
+      return yield* new MigrationError({
+        message: "`drizzleTable` must name the drizzle journal table; it is blank.",
+      });
+    }
+  });
+
+/**
+ * Reject a drizzle journal location that cannot name a journal, before any
+ * SQL runs: a blank `drizzleSchema` or `drizzleTable`; explicit drizzle
+ * options on Cloud Spanner, which drizzle does not support; a
+ * `drizzleSchema` on a dialect where drizzle has no journal schema
+ * (anything but PostgreSQL and T-SQL); or any explicit drizzle option on
+ * GoogleSQL (Cloud Spanner), which drizzle does not support.
+ */
+export const validateDrizzleSourceOptions = (
+  dialect: SqlExecutor["dialect"],
+  options: DrizzleSourceOptions,
+  migrationTableId?: SqlExecutor["migrationTableId"],
+): Effect.Effect<void, MigrationError> =>
+  Effect.gen(function* () {
+    yield* validateDrizzleSourceOptionNames(options);
+    const { drizzleSchema, drizzleTable } = options;
+    if (
+      migrationTableId === "spanner" &&
+      (drizzleSchema !== undefined || drizzleTable !== undefined)
+    ) {
+      return yield* new MigrationError({
+        message:
+          "Drizzle does not support Cloud Spanner, so `drizzleSchema` and `drizzleTable` cannot be used on Spanner. " +
+          "Remove them to adopt history from another source or start fresh.",
+      });
+    }
+    if (dialect === "googlesql" && (drizzleSchema !== undefined || drizzleTable !== undefined)) {
+      return yield* new MigrationError({
+        message:
+          "Drizzle does not support Cloud Spanner, so `drizzleSchema` and `drizzleTable` cannot be used on GoogleSQL.",
+      });
+    }
+    if (drizzleSchema !== undefined && !hasDrizzleJournalSchema(dialect)) {
+      return yield* new MigrationError({
+        message:
+          "`drizzleSchema` only applies to dialects where drizzle keeps its journal in a schema " +
+          `(PostgreSQL and T-SQL), not ${dialect}. Use \`drizzleTable\` to name a custom drizzle journal table.`,
+      });
+    }
+  });
+
+/**
+ * The schema Alchemy's own table lives in: the executor's
+ * `defaultSchema`, else the connection's current schema.
+ */
+const destinationSchema = (executor: SqlExecutor) =>
+  executor.defaultSchema !== undefined && executor.defaultSchema !== ""
+    ? Effect.succeed<string | undefined>(executor.defaultSchema)
+    : executor
+        .query(
+          executor.dialect === "tsql"
+            ? "SELECT SCHEMA_NAME() AS [schema];"
+            : "SELECT current_schema() AS schema;",
+        )
+        .pipe(
+          Effect.map((rows) => {
+            const schema = rows[0]?.schema;
+            return schema === null || schema === undefined ? undefined : scalarText(schema);
+          }),
+        );
+
 /**
  * Discover applied-migration history left behind by the tool a user is
  * migrating FROM — drizzle-kit, Prisma, or wrangler — so it can be copied
@@ -59,10 +157,20 @@ const qualify = (table: string, dialect: SqlExecutor["dialect"], schema?: string
  * from that point on Alchemy's table is the only bookkeeping.
  *
  * Sources probed, most-specific first:
- * - drizzle: `__drizzle_migrations` (in the `drizzle` schema on Postgres) —
- *   drizzle's columns are Alchemy's columns, so rows copy verbatim. A
- *   drizzle-orm 0.x table records no name: each row is matched to a local
- *   record as drizzle-orm 1.0 upgrades that table (see `readDrizzleV0Rows`).
+ * - drizzle: `__drizzle_migrations` (in the `drizzle` schema on Postgres
+ *   and T-SQL) — drizzle's columns are Alchemy's columns, so rows copy
+ *   verbatim. A drizzle-orm 0.x table records no name: each row is matched
+ *   to a local record as drizzle-orm 1.0 upgrades that table (see
+ *   `readDrizzleV0Rows`). `drizzleSchema` (PostgreSQL and T-SQL) and
+ *   `drizzleTable` (PostgreSQL, T-SQL, MySQL, and SQLite) name a journal
+ *   drizzle kept elsewhere (its `migrationsSchema` / `migrationsTable`);
+ *   then only that journal is read, and a missing or incompatible one
+ *   fails with `MigrationError` instead of falling back to the default
+ *   location, Prisma, or wrangler. Drizzle does not support Cloud Spanner,
+ *   so explicit drizzle options are rejected there. A journal that is the
+ *   resolved Alchemy table itself is not foreign: it is adopted in place,
+ *   and when that table does not exist yet it is created and the
+ *   migrations are applied (fresh bootstrap).
  * - prisma: `_prisma_migrations` — `migration_name`/`checksum` map to
  *   `name`/`hash` (both are sha256 of `migration.sql`). A failed migration
  *   (`finished_at IS NULL`, not rolled back) aborts the conversion: it must
@@ -71,56 +179,88 @@ const qualify = (table: string, dialect: SqlExecutor["dialect"], schema?: string
  * - wrangler (sqlite): `d1_migrations` in wrangler's shape — names carry
  *   over; hashes backfill from local records.
  */
-export const findForeignHistory = (options: {
-  executor: SqlExecutor;
-  /** The resolved Alchemy table — a source with this name is not foreign. */
-  table: string;
-  /** The local records, which name a drizzle-orm 0.x table's rows. */
-  records: ReadonlyArray<MigrationRecord>;
-}): Effect.Effect<ForeignHistory | undefined, MigrationError> =>
+export const findForeignHistory = (
+  options: {
+    executor: SqlExecutor;
+    /** The resolved Alchemy table — a source with this name is not foreign. */
+    table: string;
+    /** The local records, which name a drizzle-orm 0.x table's rows. */
+    records: ReadonlyArray<MigrationRecord>;
+  } & DrizzleSourceOptions,
+): Effect.Effect<ForeignHistory | undefined, MigrationError> =>
   Effect.gen(function* () {
-    const { executor, table, records } = options;
+    const { executor, table, records, drizzleSchema, drizzleTable } = options;
     const dialect = executor.dialect;
+    yield* validateDrizzleSourceOptions(
+      dialect,
+      { drizzleSchema, drizzleTable },
+      executor.migrationTableId,
+    );
+    const explicit = drizzleSchema !== undefined || drizzleTable !== undefined;
+    const supportsSchema = hasDrizzleJournalSchema(dialect);
 
     // drizzle
-    const drizzleSchema = dialect === "postgres" ? "drizzle" : undefined;
-    if (table !== "__drizzle_migrations") {
-      const columns = yield* tableColumns(executor, "__drizzle_migrations", drizzleSchema);
+    const sourceSchema = supportsSchema ? (drizzleSchema ?? "drizzle") : undefined;
+    const sourceTable = drizzleTable ?? "__drizzle_migrations";
+    const sameTable =
+      sourceTable === table &&
+      (!supportsSchema || sourceSchema === (yield* destinationSchema(executor)));
+    if (!sameTable) {
+      const columns = yield* tableColumns(executor, sourceTable, sourceSchema);
       const drizzleShape = classifyTable(columns);
+      const source = sourceSchema ? `${sourceSchema}.${sourceTable}` : sourceTable;
       if (drizzleShape === "drizzle-v0") {
-        const source = drizzleSchema
-          ? `${drizzleSchema}.__drizzle_migrations`
-          : "__drizzle_migrations";
         return {
           tool: "drizzle" as const,
           source,
           rows: yield* readDrizzleV0Rows({
             executor,
-            from: qualify("__drizzle_migrations", dialect, drizzleSchema),
+            from: qualify(sourceTable, dialect, sourceSchema),
             records,
           }),
         };
       }
       if (drizzleShape === "drizzle-shaped") {
         const rows = yield* executor.query(
-          `SELECT hash, created_at, name, applied_at FROM ${qualify("__drizzle_migrations", dialect, drizzleSchema)} ORDER BY id;`,
+          `SELECT hash, created_at, name, applied_at FROM ${qualify(sourceTable, dialect, sourceSchema)} ORDER BY id;`,
         );
+        const unnamed = rows.filter((row) => row.name === null || row.name === undefined).length;
+        if (unnamed > 0) {
+          return yield* new MigrationError({
+            message:
+              `Drizzle journal "${source}" has ${unnamed} row(s) with no migration name, so it is not a valid drizzle journal. ` +
+              "Check `drizzleSchema` and `drizzleTable`.",
+          });
+        }
         return {
           tool: "drizzle" as const,
-          source: drizzleSchema ? `${drizzleSchema}.__drizzle_migrations` : "__drizzle_migrations",
-          rows: rows
-            .filter((row) => row.name !== null && row.name !== undefined)
-            .map((row) => ({
-              name: String(row.name),
-              hash: row.hash === null || row.hash === undefined ? undefined : scalarText(row.hash),
-              createdAtMillis:
-                row.created_at === null || row.created_at === undefined
-                  ? undefined
-                  : Number(row.created_at),
-              appliedAt: toTimestampString(row.applied_at),
-            })),
+          source,
+          rows: rows.map((row) => ({
+            name: String(row.name),
+            hash: row.hash === null || row.hash === undefined ? undefined : scalarText(row.hash),
+            createdAtMillis:
+              row.created_at === null || row.created_at === undefined
+                ? undefined
+                : Number(row.created_at),
+            appliedAt: toTimestampString(row.applied_at),
+          })),
         };
       }
+      if (explicit) {
+        return yield* new MigrationError({
+          message:
+            drizzleShape === "absent"
+              ? `Configured drizzle journal "${source}" does not exist, so its history cannot be adopted. ` +
+                "Check `drizzleSchema` and `drizzleTable`, or remove them to look for a journal at drizzle's default location."
+              : `Configured drizzle journal "${source}" has an unrecognized column layout, so it is not a drizzle journal. ` +
+                "Check `drizzleSchema` and `drizzleTable`.",
+        });
+      }
+    }
+
+    // An explicitly named journal is the only source considered.
+    if (explicit) {
+      return undefined;
     }
 
     // prisma

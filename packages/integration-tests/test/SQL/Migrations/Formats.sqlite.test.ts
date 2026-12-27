@@ -1028,6 +1028,28 @@ describe("one-way conversion from foreign tables", (it) => {
   );
 
   it.effect(
+    "a table with hash and name but no applied_at is an unrecognized layout, not drizzle-shaped",
+    () =>
+      Effect.gen(function* () {
+        const db = new Database(":memory:");
+        const records = yield* readDrizzleDirRecords(fixture("drizzle-v1"));
+        db.run(
+          "CREATE TABLE migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text);",
+        );
+
+        const executor = makeSqliteExecutor(db);
+        const result = yield* Effect.result(
+          applyAlchemyFormat({ executor, table: "migrations", records }),
+        );
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure.message).toContain("unrecognized column layout");
+        }
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
     "a drizzle-orm 0.x row that matches no local migration stops the conversion",
     () =>
       Effect.gen(function* () {

@@ -27,6 +27,10 @@ export interface DatabaseMigrationsTarget {
   dir: string;
   /** The table their history is kept in. */
   table?: string | undefined;
+  /** Schema holding the drizzle journal to adopt (PostgreSQL and T-SQL). */
+  drizzleSchema?: string | undefined;
+  /** Table holding the drizzle journal to adopt. */
+  drizzleTable?: string | undefined;
 }
 
 export interface DatabaseMigrationsProps {
@@ -131,7 +135,14 @@ export const DatabaseMigrationsProvider = () =>
         const databases = props.databases as DatabaseMigrationsTarget[];
         for (const target of databases) {
           const pending = yield* diffMigrations({
-            news: { migrations: { dir: target.dir, table: target.table } },
+            news: {
+              migrations: {
+                dir: target.dir,
+                table: target.table,
+                drizzleSchema: target.drizzleSchema,
+                drizzleTable: target.drizzleTable,
+              },
+            },
             output: output.databases[target.database],
           });
           if (pending) return { action: "update" } as const;
@@ -146,7 +157,12 @@ export const DatabaseMigrationsProvider = () =>
       Effect.gen(function* () {
         const databases: Record<string, MigrationAttributes> = {};
         for (const target of news.databases) {
-          const input = { dir: target.dir, table: target.table };
+          const input = {
+            dir: target.dir,
+            table: target.table,
+            drizzleSchema: target.drizzleSchema,
+            drizzleTable: target.drizzleTable,
+          };
           const prior = output?.databases[target.database];
           yield* waitUntilServed(news, target.database);
           const run = yield* runMigrations({

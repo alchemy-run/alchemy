@@ -19,6 +19,11 @@ export interface SqlMigrationSnapshot {
   readonly _tag: "Cloudflare.SqlMigrations";
   /** The per-instance applied-migrations table. */
   readonly table: string;
+  /**
+   * Custom drizzle journal table to adopt on SQLite, when the journal is
+   * not at drizzle's default `__drizzle_migrations` location.
+   */
+  readonly drizzleTable?: string;
   /** Ordered SQL records, including their content hashes. */
   readonly records: ReadonlyArray<MigrationRecord>;
 }
@@ -81,4 +86,5 @@ export const applySqlMigrationSnapshot = (
     executor,
     table: migrations.table,
     records: migrations.records,
+    drizzleTable: migrations.drizzleTable,
   });

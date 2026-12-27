@@ -3,6 +3,7 @@ export {
   findForeignHistory,
   matchForeignRows,
   type ConvertedRow,
+  type DrizzleSourceOptions,
   type ForeignHistory,
 } from "./Convert.ts";
 export { detectLayout, type MigrationLayout } from "./Detect.ts";
