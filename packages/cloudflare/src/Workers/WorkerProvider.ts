@@ -83,7 +83,7 @@ import {
   type WireWorkerBinding,
   type WorkerBinding,
   type WorkerSettingsBinding,
-  holdsPlaintextKey,
+  holdsPlaintextSecret,
   toUploadBindings,
 } from "./WorkerBinding.ts";
 import { createWorkerName } from "./WorkerName.ts";
@@ -5151,11 +5151,12 @@ export const LiveWorkerProvider = () =>
           // update even when nothing else changed, so reconcile re-records
           // the immutable Worker ID.
           const legacyWorkerId = cachedWorkerId(output.workerId, output.workerName) === undefined;
-          // Records written by older releases hold `secret_key` material in
-          // plain text. The metadata hash compares secrets by value, so plan
-          // one update for reconcile to store it `Redacted`.
-          const plaintextKeyStored = oldBindings.some((binding) =>
-            binding.data.bindings?.some(holdsPlaintextKey),
+          // Records written by older releases hold `secret_text` values and
+          // `secret_key` material in plain text. The metadata hash compares
+          // secrets by value, so plan one update for reconcile to store them
+          // `Redacted`.
+          const plaintextSecretStored = oldBindings.some((binding) =>
+            binding.data.bindings?.some(holdsPlaintextSecret),
           );
           // Previews deployed by older releases recorded no namespaces, so
           // their classes' container applications never attached. Plan one
@@ -5170,7 +5171,7 @@ export const LiveWorkerProvider = () =>
               .some(({ className }) => className in (output.durableObjectNamespaces ?? {}));
           if (
             legacyWorkerId ||
-            plaintextKeyStored ||
+            plaintextSecretStored ||
             previewNamespacesMissing ||
             retirementPending ||
             domainsChanged ||

@@ -19,6 +19,7 @@ import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { isResourceState } from "alchemy/State/State";
 import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -2269,7 +2270,7 @@ export default { fetch() { return new Response("${version}"); } };
 
           // The record a `StateEncryption` writes holds neither secret.
           const address = { stack: stack.name, stage: stack.stage, fqn: "SealedSecretWorker" };
-          const sealed = yield* Effect.gen(function* () {
+          const encodeRow = Effect.gen(function* () {
             const state = yield* yield* State;
             const row = yield* state.get(address);
             expect(isResourceState(row)).toBe(true);
@@ -2279,6 +2280,7 @@ export default { fetch() { return new Response("${version}"); } };
               Layer.merge(stack.state, passphraseEncryption({ passphrase: Redacted.make("test") })),
             ),
           );
+          const sealed = yield* encodeRow;
           expect(sealed.includes(worker.workerName)).toBe(true);
           expect(sealed.includes(secret)).toBe(false);
 
@@ -2293,12 +2295,39 @@ export default { fetch() { return new Response("${version}"); } };
           });
 
           // Sealing changes nothing a plan compares: a redeploy is a noop.
-          const plan = yield* stack.plan(program);
-          expect(
-            Object.values(plan.resources).find(
-              (node) => node.resource.LogicalId === "SealedSecretWorker",
-            )?.action,
-          ).toBe("noop");
+          const action = Effect.map(
+            stack.plan(program),
+            (plan) => plan.resources.SealedSecretWorker.action,
+          );
+          expect(yield* action).toBe("noop");
+
+          // A record written before #4516 holds both secrets in plain text.
+          // The next deploy plans an update and rewrites the record.
+          yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            const row = yield* state.get(address);
+            if (!isResourceState(row)) return expect.fail("the Worker has no state record");
+            yield* state.set({
+              ...address,
+              value: {
+                ...row,
+                bindings: row.bindings.map((b) => ({
+                  ...b,
+                  data: {
+                    ...b.data,
+                    bindings: b.data.bindings?.map((item: Record<string, unknown>) =>
+                      item.type === "secret_text" ? { ...item, text: reveal(item.text) } : item,
+                    ),
+                  },
+                })),
+              },
+            });
+          }).pipe(Effect.provide(stack.state));
+          expect((yield* encodeRow).includes(secret)).toBe(true);
+          expect(yield* action).toBe("update");
+          yield* stack.deploy(program);
+          expect((yield* encodeRow).includes(secret)).toBe(false);
+          expect(yield* action).toBe("noop");
 
           yield* stack.destroy();
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
