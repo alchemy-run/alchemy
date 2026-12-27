@@ -85,9 +85,29 @@ export class Smart extends AI.Model<Smart>()("smart") {}
 export const SmartLive = AIAnthropic.Model(Smart, {
   model: "claude-opus-5-5",
   apiKey: Config.Redacted("TEAM_ANTHROPIC_API_KEY"),
-  parameters: { temperature: 0 },
+  parameters: { max_tokens: 16_000 },
 });
 ```
+
+### Prompt caching
+
+Pi and OpenCode send the whole conversation to the model on every round, and mark what Claude should cache. Each round reads what the last one sent from the cache, at a tenth of the input price or less, with nothing to set. The same goes for Claude on Amazon Bedrock with `AIAWS.Model`.
+
+What is cached lives for 5 minutes after its last use. When people take longer than that to reply, keep it for an hour with `cache_control`:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIAnthropic.Model(Smart, {
+  model: "claude-opus-5-5",
+  parameters: { cache_control: { type: "ephemeral", ttl: "1h" } },
+});
+```
+
+Writing to the cache costs twice the input price for an hour, and 1.25 times for 5 minutes. `cache_control: null` turns caching off. See Anthropic's [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
 
 ## Use OpenAI
 
@@ -137,7 +157,17 @@ export const SmartLive = AIAnthropic.Model(Smart, {
 });
 ```
 
-`contextWindow` is 128,000 tokens unless you say otherwise, `maxTokens` for one answer is 8,192, and `images` is off. `AIOpenAI.Model`, `AICloudflare.Model` and `Fast.layer`, as its second argument, take the same three.
+`contextWindow` is 128,000 tokens unless you say otherwise, and `images` is off. `maxTokens` is the most one answer may have, its thinking included, and is sent with every request. Without it a harness plans for 8,192 and the provider's own limit applies. `AIOpenAI.Model`, `AICloudflare.Model` and `Fast.layer`, as its second argument, take the same three.
+
+## How hard the model thinks
+
+A harness may also say how to answer. Pi keeps a thinking level for each conversation:
+
+```typescript
+yield* harness.createConversation({ name: "review", thinkingLevel: "high" });
+```
+
+`AIAnthropic.Model`, `AIAWS.Model` and `AIOpenAI.Model` say it the way their LLM takes it: an effort on newer Claude and OpenAI models, a thinking budget on older Claude ones. What you set in `parameters` wins over the harness.
 
 ## Use another provider
 

@@ -1,10 +1,15 @@
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import { CurrentRoundSettings, type RoundSettings } from "@alchemy.run/ai/RoundSettings";
 import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import { LanguageModel as AiLanguageModel, Tool, Toolkit } from "effect/ai";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import path from "pathe";
@@ -17,6 +22,18 @@ const main = path.resolve(import.meta.dirname, "language-model-handler.ts");
 const MODEL = "us.amazon.nova-micro-v1:0";
 // A second bound model to exercise the per-call `modelId` override.
 const LITE_MODEL = "us.amazon.nova-lite-v1:0";
+// The cheapest model that takes cache points.
+const CLAUDE_MODEL = "us.anthropic.claude-haiku-5-5";
+
+/** Longer than the 512 tokens Claude Haiku 5.5 needs to cache anything. */
+const HANDBOOK = Array.from(
+  { length: 200 },
+  (_, rule) => `Rule ${rule}: answer every question with one short word.`,
+).join("\n");
+
+// Models as a harness has them, which says how each round is to be answered.
+class Claude extends AI.Model<Claude>()("claude") {}
+class Nova extends AI.Model<Nova>()("nova") {}
 
 const GetWeather = Tool.make("get_weather", {
   description:
@@ -53,6 +70,12 @@ export default BedrockLanguageModelFunction.make(
     const model = yield* Bedrock.LanguageModel([MODEL, LITE_MODEL], {
       parameters: { maxTokens: 1024, temperature: 0.2 },
     });
+    // Its own binding: Claude Haiku 5.5 refuses a temperature.
+    const claude = yield* Bedrock.LanguageModel(CLAUDE_MODEL, { parameters: { maxTokens: 256 } });
+    const settled = {
+      claude: (yield* Claude).languageModel,
+      nova: (yield* Nova).languageModel,
+    };
 
     return {
       fetch: Effect.gen(function* () {
@@ -99,6 +122,41 @@ export default BedrockLanguageModelFunction.make(
           return yield* HttpServerResponse.json({
             text: response.text,
             finishReason: response.finishReason,
+          });
+        }
+
+        if (pathname === "/cached") {
+          // `run` makes the prefix this run's own, so its first call finds nothing cached.
+          const run = url.searchParams.get("run") ?? "";
+          const cachePoint = { bedrock: { cachePoint: { type: "default" } } };
+          const ask = AiLanguageModel.generateText({
+            prompt: [
+              { role: "system", content: `${run}\n${HANDBOOK}`, options: cachePoint },
+              { role: "user", content: "Name a colour.", options: cachePoint },
+            ],
+          }).pipe(url.searchParams.get("model") === "claude" ? Effect.provide(claude) : identity);
+          const first = yield* ask;
+          const second = yield* ask;
+          return yield* HttpServerResponse.json([
+            first.usage.inputTokens,
+            second.usage.inputTokens,
+          ]);
+        }
+
+        if (pathname === "/settled") {
+          const settings = JSON.parse(url.searchParams.get("settings") ?? "{}") as RoundSettings;
+          const response = yield* AiLanguageModel.generateText({ prompt }).pipe(
+            Effect.provideService(CurrentRoundSettings, settings),
+            Effect.provide(
+              settled[url.searchParams.get("model") === "claude" ? "claude" : "nova"].pipe(
+                Layer.orDie,
+              ),
+            ),
+          );
+          return yield* HttpServerResponse.json({
+            text: response.text,
+            finishReason: response.finishReason,
+            thought: response.content.some((part) => part.type === "reasoning"),
           });
         }
 
@@ -159,5 +217,13 @@ export default BedrockLanguageModelFunction.make(
         Effect.orDie,
       ),
     };
-  }).pipe(Effect.provide(Bedrock.LanguageModelHttp)),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Bedrock.LanguageModelHttp,
+        AIAWS.Model(Claude, { model: CLAUDE_MODEL }),
+        AIAWS.Model(Nova, { model: MODEL }),
+      ),
+    ),
+  ),
 );
