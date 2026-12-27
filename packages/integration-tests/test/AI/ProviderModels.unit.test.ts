@@ -131,6 +131,15 @@ const awsHost = Layer.mergeAll(
   FetchHttpClient.layer,
 );
 
+/** Who a request to Google Cloud is made as. */
+const gcpHost = Layer.mergeAll(
+  Layer.succeed(
+    GcpCredentials,
+    Effect.succeed({ accessToken: Redacted.make("token"), project: "acme" }),
+  ),
+  FetchHttpClient.layer,
+);
+
 describe("AI models on Anthropic and OpenAI", { tags }, () => {
   test.effect("an Anthropic model sends the id and the key read from ANTHROPIC_API_KEY", () =>
     Effect.gen(function* () {
@@ -511,18 +520,11 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
           { role: "user", content: "Hello." },
         ];
         const settings: RoundSettings = { maxTokens: 4000, reasoning: "high" };
-        const host = Layer.mergeAll(
-          Layer.succeed(
-            GcpCredentials,
-            Effect.succeed({ accessToken: Redacted.make("token"), project: "acme" }),
-          ),
-          FetchHttpClient.layer,
-        );
         const vertex = (location?: string) =>
           ask(
             Smart,
             AIGCP.AnthropicModel(Smart, { model: "claude-opus-5-5", location, parameters }).pipe(
-              Layer.provide(host),
+              Layer.provide(gcpHost),
             ),
             {},
             prompt,
@@ -550,6 +552,30 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
           `https://us-east5-aiplatform.googleapis.com${path("us-east5")}`,
         );
       }),
+  );
+
+  test.effect("an OpenAI model on Vertex AI is sent what one on OpenAI is, as the host", () =>
+    Effect.gen(function* () {
+      const asked: RoundSettings = { maxTokens: 4000, reasoning: "high" };
+      const options = { model: "gpt-6-luna", parameters: { store: false } };
+      const vertex = (location?: string) =>
+        ask(
+          Fast,
+          AIGCP.OpenAIModel(Fast, { ...options, location }).pipe(Layer.provide(gcpHost)),
+          {},
+          gptPrompt,
+          asked,
+        );
+      const [request] = yield* vertex();
+      expect(request?.body).toEqual((yield* openaiSent(options, asked)).body);
+      expect(request?.headers.authorization).toBe("Bearer token");
+      const path = (location: string) =>
+        `/v1/projects/acme/locations/${location}/publishers/openai/v1/responses`;
+      expect(request?.url).toBe(`https://aiplatform.googleapis.com${path("global")}`);
+      expect((yield* vertex("us"))[0]?.url).toBe(
+        `https://aiplatform.us.rep.googleapis.com${path("us")}`,
+      );
+    }),
   );
 
   test.effect(

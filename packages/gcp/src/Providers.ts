@@ -42,6 +42,7 @@ import { BatchPredictionJob, BatchPredictionJobProvider } from "./AIPlatform/Bat
 import { CachedContent, CachedContentProvider } from "./AIPlatform/CachedContent.ts";
 import { CancelTrainingPipelineHttp } from "./AIPlatform/CancelTrainingPipelineHttp.ts";
 import { CreateMessageHttp } from "./AIPlatform/CreateMessageHttp.ts";
+import { CreateResponseHttp } from "./AIPlatform/CreateResponseHttp.ts";
 import { CustomJob, CustomJobProvider } from "./AIPlatform/CustomJob.ts";
 import { DataLabelingJob, DataLabelingJobProvider } from "./AIPlatform/DataLabelingJob.ts";
 import {
@@ -4905,6 +4906,7 @@ const makeProviders = () =>
           RecaptchaenterpriseCreateAssessmentHttp,
           CancelTrainingPipelineHttp,
           CreateMessageHttp,
+          CreateResponseHttp,
           GenerateContentHttp,
           GetReasoningEngineHttp,
           GetSandboxEnvironmentHttp,
