@@ -129,6 +129,12 @@ export const CHILD_BUDGET: WaitBudget = { interval: "3 seconds", times: 40 };
 export const ACCOUNT_BUDGET: WaitBudget = { interval: "5 seconds", times: 180 };
 
 /**
+ * An OpenAI deployment is ready in seconds. Microsoft gives 30 seconds to 20
+ * minutes for Claude, depending on the region and model.
+ */
+export const DEPLOYMENT_BUDGET: WaitBudget = { interval: "5 seconds", times: 300 };
+
+/**
  * An account injected into a Microsoft-managed network provisions the
  * managed VNet and agent subnet with it: creates measured 5-7+ minutes,
  * deletes 22-48 minutes.
