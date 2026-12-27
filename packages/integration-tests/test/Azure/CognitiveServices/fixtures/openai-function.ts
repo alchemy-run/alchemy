@@ -142,6 +142,7 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
     yield* BatchDeployment;
 
     const createMessage = yield* Azure.CognitiveServices.AnthropicCreateMessage(account);
+    const createResponse = yield* Azure.CognitiveServices.OpenAICreateResponse(account);
     const chat = yield* Azure.CognitiveServices.OpenAICreateChatCompletion(account);
     const complete = yield* Azure.CognitiveServices.OpenAICreateCompletion(account);
     const embed = yield* Azure.CognitiveServices.OpenAICreateEmbedding(account);
@@ -197,6 +198,22 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
                 const choice = reply.choices[0];
                 const content = choice && "message" in choice ? choice.message.content : undefined;
                 return { object: reply.object, content, missing };
+              }),
+            );
+          case "/response":
+            return yield* respond(
+              Effect.gen(function* () {
+                const response = yield* createResponse({
+                  body: JSON.stringify({
+                    model: url.searchParams.get("model"),
+                    input: "Reply with exactly: pong",
+                    store: false,
+                  }),
+                });
+                const body = yield* response.body.pipe(Stream.decodeText(), Stream.mkString);
+                return response.status === 401 || response.status === 403
+                  ? yield* Effect.fail(new Error(body))
+                  : { status: response.status, body };
               }),
             );
           case "/claude":
@@ -413,6 +430,7 @@ export default class OpenAIFunction extends Azure.Functions.Function<OpenAIFunct
         Azure.CognitiveServices.OpenAICreateCompletionHttp,
         Azure.CognitiveServices.OpenAICreateEmbeddingHttp,
         Azure.CognitiveServices.OpenAICreateImageGenerationHttp,
+        Azure.CognitiveServices.OpenAICreateResponseHttp,
         Azure.CognitiveServices.OpenAICreateTranscriptionHttp,
         Azure.CognitiveServices.OpenAICreateTranslationHttp,
         Azure.CognitiveServices.OpenAIListModelsHttp,

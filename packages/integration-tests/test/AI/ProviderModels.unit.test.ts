@@ -140,6 +140,43 @@ const gcpHost = Layer.mergeAll(
   FetchHttpClient.layer,
 );
 
+/**
+ * A deployed host that signs in to Azure and holds the host name of `account`,
+ * with the scope of each token it asked for in `scopes`.
+ */
+const foundryHost = (subdomain = "acme.services.ai.azure.com") => {
+  const scopes: Array<string> = [];
+  const host = Layer.mergeAll(
+    Layer.succeed(
+      AzureCredentials,
+      Effect.succeed({
+        token: (scope: string) =>
+          Effect.sync(() => {
+            scopes.push(scope);
+            return Redacted.make("token");
+          }),
+        subscriptionId: "",
+        apiBaseUrl: "https://management.azure.com",
+      } as never),
+    ),
+    FetchHttpClient.layer,
+    // The deployed host's: it holds the account's host name, bound at deploy.
+    Layer.succeed(RuntimeContext, {
+      Type: "Azure.Functions.Function",
+      id: "Api",
+      env: {},
+      get: <T>(key: string) =>
+        Effect.succeed((key.includes("Foundry") ? subdomain : undefined) as T | undefined),
+      set: () => Effect.succeed("Foundry"),
+    }),
+  );
+  const account = Effect.succeed({
+    LogicalId: "Foundry",
+    customSubDomainName: Output.literal("acme"),
+  } as unknown as Azure.CognitiveServices.Account);
+  return { host, account, scopes, subdomain };
+};
+
 describe("AI models on Anthropic and OpenAI", { tags }, () => {
   test.effect("an Anthropic model sends the id and the key read from ANTHROPIC_API_KEY", () =>
     Effect.gen(function* () {
@@ -588,36 +625,7 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
           { role: "user", content: "Hello." },
         ];
         const settings: RoundSettings = { maxTokens: 4000, reasoning: "high" };
-        const scopes: Array<string> = [];
-        const subdomain = "acme.services.ai.azure.com";
-        const host = Layer.mergeAll(
-          Layer.succeed(
-            AzureCredentials,
-            Effect.succeed({
-              token: (scope: string) =>
-                Effect.sync(() => {
-                  scopes.push(scope);
-                  return Redacted.make("token");
-                }),
-              subscriptionId: "",
-              apiBaseUrl: "https://management.azure.com",
-            } as never),
-          ),
-          FetchHttpClient.layer,
-          // The deployed host's: it holds the account's host name, bound at deploy.
-          Layer.succeed(RuntimeContext, {
-            Type: "Azure.Functions.Function",
-            id: "Api",
-            env: {},
-            get: <T>(key: string) =>
-              Effect.succeed((key.includes("Foundry") ? subdomain : undefined) as T | undefined),
-            set: () => Effect.succeed("Foundry"),
-          }),
-        );
-        const account = Effect.succeed({
-          LogicalId: "Foundry",
-          customSubDomainName: Output.literal("acme"),
-        } as unknown as Azure.CognitiveServices.Account);
+        const { host, account, scopes, subdomain } = foundryHost();
         const foundry = (deployment?: string) =>
           ask(
             Smart,
@@ -646,6 +654,34 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
         expect(scopes).toEqual(["https://ai.azure.com/.default"]);
         // The name only says where the request goes: the settings are the model's.
         expect((yield* foundry("smart"))[0]?.body).toEqual({ ...anthropic!.body, model: "smart" });
+      }),
+    { exclusive: true },
+  );
+
+  test.effect(
+    "an OpenAI model on Azure is sent what one on OpenAI is, by its deployment's name",
+    () =>
+      Effect.gen(function* () {
+        const { host, account, scopes, subdomain } = foundryHost("acme.openai.azure.com");
+        const asked: RoundSettings = { maxTokens: 4000, reasoning: "high" };
+        const options = { model: "gpt-6-luna", parameters: { store: false } };
+        const azure = (deployment?: string) =>
+          ask(
+            Fast,
+            AIAzure.OpenAIModel(Fast, { ...options, account, deployment }).pipe(
+              Layer.provide(host),
+            ),
+            {},
+            gptPrompt,
+            asked,
+          ).pipe(runtimeMode, Effect.provide(host));
+        const [request] = yield* azure();
+        const openai = yield* openaiSent(options, asked);
+        expect(request?.body).toEqual(openai.body);
+        expect(request?.url).toBe(`https://${subdomain}/openai/v1/responses`);
+        expect(request?.headers.authorization).toBe("Bearer token");
+        expect(scopes).toEqual(["https://cognitiveservices.azure.com/.default"]);
+        expect((yield* azure("chat"))[0]?.body).toEqual({ ...openai.body, model: "chat" });
       }),
     { exclusive: true },
   );
