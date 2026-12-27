@@ -146,7 +146,80 @@ export const SmartLive = AICloudflare.AnthropicModel(Smart, {
 });
 ```
 
-Your Worker holds no Anthropic key. The gateway uses the one you [store on it](/providers/cloudflare/ai#providerkey), or your account's Unified Billing credits if it has none. Pass `apiKey: Config.Redacted("ANTHROPIC_API_KEY")` to send a key from the Worker instead.
+You choose who pays Anthropic. The gateway looks for a key on the request, then for one stored on it, then uses your account's Unified Billing credits. As written above, there is no key anywhere, and the credits pay.
+
+### Send the key from your Worker
+
+Pass `apiKey`, and the deploy binds it to your Worker as a secret:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Config from "effect/Config";
+
+export const Gateway = Cloudflare.AI.Gateway("Gateway", { collectLogs: true });
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AICloudflare.AnthropicModel(Smart, {
+  model: "claude-opus-5-5",
+  gateway: Gateway,
+  apiKey: Config.Redacted("ANTHROPIC_API_KEY"),
+});
+```
+
+### Keep the key on the gateway
+
+Leave `apiKey` out and declare a [`ProviderKey`](/providers/cloudflare/ai#providerkey). The deploy puts the key in Cloudflare's Secrets Store, where the gateway reads it, and your Worker never holds it:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+
+export const Store = Cloudflare.SecretsStore.Store("Store");
+
+export const Gateway = Effect.gen(function* () {
+  const store = yield* Store;
+  return yield* Cloudflare.AI.Gateway("Gateway", {
+    collectLogs: true,
+    storeId: store.storeId,
+  });
+});
+
+export const AnthropicKey = Effect.gen(function* () {
+  const store = yield* Store;
+  const gateway = yield* Gateway;
+  return yield* Cloudflare.AI.ProviderKey("AnthropicKey", {
+    store,
+    gatewayId: gateway.gatewayId,
+    providerSlug: "anthropic",
+    value: yield* Config.Redacted("ANTHROPIC_API_KEY"),
+  });
+});
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AICloudflare.AnthropicModel(Smart, {
+  model: "claude-opus-5-5",
+  gateway: Gateway,
+});
+```
+
+Nothing in the Worker refers to the key, so add it to your Stack yourself:
+
+```diff lang="typescript" title="alchemy.run.ts"
++import { AnthropicKey } from "./src/models.ts";
+
+ Effect.gen(function* () {
++  yield* AnthropicKey;
+   const worker = yield* Worker;
+   return { url: worker.url };
+ }),
+```
 
 ## Use OpenAI
 
