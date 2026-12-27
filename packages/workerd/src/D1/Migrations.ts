@@ -5,6 +5,7 @@ import {
   runMigrations,
   stampedOf,
   type MigrationAttributes,
+  type MigrationSource,
   type SqlExecutor,
 } from "@alchemy.run/sql/Migrations";
 import { isResolved } from "alchemy/Diff";
@@ -27,10 +28,8 @@ export interface DatabaseMigrationsTarget {
   dir: string;
   /** The table their history is kept in. */
   table?: string | undefined;
-  /** Schema holding the drizzle journal to adopt (PostgreSQL and T-SQL). */
-  drizzleSchema?: string | undefined;
-  /** Table holding the drizzle journal to adopt. */
-  drizzleTable?: string | undefined;
+  /** Migration source to adopt instead of auto-detecting. */
+  source?: MigrationSource | undefined;
 }
 
 export interface DatabaseMigrationsProps {
@@ -139,8 +138,7 @@ export const DatabaseMigrationsProvider = () =>
               migrations: {
                 dir: target.dir,
                 table: target.table,
-                drizzleSchema: target.drizzleSchema,
-                drizzleTable: target.drizzleTable,
+                source: target.source,
               },
             },
             output: output.databases[target.database],
@@ -160,8 +158,7 @@ export const DatabaseMigrationsProvider = () =>
           const input = {
             dir: target.dir,
             table: target.table,
-            drizzleSchema: target.drizzleSchema,
-            drizzleTable: target.drizzleTable,
+            source: target.source,
           };
           const prior = output?.databases[target.database];
           yield* waitUntilServed(news, target.database);

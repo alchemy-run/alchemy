@@ -236,15 +236,13 @@ describe("migrationsAttrs and stampedOf", (it) => {
         const input = {
           dir: "./migrations",
           table: "custom_table",
-          drizzleSchema: "app_migrations",
-          drizzleTable: "custom_journal",
+          source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" } as const,
         };
         const run = {
           resolved: {
             dir: "./migrations",
             table: "custom_table",
-            drizzleSchema: "app_migrations",
-            drizzleTable: "custom_journal",
+            source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" } as const,
           },
           hashes: { "0001_init.sql": "hash-1" },
         };
@@ -254,12 +252,10 @@ describe("migrationsAttrs and stampedOf", (it) => {
           migrationsTable: "custom_table",
           migrationsHashes: { "0001_init.sql": "hash-1" },
         });
-        expect("drizzleSchema" in attrs).toBe(false);
-        expect("drizzleTable" in attrs).toBe(false);
+        expect("source" in attrs).toBe(false);
         const stamped = stampedOf(attrs);
         expect(stamped).toEqual({ table: "custom_table" });
-        expect("drizzleSchema" in stamped).toBe(false);
-        expect("drizzleTable" in stamped).toBe(false);
+        expect("source" in stamped).toBe(false);
         expect(stampedOf(undefined)).toEqual({ table: undefined });
       }),
     { tags: ["unit", "local"] },
@@ -268,10 +264,10 @@ describe("migrationsAttrs and stampedOf", (it) => {
 
 describe("drizzle option validation in plan and runMigrations", (it) => {
   const blanks = [
-    { drizzleSchema: "" },
-    { drizzleSchema: "   " },
-    { drizzleTable: "" },
-    { drizzleTable: "  " },
+    { source: { tool: "drizzle", schema: "" } },
+    { source: { tool: "drizzle", schema: "   " } },
+    { source: { tool: "drizzle", table: "" } },
+    { source: { tool: "drizzle", table: "  " } },
   ] as const;
 
   for (const blank of blanks) {
@@ -339,7 +335,9 @@ describe("drizzle option validation in plan and runMigrations", (it) => {
     () =>
       Effect.gen(function* () {
         const empty = yield* writeDir({});
-        const options = { drizzleSchema: "app_migrations", drizzleTable: "custom_journal" };
+        const options = {
+          source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" } as const,
+        };
         expect(
           yield* classifyMigrationHistory({
             news: { migrations: { dir: empty, ...options } },

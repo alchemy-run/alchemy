@@ -38,7 +38,7 @@ export interface PostgresDatabaseProps {
   name?: string;
   /**
    * SQL migrations to apply on deploy. Accepts a directory path, a
-   * `Drizzle.Schema` resource, or `{ dir, table?, drizzleSchema?, drizzleTable? }`.
+   * `Drizzle.Schema` resource, or `{ dir, table?, source? }`.
    *
    * Bookkeeping lives in Alchemy's `__alchemy_migrations` table. A database
    * previously migrated by drizzle-kit or Prisma is adopted by a one-way

@@ -340,9 +340,9 @@ export interface DBInstanceProps {
   /**
    * SQL migrations to apply on deploy, once this instance is available.
    * Accepts a directory path, a `Drizzle.Schema` resource, or
-   * `{ dir, table?, drizzleSchema?, drizzleTable? }`. Supports PostgreSQL,
-   * MySQL and MariaDB engines; `drizzleSchema` applies to PostgreSQL only,
-   * while `drizzleTable` applies to all three. On an Aurora cluster member
+   * `{ dir, table?, source? }`. Supports PostgreSQL,
+   * MySQL and MariaDB engines; a drizzle `source` can set `schema` on
+   * PostgreSQL and `table` on all three. On an Aurora cluster member
    * the migrations target the cluster's database; declare them on one
    * instance per cluster (the writer).
    *

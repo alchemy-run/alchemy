@@ -149,7 +149,7 @@ const journalTable = (): FakeTable => ({ columns: drizzleColumns, rows: drizzleR
 
 describe("drizzle journal discovery on T-SQL", (it) => {
   it.effect(
-    "finds the default drizzle journal without using the reserved word schema as an alias",
+    "finds the default drizzle journal on T-SQL",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -160,7 +160,7 @@ describe("drizzle journal discovery on T-SQL", (it) => {
 
         const history = yield* findForeignHistory({
           executor: fake.executor,
-          table: "__drizzle_migrations",
+          table: "__alchemy_migrations",
           records,
         });
 
@@ -175,7 +175,7 @@ describe("drizzle journal discovery on T-SQL", (it) => {
   );
 
   it.effect(
-    "treats a drizzleTable that is the destination table in the same schema as in place",
+    "treats a source.table that is the destination table in the same schema as in place",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -188,8 +188,7 @@ describe("drizzle journal discovery on T-SQL", (it) => {
           executor: fake.executor,
           table: "custom_journal",
           records,
-          drizzleSchema: "dbo",
-          drizzleTable: "custom_journal",
+          source: { tool: "drizzle", schema: "dbo", table: "custom_journal" },
         });
 
         expect(history).toBeUndefined();
@@ -212,8 +211,7 @@ describe("drizzle journal discovery on T-SQL", (it) => {
           executor: fake.executor,
           table: "__alchemy_migrations",
           records,
-          drizzleSchema: "app_migrations",
-          drizzleTable: "custom_journal",
+          source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
         });
 
         expect(history?.tool).toBe("drizzle");
@@ -229,7 +227,7 @@ describe("drizzle journal discovery on T-SQL", (it) => {
 
 describe("drizzle journal discovery on MySQL", (it) => {
   it.effect(
-    "finds a custom drizzleTable journal",
+    "finds a custom source.table journal",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -242,7 +240,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
           executor: fake.executor,
           table: "__alchemy_migrations",
           records,
-          drizzleTable: "custom_journal",
+          source: { tool: "drizzle", table: "custom_journal" },
         });
 
         expect(history?.tool).toBe("drizzle");
@@ -256,7 +254,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
   );
 
   it.effect(
-    "fails when the configured drizzleTable journal is missing",
+    "fails when the configured source.table journal is missing",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -267,7 +265,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
             executor: fake.executor,
             table: "__alchemy_migrations",
             records,
-            drizzleTable: "missing_journal",
+            source: { tool: "drizzle", table: "missing_journal" },
           }),
         );
 
@@ -281,7 +279,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
   );
 
   it.effect(
-    "fails when the configured drizzleTable journal has an incompatible layout",
+    "fails when the configured source.table journal has an incompatible layout",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -303,7 +301,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
             executor: fake.executor,
             table: "__alchemy_migrations",
             records,
-            drizzleTable: "custom_journal",
+            source: { tool: "drizzle", table: "custom_journal" },
           }),
         );
 
@@ -319,7 +317,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
   );
 
   it.effect(
-    "rejects drizzleSchema before running any SQL",
+    "rejects a drizzle source.schema before running any SQL",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -330,7 +328,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
             executor: fake.executor,
             table: "__alchemy_migrations",
             records,
-            drizzleSchema: "custom",
+            source: { tool: "drizzle", schema: "custom" },
           }),
         );
 
@@ -344,7 +342,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
   );
 
   it.effect(
-    "treats table === drizzleTable as in place without running any SQL",
+    "treats table === source.table as in place without running any SQL",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -357,7 +355,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
           executor: fake.executor,
           table: "custom_journal",
           records,
-          drizzleTable: "custom_journal",
+          source: { tool: "drizzle", table: "custom_journal" },
         });
 
         expect(history).toBeUndefined();
@@ -367,10 +365,10 @@ describe("drizzle journal discovery on MySQL", (it) => {
   );
 
   for (const blank of [
-    { drizzleSchema: "" },
-    { drizzleSchema: "   " },
-    { drizzleTable: "" },
-    { drizzleTable: "  " },
+    { source: { tool: "drizzle", schema: "" } },
+    { source: { tool: "drizzle", schema: "   " } },
+    { source: { tool: "drizzle", table: "" } },
+    { source: { tool: "drizzle", table: "  " } },
   ] as const) {
     it.effect(
       `rejects ${JSON.stringify(blank)} before running any SQL`,
@@ -401,7 +399,7 @@ describe("drizzle journal discovery on MySQL", (it) => {
 
 describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
   it.effect(
-    "rejects drizzleSchema on GoogleSQL before running any SQL",
+    "rejects a drizzle source.schema on GoogleSQL before running any SQL",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -412,7 +410,7 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
             executor: fake.executor,
             table: "__alchemy_migrations",
             records,
-            drizzleSchema: "custom",
+            source: { tool: "drizzle", schema: "custom" },
           }),
         );
 
@@ -420,7 +418,7 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
         if (Result.isFailure(result)) {
           expect(result.failure._tag).toBe("MigrationError");
           expect(result.failure.message.toLowerCase()).toContain("spanner");
-          expect(result.failure.message).not.toContain("Use `drizzleTable`");
+          expect(result.failure.message).not.toContain("Use `source.table`");
         }
         expect(fake.statements).toEqual([]);
       }),
@@ -428,7 +426,7 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
   );
 
   it.effect(
-    "rejects drizzleTable on GoogleSQL before running any SQL",
+    "rejects a drizzle source.table on GoogleSQL before running any SQL",
     () =>
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
@@ -442,7 +440,7 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
             executor: fake.executor,
             table: "__alchemy_migrations",
             records,
-            drizzleTable: "custom_journal",
+            source: { tool: "drizzle", table: "custom_journal" },
           }),
         );
 
@@ -456,7 +454,7 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
   );
 
   it.effect(
-    "rejects drizzleTable on GoogleSQL in applyMigrations before running any SQL",
+    "rejects a drizzle source.table on GoogleSQL in applyMigrations before running any SQL",
     () =>
       Effect.gen(function* () {
         const fake = makeFakeExecutor({
@@ -469,7 +467,7 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
             resolved: {
               dir: fixturesDir,
               table: "__alchemy_migrations",
-              drizzleTable: "custom_journal",
+              source: { tool: "drizzle", table: "custom_journal" },
             },
             executor: fake.executor,
           }),
@@ -485,10 +483,10 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
   );
 
   for (const blank of [
-    { drizzleSchema: "" },
-    { drizzleSchema: "   " },
-    { drizzleTable: "" },
-    { drizzleTable: "  " },
+    { source: { tool: "drizzle", schema: "" } },
+    { source: { tool: "drizzle", schema: "   " } },
+    { source: { tool: "drizzle", table: "" } },
+    { source: { tool: "drizzle", table: "  " } },
   ] as const) {
     it.effect(
       `rejects ${JSON.stringify(blank)} on GoogleSQL before running any SQL`,
@@ -522,9 +520,9 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
       Effect.gen(function* () {
         const records = yield* readMigrationRecords(fixturesDir);
         for (const options of [
-          { drizzleSchema: "app_migrations" },
-          { drizzleTable: "custom_journal" },
-          { drizzleSchema: "app_migrations", drizzleTable: "custom_journal" },
+          { source: { tool: "drizzle", schema: "app_migrations" } },
+          { source: { tool: "drizzle", table: "custom_journal" } },
+          { source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" } },
         ] as const) {
           const fake = makeFakeExecutor({
             dialect: "postgres",
@@ -567,8 +565,7 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
             resolved: {
               dir: fixturesDir,
               table: "alchemy_migrations",
-              drizzleSchema: "app_migrations",
-              drizzleTable: "custom_journal",
+              source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
             },
             executor: fake.executor,
           }),
@@ -607,6 +604,56 @@ describe("drizzle journal discovery on GoogleSQL and Spanner", (it) => {
         if (Result.isSuccess(result)) {
           expect(result.success).toBeUndefined();
         }
+      }),
+    { tags: ["unit", "local"] },
+  );
+});
+
+describe("explicit prisma and wrangler sources", (it) => {
+  it.effect(
+    "rejects a wrangler source on non-SQLite before running any SQL",
+    () =>
+      Effect.gen(function* () {
+        const records = yield* readMigrationRecords(fixturesDir);
+        const fake = makeFakeExecutor({ dialect: "mysql" });
+        const result = yield* Effect.result(
+          findForeignHistory({
+            executor: fake.executor,
+            table: "__alchemy_migrations",
+            records,
+            source: { tool: "wrangler" },
+          }),
+        );
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure._tag).toBe("MigrationError");
+          expect(result.failure.message).toContain("SQLite");
+        }
+        expect(fake.statements).toEqual([]);
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "rejects a prisma source on GoogleSQL before running any SQL",
+    () =>
+      Effect.gen(function* () {
+        const records = yield* readMigrationRecords(fixturesDir);
+        const fake = makeFakeExecutor({ dialect: "googlesql" });
+        const result = yield* Effect.result(
+          findForeignHistory({
+            executor: fake.executor,
+            table: "__alchemy_migrations",
+            records,
+            source: { tool: "prisma" },
+          }),
+        );
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure._tag).toBe("MigrationError");
+          expect(result.failure.message.toLowerCase()).toContain("spanner");
+        }
+        expect(fake.statements).toEqual([]);
       }),
     { tags: ["unit", "local"] },
   );

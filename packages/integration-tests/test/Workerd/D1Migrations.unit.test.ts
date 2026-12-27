@@ -20,25 +20,10 @@ import * as Result from "effect/Result";
 
 type Assert<T extends true> = T;
 type D1BindingMigrations = NonNullable<WorkerBinding.D1["migrations"]>;
-type _BindingHasDrizzleSchema = Assert<
-  "drizzleSchema" extends keyof D1BindingMigrations ? true : false
->;
-type _BindingHasDrizzleTable = Assert<
-  "drizzleTable" extends keyof D1BindingMigrations ? true : false
->;
-type _TargetHasDrizzleSchema = Assert<
-  "drizzleSchema" extends keyof DatabaseMigrationsTarget ? true : false
->;
-type _TargetHasDrizzleTable = Assert<
-  "drizzleTable" extends keyof DatabaseMigrationsTarget ? true : false
->;
+type _BindingHasSource = Assert<"source" extends keyof D1BindingMigrations ? true : false>;
+type _TargetHasSource = Assert<"source" extends keyof DatabaseMigrationsTarget ? true : false>;
 type DatabaseMigrationsAttrs = NonNullable<Database["Attributes"]["migrations"]>;
-type _AttrsHasDrizzleSchema = Assert<
-  "drizzleSchema" extends keyof DatabaseMigrationsAttrs ? true : false
->;
-type _AttrsHasDrizzleTable = Assert<
-  "drizzleTable" extends keyof DatabaseMigrationsAttrs ? true : false
->;
+type _AttrsHasSource = Assert<"source" extends keyof DatabaseMigrationsAttrs ? true : false>;
 
 const fixturesDir = new URL("../SQL/Migrations/fixtures/drizzle-v1", import.meta.url).pathname;
 const describe = layer(NodeServices.layer);
@@ -99,7 +84,7 @@ const journalRows = (db: SqliteDatabase, table: string) =>
 
 describe("Workerd D1 migrations options", (it) => {
   it.effect(
-    "DatabaseProvider reconcile carries drizzleSchema and drizzleTable in migrations attrs",
+    "DatabaseProvider reconcile carries source in migrations attrs",
     () =>
       Effect.gen(function* () {
         const provider = yield* Provider<Database>("Workerd.D1.Database");
@@ -112,8 +97,7 @@ describe("Workerd D1 migrations options", (it) => {
             migrations: {
               dir: "./migrations",
               table: "custom_table",
-              drizzleSchema: "app_migrations",
-              drizzleTable: "custom_journal",
+              source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
             },
           },
           olds: undefined,
@@ -127,8 +111,7 @@ describe("Workerd D1 migrations options", (it) => {
           migrations: {
             dir: "./migrations",
             table: "custom_table",
-            drizzleSchema: "app_migrations",
-            drizzleTable: "custom_journal",
+            source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
           },
         });
       }).pipe(
@@ -146,7 +129,7 @@ describe("Workerd D1 migrations options", (it) => {
   );
 
   it.effect(
-    "DatabaseMigrationsProvider reconcile propagates drizzleTable to runMigrations",
+    "DatabaseMigrationsProvider reconcile propagates source.table to runMigrations",
     () =>
       Effect.gen(function* () {
         const db = new SqliteDatabase(":memory:");
@@ -172,7 +155,7 @@ describe("Workerd D1 migrations options", (it) => {
                 database: "app-db",
                 dir: fixturesDir,
                 table: "__alchemy_migrations",
-                drizzleTable: "my_journal",
+                source: { tool: "drizzle", table: "my_journal" },
               },
             ],
           },
@@ -203,7 +186,7 @@ describe("Workerd D1 migrations options", (it) => {
   );
 
   it.effect(
-    "DatabaseMigrationsProvider reconcile propagates drizzleSchema so SQLite rejects it",
+    "DatabaseMigrationsProvider reconcile propagates source.schema so SQLite rejects it",
     () =>
       Effect.gen(function* () {
         const db = new SqliteDatabase(":memory:");
@@ -229,8 +212,7 @@ describe("Workerd D1 migrations options", (it) => {
                   database: "app-db",
                   dir: fixturesDir,
                   table: "__alchemy_migrations",
-                  drizzleSchema: "app_migrations",
-                  drizzleTable: "my_journal",
+                  source: { tool: "drizzle", schema: "app_migrations", table: "my_journal" },
                 },
               ],
             },
@@ -244,7 +226,7 @@ describe("Workerd D1 migrations options", (it) => {
         expect(Result.isFailure(result)).toBe(true);
         if (Result.isFailure(result)) {
           expect(result.failure._tag).toBe("MigrationError");
-          expect(result.failure.message).toContain("drizzleSchema");
+          expect(result.failure.message).toContain("source.schema");
         }
         expect(
           db
@@ -263,12 +245,15 @@ describe("Workerd D1 migrations options", (it) => {
   );
 
   it.effect(
-    "DatabaseMigrationsProvider diff propagates drizzle options to plan validation",
+    "DatabaseMigrationsProvider diff propagates source options to plan validation",
     () =>
       Effect.gen(function* () {
         const hashes = yield* hashMigrations(fixturesDir);
         const provider = yield* Provider<DatabaseMigrations>("Workerd.D1.Migrations");
-        for (const blank of [{ drizzleSchema: "" }, { drizzleTable: "   " }] as const) {
+        for (const blank of [
+          { source: { tool: "drizzle", schema: "" } },
+          { source: { tool: "drizzle", table: "   " } },
+        ] as const) {
           const news = {
             url: "http://127.0.0.1:1",
             token: Redacted.make("test-token"),

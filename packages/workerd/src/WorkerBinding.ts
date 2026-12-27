@@ -1,3 +1,5 @@
+import type { MigrationSource } from "@alchemy.run/sql/Migrations";
+
 /**
  * A binding in a Worker's `env`, as workerd's own configuration has it.
  * Capabilities record these on their host Worker; the pool the Worker runs
@@ -66,8 +68,7 @@ export declare namespace WorkerBinding {
       | {
           dir: string;
           table?: string | undefined;
-          drizzleSchema?: string | undefined;
-          drizzleTable?: string | undefined;
+          source?: MigrationSource | undefined;
         }
       | undefined;
   }

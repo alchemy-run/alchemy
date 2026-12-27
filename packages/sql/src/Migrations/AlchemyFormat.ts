@@ -1,12 +1,12 @@
 import * as Effect from "effect/Effect";
 import {
   convertedRowInsertSql,
-  type DrizzleSourceOptions,
   findForeignHistory,
   matchForeignRows,
   readDrizzleV0Rows,
   toTimestampString,
-  validateDrizzleSourceOptions,
+  validateMigrationSource,
+  type MigrationSource,
 } from "./Convert.ts";
 import {
   describeRewrittenHistory,
@@ -180,20 +180,15 @@ const rebuildInPlace = (
     ]);
   });
 
-const ensureTable = (
-  options: {
-    executor: SqlExecutor;
-    table: string;
-    records: ReadonlyArray<MigrationRecord>;
-  } & DrizzleSourceOptions,
-) =>
+const ensureTable = (options: {
+  executor: SqlExecutor;
+  table: string;
+  records: ReadonlyArray<MigrationRecord>;
+  source?: MigrationSource;
+}) =>
   Effect.gen(function* () {
-    const { executor, table, records, drizzleSchema, drizzleTable } = options;
-    yield* validateDrizzleSourceOptions(
-      executor.dialect,
-      { drizzleSchema, drizzleTable },
-      executor.migrationTableId,
-    );
+    const { executor, table, records, source } = options;
+    yield* validateMigrationSource(executor.dialect, source, executor.migrationTableId);
     const shape = classifyTable(yield* tableColumns(executor, table));
     switch (shape) {
       case "absent": {
@@ -204,8 +199,7 @@ const ensureTable = (
           executor,
           table,
           records,
-          drizzleSchema,
-          drizzleTable,
+          source,
         });
         const converted = history ? yield* matchForeignRows({ history, records }) : [];
         if (converted.length > 0 && executor.transactionalDdl === false) {
@@ -395,16 +389,15 @@ const applyPending = (options: {
  * {@link NonLinearMigrationHistoryError}: fresh databases would run the
  * two in the opposite order.
  */
-export const applyAlchemyFormat = (
-  options: {
-    executor: SqlExecutor;
-    table: string;
-    records: ReadonlyArray<MigrationRecord>;
-  } & DrizzleSourceOptions,
-): Effect.Effect<void, MigrationApplyError> =>
+export const applyAlchemyFormat = (options: {
+  executor: SqlExecutor;
+  table: string;
+  records: ReadonlyArray<MigrationRecord>;
+  source?: MigrationSource;
+}): Effect.Effect<void, MigrationApplyError> =>
   Effect.gen(function* () {
-    const { executor, table, records, drizzleSchema, drizzleTable } = options;
-    yield* ensureTable({ executor, table, records, drizzleSchema, drizzleTable });
+    const { executor, table, records, source } = options;
+    yield* ensureTable({ executor, table, records, source });
     const applied = yield* appliedHistory(executor, table);
     yield* carryRenames({ executor, table, records, applied });
     const localNames = new Set(records.flatMap((record) => aliasesOf(record.name)));
@@ -460,16 +453,15 @@ export const applyAlchemyFormat = (
  * Object SQLite) where failing would take every instance down after a
  * deploy that already succeeded.
  */
-export const applyPendingAlchemyFormat = (
-  options: {
-    executor: SqlExecutor;
-    table: string;
-    records: ReadonlyArray<MigrationRecord>;
-  } & DrizzleSourceOptions,
-): Effect.Effect<void, MigrationError | MigrationHistoryConflictError> =>
+export const applyPendingAlchemyFormat = (options: {
+  executor: SqlExecutor;
+  table: string;
+  records: ReadonlyArray<MigrationRecord>;
+  source?: MigrationSource;
+}): Effect.Effect<void, MigrationError | MigrationHistoryConflictError> =>
   Effect.gen(function* () {
-    const { executor, table, records, drizzleSchema, drizzleTable } = options;
-    yield* ensureTable({ executor, table, records, drizzleSchema, drizzleTable });
+    const { executor, table, records, source } = options;
+    yield* ensureTable({ executor, table, records, source });
     const applied = yield* appliedHistory(executor, table);
     yield* carryRenames({ executor, table, records, applied });
     yield* applyPending({ executor, table, records, applied });

@@ -92,9 +92,9 @@ export type DatabaseProps = {
   deletionPolicy?: DatabaseDeletionPolicy;
   /**
    * SQL migrations to apply on deploy, once the database exists. Accepts a
-   * directory path, a `{ dir, table?, drizzleSchema?, drizzleTable? }` object,
-   * or a `Drizzle.Schema` output. `drizzleSchema` applies to PostgreSQL
-   * only; `drizzleTable` applies to PostgreSQL and MySQL. Only pending
+   * directory path, a `{ dir, table?, source? }` object,
+   * or a `Drizzle.Schema` output. A drizzle `source` can set `schema` on
+   * PostgreSQL and `table` on PostgreSQL and MySQL. Only pending
    * migrations run; editing or removing an applied file fails the deploy.
    * PostgreSQL and MySQL instances only.
    *

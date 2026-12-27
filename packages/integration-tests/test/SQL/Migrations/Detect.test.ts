@@ -144,32 +144,29 @@ plainDescribe("resolveMigrations", { tags: ["local"] }, () => {
       const input = normalizeMigrationsInput({
         dir: "./migrations",
         table: "custom_table",
-        drizzleSchema: "app_migrations",
-        drizzleTable: "custom_journal",
+        source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
       });
       expect(resolveMigrations({ input, stamped: { table: "stamped_table" } })).toEqual({
         dir: "./migrations",
         table: "custom_table",
-        drizzleSchema: "app_migrations",
-        drizzleTable: "custom_journal",
+        source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" },
       });
       const defaulted = resolveMigrations({
         input: normalizeMigrationsInput("./migrations"),
         stamped: { table: "stamped_table" },
       });
       expect(defaulted).toEqual({ dir: "./migrations", table: "stamped_table" });
-      expect("drizzleSchema" in defaulted).toBe(false);
-      expect("drizzleTable" in defaulted).toBe(false);
+      expect("source" in defaulted).toBe(false);
       const schemaOnly = resolveMigrations({
-        input: { dir: "./migrations", drizzleSchema: "app_migrations" },
+        input: { dir: "./migrations", source: { tool: "drizzle", schema: "app_migrations" } },
         stamped: {},
       });
       expect(schemaOnly).toEqual({
         dir: "./migrations",
         table: "__alchemy_migrations",
-        drizzleSchema: "app_migrations",
+        source: { tool: "drizzle", schema: "app_migrations" },
       });
-      expect("drizzleTable" in schemaOnly).toBe(false);
+      expect("table" in schemaOnly.source!).toBe(false);
     },
     { tags: ["unit"] },
   );
@@ -206,8 +203,7 @@ plainDescribe("normalizeMigrationsInput", { tags: ["local"] }, () => {
       const input = {
         dir: "./migrations",
         table: "custom_table",
-        drizzleSchema: "app_migrations",
-        drizzleTable: "custom_journal",
+        source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" } as const,
       };
       expect(normalizeMigrationsInput(input)).toEqual(input);
       expect(migrationsInputOf({ migrations: input })).toEqual(input);

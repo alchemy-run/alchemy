@@ -79,8 +79,8 @@ export type DatabaseProps = {
   jurisdiction?: Jurisdiction;
   /**
    * SQL migrations to apply on deploy. Accepts a directory path, a
-   * `Drizzle.Schema` resource, or a `{ dir, table?, drizzleTable? }` object
-   * (see `MigrationsInput`; `drizzleSchema` does not apply to SQLite).
+   * `Drizzle.Schema` resource, or a `{ dir, table?, source? }` object
+   * (see `MigrationsInput`; a drizzle `schema` does not apply to SQLite).
    *
    * Bookkeeping always lives in Alchemy's `__alchemy_migrations` table. A
    * database previously migrated with `drizzle-kit migrate` or

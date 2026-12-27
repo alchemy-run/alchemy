@@ -8,7 +8,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ALCHEMY_DEFAULT_TABLE } from "./AlchemyFormat.ts";
-import { validateDrizzleSourceOptionNames } from "./Convert.ts";
+import { validateMigrationSource, type MigrationSource } from "./Convert.ts";
 import {
   SqlMigrationsRuntime,
   type SqlMigrationSnapshot,
@@ -25,11 +25,11 @@ export type SqlMigrationsInput =
       /** Applied-migrations table. Defaults to `__alchemy_migrations`. */
       readonly table?: string;
       /**
-       * Custom drizzle journal table to adopt on SQLite — drizzle's
-       * `migrationsTable`. Defaults to `__drizzle_migrations`. Durable
-       * Objects run SQLite, so `drizzleSchema` does not apply.
+       * Migration source to adopt on SQLite. Durable Objects run SQLite, so
+       * a drizzle source can name a custom `table` but not `schema`; Prisma
+       * and wrangler sources are also supported.
        */
-      readonly drizzleTable?: string;
+      readonly source?: MigrationSource;
     };
 
 /** The hosting Worker a snapshot is exported onto during construction. */
@@ -48,18 +48,18 @@ export const captureSqlMigrations = Effect.fn("SqlMigrations.capture")(function*
   const {
     dir,
     table = ALCHEMY_DEFAULT_TABLE,
-    drizzleTable,
+    source,
   } = typeof input === "string" ? { dir: input } : input;
-  yield* validateDrizzleSourceOptionNames({ drizzleTable }).pipe(Effect.orDie);
+  yield* validateMigrationSource("sqlite", source).pipe(Effect.orDie);
   const key = `alchemy:sql-migrations:${JSON.stringify(
-    drizzleTable === undefined ? [dir, table] : [dir, table, drizzleTable],
+    source === undefined ? [dir, table] : [dir, table, source],
   )}`;
   if (!globalThis.__ALCHEMY_RUNTIME__) {
     const { readMigrationRecords } = yield* Effect.promise(() => import("./Records.ts"));
     const snapshot: SqlMigrationSnapshot = {
       _tag: "Cloudflare.SqlMigrations",
       table,
-      ...(drizzleTable === undefined ? {} : { drizzleTable }),
+      ...(source === undefined ? {} : { source }),
       records: yield* readMigrationRecords(dir).pipe(Effect.orDie),
     };
     yield* (yield* host).export(key, { kind: "sqlMigrations", snapshot });

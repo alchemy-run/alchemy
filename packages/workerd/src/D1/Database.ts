@@ -1,4 +1,8 @@
-import { migrationsInputOf, type MigrationsInput } from "@alchemy.run/sql/Migrations";
+import {
+  migrationsInputOf,
+  type MigrationSource,
+  type MigrationsInput,
+} from "@alchemy.run/sql/Migrations";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -15,7 +19,7 @@ export interface DatabaseProps {
   name?: string;
   /**
    * SQL migrations to apply on deploy: a directory of `.sql` files (flat,
-   * drizzle-kit or Prisma layouts), `{ dir, table?, drizzleTable? }`, or a
+   * drizzle-kit or Prisma layouts), `{ dir, table?, source? }`, or a
    * `Drizzle.Schema`.
    *
    * The pool that serves the database applies them once its nodes are
@@ -23,8 +27,9 @@ export interface DatabaseProps {
    * the database's `__alchemy_migrations` table. A file that was applied
    * can't be edited or removed.
    *
-   * On D1's SQLite, `drizzleTable` names a custom Drizzle journal table to
-   * adopt; `drizzleSchema` does not apply to SQLite.
+   * On D1's SQLite, `source` can select a custom Drizzle journal table
+   * (`{ tool: "drizzle", table }`) or a Prisma/wrangler journal; a drizzle
+   * `schema` does not apply to SQLite.
    */
   migrations?: MigrationsInput;
 }
@@ -40,8 +45,7 @@ export interface Database extends Resource<
       | {
           dir: string;
           table?: string | undefined;
-          drizzleSchema?: string | undefined;
-          drizzleTable?: string | undefined;
+          source?: MigrationSource | undefined;
         }
       | undefined;
   },
@@ -136,12 +140,7 @@ export const DatabaseProvider = () =>
                 : {
                     dir: migrations.dir,
                     table: migrations.table,
-                    ...(migrations.drizzleSchema === undefined
-                      ? {}
-                      : { drizzleSchema: migrations.drizzleSchema }),
-                    ...(migrations.drizzleTable === undefined
-                      ? {}
-                      : { drizzleTable: migrations.drizzleTable }),
+                    ...(migrations.source === undefined ? {} : { source: migrations.source }),
                   },
           };
         }),

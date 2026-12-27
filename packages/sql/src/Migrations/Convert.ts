@@ -54,77 +54,97 @@ const qualify = (table: string, dialect: SqlExecutor["dialect"], schema?: string
 /** Where a drizzle journal to adopt lives, when it isn't at drizzle's default location. */
 export interface DrizzleSourceOptions {
   /** drizzle's `migrationsSchema` (PostgreSQL and T-SQL). */
-  drizzleSchema?: string;
+  schema?: string;
   /**
    * drizzle's `migrationsTable` (PostgreSQL, T-SQL, MySQL, and SQLite;
    * drizzle does not support GoogleSQL or Cloud Spanner).
    */
-  drizzleTable?: string;
+  table?: string;
 }
+
+/** The migration tool whose journal to adopt. */
+export type MigrationSource =
+  | ({ tool: "drizzle" } & DrizzleSourceOptions)
+  | { tool: "prisma" }
+  | { tool: "wrangler" };
 
 /** Dialects where drizzle keeps its journal in a schema of its own. */
 const hasDrizzleJournalSchema = (dialect: SqlExecutor["dialect"]) =>
   dialect === "postgres" || dialect === "tsql";
 
 /**
- * Reject a drizzle journal location whose names are blank, before any SQL
- * runs. Valid names are kept exactly as given, since quoted identifiers are
+ * Reject a migration source whose names are blank, before any SQL runs.
+ * Valid names are kept exactly as given, since quoted identifiers are
  * case-sensitive.
  */
-export const validateDrizzleSourceOptionNames = (
-  options: DrizzleSourceOptions,
+export const validateMigrationSourceNames = (
+  source: MigrationSource | undefined,
 ): Effect.Effect<void, MigrationError> =>
   Effect.gen(function* () {
-    const { drizzleSchema, drizzleTable } = options;
-    if (drizzleSchema !== undefined && drizzleSchema.trim().length === 0) {
+    if (source?.tool !== "drizzle") return;
+    if (source.schema !== undefined && source.schema.trim().length === 0) {
       return yield* new MigrationError({
-        message: "`drizzleSchema` must name the schema holding the drizzle journal; it is blank.",
+        message: "`source.schema` must name the schema holding the drizzle journal; it is blank.",
       });
     }
-    if (drizzleTable !== undefined && drizzleTable.trim().length === 0) {
+    if (source.table !== undefined && source.table.trim().length === 0) {
       return yield* new MigrationError({
-        message: "`drizzleTable` must name the drizzle journal table; it is blank.",
+        message: "`source.table` must name the drizzle journal table; it is blank.",
       });
     }
   });
 
 /**
- * Reject a drizzle journal location that cannot name a journal, before any
- * SQL runs: a blank `drizzleSchema` or `drizzleTable`; explicit drizzle
- * options on Cloud Spanner, which drizzle does not support; a
- * `drizzleSchema` on a dialect where drizzle has no journal schema
- * (anything but PostgreSQL and T-SQL); or any explicit drizzle option on
- * GoogleSQL (Cloud Spanner), which drizzle does not support.
+ * Reject a migration source that cannot name a journal on this target,
+ * before any SQL runs: blank drizzle names; a drizzle source on Cloud
+ * Spanner/GoogleSQL, which drizzle does not support; a drizzle `schema` on
+ * a dialect where drizzle has no journal schema (anything but PostgreSQL
+ * and T-SQL); a Prisma source on Cloud Spanner/GoogleSQL; or a wrangler
+ * source on anything but SQLite.
  */
-export const validateDrizzleSourceOptions = (
+export const validateMigrationSource = (
   dialect: SqlExecutor["dialect"],
-  options: DrizzleSourceOptions,
+  source: MigrationSource | undefined,
   migrationTableId?: SqlExecutor["migrationTableId"],
 ): Effect.Effect<void, MigrationError> =>
   Effect.gen(function* () {
-    yield* validateDrizzleSourceOptionNames(options);
-    const { drizzleSchema, drizzleTable } = options;
-    if (
-      migrationTableId === "spanner" &&
-      (drizzleSchema !== undefined || drizzleTable !== undefined)
-    ) {
-      return yield* new MigrationError({
-        message:
-          "Drizzle does not support Cloud Spanner, so `drizzleSchema` and `drizzleTable` cannot be used on Spanner. " +
-          "Remove them to adopt history from another source or start fresh.",
-      });
+    yield* validateMigrationSourceNames(source);
+    if (source === undefined) return;
+    if (source.tool === "drizzle") {
+      if (migrationTableId === "spanner") {
+        return yield* new MigrationError({
+          message:
+            "Drizzle does not support Cloud Spanner, so a drizzle migration source cannot be used on Spanner. " +
+            "Remove `source` to adopt history from another source or start fresh.",
+        });
+      }
+      if (dialect === "googlesql") {
+        return yield* new MigrationError({
+          message:
+            "Drizzle does not support Cloud Spanner, so a drizzle migration source cannot be used on GoogleSQL.",
+        });
+      }
+      if (source.schema !== undefined && !hasDrizzleJournalSchema(dialect)) {
+        return yield* new MigrationError({
+          message:
+            "`source.schema` only applies to dialects where drizzle keeps its journal in a schema " +
+            `(PostgreSQL and T-SQL), not ${dialect}. Use \`source.table\` to name a custom drizzle journal table.`,
+        });
+      }
+      return;
     }
-    if (dialect === "googlesql" && (drizzleSchema !== undefined || drizzleTable !== undefined)) {
-      return yield* new MigrationError({
-        message:
-          "Drizzle does not support Cloud Spanner, so `drizzleSchema` and `drizzleTable` cannot be used on GoogleSQL.",
-      });
+    if (source.tool === "prisma") {
+      if (migrationTableId === "spanner" || dialect === "googlesql") {
+        return yield* new MigrationError({
+          message:
+            "Prisma does not support Cloud Spanner, so a prisma migration source cannot be used here.",
+        });
+      }
+      return;
     }
-    if (drizzleSchema !== undefined && !hasDrizzleJournalSchema(dialect)) {
+    if (dialect !== "sqlite") {
       return yield* new MigrationError({
-        message:
-          "`drizzleSchema` only applies to dialects where drizzle keeps its journal in a schema " +
-          `(PostgreSQL and T-SQL), not ${dialect}. Use \`drizzleTable\` to name a custom drizzle journal table.`,
+        message: `Wrangler migrations only apply to SQLite, not ${dialect}.`,
       });
     }
   });
@@ -149,6 +169,172 @@ const destinationSchema = (executor: SqlExecutor) =>
           }),
         );
 
+const findDrizzleHistory = (options: {
+  executor: SqlExecutor;
+  table: string;
+  records: ReadonlyArray<MigrationRecord>;
+  source: DrizzleSourceOptions;
+}): Effect.Effect<ForeignHistory | undefined, MigrationError> =>
+  Effect.gen(function* () {
+    const { executor, table, records, source } = options;
+    const dialect = executor.dialect;
+    const supportsSchema = hasDrizzleJournalSchema(dialect);
+    const sourceSchema = supportsSchema ? (source.schema ?? "drizzle") : undefined;
+    const sourceTable = source.table ?? "__drizzle_migrations";
+    const sameTable =
+      sourceTable === table &&
+      (!supportsSchema || sourceSchema === (yield* destinationSchema(executor)));
+    if (sameTable) return undefined;
+    const columns = yield* tableColumns(executor, sourceTable, sourceSchema);
+    const drizzleShape = classifyTable(columns);
+    const sourceName = sourceSchema ? `${sourceSchema}.${sourceTable}` : sourceTable;
+    if (drizzleShape === "drizzle-v0") {
+      return {
+        tool: "drizzle" as const,
+        source: sourceName,
+        rows: yield* readDrizzleV0Rows({
+          executor,
+          from: qualify(sourceTable, dialect, sourceSchema),
+          records,
+        }),
+      };
+    }
+    if (drizzleShape === "drizzle-shaped") {
+      const rows = yield* executor.query(
+        `SELECT hash, created_at, name, applied_at FROM ${qualify(sourceTable, dialect, sourceSchema)} ORDER BY id;`,
+      );
+      const unnamed = rows.filter((row) => row.name === null || row.name === undefined).length;
+      if (unnamed > 0) {
+        return yield* new MigrationError({
+          message:
+            `Drizzle journal "${sourceName}" has ${unnamed} row(s) with no migration name, so it is not a valid drizzle journal. ` +
+            "Check `source.schema` and `source.table`.",
+        });
+      }
+      return {
+        tool: "drizzle" as const,
+        source: sourceName,
+        rows: rows.map((row) => ({
+          name: String(row.name),
+          hash: row.hash === null || row.hash === undefined ? undefined : scalarText(row.hash),
+          createdAtMillis:
+            row.created_at === null || row.created_at === undefined
+              ? undefined
+              : Number(row.created_at),
+          appliedAt: toTimestampString(row.applied_at),
+        })),
+      };
+    }
+    return yield* new MigrationError({
+      message:
+        drizzleShape === "absent"
+          ? `Configured drizzle journal "${sourceName}" does not exist, so its history cannot be adopted. ` +
+            "Check `source.schema` and `source.table`, or remove `source` to look for a journal at drizzle's default location."
+          : `Configured drizzle journal "${sourceName}" has an unrecognized column layout, so it is not a drizzle journal. ` +
+            "Check `source.schema` and `source.table`.",
+    });
+  });
+
+const findPrismaHistory = (options: {
+  executor: SqlExecutor;
+  table: string;
+  explicit: boolean;
+}): Effect.Effect<ForeignHistory | undefined, MigrationError> =>
+  Effect.gen(function* () {
+    const { executor, table, explicit } = options;
+    const dialect = executor.dialect;
+    if (table === "_prisma_migrations") return undefined;
+    const columns = yield* tableColumns(executor, "_prisma_migrations");
+    const names = new Set(columns.map((c) => c.name));
+    if (!(names.has("migration_name") && names.has("checksum"))) {
+      if (explicit) {
+        return yield* new MigrationError({
+          message:
+            columns.length === 0
+              ? `Configured prisma journal "_prisma_migrations" does not exist, so its history cannot be adopted.`
+              : `Configured prisma journal "_prisma_migrations" has an unrecognized column layout, so it is not a prisma journal.`,
+        });
+      }
+      return undefined;
+    }
+    const rows = yield* executor.query(
+      `SELECT migration_name, checksum, started_at, finished_at, rolled_back_at FROM ${quoteIdentifier("_prisma_migrations", dialect)};`,
+    );
+    const failed = rows.filter(
+      (row) =>
+        (row.finished_at === null || row.finished_at === undefined) &&
+        (row.rolled_back_at === null || row.rolled_back_at === undefined),
+    );
+    if (failed.length > 0) {
+      return yield* new MigrationError({
+        message:
+          `_prisma_migrations records ${failed.length} failed migration(s) ` +
+          `(${failed.map((r) => String(r.migration_name)).join(", ")}). ` +
+          `Repair them with "prisma migrate resolve" before migrating this ` +
+          `database's bookkeeping to Alchemy.`,
+      });
+    }
+    return {
+      tool: "prisma" as const,
+      source: "_prisma_migrations",
+      rows: rows
+        .filter(
+          (row) =>
+            row.finished_at !== null &&
+            row.finished_at !== undefined &&
+            (row.rolled_back_at === null || row.rolled_back_at === undefined),
+        )
+        .map((row) => ({
+          name: String(row.migration_name),
+          hash:
+            row.checksum === null || row.checksum === undefined
+              ? undefined
+              : scalarText(row.checksum),
+          createdAtMillis: timestampPrefixMillis(String(row.migration_name)),
+          appliedAt: toTimestampString(row.finished_at),
+        })),
+    };
+  });
+
+const findWranglerHistory = (options: {
+  executor: SqlExecutor;
+  table: string;
+  explicit: boolean;
+}): Effect.Effect<ForeignHistory | undefined, MigrationError> =>
+  Effect.gen(function* () {
+    const { executor, table, explicit } = options;
+    const dialect = executor.dialect;
+    if (dialect !== "sqlite" || table === "d1_migrations") return undefined;
+    const shape = classifyTable(yield* tableColumns(executor, "d1_migrations"));
+    if (shape === "wrangler" || shape === "legacy-alchemy" || shape === "legacy-2col") {
+      const nameExpr = shape === "legacy-2col" ? "id" : "name";
+      const rows = yield* executor.query(
+        `SELECT ${nameExpr} AS name, applied_at FROM ${quoteIdentifier("d1_migrations", dialect)} ORDER BY id;`,
+      );
+      return {
+        tool: shape === "wrangler" ? ("wrangler" as const) : ("legacy-alchemy" as const),
+        source: "d1_migrations",
+        rows: rows
+          .filter((row) => row.name !== null && row.name !== undefined)
+          .map((row) => ({
+            name: String(row.name),
+            hash: undefined,
+            createdAtMillis: timestampPrefixMillis(String(row.name)),
+            appliedAt: toTimestampString(row.applied_at),
+          })),
+      };
+    }
+    if (explicit) {
+      return yield* new MigrationError({
+        message:
+          shape === "absent"
+            ? `Configured wrangler journal "d1_migrations" does not exist, so its history cannot be adopted.`
+            : `Configured wrangler journal "d1_migrations" has an unrecognized column layout, so it is not a wrangler journal.`,
+      });
+    }
+    return undefined;
+  });
+
 /**
  * Discover applied-migration history left behind by the tool a user is
  * migrating FROM — drizzle-kit, Prisma, or wrangler — so it can be copied
@@ -161,15 +347,14 @@ const destinationSchema = (executor: SqlExecutor) =>
  *   and T-SQL) — drizzle's columns are Alchemy's columns, so rows copy
  *   verbatim. A drizzle-orm 0.x table records no name: each row is matched
  *   to a local record as drizzle-orm 1.0 upgrades that table (see
- *   `readDrizzleV0Rows`). `drizzleSchema` (PostgreSQL and T-SQL) and
- *   `drizzleTable` (PostgreSQL, T-SQL, MySQL, and SQLite) name a journal
- *   drizzle kept elsewhere (its `migrationsSchema` / `migrationsTable`);
- *   then only that journal is read, and a missing or incompatible one
- *   fails with `MigrationError` instead of falling back to the default
- *   location, Prisma, or wrangler. Drizzle does not support Cloud Spanner,
- *   so explicit drizzle options are rejected there. A journal that is the
- *   resolved Alchemy table itself is not foreign: it is adopted in place,
- *   and when that table does not exist yet it is created and the
+ *   `readDrizzleV0Rows`). A `source` of `{ tool: "drizzle", schema?, table? }`
+ *   names a journal drizzle kept elsewhere (its `migrationsSchema` /
+ *   `migrationsTable`); then only that journal is read, and a missing or
+ *   incompatible one fails with `MigrationError` instead of falling back
+ *   to the default location, Prisma, or wrangler. Drizzle does not support
+ *   Cloud Spanner, so a drizzle source is rejected there. A journal that
+ *   is the resolved Alchemy table itself is not foreign: it is adopted in
+ *   place, and when that table does not exist yet it is created and the
  *   migrations are applied (fresh bootstrap).
  * - prisma: `_prisma_migrations` — `migration_name`/`checksum` map to
  *   `name`/`hash` (both are sha256 of `migration.sql`). A failed migration
@@ -178,63 +363,69 @@ const destinationSchema = (executor: SqlExecutor) =>
  *   skipped.
  * - wrangler (sqlite): `d1_migrations` in wrangler's shape — names carry
  *   over; hashes backfill from local records.
+ *
+ * When `source` is omitted, all three are probed in that order, except that
+ * a destination table named `__drizzle_migrations` is treated as the
+ * drizzle journal itself. When `source` is set, only the selected tool is
+ * considered and a missing or incompatible journal fails with
+ * `MigrationError`.
  */
-export const findForeignHistory = (
-  options: {
-    executor: SqlExecutor;
-    /** The resolved Alchemy table — a source with this name is not foreign. */
-    table: string;
-    /** The local records, which name a drizzle-orm 0.x table's rows. */
-    records: ReadonlyArray<MigrationRecord>;
-  } & DrizzleSourceOptions,
-): Effect.Effect<ForeignHistory | undefined, MigrationError> =>
+export const findForeignHistory = (options: {
+  executor: SqlExecutor;
+  /** The resolved Alchemy table — a source with this name is not foreign. */
+  table: string;
+  /** The local records, which name a drizzle-orm 0.x table's rows. */
+  records: ReadonlyArray<MigrationRecord>;
+  /** Adopt from this tool's journal instead of auto-detecting. */
+  source?: MigrationSource;
+}): Effect.Effect<ForeignHistory | undefined, MigrationError> =>
   Effect.gen(function* () {
-    const { executor, table, records, drizzleSchema, drizzleTable } = options;
+    const { executor, table, records, source } = options;
+    yield* validateMigrationSource(executor.dialect, source, executor.migrationTableId);
     const dialect = executor.dialect;
-    yield* validateDrizzleSourceOptions(
-      dialect,
-      { drizzleSchema, drizzleTable },
-      executor.migrationTableId,
-    );
-    const explicit = drizzleSchema !== undefined || drizzleTable !== undefined;
-    const supportsSchema = hasDrizzleJournalSchema(dialect);
+
+    if (source !== undefined) {
+      if (source.tool === "drizzle") {
+        return yield* findDrizzleHistory({ executor, table, records, source });
+      }
+      if (source.tool === "prisma") {
+        return yield* findPrismaHistory({ executor, table, explicit: true });
+      }
+      return yield* findWranglerHistory({ executor, table, explicit: true });
+    }
 
     // drizzle
-    const sourceSchema = supportsSchema ? (drizzleSchema ?? "drizzle") : undefined;
-    const sourceTable = drizzleTable ?? "__drizzle_migrations";
-    const sameTable =
-      sourceTable === table &&
-      (!supportsSchema || sourceSchema === (yield* destinationSchema(executor)));
-    if (!sameTable) {
-      const columns = yield* tableColumns(executor, sourceTable, sourceSchema);
+    const drizzleSchema = hasDrizzleJournalSchema(dialect) ? "drizzle" : undefined;
+    if (table !== "__drizzle_migrations") {
+      const columns = yield* tableColumns(executor, "__drizzle_migrations", drizzleSchema);
       const drizzleShape = classifyTable(columns);
-      const source = sourceSchema ? `${sourceSchema}.${sourceTable}` : sourceTable;
+      const sourceName = drizzleSchema
+        ? `${drizzleSchema}.__drizzle_migrations`
+        : "__drizzle_migrations";
       if (drizzleShape === "drizzle-v0") {
         return {
           tool: "drizzle" as const,
-          source,
+          source: sourceName,
           rows: yield* readDrizzleV0Rows({
             executor,
-            from: qualify(sourceTable, dialect, sourceSchema),
+            from: qualify("__drizzle_migrations", dialect, drizzleSchema),
             records,
           }),
         };
       }
       if (drizzleShape === "drizzle-shaped") {
         const rows = yield* executor.query(
-          `SELECT hash, created_at, name, applied_at FROM ${qualify(sourceTable, dialect, sourceSchema)} ORDER BY id;`,
+          `SELECT hash, created_at, name, applied_at FROM ${qualify("__drizzle_migrations", dialect, drizzleSchema)} ORDER BY id;`,
         );
         const unnamed = rows.filter((row) => row.name === null || row.name === undefined).length;
         if (unnamed > 0) {
           return yield* new MigrationError({
-            message:
-              `Drizzle journal "${source}" has ${unnamed} row(s) with no migration name, so it is not a valid drizzle journal. ` +
-              "Check `drizzleSchema` and `drizzleTable`.",
+            message: `Drizzle journal "${sourceName}" has ${unnamed} row(s) with no migration name, so it is not a valid drizzle journal.`,
           });
         }
         return {
           tool: "drizzle" as const,
-          source,
+          source: sourceName,
           rows: rows.map((row) => ({
             name: String(row.name),
             hash: row.hash === null || row.hash === undefined ? undefined : scalarText(row.hash),
@@ -246,91 +437,16 @@ export const findForeignHistory = (
           })),
         };
       }
-      if (explicit) {
-        return yield* new MigrationError({
-          message:
-            drizzleShape === "absent"
-              ? `Configured drizzle journal "${source}" does not exist, so its history cannot be adopted. ` +
-                "Check `drizzleSchema` and `drizzleTable`, or remove them to look for a journal at drizzle's default location."
-              : `Configured drizzle journal "${source}" has an unrecognized column layout, so it is not a drizzle journal. ` +
-                "Check `drizzleSchema` and `drizzleTable`.",
-        });
-      }
-    }
-
-    // An explicitly named journal is the only source considered.
-    if (explicit) {
-      return undefined;
     }
 
     // prisma
-    if (table !== "_prisma_migrations") {
-      const columns = yield* tableColumns(executor, "_prisma_migrations");
-      const names = new Set(columns.map((c) => c.name));
-      if (names.has("migration_name") && names.has("checksum")) {
-        const rows = yield* executor.query(
-          `SELECT migration_name, checksum, started_at, finished_at, rolled_back_at FROM ${quoteIdentifier("_prisma_migrations", dialect)};`,
-        );
-        const failed = rows.filter(
-          (row) =>
-            (row.finished_at === null || row.finished_at === undefined) &&
-            (row.rolled_back_at === null || row.rolled_back_at === undefined),
-        );
-        if (failed.length > 0) {
-          return yield* new MigrationError({
-            message:
-              `_prisma_migrations records ${failed.length} failed migration(s) ` +
-              `(${failed.map((r) => String(r.migration_name)).join(", ")}). ` +
-              `Repair them with "prisma migrate resolve" before migrating this ` +
-              `database's bookkeeping to Alchemy.`,
-          });
-        }
-        return {
-          tool: "prisma" as const,
-          source: "_prisma_migrations",
-          rows: rows
-            .filter(
-              (row) =>
-                row.finished_at !== null &&
-                row.finished_at !== undefined &&
-                (row.rolled_back_at === null || row.rolled_back_at === undefined),
-            )
-            .map((row) => ({
-              name: String(row.migration_name),
-              hash:
-                row.checksum === null || row.checksum === undefined
-                  ? undefined
-                  : scalarText(row.checksum),
-              createdAtMillis: timestampPrefixMillis(String(row.migration_name)),
-              appliedAt: toTimestampString(row.finished_at),
-            })),
-        };
-      }
-    }
+    const prisma = yield* findPrismaHistory({ executor, table, explicit: false });
+    if (prisma !== undefined) return prisma;
 
     // wrangler / pre-registry Alchemy on D1 (which shared the
     // d1_migrations name — covers state-lost adoption of old deploys)
-    if (dialect === "sqlite" && table !== "d1_migrations") {
-      const shape = classifyTable(yield* tableColumns(executor, "d1_migrations"));
-      if (shape === "wrangler" || shape === "legacy-alchemy" || shape === "legacy-2col") {
-        const nameExpr = shape === "legacy-2col" ? "id" : "name";
-        const rows = yield* executor.query(
-          `SELECT ${nameExpr} AS name, applied_at FROM ${quoteIdentifier("d1_migrations", dialect)} ORDER BY id;`,
-        );
-        return {
-          tool: shape === "wrangler" ? ("wrangler" as const) : ("legacy-alchemy" as const),
-          source: "d1_migrations",
-          rows: rows
-            .filter((row) => row.name !== null && row.name !== undefined)
-            .map((row) => ({
-              name: String(row.name),
-              hash: undefined,
-              createdAtMillis: timestampPrefixMillis(String(row.name)),
-              appliedAt: toTimestampString(row.applied_at),
-            })),
-        };
-      }
-    }
+    const wrangler = yield* findWranglerHistory({ executor, table, explicit: false });
+    if (wrangler !== undefined) return wrangler;
 
     return undefined;
   });

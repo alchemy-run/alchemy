@@ -167,7 +167,7 @@ export type InstanceProps = {
   /**
    * SQL migrations to apply on deploy, once this instance is ready.
    * PRIMARY instances only. Accepts a directory path, a
-   * `{ dir, table?, drizzleSchema?, drizzleTable? }` object, or a
+   * `{ dir, table?, source? }` object, or a
    * `Drizzle.Schema` output. Only pending migrations run;
    * editing or removing an applied file fails the deploy.
    *

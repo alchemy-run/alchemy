@@ -36,9 +36,9 @@ export type DatabaseProps = {
   /**
    * SQL migrations to apply on every deploy, for PostgreSQL and MySQL
    * clusters: a directory of `.sql` files (flat, drizzle-kit or Prisma
-   * layout), `{ dir, table?, drizzleSchema?, drizzleTable? }`, or a Drizzle
-   * schema. `drizzleSchema` applies to PostgreSQL only; `drizzleTable`
-   * applies to PostgreSQL and MySQL. Bookkeeping lives in Alchemy's
+   * layout), `{ dir, table?, source? }`, or a Drizzle
+   * schema. A drizzle `source` can set `schema` on PostgreSQL and `table`
+   * on PostgreSQL and MySQL. Bookkeeping lives in Alchemy's
    * `__alchemy_migrations` table. They run as the cluster's `doadmin` user
    * over its public endpoint, so the deploying machine must be allowed by
    * the cluster's trusted sources.

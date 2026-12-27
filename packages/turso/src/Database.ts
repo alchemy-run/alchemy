@@ -129,8 +129,8 @@ export interface DatabaseProps {
   allowedAwsVpcIds?: string[];
   /**
    * SQL migrations to apply on deploy. Accepts a directory path, a
-   * `Drizzle.Schema` resource, or `{ dir, table?, drizzleTable? }` (see
-   * `MigrationsInput`; `drizzleSchema` does not apply to SQLite).
+   * `Drizzle.Schema` resource, or `{ dir, table?, source? }` (see
+   * `MigrationsInput`; a drizzle `schema` does not apply to SQLite).
    *
    * Bookkeeping lives in Alchemy's `__alchemy_migrations` table. A database
    * previously migrated by drizzle-kit is adopted by a one-way conversion on

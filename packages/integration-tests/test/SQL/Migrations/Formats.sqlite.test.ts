@@ -1200,6 +1200,170 @@ describe("one-way conversion from foreign tables", (it) => {
   );
 });
 
+describe("explicit migration source selection", (it) => {
+  it.effect(
+    "adopts only the selected prisma journal when drizzle and wrangler journals coexist",
+    () =>
+      Effect.gen(function* () {
+        const db = new Database(":memory:");
+        const prismaRecords = yield* readDrizzleDirRecords(fixture("prisma"));
+        db.run(
+          `CREATE TABLE _prisma_migrations (
+           id TEXT PRIMARY KEY,
+           checksum TEXT NOT NULL,
+           finished_at TEXT,
+           migration_name TEXT NOT NULL,
+           logs TEXT,
+           rolled_back_at TEXT,
+           started_at TEXT NOT NULL,
+           applied_steps_count INTEGER NOT NULL DEFAULT 0
+         );`,
+        );
+        db.run(
+          `INSERT INTO _prisma_migrations (id, checksum, finished_at, migration_name, started_at, applied_steps_count)
+           VALUES ('a', '${prismaRecords[0].hash}', '2024-01-01 00:00:01', '20240101000000_init', '2024-01-01 00:00:00', 1);`,
+        );
+        db.run(
+          "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);",
+        );
+        db.run(
+          "INSERT INTO d1_migrations (name, applied_at) VALUES ('0001_users.sql', '2024-01-01 00:00:00');",
+        );
+        db.run(
+          "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text, created_at numeric, name text, applied_at TEXT);",
+        );
+        db.run(
+          "INSERT INTO __drizzle_migrations (hash, created_at, name) VALUES ('other', 1704067200000, '20240102000000_add_posts');",
+        );
+
+        const executor = makeSqliteExecutor(db);
+        yield* applyAlchemyFormat({
+          executor,
+          table: "__alchemy_migrations",
+          records: prismaRecords.slice(0, 1),
+          source: { tool: "prisma" },
+        });
+
+        const rows = migrationRows(db);
+        expect(rows.map((r) => r.name)).toEqual(["20240101000000_init"]);
+        expect(rows[0].hash).toBe(prismaRecords[0].hash);
+        expect(
+          (
+            db.query("SELECT COUNT(*) AS n FROM _prisma_migrations;").all() as Array<{ n: number }>
+          )[0].n,
+        ).toBe(1);
+        expect(
+          (db.query("SELECT COUNT(*) AS n FROM d1_migrations;").all() as Array<{ n: number }>)[0].n,
+        ).toBe(1);
+        expect(
+          (
+            db.query("SELECT COUNT(*) AS n FROM __drizzle_migrations;").all() as Array<{
+              n: number;
+            }>
+          )[0].n,
+        ).toBe(1);
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "adopts only the selected wrangler journal when a prisma journal coexists",
+    () =>
+      Effect.gen(function* () {
+        const db = new Database(":memory:");
+        db.run(
+          "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);",
+        );
+        db.run(
+          "INSERT INTO d1_migrations (name, applied_at) VALUES ('0001_users.sql', '2024-01-01 00:00:00');",
+        );
+        db.run(
+          `CREATE TABLE _prisma_migrations (
+           id TEXT PRIMARY KEY,
+           checksum TEXT NOT NULL,
+           finished_at TEXT,
+           migration_name TEXT NOT NULL,
+           logs TEXT,
+           rolled_back_at TEXT,
+           started_at TEXT NOT NULL,
+           applied_steps_count INTEGER NOT NULL DEFAULT 0
+         );`,
+        );
+        db.run(
+          `INSERT INTO _prisma_migrations (id, checksum, finished_at, migration_name, started_at, applied_steps_count)
+           VALUES ('a', 'other', '2024-01-01 00:00:01', '20240101000000_init', '2024-01-01 00:00:00', 1);`,
+        );
+
+        const executor = makeSqliteExecutor(db);
+        const records = yield* readFlatRecords(fixture("flat"));
+        yield* applyAlchemyFormat({
+          executor,
+          table: "__alchemy_migrations",
+          records,
+          source: { tool: "wrangler" },
+        });
+
+        expect(migrationRows(db).map((r) => r.name)).toEqual(["0001_users.sql", "0002_posts.sql"]);
+        expect(
+          (
+            db.query("SELECT COUNT(*) AS n FROM _prisma_migrations;").all() as Array<{ n: number }>
+          )[0].n,
+        ).toBe(1);
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "fails when an explicitly selected prisma journal is missing",
+    () =>
+      Effect.gen(function* () {
+        const db = new Database(":memory:");
+        const executor = makeSqliteExecutor(db);
+        const records = yield* readFlatRecords(fixture("flat"));
+        const result = yield* Effect.result(
+          applyAlchemyFormat({
+            executor,
+            table: "__alchemy_migrations",
+            records,
+            source: { tool: "prisma" },
+          }),
+        );
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure._tag).toBe("MigrationError");
+          expect(result.failure.message).toContain("_prisma_migrations");
+        }
+        expect(tableNames(db)).not.toContain("__alchemy_migrations");
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "fails when an explicitly selected wrangler journal is missing",
+    () =>
+      Effect.gen(function* () {
+        const db = new Database(":memory:");
+        const executor = makeSqliteExecutor(db);
+        const records = yield* readFlatRecords(fixture("flat"));
+        const result = yield* Effect.result(
+          applyAlchemyFormat({
+            executor,
+            table: "__alchemy_migrations",
+            records,
+            source: { tool: "wrangler" },
+          }),
+        );
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure._tag).toBe("MigrationError");
+          expect(result.failure.message).toContain("d1_migrations");
+        }
+        expect(tableNames(db)).not.toContain("__alchemy_migrations");
+      }),
+    { tags: ["unit", "local"] },
+  );
+});
+
 describe("registry apply", (it) => {
   it.effect(
     "keys directory-layout dirs by directory name",

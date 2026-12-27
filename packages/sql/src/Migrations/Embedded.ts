@@ -10,6 +10,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { applyPendingAlchemyFormat } from "./AlchemyFormat.ts";
+import type { MigrationSource } from "./Convert.ts";
 import { MigrationError, type MigrationRecord, type SqlExecutor } from "./Format.ts";
 import { inlineSqlParams } from "./Utils.ts";
 
@@ -20,10 +21,11 @@ export interface SqlMigrationSnapshot {
   /** The per-instance applied-migrations table. */
   readonly table: string;
   /**
-   * Custom drizzle journal table to adopt on SQLite, when the journal is
-   * not at drizzle's default `__drizzle_migrations` location.
+   * Migration source to adopt on SQLite, when the journal is not at the
+   * default location. Durable Objects run SQLite, so only `table` applies
+   * to a drizzle source.
    */
-  readonly drizzleTable?: string;
+  readonly source?: MigrationSource;
   /** Ordered SQL records, including their content hashes. */
   readonly records: ReadonlyArray<MigrationRecord>;
 }
@@ -86,5 +88,5 @@ export const applySqlMigrationSnapshot = (
     executor,
     table: migrations.table,
     records: migrations.records,
-    drizzleTable: migrations.drizzleTable,
+    source: migrations.source,
   });
