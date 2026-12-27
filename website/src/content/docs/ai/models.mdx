@@ -309,6 +309,27 @@ export const FastLive = AIAWS.OpenAIModel(Fast, {
 
 There is no key: requests are signed with an IAM role that may call this model alone. See [Models on Bedrock](/aws/bedrock/models#use-openais-api-for-gpt).
 
+## Use OpenAI through Cloudflare AI Gateway
+
+`AICloudflare.OpenAIModel` sends each request to OpenAI through an [AI Gateway](/cloudflare/ai/ai-gateway). It takes the same `parameters` as `AIOpenAI.Model`, and needs `@effect/ai-openai` too:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export const Gateway = Cloudflare.AI.Gateway("Gateway", { collectLogs: true });
+
+export class Fast extends AI.Model<Fast>()("fast") {}
+
+export const FastLive = AICloudflare.OpenAIModel(Fast, {
+  model: "gpt-6-luna",
+  gateway: Gateway,
+});
+```
+
+As written, your account's Unified Billing credits pay OpenAI. To use a key of your own, [send it from your Worker](#send-the-key-from-your-worker) with `apiKey: Config.Redacted("OPENAI_API_KEY")`, or [keep it on the gateway](#keep-the-key-on-the-gateway) in a `ProviderKey` whose `providerSlug` is `"openai"`.
+
 ## Say what the LLM can take
 
 A harness plans a conversation around the LLM's limits: how much context it accepts, how long one answer may be, and whether it reads images. Say them on the Layer, beside the LLM they describe:
