@@ -1,6 +1,6 @@
 ---
 title: Vertex AI
-description: Call Gemini on Vertex AI from Cloud Run with the GenerateContent binding — no API key, just the service's own identity.
+description: Call Gemini and Claude on Vertex AI from Cloud Run — no API key, just the service's own identity.
 ---
 
 `GCP.AIPlatform.GenerateContent` binds a Gemini model to your service.
@@ -82,6 +82,38 @@ the caller instead of a bare 500:
   Effect.orDie,
 )
 ```
+
+## Call Claude
+
+Vertex AI also hosts Anthropic's Claude. Enable the model for your project in [Model Garden](https://console.cloud.google.com/vertex-ai/model-garden) first, which has you accept Anthropic's terms.
+
+In an [AI process](/ai/processes), back a [model](/ai/models) with it:
+
+```typescript
+import * as AI from "@alchemy.run/ai";
+import * as AIGCP from "@alchemy.run/ai/GCP";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIGCP.AnthropicModel(Smart, { model: "claude-opus-5-5" });
+```
+
+`GCP.AIPlatform.CreateMessage` is the binding under it. It takes a request as Anthropic's Messages API does and returns the HTTP response, so any Anthropic client can sit on top:
+
+```typescript
+// init
+const createMessage = yield* GCP.AIPlatform.CreateMessage("claude-haiku-5-5");
+
+// runtime
+const { status, body } = yield* createMessage({
+  body: JSON.stringify({
+    max_tokens: 1024,
+    messages: [{ role: "user", content: prompt }],
+  }),
+});
+```
+
+Both grant the service `roles/aiplatform.user`, the same role as Gemini.
 
 ## Keep it private
 
