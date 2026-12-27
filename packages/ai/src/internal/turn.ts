@@ -6,7 +6,12 @@
  */
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
-import { EngineTurnFailed, type EngineValues, type HarnessError } from "../Harness.ts";
+import {
+  type EngineTurnError,
+  EngineTurnFailed,
+  type EngineValues,
+  type HarnessError,
+} from "../Harness.ts";
 import type { ModelService } from "../Model.ts";
 import { storedAs } from "../Process.ts";
 import { messageOf } from "./HostTools.ts";
@@ -24,8 +29,8 @@ import { messageOf } from "./HostTools.ts";
 export const throughModel =
   (model: ModelService | undefined, values: EngineValues, conversationId: string) =>
   <A, R>(
-    step: Effect.Effect<A, EngineTurnFailed | HarnessError, R>,
-  ): Effect.Effect<A, EngineTurnFailed | HarnessError, R | RuntimeContext> =>
+    step: Effect.Effect<A, EngineTurnError | HarnessError, R>,
+  ): Effect.Effect<A, EngineTurnError | HarnessError, R | RuntimeContext> =>
     model === undefined
       ? step
       : Effect.flatMap(storedAs(values, conversationId), (as) =>
@@ -36,10 +41,12 @@ export const throughModel =
                 typeof cause === "object" &&
                 cause !== null &&
                 "_tag" in cause &&
-                (cause._tag === "HarnessError" || cause._tag === "EngineTurnFailed")
-                  ? (cause as EngineTurnFailed | HarnessError)
+                (cause._tag === "HarnessError" ||
+                  cause._tag === "EngineTurnFailed" ||
+                  cause._tag === "EngineTurnCancelled" ||
+                  cause._tag === "EngineMaxTurnRequests")
+                  ? (cause as EngineTurnError | HarnessError)
                   : new EngineTurnFailed({
-                      stopReason: "error",
                       message: `The model's middleware refused the turn: ${messageOf(cause)}`,
                     }),
               ),

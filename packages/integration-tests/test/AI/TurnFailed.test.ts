@@ -19,12 +19,20 @@ class Hosted extends AI.Process<Hosted>()("Hosted", {}) {}
 
 /** What a caller of `prompt` sees: the reply, or the failure's tag and fields. */
 const seen = <R>(
-  prompt: Effect.Effect<AI.Reply, AI.NotStarted | AI.TurnFailed | AI.HarnessError, R>,
+  prompt: Effect.Effect<
+    AI.Reply,
+    AI.NotStarted | AI.TurnFailed | AI.TurnCancelled | AI.MaxTurnRequests | AI.HarnessError,
+    R
+  >,
 ) =>
   prompt.pipe(
     Effect.catchTags({
-      TurnFailed: ({ _tag, process, key, stopReason, message }) =>
-        Effect.succeed({ _tag, process, key, stopReason, message }),
+      TurnFailed: ({ _tag, process, key, message }) =>
+        Effect.succeed({ _tag, process, key, message }),
+      TurnCancelled: ({ _tag, process, key, message }) =>
+        Effect.succeed({ _tag, process, key, message }),
+      MaxTurnRequests: ({ _tag, process, key, message }) =>
+        Effect.succeed({ _tag, process, key, message }),
       HarnessError: ({ _tag, message }) => Effect.succeed({ _tag, message }),
     }),
   );
@@ -84,7 +92,6 @@ describe("AI: how a prompt's turn ends, on Pi", { tags: ["unit", "provider:pi"] 
         _tag: "TurnFailed",
         process: "Helper",
         key: "a",
-        stopReason: "error",
       });
       const { stopReason, error } = yield* session.status;
       expect({ stopReason, message: error }).toEqual({
@@ -123,10 +130,9 @@ describe("AI: how a prompt's turn ends, on Pi", { tags: ["unit", "provider:pi"] 
       yield* working(session);
       yield* session.interrupt;
       expect(yield* Fiber.join(waiting)).toEqual({
-        _tag: "TurnFailed",
+        _tag: "TurnCancelled",
         process: "Helper",
         key: "a",
-        stopReason: "cancelled",
         message: "The turn was interrupted.",
       });
     }).pipe(Effect.provide(pi(Stream.never))),
@@ -139,7 +145,7 @@ describe("AI: how a prompt's turn ends, on Pi", { tags: ["unit", "provider:pi"] 
       yield* working(session);
       const second = yield* Effect.forkChild(seen(session.prompt("Two")));
       expect(yield* Fiber.join(first)).toMatchObject({ text: "first" });
-      expect(yield* Fiber.join(second)).toMatchObject({ _tag: "TurnFailed", stopReason: "error" });
+      expect(yield* Fiber.join(second)).toMatchObject({ _tag: "TurnFailed" });
     }).pipe(
       Effect.provide(
         pi(Stream.unwrap(Effect.as(Effect.sleep("300 millis"), says("first"))), fails),
@@ -156,7 +162,7 @@ describe("AI: how a prompt's turn ends, on Pi", { tags: ["unit", "provider:pi"] 
       });
       const failed = yield* Effect.flip(session.prompt("Two"));
       expect(failed).toBeInstanceOf(AI.TurnFailed);
-      expect(failed).toMatchObject({ process: "Hosted", key: "a", stopReason: "error" });
+      expect(failed).toMatchObject({ process: "Hosted", key: "a" });
       expect((failed as AI.TurnFailed).message).toBe((yield* session.status).error!);
     }).pipe(
       Effect.provide(
@@ -237,12 +243,11 @@ describe("AI: how a prompt's turn ends, on Claude Code", { tags: ["unit"] }, () 
         _tag: "TurnFailed",
         process: "Helper",
         key: "a",
-        stopReason: "error",
         message: "Claude Code: API Error: Connection refused",
       });
       expect(
         yield* prompted(prints({ type: "result", subtype: "error_max_turns", is_error: true })),
-      ).toMatchObject({ _tag: "TurnFailed", stopReason: "max_turn_requests" });
+      ).toMatchObject({ _tag: "MaxTurnRequests" });
     }),
   );
 
@@ -264,8 +269,7 @@ describe("AI: how a prompt's turn ends, on Claude Code", { tags: ["unit"] }, () 
       yield* Effect.sleep("200 millis");
       yield* session.interrupt;
       expect(yield* Fiber.join(waiting)).toMatchObject({
-        _tag: "TurnFailed",
-        stopReason: "cancelled",
+        _tag: "TurnCancelled",
       });
     }).pipe(
       Effect.provide(

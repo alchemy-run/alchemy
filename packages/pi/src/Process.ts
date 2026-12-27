@@ -1,4 +1,7 @@
 import {
+  EngineMaxTurnRequests,
+  EngineTurnCancelled,
+  type EngineTurnError,
   EngineTurnFailed,
   HarnessError,
   makeHarness,
@@ -49,19 +52,20 @@ const failed = (error: PiError | NotOnHarness | ConversationNotFound) =>
   });
 
 /** A message Pi settled without an answer: why, in Pi's own words where it has some. */
-const unanswered = (reason: string, detail: unknown) => {
-  const stopReason = stopOfFailure(reason);
-  return new EngineTurnFailed({
-    stopReason,
-    message:
-      stopReason === "cancelled"
-        ? "The turn was interrupted."
-        : stopReason === "max_turn_requests"
-          ? `The turn ran out of tool rounds${typeof detail === "string" ? ` (${detail})` : ""}.`
-          : typeof detail === "string"
-            ? detail
-            : `Pi ended the turn without an answer (${reason}).`,
-  });
+const unanswered = (reason: string, detail: unknown): EngineTurnError => {
+  const said = typeof detail === "string" ? detail : undefined;
+  switch (stopOfFailure(reason)) {
+    case "cancelled":
+      return new EngineTurnCancelled({ message: "The turn was interrupted." });
+    case "max_turn_requests":
+      return new EngineMaxTurnRequests({
+        message: `The turn ran out of tool rounds${said === undefined ? "" : ` (${said})`}.`,
+      });
+    case "error":
+      return new EngineTurnFailed({
+        message: said ?? `Pi ended the turn without an answer (${reason}).`,
+      });
+  }
 };
 
 /** The text of a message's content: a string, or its text parts. */

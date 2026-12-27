@@ -1,4 +1,6 @@
 import {
+  EngineTurnCancelled,
+  type EngineTurnError,
   EngineTurnFailed,
   HarnessError,
   makeHarness,
@@ -33,7 +35,7 @@ const failed = (error: OpenCodeError | NotOnHarness) =>
 /** A prompt OpenCode did not answer in full: the part of an answer it has, or how it failed. */
 const unanswered = (
   error: OpenCodeError | NotOnHarness,
-): Effect.Effect<AiReply, EngineTurnFailed | HarnessError> => {
+): Effect.Effect<AiReply, EngineTurnError | HarnessError> => {
   if (error._tag === "NotOnHarness" || error.outcome === undefined) {
     return error.pipe(failed, Effect.fail);
   }
@@ -42,10 +44,9 @@ const unanswered = (
     return Effect.succeed({ text: error.text ?? "", stopReason: "max_tokens" });
   }
   return Effect.fail(
-    new EngineTurnFailed({
-      stopReason: error.outcome === "interrupted" ? "cancelled" : "error",
-      message: error.message,
-    }),
+    error.outcome === "interrupted"
+      ? new EngineTurnCancelled({ message: error.message })
+      : new EngineTurnFailed({ message: error.message }),
   );
 };
 

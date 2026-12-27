@@ -19,7 +19,7 @@ export const stoppingCases = (options: {
 }) => {
   const { test, call, process } = options;
   test(
-    "a prompt whose turn is stopped fails with TurnFailed, and the session goes on",
+    "a prompt whose turn is stopped fails with TurnCancelled, and the session goes on",
     Effect.gen(function* () {
       const session = `stopping-${process.toLowerCase()}`;
       yield* call(`${process}/delete`, { session });
@@ -29,10 +29,9 @@ export const stoppingCases = (options: {
         next: "Run this command: echo next-$((6*7))",
       })) as { readonly stopped: unknown; readonly next: unknown };
       expect(stopped).toMatchObject({
-        _tag: "TurnFailed",
+        _tag: "TurnCancelled",
         process,
         key: session,
-        stopReason: "cancelled",
       });
       expect(next).toMatchObject({ stopReason: "end_turn" });
       expect((next as { readonly text: string }).text).toContain("next-42");

@@ -437,7 +437,7 @@ for (const harness of ["pi", "opencode"] as const) {
       );
 
       test(
-        "a prompt whose turn is stopped fails, and says it was cancelled",
+        "a prompt whose turn is stopped fails with TurnCancelled",
         Effect.gen(function* () {
           const waiting = yield* Effect.forkChild(
             call(`${harness}/Waiter/paused-2/fail`, {
@@ -457,10 +457,9 @@ for (const harness of ["pi", "opencode"] as const) {
           yield* call(`${harness}/Waiter/paused-2/interrupt`);
           const { messages } = yield* Fiber.join(waiting);
           expect(JSON.parse(messages!)).toMatchObject({
-            _tag: "TurnFailed",
+            _tag: "TurnCancelled",
             process: "Waiter",
             key: "paused-2",
-            stopReason: "cancelled",
           });
         }),
         { timeout: 180_000 },

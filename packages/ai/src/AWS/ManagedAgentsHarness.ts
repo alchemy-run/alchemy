@@ -18,6 +18,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as CodingToolTags from "../CodingTools.ts";
 import {
+  EngineTurnCancelled,
+  type EngineTurnError,
   EngineTurnFailed,
   grantsOf,
   HarnessError,
@@ -190,7 +192,7 @@ const endsTurn = (event: Event): boolean =>
 const replyOf = (
   events: ReadonlyArray<Event>,
   anchor: string | undefined,
-): Effect.Effect<Reply, EngineTurnFailed> => {
+): Effect.Effect<Reply, EngineTurnError> => {
   let turn: ReadonlyArray<Event> = [];
   let current: Array<Event> = [];
   for (const event of events.slice(events.findIndex((event) => event.id === anchor) + 1)) {
@@ -201,13 +203,12 @@ const replyOf = (
     if (ran || turn.length === 0) turn = current;
     current = [];
   }
-  const failure = (stopReason: EngineTurnFailed["stopReason"], message: string) =>
-    Effect.fail(new EngineTurnFailed({ stopReason, message: `Claude Managed Agents: ${message}` }));
+  const why = (message: string) => ({ message: `Claude Managed Agents: ${message}` });
   // The service ends an interrupted turn as it does an answered one. An
   // interrupt before the turn's message was for an idle session.
   const interrupted = turn.findLastIndex((event) => event.type === "user.interrupt");
   if (interrupted > turn.findLastIndex((event) => event.type === "user.message")) {
-    return failure("cancelled", "the turn was interrupted");
+    return Effect.fail(new EngineTurnCancelled(why("the turn was interrupted")));
   }
   const end = turn.at(-1);
   const reason = end === undefined ? undefined : stopReason(end).type;
@@ -224,9 +225,10 @@ const replyOf = (
         text: said === undefined ? "" : textOf(said.content),
         stopReason: "end_turn",
       })
-    : failure(
-        "error",
-        str(error?.message) || `the turn ended with ${reason ?? end?.type ?? "no answer"}`,
+    : Effect.fail(
+        new EngineTurnFailed(
+          why(str(error?.message) || `the turn ended with ${reason ?? end?.type ?? "no answer"}`),
+        ),
       );
 };
 
@@ -593,8 +595,9 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
       const store = (text: string, sent: Parameters<typeof submit>[1]) =>
         submit(text, sent).pipe(
           Effect.asVoid,
-          Effect.catchTag("EngineTurnFailed", ({ message }) =>
-            Effect.fail(new HarnessError({ message })),
+          Effect.catchTag(
+            ["EngineTurnFailed", "EngineTurnCancelled", "EngineMaxTurnRequests"],
+            ({ message }) => Effect.fail(new HarnessError({ message })),
           ),
         );
 

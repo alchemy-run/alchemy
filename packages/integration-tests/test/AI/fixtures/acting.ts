@@ -103,7 +103,7 @@ export const tellerRoutes = Effect.gen(function* () {
     const asked = (
       ask: Effect.Effect<
         AI.Reply,
-        AI.HarnessError | AI.NotStarted | AI.TurnFailed,
+        AI.HarnessError | AI.NotStarted | AI.TurnFailed | AI.TurnCancelled | AI.MaxTurnRequests,
         Alchemy.RuntimeContext
       >,
     ) => {

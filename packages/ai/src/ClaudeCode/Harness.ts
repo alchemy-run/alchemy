@@ -19,6 +19,9 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as CodingToolTags from "../CodingTools.ts";
 import {
+  EngineMaxTurnRequests,
+  EngineTurnCancelled,
+  type EngineTurnError,
   EngineTurnFailed,
   grantsOf,
   HarnessError,
@@ -221,7 +224,7 @@ interface Pending {
   readonly id: string;
   readonly text: string;
   readonly model: AnyModel | undefined;
-  readonly done: Deferred.Deferred<Reply, EngineTurnFailed | HarnessError>;
+  readonly done: Deferred.Deferred<Reply, EngineTurnError | HarnessError>;
 }
 
 const engine = (options: EngineOptions, harness: HarnessOptions) =>
@@ -551,8 +554,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         ].join(" ");
         // Stopped, Claude Code ends with an error or with no result at all, or
         // the command that ran it is killed with it.
-        const stopped = new EngineTurnFailed({
-          stopReason: "cancelled",
+        const stopped = new EngineTurnCancelled({
           message: "The turn was interrupted.",
         });
         if (state.interrupted) return yield* stopped;
@@ -587,10 +589,10 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         });
         if (answer.is_error === true || answer.subtype?.startsWith("error") === true) {
           if (state.interrupted) return yield* stopped;
-          return yield* new EngineTurnFailed({
-            stopReason: answer.subtype === "error_max_turns" ? "max_turn_requests" : "error",
-            message: `Claude Code: ${answer.result ?? answer.errors?.join("\n") ?? answer.subtype ?? "failed"}`,
-          });
+          const message = `Claude Code: ${answer.result ?? answer.errors?.join("\n") ?? answer.subtype ?? "failed"}`;
+          return yield* answer.subtype === "error_max_turns"
+            ? new EngineMaxTurnRequests({ message })
+            : new EngineTurnFailed({ message });
         }
         return {
           text: answer.result ?? "",
@@ -621,7 +623,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         const known =
           sent?.requestId === undefined ? undefined : state.requests.get(sent.requestId);
         if (known !== undefined) return known;
-        const done = yield* Deferred.make<Reply, EngineTurnFailed | HarnessError>();
+        const done = yield* Deferred.make<Reply, EngineTurnError | HarnessError>();
         if (sent?.requestId !== undefined) state.requests.set(sent.requestId, done);
         state.queue.push({
           id: sent?.requestId ?? `queued-${sequence++}`,

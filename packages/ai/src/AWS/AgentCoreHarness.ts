@@ -20,6 +20,9 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as CodingToolTags from "../CodingTools.ts";
 import {
+  EngineMaxTurnRequests,
+  EngineTurnCancelled,
+  type EngineTurnError,
   EngineTurnFailed,
   grantsOf,
   HarnessError,
@@ -92,20 +95,19 @@ interface Said {
 }
 
 /** The answer of a turn whose last message stopped for `stop`, or how the turn failed. */
-const ended = (text: string, stop: string | undefined): Effect.Effect<Reply, EngineTurnFailed> => {
-  const failure = (stopReason: EngineTurnFailed["stopReason"], message: string) =>
-    Effect.fail(new EngineTurnFailed({ stopReason, message: `AgentCore harness: ${message}` }));
+const ended = (text: string, stop: string | undefined): Effect.Effect<Reply, EngineTurnError> => {
+  const why = (message: string) => ({ message: `AgentCore harness: ${message}` });
   switch (stop) {
     case undefined:
-      return failure("error", "the turn ended without an answer");
+      return Effect.fail(new EngineTurnFailed(why("the turn ended without an answer")));
     case "malformed_model_output":
     case "malformed_tool_use":
     case "timeout_exceeded":
-      return failure("error", `the turn ended with ${stop}`);
+      return Effect.fail(new EngineTurnFailed(why(`the turn ended with ${stop}`)));
     case "max_iterations_exceeded":
-      return failure("max_turn_requests", "the turn ran out of iterations");
+      return Effect.fail(new EngineMaxTurnRequests(why("the turn ran out of iterations")));
     case "interrupted":
-      return failure("cancelled", "the turn was interrupted");
+      return Effect.fail(new EngineTurnCancelled(why("the turn was interrupted")));
     case "max_tokens":
     case "max_output_tokens_exceeded":
     case "model_context_window_exceeded":
@@ -159,7 +161,7 @@ interface Pending {
   readonly id: string;
   readonly text: string;
   readonly model: AnyModel | undefined;
-  readonly done: Deferred.Deferred<Reply, EngineTurnFailed | HarnessError>;
+  readonly done: Deferred.Deferred<Reply, EngineTurnError | HarnessError>;
 }
 
 const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions) =>
@@ -346,7 +348,6 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
                 event.internalServerException;
               if (refused !== undefined) {
                 return yield* new EngineTurnFailed({
-                  stopReason: "error",
                   message: `AgentCore harness: ${plain(refused.message)}`,
                 });
               }
@@ -467,8 +468,7 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
             },
           ];
         }
-        return yield* new EngineTurnFailed({
-          stopReason: "max_turn_requests",
+        return yield* new EngineMaxTurnRequests({
           message: `AgentCore harness: the turn called the host's tools ${MAX_STEPS} times without an answer`,
         });
       });
@@ -486,8 +486,7 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
             next.done,
             exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)
               ? Effect.fail(
-                  new EngineTurnFailed({
-                    stopReason: "cancelled",
+                  new EngineTurnCancelled({
                     message: "The turn was interrupted.",
                   }),
                 )
@@ -505,7 +504,7 @@ const engine = (invoke: Invoke, command: RuntimeCommand, options: EngineOptions)
         const known =
           sent?.requestId === undefined ? undefined : state.requests.get(sent.requestId);
         if (known !== undefined) return known;
-        const done = yield* Deferred.make<Reply, EngineTurnFailed | HarnessError>();
+        const done = yield* Deferred.make<Reply, EngineTurnError | HarnessError>();
         if (sent?.requestId !== undefined) {
           state.requests.set(sent.requestId, done);
           // Another host, or this one before it restarted, already ran it.

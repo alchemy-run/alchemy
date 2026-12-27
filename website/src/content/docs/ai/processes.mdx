@@ -80,18 +80,22 @@ yield* research.get("parser").send("Also check the tests.", { requestId: "commen
 
 ## Handle a turn that fails
 
-When the turn ends without an answer, `prompt` fails with `TurnFailed`:
+When the turn ends without an answer, `prompt` fails with a tag that says why:
 
 ```typescript
 const session = research.get("parser");
 
 const text = yield* session.prompt("Where is the parser?").pipe(
   Effect.map((reply) => reply.text),
-  Effect.catchTag("TurnFailed", (turn) => Effect.succeed(`I couldn't finish: ${turn.message}`)),
+  Effect.catchTags({
+    TurnFailed: (turn) => Effect.succeed(`I couldn't finish: ${turn.message}`),
+    TurnCancelled: () => Effect.succeed("Stopped."),
+    MaxTurnRequests: () => Effect.succeed("Ran out of steps. Say 'continue' to go on."),
+  }),
 );
 ```
 
-Its `stopReason` is `error` when the model failed, `cancelled` when the turn was [interrupted](#steer-withdraw-and-interrupt), and `max_turn_requests` when it ran out of tool rounds. The session keeps its transcript, so you can prompt it again. `HarnessError` is the other failure: the harness itself could not run the request.
+`TurnFailed` is a model that failed, `TurnCancelled` a turn that was [interrupted](#steer-withdraw-and-interrupt), and `MaxTurnRequests` one that ran out of tool rounds. The session keeps its transcript, so you can prompt it again. `HarnessError` is the other failure: the harness itself could not run the request.
 
 An answer that was cut short is still a reply. The reply's `stopReason` is `end_turn` for a whole answer, `max_tokens` for one that was cut short, and `refusal` for a model that would not go on:
 

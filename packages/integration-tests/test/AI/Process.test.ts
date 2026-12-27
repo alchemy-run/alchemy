@@ -998,7 +998,7 @@ describe("AI.Process on Pi: a model that fails", { tags: ["unit", "provider:pi"]
         return yield* (yield* Helper).get("a").prompt("Hello");
       }).pipe(
         Effect.map((reply) => reply.text),
-        Effect.catchTag("TurnFailed", (turn) => Effect.succeed(turn.stopReason)),
+        Effect.catchTag("TurnFailed", (turn) => Effect.succeed(turn._tag)),
         Effect.provide(
           Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart), RuntimeContext.phantom).pipe(
             Layer.provide(Pi.MemoryStorage),
@@ -1028,7 +1028,7 @@ describe("AI.Process on Pi: a model that fails", { tags: ["unit", "provider:pi"]
     Effect.gen(function* () {
       expect(
         yield* prompted(failing(new AiError.AuthenticationError({ kind: "InvalidKey" }))),
-      ).toEqual({ answer: "error", asked: 1 });
+      ).toEqual({ answer: "TurnFailed", asked: 1 });
     }),
   );
 });

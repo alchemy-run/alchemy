@@ -227,8 +227,9 @@ export default AgentCoreHarnessFunction.make(
         }
         return HttpServerResponse.text("not found", { status: 404 });
       }).pipe(
-        Effect.catchTag(["TurnFailed", "HarnessError"], (error) =>
-          HttpServerResponse.json({ error: error.message }, { status: 502 }),
+        Effect.catchTag(
+          ["TurnFailed", "TurnCancelled", "MaxTurnRequests", "HarnessError"],
+          (error) => HttpServerResponse.json({ error: error.message }, { status: 502 }),
         ),
         Effect.orDie,
       ),

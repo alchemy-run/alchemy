@@ -54,9 +54,11 @@ export {
 export {
   DefaultModel,
   isProcess,
+  MaxTurnRequests,
   NotStarted,
   Process,
   Self,
+  TurnCancelled,
   TurnFailed,
   type AnyProcess,
   type InlineProcess,

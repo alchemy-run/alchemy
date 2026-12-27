@@ -24,12 +24,11 @@ export const stopping = Effect.fn(function* (session: AI.Session, text: string, 
     stopped:
       stopped._tag === "Success"
         ? { _tag: "answered", ...stopped.success }
-        : stopped.failure._tag === "TurnFailed"
+        : "process" in stopped.failure && "message" in stopped.failure
           ? {
               _tag: stopped.failure._tag,
               process: stopped.failure.process,
               key: stopped.failure.key,
-              stopReason: stopped.failure.stopReason,
               message: stopped.failure.message,
             }
           : { _tag: stopped.failure._tag, message: stopped.failure.message },

@@ -58,12 +58,16 @@ const { status, queued } = yield* session.status;
 const page = yield* session.history({ take: 50, order: "desc" });
 ```
 
-`prompt` fails with `TurnFailed` (`stopReason`: `error`, `cancelled` or `max_turn_requests`) when the turn ends without an answer, and with `HarnessError` when the harness could not run it. A reply's own `stopReason` says whether the answer is whole (`end_turn`), cut short (`max_tokens`) or a `refusal`.
+When the turn ends without an answer, `prompt` fails with `TurnFailed` (the model failed), `TurnCancelled` (it was interrupted) or `MaxTurnRequests` (it ran out of tool rounds). `HarnessError` means the harness could not run it. A reply's own `stopReason` says whether the answer is whole (`end_turn`), cut short (`max_tokens`) or a `refusal`.
 
 ```typescript
 const text = yield* session.prompt("Which file first?").pipe(
   Effect.map((reply) => reply.text),
-  Effect.catchTag("TurnFailed", (turn) => Effect.succeed(`I couldn't finish: ${turn.message}`)),
+  Effect.catchTags({
+    TurnFailed: (turn) => Effect.succeed(`I couldn't finish: ${turn.message}`),
+    TurnCancelled: () => Effect.succeed("Stopped."),
+    MaxTurnRequests: () => Effect.succeed("Ran out of steps. Say 'continue' to go on."),
+  }),
 );
 ```
 
