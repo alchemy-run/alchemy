@@ -145,7 +145,10 @@ export interface DevChildOptions {
   readonly makeOptions: Record<string, unknown>;
   /** Options for the built service's `dev(...)`. */
   readonly devOptions: DevChildPayload["devOptions"];
-  /** Environment set on the child, over the parent's own. */
+  /**
+   * Environment set on the child, over the parent's own. NODE_ENV defaults
+   * to development: the CLI sets production for itself.
+   */
   readonly env?: Record<string, string> | undefined;
 }
 
@@ -193,7 +196,7 @@ export const runDevChild = (
           const child = NodeChildProcess.spawn(executable, args, {
             cwd: options.rootDir,
             // oxlint-disable-next-line node/no-process-env -- a dev child gets this process's whole environment plus its own; node's spawn can't merge them
-            env: options.env === undefined ? process.env : { ...process.env, ...options.env },
+            env: { ...process.env, NODE_ENV: "development", ...options.env },
             stdio: ["ignore", "pipe", "pipe"],
             detached: false,
           });
