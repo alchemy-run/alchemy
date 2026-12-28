@@ -37,7 +37,7 @@ export class DSQLClusterNotReady extends Data.TaggedError("DSQLClusterNotReady")
 
 export interface ClusterProps {
   /**
-   * SQL migrations directory, `{ dir, table? }`, or a Drizzle.Schema output.
+   * SQL migrations directory, `{ dir, table?, source? }`, or a Drizzle.Schema output.
    * Applied as admin using the deploy identity (requires dsql:DbConnectAdmin
    * and the optional `pg` peer). Files are checked before cluster mutation.
    * DDL runs one statement at a time; completed statements survive retries.

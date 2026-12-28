@@ -157,7 +157,7 @@ order than a fresh database would. Recreate it.
 A database previously migrated with **drizzle-kit**, **Prisma**, or
 **wrangler** needs no baselining. On the first deploy, Alchemy finds
 the old tool's tracking table — `__drizzle_migrations` (in the
-`drizzle` schema on Postgres), `_prisma_migrations`, or
+`drizzle` schema on Postgres and SQL Server), `_prisma_migrations`, or
 `d1_migrations` — copies its applied history into
 `__alchemy_migrations` once, and leaves the old table **frozen**:
 never written, never dropped. Only migrations the old tool hadn't
@@ -166,6 +166,41 @@ applied yet actually run.
 This is a one-way move. After adoption, Alchemy's table is the only
 bookkeeping — the old tool's table stops reflecting reality, so stop
 running its migrate command.
+
+If drizzle kept its journal somewhere else — `migrationsSchema` on
+PostgreSQL and SQL Server, `migrationsTable` on PostgreSQL, SQL Server,
+MySQL, and SQLite (Drizzle does not support Spanner) — select that
+journal with `source`:
+
+```ts
+migrations: {
+  dir: "./drizzle",
+  table: "my_migrations", // Alchemy's bookkeeping table
+  source: {
+    schema: "app_migrations", // drizzle journal schema (PostgreSQL and SQL Server)
+    table: "custom_journal", // drizzle journal table
+  },
+}
+```
+
+`table` is the table Alchemy writes its own bookkeeping to; `source`
+names the journal to adopt. A `source` without `tool` is Drizzle;
+`source` can also select `{ tool: "prisma" }` or `{ tool: "wrangler" }`.
+Omitting `source` auto-detects Drizzle, Prisma, and wrangler.
+Drizzle-specific options live in `Drizzle.MigrationInput` from
+`@alchemy.run/drizzle`.
+
+Only that journal is then read during the initial adoption. If it is
+missing or isn't the selected tool's journal, the deploy fails with
+`MigrationError` before the destination table is created, rather
+than replaying migrations that already ran. The one exception is when
+the configured journal is the same table as the destination and that
+table does not exist yet: it is created and the migrations are applied
+(fresh bootstrap). A drizzle `source` is rejected on GoogleSQL and
+Spanner, which Drizzle does not support; `source.schema` is rejected on
+SQLite and MySQL. `{ tool: "wrangler" }` is SQLite-only, and
+`{ tool: "prisma" }` is rejected on GoogleSQL and Spanner. Once
+Alchemy's table exists, the journal is no longer read.
 
 Two guard rails:
 
@@ -270,14 +305,19 @@ Its error channel includes `MigrationError` and
 `MigrationHistoryConflictError`. Using `.pipe(Effect.orDie)` here
 prevents activation if the schema cannot be initialized.
 
-The object form selects a different history table:
+The object form selects a different history table and can name a custom
+Drizzle journal table to adopt:
 
 ```typescript
 const migrations = yield* Cloudflare.SqlMigrations({
   dir: "./drizzle",
   table: "app_migrations", // default: "__alchemy_migrations"
+  source: { table: "custom_journal" }, // Drizzle journal table to adopt (SQLite)
 });
 ```
+
+Durable Objects run SQLite, so a drizzle `source` can name a custom
+`table` but not `schema`; Prisma and wrangler sources are also supported.
 
 ### Per-instance application
 
@@ -299,7 +339,9 @@ __drizzle_migrations → copy matching history → __alchemy_migrations
 
 Adoption is one-way: keep the historical SQL files and use only Alchemy's
 migrator afterward; the old table stays frozen. Changing `migrationsTable`
-on a `migrations.js` bundle does not convert its history.
+on a `migrations.js` bundle only configures Drizzle's own migrator; it does
+not switch engines or convert history. With `Cloudflare.SqlMigrations`, name
+a custom Drizzle journal with `source: { table }`.
 
 ### Upgrade legacy Drizzle files
 

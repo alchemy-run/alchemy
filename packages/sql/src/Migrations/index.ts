@@ -2,8 +2,11 @@ export { ALCHEMY_DEFAULT_TABLE, applyAlchemyFormat } from "./AlchemyFormat.ts";
 export {
   findForeignHistory,
   matchForeignRows,
+  validateMigrationSource,
   type ConvertedRow,
+  type DrizzleSourceOptions,
   type ForeignHistory,
+  type MigrationSource,
 } from "./Convert.ts";
 export { detectLayout, type MigrationLayout } from "./Detect.ts";
 export {

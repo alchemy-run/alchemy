@@ -170,6 +170,18 @@ const migrations = yield* Cloudflare.SqlMigrations({
 });
 ```
 
+```typescript
+// Adopt a custom Drizzle journal table (SQLite)
+const migrations = yield* Cloudflare.SqlMigrations({
+  dir: "./drizzle",
+  table: "app_migrations",
+  source: { table: "custom_journal" },
+});
+```
+
+Durable Objects run SQLite, so a drizzle `source` can name a custom `table`
+but not `schema`; Prisma and wrangler sources are also supported.
+
 ### Apply migrations before activation
 
 Each pending file and its history row commit in one native SQLite transaction:
@@ -209,7 +221,7 @@ __drizzle_migrations → copy matching history → __alchemy_migrations
 ```
 
 :::caution[One-way adoption]
-Keep every historical SQL file and stop using Drizzle's migrator after adoption. Missing matches fail with `MigrationHistoryConflictError`; changing `migrationsTable` alone does not switch engines or convert history.
+Keep every historical SQL file and stop using Drizzle's migrator after adoption. Missing matches fail with `MigrationHistoryConflictError`. `migrationsTable` on a `migrations.js` bundle only configures Drizzle's own migrator; it does not switch engines or convert history. With `Cloudflare.SqlMigrations`, name a custom Drizzle journal with `source: { table }` instead. If the configured journal is the same table as the destination and that table does not exist yet, it is created and the migrations are applied (fresh bootstrap).
 :::
 
 For the legacy `meta/_journal.json` layout, upgrade before planning:
@@ -225,6 +237,12 @@ A database drizzle-orm 0.x migrated keeps its old `__drizzle_migrations`
 table, which records no migration names. The first deploy converts it,
 matching each row to a migration by its timestamp and then its hash, as
 drizzle-orm 1.0 does.
+
+If drizzle kept its journal under a custom `migrationsTable`, select it
+with `source: { table }` when adopting; see
+[Adopting an existing database](/sql/effect-sql/migrations#adopting-an-existing-database).
+Durable Objects run SQLite, so only `table` applies there;
+`migrationsSchema` is for PostgreSQL and SQL Server.
 
 See the [complete Worker example](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-durable-object-sql) for named-object POST and GET routes.
 

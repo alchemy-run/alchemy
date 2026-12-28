@@ -340,9 +340,11 @@ export interface DBInstanceProps {
   /**
    * SQL migrations to apply on deploy, once this instance is available.
    * Accepts a directory path, a `Drizzle.Schema` resource, or
-   * `{ dir, table? }`. Supports PostgreSQL, MySQL and MariaDB engines. On
-   * an Aurora cluster member the migrations target the cluster's database;
-   * declare them on one instance per cluster (the writer).
+   * `{ dir, table?, source? }`. Supports PostgreSQL,
+   * MySQL and MariaDB engines; a drizzle `source` can set `schema` on
+   * PostgreSQL and `table` on all three. On an Aurora cluster member
+   * the migrations target the cluster's database; declare them on one
+   * instance per cluster (the writer).
    *
    * Bookkeeping always lives in Alchemy's `__alchemy_migrations` table. A
    * database previously migrated by drizzle-kit or Prisma is adopted by a

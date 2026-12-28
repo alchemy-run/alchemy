@@ -85,9 +85,11 @@ export interface BaseBranchProps {
 
   /**
    * SQL migrations to apply against this branch. Accepts a directory path,
-   * a `Drizzle.Schema` resource, or `{ dir, table? }`. Bookkeeping lives
-   * in Alchemy's `__alchemy_migrations` table; drizzle/prisma history is
-   * converted one-way on first deploy.
+   * a `Drizzle.Schema` resource, or `{ dir, table?, source? }`.
+   * A drizzle `source` can set `schema` on PostgreSQL and `table` on
+   * PostgreSQL and MySQL. Bookkeeping lives in Alchemy's
+   * `__alchemy_migrations` table; drizzle/prisma history is converted
+   * one-way on first deploy.
    *
    * Adding a file is an in-place update. Editing or removing an
    * already-applied file replaces a non-production branch (re-forked from

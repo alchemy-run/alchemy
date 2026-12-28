@@ -108,7 +108,7 @@ export type BranchProps = {
   endpoints?: BranchEndpointConfig[];
   /**
    * SQL migrations to apply against the branch. Accepts a directory path, a
-   * `Drizzle.Schema` resource, or `{ dir, table? }`.
+   * `Drizzle.Schema` resource, or `{ dir, table?, source? }`.
    *
    * Bookkeeping always lives in Alchemy's `__alchemy_migrations` table. A
    * database previously migrated by drizzle-kit or Prisma is adopted by a

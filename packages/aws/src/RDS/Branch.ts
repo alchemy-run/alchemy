@@ -93,7 +93,9 @@ export interface BranchProps {
   /**
    * SQL migrations to apply on deploy, once the branch is available. They
    * run against the branch only, never its source. Accepts a directory, a
-   * `Drizzle.Schema` resource, or `{ dir, table? }`.
+   * `Drizzle.Schema` resource, or `{ dir, table?, source? }`.
+   * A drizzle `source` can set `schema` on PostgreSQL and `table` on
+   * PostgreSQL and MySQL.
    *
    * A branch starts with its source's `__alchemy_migrations` table, so only
    * files the source has not applied run. Adding a file is an in-place

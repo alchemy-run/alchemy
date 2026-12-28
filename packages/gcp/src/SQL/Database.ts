@@ -92,9 +92,11 @@ export type DatabaseProps = {
   deletionPolicy?: DatabaseDeletionPolicy;
   /**
    * SQL migrations to apply on deploy, once the database exists. Accepts a
-   * directory path, a `{ dir, table }` object, or a `Drizzle.Schema`
-   * output. Only pending migrations run; editing or removing an applied
-   * file fails the deploy. PostgreSQL and MySQL instances only.
+   * directory path, a `{ dir, table?, source? }` object,
+   * or a `Drizzle.Schema` output. A drizzle `source` can set `schema` on
+   * PostgreSQL and `table` on PostgreSQL and MySQL. Only pending
+   * migrations run; editing or removing an applied file fails the deploy.
+   * PostgreSQL and MySQL instances only.
    *
    * Bookkeeping lives in Alchemy's `__alchemy_migrations` table. A
    * database migrated earlier by drizzle-kit or Prisma is adopted by a

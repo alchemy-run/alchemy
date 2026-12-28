@@ -12,6 +12,7 @@ export {
 } from "drizzle-orm/effect-core";
 export * from "./Providers.ts";
 export * from "./Schema.ts";
+export type { MigrationInput } from "./Migrations.ts";
 // MySQL and Postgres are deliberately NOT re-exported here: their drivers
 // (`@effect/sql-mysql2`/`mysql2`, `@effect/sql-pg`/`pg`) are optional peer
 // dependencies, and keeping them out of the barrel keeps them out of every

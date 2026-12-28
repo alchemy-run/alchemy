@@ -4,7 +4,9 @@ import {
   migrationsAttrs,
   runMigrations,
   stampedOf,
+  validateMigrationSource,
   type MigrationAttributes,
+  type MigrationSource,
   type SqlExecutor,
 } from "@alchemy.run/sql/Migrations";
 import { isResolved } from "alchemy/Diff";
@@ -27,6 +29,8 @@ export interface DatabaseMigrationsTarget {
   dir: string;
   /** The table their history is kept in. */
   table?: string | undefined;
+  /** Migration source to adopt instead of auto-detecting. */
+  source?: MigrationSource | undefined;
 }
 
 export interface DatabaseMigrationsProps {
@@ -125,13 +129,25 @@ export const DatabaseMigrationsProvider = () =>
       Effect.gen(function* () {
         // `nodes` is unresolved whenever the nodes roll out; the rest decides.
         const props = news as { [K in keyof DatabaseMigrationsProps]: unknown };
-        if (output === undefined || !isResolved(props.databases) || !isResolved(props.url)) {
+        if (!isResolved(props.databases)) {
           return undefined;
         }
         const databases = props.databases as DatabaseMigrationsTarget[];
         for (const target of databases) {
+          yield* validateMigrationSource("sqlite", target.source);
+        }
+        if (output === undefined || !isResolved(props.url)) {
+          return undefined;
+        }
+        for (const target of databases) {
           const pending = yield* diffMigrations({
-            news: { migrations: { dir: target.dir, table: target.table } },
+            news: {
+              migrations: {
+                dir: target.dir,
+                table: target.table,
+                source: target.source,
+              },
+            },
             output: output.databases[target.database],
           });
           if (pending) return { action: "update" } as const;
@@ -146,8 +162,13 @@ export const DatabaseMigrationsProvider = () =>
       Effect.gen(function* () {
         const databases: Record<string, MigrationAttributes> = {};
         for (const target of news.databases) {
-          const input = { dir: target.dir, table: target.table };
+          const input = {
+            dir: target.dir,
+            table: target.table,
+            source: target.source,
+          };
           const prior = output?.databases[target.database];
+          yield* validateMigrationSource("sqlite", target.source);
           yield* waitUntilServed(news, target.database);
           const run = yield* runMigrations({
             input,

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import type { DurableObjectState } from "@alchemy.run/cloudflare/Workers/DurableObjectState";
 import { makeEffectVirtualEntry } from "@alchemy.run/cloudflare/Workers/Sources/Rolldown";
 import {
@@ -15,6 +16,11 @@ import {
   type WorkerRuntimeContext,
 } from "@alchemy.run/cloudflare/Workers/WorkerRuntimeContext";
 import {
+  applySqlMigrationSnapshot,
+  makeSyncSqlExecutor,
+  type NativeSyncSqlStorage,
+} from "@alchemy.run/sql/Migrations/Embedded";
+import {
   DrizzleV0LayoutError,
   MigrationError,
   type MigrationHistoryConflictError,
@@ -25,6 +31,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { purePlugin } from "alchemy/Bundle/PurePlugin";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { sha256 } from "alchemy/Util/sha256";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { migrate as drizzleMigrate } from "drizzle-orm/bun-sqlite/migrator";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -63,6 +71,12 @@ type _RuntimeRequiredEvenWithState = Assert<
     : true
 >;
 type _SnapshotHasNoMethod = Assert<"apply" extends keyof SqlMigrationSnapshot ? false : true>;
+type SqlMigrationsObjectInput = Exclude<SqlMigrationsInput, string>;
+type _InputHasSource = Assert<"source" extends keyof SqlMigrationsObjectInput ? true : false>;
+type _InputHasNoDrizzleSchema = Assert<
+  "drizzleSchema" extends keyof SqlMigrationsObjectInput ? false : true
+>;
+type _SnapshotHasSource = Assert<"source" extends keyof SqlMigrationSnapshot ? true : false>;
 
 // Worker resolves its host through the resource's Self key.
 const WorkerHost = Context.Service<Worker, WorkerRuntimeContext>(Worker.Self.key);
@@ -234,6 +248,255 @@ layer(NodeServices.layer)("Cloudflare.SqlMigrations construction", (it) => {
       tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"],
       exclusive: true,
     },
+  );
+
+  it.effect(
+    "captures source in the snapshot and exported bundle",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* writeMigrations({
+          "0001_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+        });
+        const { snapshot, exports, worker } = yield* capture({
+          dir,
+          table: "runtime_history",
+          source: { table: "my_journal" },
+        });
+
+        expect(snapshot.table).toBe("runtime_history");
+        expect(snapshot.source).toEqual({ table: "my_journal" });
+        const exported = Object.values(exports);
+        expect(exported).toHaveLength(1);
+        const entry = exported[0]!;
+        expect(entry.kind).toBe("sqlMigrations");
+        if (entry.kind === "sqlMigrations") {
+          expect(entry.snapshot.source).toEqual({ table: "my_journal" });
+          expect(entry.snapshot).not.toHaveProperty("apply");
+        }
+        expect(worker.env).toEqual({});
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
+
+  it.effect(
+    "reconstructs a source capture from the runtime snapshot",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* writeMigrations({
+          "migrations/0001_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+        });
+        const dir = path.join(root, "migrations");
+        const input = {
+          dir,
+          table: "runtime_history",
+          source: { tool: "drizzle", table: "my_journal" } as const,
+        };
+        const captured = yield* capture(input);
+        const bundles: Record<string, SqlMigrationSnapshot> = {};
+        for (const [key, exported] of Object.entries(captured.exports)) {
+          if (exported.kind === "sqlMigrations") {
+            bundles[key] = exported.snapshot;
+          }
+        }
+        expect(Object.keys(bundles)).toHaveLength(1);
+        yield* fs.remove(dir, { recursive: true });
+
+        const reconstructed = yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const previous = globalThis.__ALCHEMY_RUNTIME__;
+            globalThis.__ALCHEMY_RUNTIME__ = true;
+            return previous;
+          }),
+          () =>
+            SqlMigrations(input).pipe(
+              Effect.provideService(SqlMigrationsRuntime, bundles),
+              Effect.provideService(WorkerHost, captured.worker),
+            ),
+          (previous) =>
+            Effect.sync(() => {
+              globalThis.__ALCHEMY_RUNTIME__ = previous;
+            }),
+        );
+
+        expect(reconstructed.table).toBe(captured.snapshot.table);
+        expect(reconstructed.source).toEqual({ tool: "drizzle", table: "my_journal" });
+        expect(reconstructed.records).toEqual(captured.snapshot.records);
+      }).pipe(Effect.scoped),
+    {
+      tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"],
+      exclusive: true,
+    },
+  );
+
+  it.effect(
+    "keeps captures with different source apart",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* writeMigrations({
+          "0001_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+        });
+        const first = yield* capture({
+          dir,
+          table: "runtime_history",
+          source: { tool: "drizzle", table: "first_journal" },
+        });
+        const second = yield* capture({
+          dir,
+          table: "runtime_history",
+          source: { tool: "drizzle", table: "second_journal" },
+        });
+
+        expect(Object.keys(first.exports)).not.toEqual(Object.keys(second.exports));
+        expect(first.snapshot.source).toEqual({ tool: "drizzle", table: "first_journal" });
+        expect(second.snapshot.source).toEqual({ tool: "drizzle", table: "second_journal" });
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
+
+  it.effect(
+    "applySqlMigrationSnapshot adopts a drizzle journal named by source.table without replaying",
+    () =>
+      Effect.gen(function* () {
+        const fixturesDir = new URL("../../SQL/Migrations/fixtures/drizzle-v1", import.meta.url)
+          .pathname;
+        const db = new Database(":memory:");
+        yield* Effect.sync(() =>
+          drizzleMigrate(drizzle({ client: db }), {
+            migrationsFolder: fixturesDir,
+            migrationsTable: "my_journal",
+          }),
+        );
+        const journal = db.query("SELECT hash, name FROM my_journal ORDER BY id;").all() as Array<{
+          hash: string;
+          name: string;
+        }>;
+        expect(journal.map((row) => row.name)).toEqual([
+          "20240101000000_init",
+          "20240102000000_add_posts",
+        ]);
+        db.run("INSERT INTO users (id, name) VALUES (1, 'existing');");
+        const { snapshot } = yield* capture({
+          dir: fixturesDir,
+          table: "__alchemy_migrations",
+          source: { table: "my_journal" },
+        });
+        const storage: NativeSyncSqlStorage = {
+          sql: {
+            exec: (sql) => {
+              const rows = db.query(sql).all() as Array<Record<string, unknown>>;
+              return { toArray: () => rows };
+            },
+          },
+          transactionSync: <A>(run: () => A): A => {
+            db.run("BEGIN");
+            try {
+              const result = run();
+              db.run("COMMIT");
+              return result;
+            } catch (error) {
+              try {
+                db.run("ROLLBACK");
+              } catch {
+                // already rolled back
+              }
+              throw error;
+            }
+          },
+        };
+        const executor = makeSyncSqlExecutor(storage);
+        yield* applySqlMigrationSnapshot(snapshot, executor);
+        const ours = db
+          .query("SELECT hash, name FROM __alchemy_migrations ORDER BY id;")
+          .all() as Array<{ hash: string; name: string }>;
+        expect(ours.map((row) => row.name)).toEqual(journal.map((row) => row.name));
+        expect(ours.map((row) => row.hash)).toEqual(journal.map((row) => row.hash));
+        expect(db.query("SELECT hash, name FROM my_journal ORDER BY id;").all()).toEqual(journal);
+        expect(db.query("SELECT id, name FROM users;").all()).toEqual([
+          { id: 1, name: "existing" },
+        ]);
+        yield* applySqlMigrationSnapshot(snapshot, executor);
+        expect(db.query("SELECT hash, name FROM __alchemy_migrations ORDER BY id;").all()).toEqual(
+          ours,
+        );
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
+
+  it.effect(
+    "fails construction for a blank source.table before registering exports",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* writeMigrations({
+          "0001_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+        });
+        const worker = makeWorkerRuntimeContext("blank-drizzle-table");
+        const exit = yield* SqlMigrations({ dir, source: { tool: "drizzle", table: "   " } }).pipe(
+          Effect.provideService(WorkerHost, worker),
+          Effect.exit,
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          expect(error).toBeInstanceOf(MigrationError);
+          expect(error).toMatchObject({ message: expect.stringContaining("source.table") });
+        }
+        expect(Object.keys(yield* worker.exports)).toEqual(["default"]);
+        expect(worker.env).toEqual({});
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
+
+  it.effect(
+    "fails construction for a blank tool-less source.table before registering exports",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* writeMigrations({
+          "0001_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+        });
+        const worker = makeWorkerRuntimeContext("blank-drizzle-table-inferred");
+        const exit = yield* SqlMigrations({ dir, source: { table: "   " } }).pipe(
+          Effect.provideService(WorkerHost, worker),
+          Effect.exit,
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          expect(error).toBeInstanceOf(MigrationError);
+          expect(error).toMatchObject({ message: expect.stringContaining("source.table") });
+        }
+        expect(Object.keys(yield* worker.exports)).toEqual(["default"]);
+        expect(worker.env).toEqual({});
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
+
+  it.effect(
+    "fails construction for a drizzle source.schema on SQLite before registering exports",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* writeMigrations({
+          "0001_users.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+        });
+        const worker = makeWorkerRuntimeContext("drizzle-schema-on-sqlite");
+        const exit = yield* SqlMigrations({ dir, source: { schema: "app_migrations" } }).pipe(
+          Effect.provideService(WorkerHost, worker),
+          Effect.exit,
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          expect(error).toBeInstanceOf(MigrationError);
+          expect(error).toMatchObject({ message: expect.stringContaining("source.schema") });
+        }
+        expect(Object.keys(yield* worker.exports)).toEqual(["default"]);
+        expect(worker.env).toEqual({});
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
   );
 
   it.effect(

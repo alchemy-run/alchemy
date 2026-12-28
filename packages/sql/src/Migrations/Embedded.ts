@@ -10,6 +10,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { applyPendingAlchemyFormat } from "./AlchemyFormat.ts";
+import type { MigrationSource } from "./Convert.ts";
 import { MigrationError, type MigrationRecord, type SqlExecutor } from "./Format.ts";
 import { inlineSqlParams } from "./Utils.ts";
 
@@ -19,6 +20,12 @@ export interface SqlMigrationSnapshot {
   readonly _tag: "Cloudflare.SqlMigrations";
   /** The per-instance applied-migrations table. */
   readonly table: string;
+  /**
+   * Migration source to adopt on SQLite, when the journal is not at the
+   * default location. A source without `tool` is Drizzle; Durable Objects
+   * run SQLite, so only `table` applies to a drizzle source.
+   */
+  readonly source?: MigrationSource;
   /** Ordered SQL records, including their content hashes. */
   readonly records: ReadonlyArray<MigrationRecord>;
 }
@@ -81,4 +88,5 @@ export const applySqlMigrationSnapshot = (
     executor,
     table: migrations.table,
     records: migrations.records,
+    source: migrations.source,
   });

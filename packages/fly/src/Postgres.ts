@@ -86,7 +86,7 @@ export interface PostgresProps {
   pgMajorVersion?: number | string;
   /**
    * SQL migrations to apply against the cluster. Accepts a directory
-   * path, a `Drizzle.Schema` resource, or `{ dir, table? }`.
+   * path, a `Drizzle.Schema` resource, or `{ dir, table?, source? }`.
    *
    * Bookkeeping always lives in Alchemy's `__alchemy_migrations` table. A
    * database previously migrated by drizzle-kit or Prisma is adopted by a
@@ -315,7 +315,7 @@ export interface PostgresLookup {
  * ```
  *
  * ### Migrations
- * Pass a directory, `{ dir, table? }`, or a `Drizzle.Schema` resource.
+ * Pass a directory, `{ dir, table?, source? }`, or a `Drizzle.Schema` resource.
  * Alchemy applies pending files on deploy over the direct URI.
  *
  * **Example:** Directory

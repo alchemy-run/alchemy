@@ -4,6 +4,7 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import { hashMigrations } from "../SqlFile.ts";
 import { ALCHEMY_DEFAULT_TABLE, applyAlchemyFormat } from "./AlchemyFormat.ts";
+import { validateMigrationSourceNames, type MigrationSource } from "./Convert.ts";
 import {
   MigrationError,
   type DrizzleV0LayoutError,
@@ -15,9 +16,10 @@ import { readMigrationRecords } from "./Records.ts";
 /**
  * The migrations input surface shared by every SQL database resource.
  * A plain string is a directory; the object form overrides the
- * applied-migrations table name. A `Drizzle.Schema` resource's attributes
- * satisfy the `{ out }` shape structurally, so `migrations: schema` works
- * without importing the Drizzle module.
+ * applied-migrations table name and can select the migration tool whose
+ * journal to adopt. A `Drizzle.Schema` resource's attributes satisfy the
+ * `{ out }` shape structurally, so `migrations: schema` works without
+ * importing the Drizzle module.
  *
  * There is exactly ONE bookkeeping format — Alchemy's `__alchemy_migrations`
  * table. A database previously migrated with drizzle-kit, Prisma, or
@@ -25,6 +27,16 @@ import { readMigrationRecords } from "./Records.ts";
  * is copied into Alchemy's table once and the foreign table is left frozen
  * (never written, never dropped). From then on Alchemy's table is the only
  * bookkeeping.
+ *
+ * When `source` selects a tool explicitly, only that tool's journal is
+ * inspected during the initial adoption: if it is missing or its columns
+ * are not that tool's journal, the deploy fails with `MigrationError`
+ * before the destination table is created, instead of falling back to the
+ * default location or another tool. The one exception is when the
+ * configured journal is the same table as the destination and that table
+ * does not exist yet: it is created and the migrations are applied (fresh
+ * bootstrap). Once Alchemy's table exists, the journal is no longer
+ * consulted.
  *
  * History is forward-only and linear. An edited or deleted applied file
  * fails with `RewrittenMigrationHistoryError`, and a pending file that
@@ -40,6 +52,13 @@ export type MigrationsInput =
       dir: string;
       /** Override the applied-migrations table name. */
       table?: string;
+      /**
+       * Adopt history from a specific migration tool's journal instead of
+       * auto-detecting. A source without `tool` is Drizzle; Drizzle accepts
+       * `schema` (PostgreSQL and T-SQL) and `table` (PostgreSQL, T-SQL,
+       * MySQL, and SQLite). Prisma and wrangler select their own journals.
+       */
+      source?: MigrationSource;
     }
   | {
       /** A `Drizzle.Schema`-shaped resource output. */
@@ -49,6 +68,7 @@ export type MigrationsInput =
 export interface NormalizedMigrationsInput {
   dir: string;
   table?: string;
+  source?: MigrationSource;
 }
 
 export const normalizeMigrationsInput = (input: MigrationsInput): NormalizedMigrationsInput => {
@@ -84,6 +104,7 @@ export const stampedOf = (
 export interface ResolvedMigrations {
   dir: string;
   table: string;
+  source?: MigrationSource;
 }
 
 /**
@@ -97,6 +118,7 @@ export const resolveMigrations = (options: {
 }): ResolvedMigrations => ({
   dir: options.input.dir,
   table: options.input.table ?? options.stamped.table ?? ALCHEMY_DEFAULT_TABLE,
+  ...(options.input.source === undefined ? {} : { source: options.input.source }),
 });
 
 /**
@@ -120,6 +142,7 @@ export const applyMigrations = (options: {
       executor,
       table: resolved.table,
       records,
+      source: resolved.source,
     });
   });
 
@@ -170,6 +193,7 @@ export const runMigrations = <E, R>(options: {
   ) => Effect.Effect<void, E, R>;
 }): Effect.Effect<MigrationRun, MigrationError | E, R | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
+    yield* validateMigrationSourceNames(options.input.source);
     const hashes = yield* hashMigrationsDir(options.input.dir);
     const resolved = resolveMigrations(options);
     if (Object.keys(hashes).length > 0) {
@@ -242,6 +266,7 @@ export const classifyMigrationHistory = (options: {
   Effect.gen(function* () {
     const input = migrationsInputOf(options.news);
     if (!input) return { kind: "none" } as const;
+    yield* validateMigrationSourceNames(input.source);
     const newHashes = yield* hashMigrationsDir(input.dir);
     yield* checkRecords(input.dir, newHashes);
     const rewritten = rewrittenMigrationHistory(options.output?.migrationsHashes, newHashes);

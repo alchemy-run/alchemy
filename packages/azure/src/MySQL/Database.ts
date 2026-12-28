@@ -86,10 +86,11 @@ export interface DatabaseProps {
   collation?: string;
   /**
    * SQL migrations to apply on deploy, once the database exists. Accepts a
-   * directory, `{ dir, table }`, or a `Drizzle.Schema`'s output. Only
-   * pending migrations run; editing or removing an applied file fails the
-   * deploy with `RewrittenMigrationHistoryError`. Bookkeeping lives in
-   * Alchemy's `__alchemy_migrations` table.
+   * directory, `{ dir, table?, source? }`, or a `Drizzle.Schema`'s
+   * output (a drizzle `schema` does not apply to MySQL). Only pending
+   * migrations run; editing or removing an applied file fails the deploy
+   * with `RewrittenMigrationHistoryError`. Bookkeeping lives in Alchemy's
+   * `__alchemy_migrations` table.
    *
    * Migrations connect from the deploying machine to the server's public
    * endpoint over TLS, so the server must allow public access and a

@@ -1,4 +1,11 @@
-import { classifyMigrationHistory, rewrittenMigrationHistory } from "@alchemy.run/sql/Migrations";
+import {
+  classifyMigrationHistory,
+  diffMigrations,
+  migrationsAttrs,
+  rewrittenMigrationHistory,
+  runMigrations,
+  stampedOf,
+} from "@alchemy.run/sql/Migrations";
 import { hashMigrations } from "@alchemy.run/sql/SqlFile";
 import { expect, layer } from "@alchemy.run/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -216,6 +223,144 @@ describe("classifyMigrationHistory, layout", (it) => {
         expect((yield* classify(fixture("flat"))).kind).toBe("pending");
         expect((yield* classify(fixture("drizzle-v1"))).kind).toBe("pending");
         expect((yield* classify({ dir: fixture("prisma") })).kind).toBe("pending");
+      }),
+    { tags: ["unit", "local"] },
+  );
+});
+
+describe("migrationsAttrs and stampedOf", (it) => {
+  it.effect(
+    "do not persist drizzle options",
+    () =>
+      Effect.sync(() => {
+        const input = {
+          dir: "./migrations",
+          table: "custom_table",
+          source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" } as const,
+        };
+        const run = {
+          resolved: {
+            dir: "./migrations",
+            table: "custom_table",
+            source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" } as const,
+          },
+          hashes: { "0001_init.sql": "hash-1" },
+        };
+        const attrs = migrationsAttrs({ input, run, output: undefined });
+        expect(attrs).toEqual({
+          migrationsDir: "./migrations",
+          migrationsTable: "custom_table",
+          migrationsHashes: { "0001_init.sql": "hash-1" },
+        });
+        expect("source" in attrs).toBe(false);
+        const stamped = stampedOf(attrs);
+        expect(stamped).toEqual({ table: "custom_table" });
+        expect("source" in stamped).toBe(false);
+        expect(stampedOf(undefined)).toEqual({ table: undefined });
+      }),
+    { tags: ["unit", "local"] },
+  );
+});
+
+describe("drizzle option validation in plan and runMigrations", (it) => {
+  const blanks = [
+    { source: { tool: "drizzle", schema: "" } },
+    { source: { tool: "drizzle", schema: "   " } },
+    { source: { tool: "drizzle", table: "" } },
+    { source: { tool: "drizzle", table: "  " } },
+    { source: { schema: "" } },
+    { source: { schema: "   " } },
+    { source: { table: "" } },
+    { source: { table: "  " } },
+  ] as const;
+
+  for (const blank of blanks) {
+    it.effect(
+      `classifyMigrationHistory rejects ${JSON.stringify(blank)}`,
+      () =>
+        Effect.gen(function* () {
+          const empty = yield* writeDir({});
+          for (const dir of [empty, fixture("drizzle-v1")]) {
+            const result = yield* Effect.result(
+              classifyMigrationHistory({
+                news: { migrations: { dir, ...blank } },
+                output: { migrationsTable: "__alchemy_migrations", migrationsHashes: {} },
+              }),
+            );
+            expect(Result.isFailure(result)).toBe(true);
+            if (Result.isFailure(result)) {
+              expect(result.failure._tag).toBe("MigrationError");
+            }
+            const diff = yield* Effect.result(
+              diffMigrations({
+                news: { migrations: { dir, ...blank } },
+                output: { migrationsTable: "__alchemy_migrations", migrationsHashes: {} },
+              }),
+            );
+            expect(Result.isFailure(diff)).toBe(true);
+            if (Result.isFailure(diff)) {
+              expect(diff.failure._tag).toBe("MigrationError");
+            }
+          }
+        }),
+      { tags: ["unit", "local"] },
+    );
+
+    it.effect(
+      `runMigrations rejects ${JSON.stringify(blank)} even with an empty directory`,
+      () =>
+        Effect.gen(function* () {
+          const empty = yield* writeDir({});
+          for (const dir of [empty, fixture("drizzle-v1")]) {
+            let called = false;
+            const result = yield* Effect.result(
+              runMigrations({
+                input: { dir, ...blank },
+                stamped: {},
+                withExecutor: () => {
+                  called = true;
+                  return Effect.void;
+                },
+              }),
+            );
+            expect(Result.isFailure(result)).toBe(true);
+            if (Result.isFailure(result)) {
+              expect(result.failure._tag).toBe("MigrationError");
+            }
+            expect(called).toBe(false);
+          }
+        }),
+      { tags: ["unit", "local"] },
+    );
+  }
+
+  it.effect(
+    "classifies none and pending with valid drizzle options",
+    () =>
+      Effect.gen(function* () {
+        const empty = yield* writeDir({});
+        const options = {
+          source: { tool: "drizzle", schema: "app_migrations", table: "custom_journal" } as const,
+        };
+        expect(
+          yield* classifyMigrationHistory({
+            news: { migrations: { dir: empty, ...options } },
+            output: { migrationsTable: "__alchemy_migrations", migrationsHashes: {} },
+          }),
+        ).toEqual({ kind: "none" });
+        expect(
+          yield* classifyMigrationHistory({
+            news: { migrations: { dir: fixture("drizzle-v1"), ...options } },
+            output: { migrationsTable: "__alchemy_migrations", migrationsHashes: {} },
+          }),
+        ).toEqual({ kind: "pending" });
+        const hashes = yield* hashMigrations(fixture("drizzle-v1"));
+        expect(
+          yield* classifyMigrationHistory({
+            news: { migrations: { dir: fixture("drizzle-v1"), ...options } },
+            output: { migrationsTable: "__alchemy_migrations", migrationsHashes: hashes },
+          }),
+        ).toEqual({ kind: "none" });
       }),
     { tags: ["unit", "local"] },
   );

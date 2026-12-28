@@ -38,7 +38,8 @@ export type { SqlMigrationsInput } from "@alchemy.run/sql/Migrations/EmbeddedCap
  *
  * Files are ordered and hashed using Alchemy's shared SQL migration format.
  * Flat SQL files and modern drizzle-kit migration directories are supported.
- * Paths are relative to the directory where Alchemy runs, not this module.
+ * The input is a directory or `{ dir, table?, source? }`. Paths are
+ * relative to the directory where Alchemy runs, not this module.
  * The records are embedded in the Worker JavaScript bundle, so they do not
  * consume environment-variable bindings. The runtime never reads the directory.
  * Missing directories and unsupported layouts fail construction.
@@ -88,6 +89,19 @@ export type { SqlMigrationsInput } from "@alchemy.run/sql/Migrations/EmbeddedCap
  *   table: "app_migrations",
  * });
  * ```
+ *
+ * ### Adopting a Custom Drizzle Journal
+ * **Example:** Adopt history from a custom drizzle journal table
+ * ```typescript
+ * const migrations = yield* Cloudflare.SqlMigrations({
+ *   dir: "./drizzle",
+ *   table: "app_migrations",
+ *   source: { table: "custom_journal" },
+ * });
+ * ```
+ *
+ * Durable Objects run SQLite, so a drizzle source can name a custom `table`
+ * but not `schema`; Prisma and wrangler sources are also supported.
  *
  * @binding
  * @product Workers

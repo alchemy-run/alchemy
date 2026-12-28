@@ -1,3 +1,5 @@
+import type { MigrationSource } from "@alchemy.run/sql/Migrations";
+
 /**
  * A binding in a Worker's `env`, as workerd's own configuration has it.
  * Capabilities record these on their host Worker; the pool the Worker runs
@@ -62,7 +64,13 @@ export declare namespace WorkerBinding {
     name: string;
     database: string;
     /** The migrations the database declared, applied by the pool that serves it. */
-    migrations?: { dir: string; table?: string | undefined } | undefined;
+    migrations?:
+      | {
+          dir: string;
+          table?: string | undefined;
+          source?: MigrationSource | undefined;
+        }
+      | undefined;
   }
   interface Queue {
     type: "queue";
