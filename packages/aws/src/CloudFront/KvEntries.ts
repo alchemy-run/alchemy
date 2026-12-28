@@ -139,9 +139,10 @@ export const KvEntriesProvider = () =>
         let remainingPuts = puts;
         let remainingDeletes = deletes;
         let currentEtag: string | undefined = etag;
+        let putLimit = BATCH_SIZE;
 
         while (remainingPuts.length > 0 || remainingDeletes.length > 0) {
-          const batchPuts = remainingPuts.slice(0, BATCH_SIZE);
+          const batchPuts = remainingPuts.slice(0, putLimit);
           const batchDeletes = remainingDeletes.slice(0, BATCH_SIZE - batchPuts.length);
 
           // A precondition failure means a concurrent writer (another
@@ -154,6 +155,7 @@ export const KvEntriesProvider = () =>
           const resp = yield* Effect.gen(function* () {
             const attemptEtag = stale ?? (yield* getKvsEtag(store));
             stale = undefined;
+            currentEtag = attemptEtag;
             return yield* sendBatch(store, attemptEtag, batchPuts, batchDeletes);
           }).pipe(
             Effect.retry({
@@ -161,8 +163,20 @@ export const KvEntriesProvider = () =>
                 error._tag === "ValidationException" && isKvsPreconditionFailed(error),
               schedule: cappedKvsRetrySchedule,
             }),
+            // A rejected batch is atomic. Trade one put for one more stale
+            // key until it fits. Never drop routes early on a normal update.
+            Effect.catchTag("ServiceQuotaExceededException", (error) =>
+              batchPuts.length > 0 && batchDeletes.length < remainingDeletes.length
+                ? Effect.undefined
+                : Effect.fail(error),
+            ),
           );
 
+          if (resp === undefined) {
+            putLimit = batchPuts.length - 1;
+            continue;
+          }
+          putLimit = BATCH_SIZE;
           currentEtag = resp.ETag;
           remainingPuts = remainingPuts.slice(batchPuts.length);
           remainingDeletes = remainingDeletes.slice(batchDeletes.length);
