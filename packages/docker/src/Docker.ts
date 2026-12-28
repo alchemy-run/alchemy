@@ -618,6 +618,30 @@ export declare namespace Docker {
     | "exited"
     | "dead";
 
+  /**
+   * A mount point Docker reports as in use by a container. Fields Docker omits
+   * for a mount type (such as `Name` and `Driver` on binds and tmpfs mounts)
+   * remain absent.
+   */
+  export interface MountPoint {
+    /** Mount type: a host bind, Swarm cluster volume, OCI image, named pipe, tmpfs, or Docker volume. */
+    Type?: "bind" | "cluster" | "image" | "npipe" | "tmpfs" | "volume";
+    /** Volume name for a named volume; absent for binds and tmpfs mounts. */
+    Name?: string;
+    /** Host source path for a bind, or the volume's storage path for a volume; empty for tmpfs. */
+    Source?: string;
+    /** Path inside the container where the source is mounted. */
+    Destination?: string;
+    /** Volume driver for a named volume; absent for binds and tmpfs mounts. */
+    Driver?: string;
+    /** Comma-separated mount options supplied at creation; platform-specific. */
+    Mode?: string;
+    /** Whether the mount is writable. */
+    RW?: boolean;
+    /** Bind propagation mode; not used on Windows. */
+    Propagation?: string;
+  }
+
   export interface Container {
     Id: string;
     Image: string;
@@ -712,6 +736,11 @@ export declare namespace Docker {
       > | null;
       Ports?: Record<string, Array<{ HostIp: string; HostPort: string }> | null> | null;
     };
+    /**
+     * Effective mounts Docker reports for the container. Omitted when the engine
+     * does not report mounts; an empty array means the container has no mounts.
+     */
+    Mounts?: MountPoint[];
   }
 
   export interface Image {

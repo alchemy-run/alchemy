@@ -10,6 +10,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { PlatformError, SystemError } from "effect/PlatformError";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import { authenticatedRegistry, scopedBuildx } from "./Runtime.ts";
@@ -531,5 +533,119 @@ describe("Docker.image", (it) => {
         expect(out.stdout.trim()).toBe("secondary");
       }),
     { tags: ["unit", "provider:docker", "local"] },
+  );
+});
+
+describe("Docker.container.inspect mounts", (it) => {
+  const tags = ["unit", "provider:docker", "provider:docker:container", "local"];
+
+  const stdoutFixture = (stdout: string) =>
+    Layer.effect(
+      ChildProcessSpawner.ChildProcessSpawner,
+      Effect.gen(function* () {
+        const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+        return ChildProcessSpawner.make(() =>
+          native.spawn(
+            ChildProcess.make(process.execPath, [
+              "-e",
+              `process.stdout.write(${JSON.stringify(stdout)})`,
+            ]),
+          ),
+        );
+      }),
+    );
+
+  const inspectWith = (stdout: string, name = "worker") =>
+    Effect.gen(function* () {
+      const docker = yield* Docker;
+      return yield* docker.container.inspect(name);
+    }).pipe(Effect.provide(dockerLive().pipe(Layer.provide(stdoutFixture(stdout)))));
+
+  const baseContainer = {
+    Id: "container-id",
+    Image: "sha256:image-id",
+    State: { Status: "running" },
+    Created: "2026-01-01T00:00:00.000000000Z",
+    Config: { Image: "alpine:3.22", Cmd: null, Env: null, Labels: null },
+    HostConfig: {
+      PortBindings: null,
+      Binds: null,
+      ExtraHosts: null,
+      RestartPolicy: { Name: "no", MaximumRetryCount: 0 },
+      AutoRemove: false,
+    },
+    NetworkSettings: { Networks: null },
+  };
+
+  it.effect(
+    "keeps an omitted Mounts field absent",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* inspectWith(JSON.stringify([baseContainer]));
+        expect(container.Mounts).toBeUndefined();
+        expect(container).not.toHaveProperty("Mounts");
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "preserves an empty Mounts list",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* inspectWith(JSON.stringify([{ ...baseContainer, Mounts: [] }]));
+        expect(container).toHaveProperty("Mounts");
+        expect(container.Mounts).toEqual([]);
+        expect(Array.isArray(container.Mounts)).toBe(true);
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "preserves reported mount entries without coercion or stripping",
+    () =>
+      Effect.gen(function* () {
+        const fixtureMounts: Docker.MountPoint[] = [
+          {
+            Type: "volume",
+            Name: "data",
+            Source: "/var/lib/docker/volumes/data/_data",
+            Destination: "/data",
+            Driver: "local",
+            Mode: "z",
+            RW: true,
+            Propagation: "",
+          },
+          {
+            Type: "bind",
+            Source: "/host/config",
+            Destination: "/config",
+            Mode: "",
+            RW: false,
+            Propagation: "rprivate",
+          },
+          {
+            Type: "tmpfs",
+            Source: "",
+            Destination: "/run",
+            Mode: "",
+            RW: true,
+            Propagation: "",
+          },
+        ];
+        const container = yield* inspectWith(
+          JSON.stringify([{ ...baseContainer, Mounts: fixtureMounts }]),
+        );
+        const mounts: Docker.MountPoint[] | undefined = container.Mounts;
+        expect(mounts).toEqual(fixtureMounts);
+        const bind = mounts?.find((mount) => mount.Destination === "/config");
+        expect(bind).toBeDefined();
+        expect(bind).not.toHaveProperty("Name");
+        expect(bind).not.toHaveProperty("Driver");
+        const tmpfs = mounts?.find((mount) => mount.Destination === "/run");
+        expect(tmpfs).toBeDefined();
+        expect(tmpfs).not.toHaveProperty("Name");
+        expect(tmpfs).not.toHaveProperty("Driver");
+      }),
+    { tags },
   );
 });
