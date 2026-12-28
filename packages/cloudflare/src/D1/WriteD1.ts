@@ -34,7 +34,7 @@ export interface WriteD1Client extends ReadD1MetadataClient {
    * of the source, reordered so parent tables exist before child rows and
    * imported into the target, as the `Database` resource's `clone` does. The
    * target must be empty; importing into a database that already has the
-   * dump's tables fails. Source and target must differ.
+   * dump's tables fails.
    */
   cloneDatabase(options: {
     sourceDatabaseId: string;

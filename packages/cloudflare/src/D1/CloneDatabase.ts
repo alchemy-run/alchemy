@@ -1,7 +1,10 @@
 import * as d1 from "@distilled.cloud/cloudflare/d1";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { exportDatabase } from "./ExportDatabase.ts";
 import { importD1Database } from "./ImportDatabase.ts";
 import { reorderD1Dump } from "./ReorderDump.ts";
@@ -13,9 +16,24 @@ export interface CloneDatabaseOptions {
 }
 
 /**
+ * D1 answered the empty-database check with a response that carried no
+ * usable object count.
+ */
+export class D1EmptyCheckError extends Data.TaggedError("D1EmptyCheckError")<{
+  databaseId: string;
+  message: string;
+}> {}
+
+const EmptyCheckRow = Schema.Struct({
+  n: Schema.Union([Schema.Number, Schema.String]),
+});
+const decodeEmptyCheckRows = Schema.decodeUnknownOption(Schema.Array(EmptyCheckRow));
+
+/**
  * Whether a D1 database holds no user schema objects (tables, views,
  * triggers or indexes). D1's internal `_cf_*` tables and SQLite's
- * `sqlite_*` tables don't count. Fails closed if D1 returns no count.
+ * `sqlite_*` tables don't count. Fails closed with {@link D1EmptyCheckError}
+ * if D1 returns no usable count.
  */
 export const isDatabaseEmpty = (options: { accountId: string; databaseId: string }) =>
   Effect.gen(function* () {
@@ -28,14 +46,22 @@ export const isDatabaseEmpty = (options: { accountId: string; databaseId: string
         "WHERE type IN ('table', 'view', 'trigger', 'index') " +
         "AND substr(name, 1, 4) <> '_cf_' AND substr(name, 1, 7) <> 'sqlite_'",
     });
-    const rows = result.result[0]?.results as Array<{ n: number | string }> | undefined;
-    const count = rows?.[0]?.n;
-    if (count === undefined || count === null || String(count).trim() === "") {
-      return yield* Effect.die(
-        `D1 returned no object count while checking whether database ${options.databaseId} is empty`,
-      );
+    const first = Array.isArray(result.result) ? result.result[0] : undefined;
+    const rows = decodeEmptyCheckRows(first?.results);
+    const count = Option.isSome(rows) ? rows.value[0]?.n : undefined;
+    const parsed =
+      typeof count === "number"
+        ? count
+        : typeof count === "string" && count.trim() !== ""
+          ? Number(count)
+          : undefined;
+    if (parsed === undefined || !Number.isFinite(parsed)) {
+      return yield* new D1EmptyCheckError({
+        databaseId: options.databaseId,
+        message: `D1 returned no object count while checking whether database ${options.databaseId} is empty`,
+      });
     }
-    return Number(count) === 0;
+    return parsed === 0;
   });
 
 /**
@@ -44,8 +70,7 @@ export const isDatabaseEmpty = (options: { accountId: string; databaseId: string
  * it for foreign keys (all tables first, rows parent-first, then sequence
  * marks and stats, with indexes/triggers/views after the rows), and streams
  * the payload through the import flow. The target must be empty; importing
- * into a database that already has the dump's tables fails. Source and target
- * must differ.
+ * into a database that already has the dump's tables fails.
  */
 export const cloneDatabase = (options: CloneDatabaseOptions) =>
   Effect.gen(function* () {

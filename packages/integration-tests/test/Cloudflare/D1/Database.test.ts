@@ -1472,7 +1472,7 @@ test.provider(
       const { accountId } = yield* yield* CloudflareEnvironment;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectory({ prefix: "alchemy-d1-clone-fk-" });
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-d1-clone-fk-" });
       const seedPath = path.join(dir, "seed.sql");
       yield* fs.writeFileString(
         seedPath,
@@ -1577,7 +1577,8 @@ test.provider(
       expect(triggers).toEqual([{ name: "items_audit" }]);
 
       // Wait for the cloned rows above before checking that the trigger did
-      // not fire on them: `getResults` retries an empty result set forever.
+      // not fire on them: `getResults` retries an empty result set 10 times
+      // (about 10s) and then dies, so an empty result must use `queryAll`.
       const audit = yield* queryAll<{ id: number }>(
         accountId,
         target.databaseId,
@@ -1614,7 +1615,7 @@ test.provider(
       const { accountId } = yield* yield* CloudflareEnvironment;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectory({ prefix: "alchemy-d1-clone-retry-" });
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-d1-clone-retry-" });
       const seedPath = path.join(dir, "seed.sql");
       yield* fs.writeFileString(
         seedPath,
@@ -1632,19 +1633,6 @@ test.provider(
         .slice(0, 12)}`;
 
       yield* stack.destroy();
-      const leftoverTargets = Array.from(
-        yield* d1.listD1.items({ accountId, name: targetName }).pipe(
-          Stream.filter((db) => db.name === targetName),
-          Stream.runCollect,
-        ),
-      );
-      for (const leftover of leftoverTargets) {
-        if (leftover.uuid) {
-          yield* d1
-            .deleteD1({ accountId, databaseId: leftover.uuid })
-            .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.void));
-        }
-      }
 
       const missingSourceId = "00000000-0000-4000-8000-000000000000";
       const failed = yield* stack
@@ -1660,11 +1648,8 @@ test.provider(
             return { source, target };
           }),
         )
-        .pipe(
-          Effect.as(""),
-          Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause))),
-        );
-      expect(failed).toContain("DatabaseNotFound");
+        .pipe(Effect.flip);
+      expect(failed._tag).toBe("DatabaseNotFound");
 
       const createdTargets = Array.from(
         yield* d1.listD1.items({ accountId, name: targetName }).pipe(
@@ -1724,7 +1709,7 @@ test.provider(
       const { accountId } = yield* yield* CloudflareEnvironment;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectory({ prefix: "alchemy-d1-clone-update-" });
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-d1-clone-update-" });
       const seedPath = path.join(dir, "seed.sql");
       yield* fs.writeFileString(
         seedPath,
@@ -1934,7 +1919,10 @@ const waitForDatabaseToBeDeleted = Effect.fn(function* (databaseId: string, acco
     Effect.flatMap(() => Effect.fail(new DatabaseStillExists())),
     Effect.retry({
       while: (e): e is DatabaseStillExists => e instanceof DatabaseStillExists,
-      schedule: Schedule.exponential(100),
+      schedule: Schedule.max([
+        Schedule.min([Schedule.exponential(100), Schedule.spaced("1 second")]),
+        Schedule.recurs(10),
+      ]),
     }),
     Effect.catchTag("DatabaseNotFound", () => Effect.void),
   );

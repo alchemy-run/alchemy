@@ -548,7 +548,7 @@ export const ProviderLive = () =>
       let createdDatabase = false;
       const isFirstCreation = !observed;
       if (!observed) {
-        const db = yield* d1
+        const outcome = yield* d1
           .createD1({
             accountId: acct,
             name,
@@ -556,11 +556,7 @@ export const ProviderLive = () =>
             primaryLocationHint: news.primaryLocationHint,
           })
           .pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                createdDatabase = true;
-              }),
-            ),
+            Effect.map((db) => ({ db, created: true })),
             Effect.catchTag("InvalidProperty", () =>
               Effect.gen(function* () {
                 const match = yield* d1.listD1.items({ accountId: acct, name }).pipe(
@@ -569,7 +565,7 @@ export const ProviderLive = () =>
                   Effect.map(Option.getOrUndefined),
                 );
                 if (match) {
-                  return match;
+                  return { db: match, created: false };
                 }
                 return yield* Effect.die(
                   `Database with name "${name}" already exists but could not be found`,
@@ -577,8 +573,9 @@ export const ProviderLive = () =>
               }),
             ),
           );
-        databaseId = db.uuid!;
-        databaseName = db.name ?? name;
+        databaseId = outcome.db.uuid!;
+        databaseName = outcome.db.name ?? name;
+        createdDatabase = outcome.created;
       } else {
         databaseId = observed.uuid ?? output!.databaseId;
         databaseName = observed.name ?? name;
