@@ -1,15 +1,22 @@
 import { Query } from "@distilled.cloud/core/query";
 import {
-  CredentialsFromToken,
+  CredentialsFromApiToken,
   GraphQLLive,
   Railway,
   type GqlTransport,
 } from "@distilled.cloud/railway";
+import { bytesToBase64 } from "alchemy/Util/base64";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+
+/**
+ * A login-session pairing code. Whoever holds it can claim the session's token,
+ * so it stays Redacted until sent or shown.
+ */
+export type LoginSessionCode = Redacted.Redacted<string>;
 
 /** Dashboard host used by `railway login --browserless` pairing URLs. */
 export const RAILWAY_CLI_LOGIN_HOST = "https://railway.com";
@@ -37,13 +44,15 @@ export const RAILWAY_CLI_LOGIN_HOST = "https://railway.com";
  * ```
  */
 export const loginSessionUrl = (
-  code: Redacted.Redacted<string>,
+  code: LoginSessionCode,
   options?: { hostname?: string; host?: string },
 ): string => {
   const hostname = options?.hostname ?? "alchemy";
   const host = (options?.host ?? RAILWAY_CLI_LOGIN_HOST).replace(/\/+$/, "");
-  const payload = `wordCode=${Redacted.value(code)}&hostname=${hostname}`;
-  const encoded = Buffer.from(payload).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+  const payload = `wordCode=${code.pipe(Redacted.value, encodeURIComponent)}&hostname=${encodeURIComponent(hostname)}`;
+  const encoded = bytesToBase64(new TextEncoder().encode(payload))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
   return `${host}/cli-login?d=${encoded}`;
 };
 
@@ -52,7 +61,7 @@ export const loginSessionUrl = (
  * mutations are public: they run before the user has a token.
  */
 const anonymousRailwayCredentials = (apiBaseUrl?: string) =>
-  CredentialsFromToken({ token: Redacted.make(""), tokenKind: "account", apiBaseUrl });
+  CredentialsFromApiToken({ token: Redacted.make(""), apiBaseUrl });
 
 const anonymousRailway = (apiBaseUrl?: string) =>
   Layer.mergeAll(GraphQLLive, anonymousRailwayCredentials(apiBaseUrl), FetchHttpClient.layer);
@@ -66,36 +75,25 @@ const LOGIN_POLL_TIMES = 300;
 
 export const createLoginSession = Query.fn(() => Railway.loginSessionCreate());
 
-export const cancelLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
+export const cancelLoginSession = Query.fn((code: LoginSessionCode) =>
   Railway.loginSessionCancel({ code }),
 );
 
-const verifyLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
-  Railway.loginSessionVerify({ code }),
-);
-
-const consumeLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
+const consumeLoginSession = Query.fn((code: LoginSessionCode) =>
   Railway.loginSessionConsume({ code }),
 );
 
 /**
- * Poll `loginSessionVerify` then
- * `loginSessionConsume` until a token is returned, or 5 minutes
- * elapse. Mirrors `railway login --browserless`: consume is the token source;
- * verify is a liveness check. Does not cancel the session — the caller should
- * cancel on timeout or interrupt.
+ * Poll `loginSessionConsume` until it returns a token, for up to 5 minutes.
+ * Does not cancel the session; the caller cancels on timeout or interrupt.
  *
  * Exhaustion returns `undefined` (not a failure) so the AuthProvider can
- * surface a timeout rather than a poll error.
+ * report a timeout. A cancelled, consumed or expired session fails with
+ * `RailwayLoginSessionNotFound`.
  */
-export const pollLoginSessionToken = (code: Redacted.Redacted<string>) =>
-  verifyLoginSession(code).pipe(
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed(false)),
-    Effect.flatMap(() =>
-      consumeLoginSession(code).pipe(
-        Effect.catchTag("RailwayNotFound", () => Effect.succeed(null)),
-      ),
-    ),
+export const pollLoginSessionToken = (code: LoginSessionCode) =>
+  consumeLoginSession(code).pipe(
+    Effect.catchTag("RailwayNotFound", () => Effect.succeed(null)),
     Effect.map((token) => (token != null && Redacted.value(token).length > 0 ? token : undefined)),
     Effect.repeat({
       schedule: Schedule.spaced("1 second"),

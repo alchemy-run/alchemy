@@ -1,5 +1,11 @@
 import * as Os from "node:os";
-import { DEFAULT_API_BASE_URL, type GqlTransport } from "@distilled.cloud/railway";
+import {
+  Credentials,
+  CredentialsFromEnv,
+  DEFAULT_API_BASE_URL,
+  type GqlTransport,
+  type TokenKind,
+} from "@distilled.cloud/railway";
 import {
   AuthError,
   AuthProviderLayer,
@@ -9,18 +15,15 @@ import {
   type ProviderDetails,
 } from "alchemy/Auth/AuthProvider";
 import { displayRedacted } from "alchemy/Auth/Credentials";
-import {
-  getEnv,
-  getEnvRedacted,
-  getEnvRedactedRequired,
-  mapPromptCancellation,
-} from "alchemy/Auth/Env";
+import { getEnv, mapPromptCancellation } from "alchemy/Auth/Env";
 import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
 import { reveal } from "alchemy/Util/Redaction";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   cancelLoginSession,
@@ -32,6 +35,7 @@ import {
 
 export const RAILWAY_AUTH_PROVIDER_NAME = "Railway";
 export const RAILWAY_API_TOKEN_ENV = "RAILWAY_API_TOKEN";
+export const RAILWAY_TOKEN_ENV = "RAILWAY_TOKEN";
 export const RAILWAY_API_URL_ENV = "RAILWAY_API_URL";
 
 /** Typed values stored in a Railway provider profile document. */
@@ -53,7 +57,7 @@ export type RailwayAuthConfig = typeof RailwayAuthConfigSchema.Type;
 export type RailwayResolvedCredentials = {
   type: "token";
   token: Redacted.Redacted<string>;
-  tokenKind: "account";
+  tokenKind: TokenKind;
   apiBaseUrl: string;
   source: { type: RailwayAuthConfig["method"]; details?: string };
 };
@@ -68,7 +72,7 @@ const options: Array<{ value: RailwayAuthConfig["method"]; label: string; descri
     {
       value: "env",
       label: "Environment Variables",
-      description: `${RAILWAY_API_TOKEN_ENV} + optional ${RAILWAY_API_URL_ENV}`,
+      description: `${RAILWAY_TOKEN_ENV} or ${RAILWAY_API_TOKEN_ENV} + optional ${RAILWAY_API_URL_ENV}`,
     },
     {
       value: "stored",
@@ -87,17 +91,71 @@ const resolveApiBaseUrl = (explicit?: string) =>
     Effect.map((fromEnv) => normalizeApiBaseUrl(explicit ?? fromEnv)),
   );
 
+const isRailwayTokenEnv = (path: ConfigProvider.Path) =>
+  path.length === 1 && (path[0] === RAILWAY_TOKEN_ENV || path[0] === RAILWAY_API_TOKEN_ENV);
+
+const prefixRailway = (message: string) =>
+  message.startsWith("Railway") ? message : `Railway: ${message}`;
+
+/**
+ * The token in the environment, read as the Railway CLI reads it: when both
+ * `RAILWAY_TOKEN` and `RAILWAY_API_TOKEN` are set, `RAILWAY_TOKEN` wins as a
+ * project token. Empty values are treated as unset to match
+ * `presentEnvironment`.
+ */
+const readEnvToken = Effect.gen(function* () {
+  const base = yield* ConfigProvider.ConfigProvider;
+  const nonEmpty = ConfigProvider.make((path) =>
+    base
+      .load(path)
+      .pipe(
+        Effect.map((node) =>
+          isRailwayTokenEnv(path) && node?._tag === "Value" && node.value.length === 0
+            ? undefined
+            : node,
+        ),
+      ),
+  );
+  return yield* Effect.gen(function* () {
+    const resolve = yield* Credentials;
+    return yield* resolve;
+  }).pipe(
+    Effect.provide(CredentialsFromEnv),
+    Effect.provideService(ConfigProvider.ConfigProvider, nonEmpty),
+  );
+});
+
+const envCredentials = readEnvToken.pipe(
+  Effect.mapError((cause) => AuthError.make({ message: cause.message, cause })),
+  Effect.map(
+    (found) =>
+      ({
+        type: "token" as const,
+        token: found.token,
+        tokenKind: found.tokenKind,
+        apiBaseUrl: normalizeApiBaseUrl(found.apiBaseUrl),
+        source: {
+          type: "env" as const,
+          details: found.tokenKind === "project" ? RAILWAY_TOKEN_ENV : RAILWAY_API_TOKEN_ENV,
+        },
+      }) satisfies RailwayResolvedCredentials,
+  ),
+);
+
 /**
  * Layer that registers the Railway {@link AuthProvider} into the
  * {@link AuthProviders} registry. Include this in the Railway `providers()`
  * layer so the alchemy CLI can discover it.
  *
  * Supported methods:
- * - `env`: reads `RAILWAY_API_TOKEN` (account Bearer). Project tokens are
- *   not used — they cannot reach workspace-wide operations.
+ * - `env`: reads the variables the Railway CLI reads. `RAILWAY_TOKEN` holds a
+ *   project token (`Project-Access-Token`); `RAILWAY_API_TOKEN` holds an
+ *   account or workspace token (Bearer). When both are set, `RAILWAY_TOKEN`
+ *   wins as a project token, matching the Railway CLI. Either variable, when
+ *   set, is used instead of a `stored` or `oauth` profile.
  * - `stored`: prompts for an API token and stores it in the provider file.
  * - `oauth`: CLI login session (`loginSessionCreate` → open the pairing URL →
- *   poll `loginSessionVerify` / `loginSessionConsume` → store the token).
+ *   poll `loginSessionConsume` → store the token).
  *   Does not require a pre-existing token. An optional `RAILWAY_API_URL`
  *   overrides the backboard host (default `https://backboard.railway.com`).
  */
@@ -106,7 +164,7 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
   Effect.gen(function* () {
     const loginStored = Effect.fn(function* (_profileName: string) {
       const token = yield* Interaction.password({
-        message: "Railway API Token",
+        message: "Railway account or workspace token (project tokens go in RAILWAY_TOKEN)",
         validate: (v) => (v.length === 0 ? "Required" : undefined),
       }).pipe(mapPromptCancellation);
 
@@ -176,6 +234,8 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
       yield* Interaction.success("Railway: OAuth credentials saved.");
       return {
         method: "oauth" as const,
+        // Unwrapped only here: the profile document stores the token as text,
+        // the same as the `stored` method.
         token: Redacted.value(token),
         apiBaseUrl: apiBaseUrl === DEFAULT_API_BASE_URL ? undefined : apiBaseUrl,
       };
@@ -187,11 +247,9 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
           Match.value(method).pipe(
             Match.when("env", () =>
               Effect.gen(function* () {
-                const token = yield* getEnvRedacted(RAILWAY_API_TOKEN_ENV);
-                if (!token) {
-                  yield* Interaction.warning(
-                    `Railway: ${RAILWAY_API_TOKEN_ENV} is not currently set — export it before deploying.`,
-                  );
+                const found = yield* Effect.result(readEnvToken);
+                if (Result.isFailure(found)) {
+                  yield* Interaction.warning(prefixRailway(found.failure.message));
                 }
                 return { method: "env" as const };
               }),
@@ -216,7 +274,11 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
      * interactive-only, so it is deliberately absent.
      */
     const tokenFields: ReadonlyArray<ConfigureField> = [
-      { name: "token", label: "Railway API Token", secret: true },
+      {
+        name: "token",
+        label: "Railway account or workspace token (project tokens go in RAILWAY_TOKEN)",
+        secret: true,
+      },
       {
         name: "apiBaseUrl",
         label: "Railway API URL",
@@ -270,25 +332,7 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
       config: RailwayAuthConfig,
     ): Effect.Effect<RailwayResolvedCredentials, AuthError | NeedsReauth> =>
       Match.value(config).pipe(
-        Match.when(
-          { method: "env" },
-          Effect.fn(function* () {
-            const token = yield* getEnvRedacted(RAILWAY_API_TOKEN_ENV);
-            if (!token) {
-              return yield* AuthError.make({
-                message: `Railway env credentials not found. Set ${RAILWAY_API_TOKEN_ENV}.`,
-              });
-            }
-            const apiBaseUrl = yield* resolveApiBaseUrl();
-            return {
-              type: "token" as const,
-              token,
-              tokenKind: "account" as const,
-              apiBaseUrl,
-              source: { type: "env" as const, details: RAILWAY_API_TOKEN_ENV },
-            } satisfies RailwayResolvedCredentials;
-          }),
-        ),
+        Match.when({ method: "env" }, () => envCredentials),
         Match.when({ method: "stored" }, readStoredToken),
         Match.when({ method: "oauth" }, readStoredToken),
         Match.exhaustive,
@@ -307,17 +351,15 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
     const login = (profileName: string, config: RailwayAuthConfig) =>
       Match.value(config).pipe(
         Match.when({ method: "env" }, () =>
-          getEnvRedacted(RAILWAY_API_TOKEN_ENV).pipe(
-            Effect.flatMap((token) =>
-              token
-                ? Effect.void
-                : Effect.fail(
-                    AuthError.make({
-                      message:
-                        `Railway: ${RAILWAY_API_TOKEN_ENV} is not set. Export it, or run ` +
-                        `\`alchemy profile edit --profile ${profileName} --reconfigure ${RAILWAY_AUTH_PROVIDER_NAME}\` to switch methods.`,
-                    }),
-                  ),
+          readEnvToken.pipe(
+            Effect.asVoid,
+            Effect.mapError((cause) =>
+              AuthError.make({
+                message:
+                  `${prefixRailway(cause.message)} Or run ` +
+                  `\`alchemy profile edit --profile ${profileName} --reconfigure ${RAILWAY_AUTH_PROVIDER_NAME}\` to switch methods.`,
+                cause,
+              }),
             ),
           ),
         ),
@@ -351,17 +393,7 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
         })),
       );
 
-    const readEnvironment = Effect.gen(function* () {
-      const token = yield* getEnvRedactedRequired(RAILWAY_API_TOKEN_ENV);
-      const apiBaseUrl = yield* resolveApiBaseUrl();
-      return {
-        type: "token" as const,
-        token,
-        tokenKind: "account" as const,
-        apiBaseUrl,
-        source: { type: "env" as const, details: RAILWAY_API_TOKEN_ENV },
-      } satisfies RailwayResolvedCredentials;
-    });
+    const readEnvironment = envCredentials;
 
     return {
       configSchema: RailwayAuthConfigSchema,
@@ -375,10 +407,12 @@ export const RailwayAuth = AuthProviderLayer<RailwayAuthConfig, RailwayResolvedC
       readEnvironment,
       environment: [
         {
-          name: RAILWAY_API_TOKEN_ENV,
+          name: RAILWAY_TOKEN_ENV,
+          alternatives: [RAILWAY_API_TOKEN_ENV],
           required: true,
           secret: true,
-          description: "Account API token (Bearer).",
+          description:
+            "A project token in RAILWAY_TOKEN (Project-Access-Token), or an account or workspace token in RAILWAY_API_TOKEN (Bearer). When both are set, RAILWAY_TOKEN wins, matching the Railway CLI. Either one overrides the token stored in your profile.",
         },
         {
           name: RAILWAY_API_URL_ENV,
