@@ -333,6 +333,27 @@ const cancelledAgain = Effect.fn(function* (name: string) {
   return yield* Effect.flip(ledgers.unschedule("main", name));
 });
 
+// ---------------------------------------------------------------- a policy that schedules
+
+/** The first booking of a ledger is followed by a second one, scheduled by a policy. */
+class FollowUp extends Domain.Policy("FollowUp", { from: Ledger, on: [Booked] }) {}
+const FollowUpLive = FollowUp.toLayer(
+  Effect.gen(function* () {
+    const ledgers = yield* Ledger;
+    return Effect.fn(function* ({ source, event }) {
+      if (event.n !== 1) return;
+      yield* ledgers.schedule(new BookMany({ id: source.id, count: 1 }), {
+        after: "50 millis",
+        commandId: "follow-up",
+      });
+    });
+  }),
+);
+class FollowedUp extends Domain.Model("FollowedUp", {
+  aggregates: [Ledger],
+  policies: [FollowUp],
+}) {}
+
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
   it.live(
     "a receipt stored in its earlier form answers a resend, and refuses another input",
@@ -976,6 +997,47 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         expect(yield* cancelledAgain("ran")).toMatchObject({ _tag: "AlreadyExecuted" });
       }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
     },
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "a policy's schedule cut short at any of its writes still runs the command once it is delivered again",
+    () =>
+      Effect.forEach(
+        ["armed:follow-up", "scheduled:follow-up", "cb:domain%3Aschedule:follow-up"],
+        (cutAt) => {
+          const cut: Array<string> = [];
+          const sim = simHost(
+            { rowsRead: 0 },
+            { failPut: (key) => key === cutAt && cut.length === 0 && cut.push(key) > 0 },
+          );
+          return Effect.gen(function* () {
+            const ledgers = yield* Ledger;
+            yield* ledgers.send(new BookMany({ id: "main", count: 1 }));
+            yield* Effect.gen(function* () {
+              while ((yield* ledgers.get("main")).count < 2) yield* Effect.sleep("20 millis");
+            }).pipe(
+              Effect.timeoutOrElse({
+                duration: "15 seconds",
+                orElse: () => Effect.die(new Error(`cut at ${cutAt}, the command never ran`)),
+              }),
+            );
+            expect(cut).toEqual([cutAt]);
+            // It ran once.
+            yield* Effect.sleep("200 millis");
+            expect((yield* ledgers.get("main")).count).toBe(2);
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              FollowedUp.layer(FollowUpLive).pipe(
+                Layer.provideMerge(DurableObjects.makePlatform(sim.host)),
+                Layer.provideMerge(SecureRandom.layerWebCrypto),
+              ),
+            ),
+          );
+        },
+        { discard: true },
+      ),
     { timeout: 60_000 },
   );
 
