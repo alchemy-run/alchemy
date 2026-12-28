@@ -72,6 +72,11 @@ const decodeSwarmInfo = Schema.Struct({
   Nodes: Schema.optional(Schema.Number),
 }).pipe(Schema.fromJsonString, Schema.decodeEffect);
 
+const decodeDaemonId = Schema.NullOr(Schema.String).pipe(
+  Schema.fromJsonString,
+  Schema.decodeEffect,
+);
+
 const DockerEndpointSpec = Schema.Struct({
   host: Schema.NonEmptyString,
   ca: Schema.optional(Schema.String),
@@ -555,6 +560,21 @@ export class Docker extends Context.Service<
         context?: Docker.Target,
       ) => Effect.Effect<CommandOutput, PlatformError>;
     };
+    readonly system: {
+      /**
+       * Reads a narrow projection of `docker info` from the selected engine.
+       *
+       * `context` is a Docker context name or an explicit endpoint target; omit
+       * it to use the CLI's active context. `ID` is the daemon's top-level
+       * identifier, not a Swarm node or cluster ID, and is `undefined` when the
+       * engine reports no ID or an empty one. Each call runs `docker info`
+       * fresh; the result is never cached.
+       *
+       * Fails with `PlatformError` (`Unknown`) when the daemon is unavailable
+       * and `InvalidData` when the CLI output is malformed.
+       */
+      readonly info: (context?: Docker.Target) => Effect.Effect<Docker.SystemInfo, PlatformError>;
+    };
   }
 >()("@alchemy/Docker") {}
 
@@ -607,6 +627,22 @@ export declare namespace Docker {
     RemoteManagers?: ReadonlyArray<{ NodeID: string; Addr: string }> | null;
     Managers?: number;
     Nodes?: number;
+  }
+
+  /**
+   * Narrow projection of `docker info` for the selected engine.
+   *
+   * Only fields Alchemy exposes are present; the full `docker info` payload is
+   * never returned because it can include registry and proxy configuration.
+   */
+  export interface SystemInfo {
+    /**
+     * Opaque daemon identifier reported by the selected engine, or `undefined`
+     * when the engine reports no ID or an empty one. Docker does not guarantee
+     * the ID format is stable. This is the daemon's top-level `ID`, never a
+     * Swarm node or cluster ID.
+     */
+    ID?: string;
   }
 
   export type ContainerStatus =
@@ -1343,6 +1379,38 @@ const makeDocker = (options: DockerOptions) =>
           ]),
         inspect: (id, context) => run([...dockerTargetArgs(context), "service", "inspect", id]),
         remove: (id, context) => run([...dockerTargetArgs(context), "service", "rm", id]),
+      },
+      system: {
+        info: (context) =>
+          run([...dockerTargetArgs(context), "info", "--format", "{{json .ID}}"]).pipe(
+            Effect.flatMap(({ stdout, stderr }) =>
+              decodeDaemonId(stdout).pipe(
+                Effect.mapError(() =>
+                  systemError({
+                    _tag: "InvalidData",
+                    args: ["info", "--format", "{{json .ID}}"],
+                    description: "Docker info returned malformed daemon metadata.",
+                  }),
+                ),
+                Effect.flatMap((id) => {
+                  if (id !== null && id.trim().length > 0) return Effect.succeed({ ID: id });
+                  if (/^Error response from daemon:/i.test(stderr)) {
+                    const description = stderr
+                      .replace(/^Error response from daemon:\s*/i, "")
+                      .trim();
+                    return Effect.fail(
+                      systemError({
+                        _tag: "Unknown",
+                        args: ["info", "--format", "{{json .ID}}"],
+                        description: description.length > 0 ? description : "Docker info failed.",
+                      }),
+                    );
+                  }
+                  return Effect.succeed({});
+                }),
+              ),
+            ),
+          ),
       },
     });
   });
