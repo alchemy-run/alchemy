@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A name, as a number: two names are the same when their numbers are.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -20,7 +20,95 @@ pub struct Names {
     texts: Vec<Arc<str>>,
     /// The names met while the model runs: a key that is computed, such as an id. They are
     /// few, and are kept for as long as the engine runs.
-    late: std::sync::RwLock<(BTreeMap<&'static str, Sym>, Vec<&'static str>)>,
+    late: Late,
+}
+
+/// Names that are added while many threads look names up, and never taken away. The library's
+/// code is read as it is come to, so nearly every step of a search asks for one of these: a
+/// lock they all read by is one they all wait at.
+struct Late {
+    /// By place: each part holds twice as many as the one before, and none is moved.
+    parts: [OnceLock<Box<[OnceLock<&'static str>]>>; 24],
+    /// By text: where a text's names begin, each leading to the next.
+    begins: Box<[OnceLock<Box<Known>>]>,
+    /// How many there are, held by the one thread that adds another.
+    count: Mutex<usize>,
+}
+
+struct Known {
+    text: &'static str,
+    sym: Sym,
+    next: OnceLock<Box<Known>>,
+}
+
+impl Default for Late {
+    fn default() -> Self {
+        Late {
+            parts: std::array::from_fn(|_| OnceLock::new()),
+            begins: (0..Self::BEGINS).map(|_| OnceLock::new()).collect(),
+            count: Mutex::new(0),
+        }
+    }
+}
+
+impl Late {
+    const FIRST: usize = 256;
+    const BEGINS: usize = 4096;
+
+    /// The part a place is in, and where in it.
+    fn part(at: usize) -> (usize, usize) {
+        let part = (at / Self::FIRST + 1).ilog2() as usize;
+        (part, at - Self::FIRST * ((1 << part) - 1))
+    }
+
+    fn text(&self, at: usize) -> &'static str {
+        let (part, at) = Self::part(at);
+        self.parts[part]
+            .get()
+            .and_then(|part| part[at].get())
+            .expect("a name that was met")
+    }
+
+    /// The name, or where it would be put.
+    fn look(&self, text: &str) -> Result<Sym, &OnceLock<Box<Known>>> {
+        use std::hash::{BuildHasher, BuildHasherDefault};
+        let hash = BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(text);
+        let mut at = &self.begins[(hash >> 32) as usize % Self::BEGINS];
+        while let Some(known) = at.get() {
+            if known.text == text {
+                return Ok(known.sym);
+            }
+            at = &known.next;
+        }
+        Err(at)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.parts[0].get().is_none()
+    }
+
+    /// The name for a text, made where there is none: `before` names come before these.
+    fn add(&self, text: &str, before: usize) -> Sym {
+        let mut count = self.count.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let place = match self.look(text) {
+            Ok(sym) => return sym,
+            Err(place) => place,
+        };
+        let kept: &'static str = Box::leak(text.to_string().into_boxed_str());
+        let sym = Sym((before + *count) as u32);
+        let (part, at) = Self::part(*count);
+        let part =
+            self.parts[part].get_or_init(|| (0..Self::FIRST << part).map(|_| OnceLock::new()).collect());
+        // Its text is there before it can be found. Only this thread adds one now.
+        let _ = part[at].set(kept);
+        let _ = place.set(Box::new(Known {
+            text: kept,
+            sym,
+            next: OnceLock::new(),
+        }));
+        *count += 1;
+        sym
+    }
 }
 
 impl Names {
@@ -31,7 +119,7 @@ impl Names {
         // A name met while the model runs has the number after the last one written: once
         // there is one, a name read from code is met the same way, and none is renumbered.
         // That is so of a rule a report writes out and reads back, long after the model's files.
-        if !self.late.read().unwrap().1.is_empty() {
+        if !self.late.is_empty() {
             return self.met(text);
         }
         let sym = Sym(self.texts.len() as u32);
@@ -43,13 +131,13 @@ impl Names {
     pub fn find(&self, text: &str) -> Option<Sym> {
         match self.by_text.get(text) {
             Some(sym) => Some(*sym),
-            None => self.late.read().unwrap().0.get(text).copied(),
+            None => self.late.look(text).ok(),
         }
     }
     pub fn text(&self, sym: Sym) -> &str {
         match self.texts.get(sym.0 as usize) {
             Some(text) => text,
-            None => self.late.read().unwrap().1[sym.0 as usize - self.texts.len()],
+            None => self.late.text(sym.0 as usize - self.texts.len()),
         }
     }
     /// The name of a key that is computed while the model runs: every name the code wrote
@@ -58,15 +146,7 @@ impl Names {
         if let Some(sym) = self.find(text) {
             return sym;
         }
-        let mut late = self.late.write().unwrap();
-        if let Some(sym) = late.0.get(text) {
-            return *sym;
-        }
-        let kept: &'static str = Box::leak(text.to_string().into_boxed_str());
-        let sym = Sym((self.texts.len() + late.1.len()) as u32);
-        late.1.push(kept);
-        late.0.insert(kept, sym);
-        sym
+        self.late.add(text, self.texts.len())
     }
 }
 
@@ -1053,5 +1133,42 @@ pub struct Unread {
 impl fmt::Display for Unread {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "line {}: {}", self.line, self.what)
+    }
+}
+
+#[cfg(test)]
+mod names {
+    use super::Names;
+
+    #[test]
+    fn names_met_by_many_threads_at_once_are_each_one_name() {
+        let mut names = Names::default();
+        let first = names.of("written");
+        let names = &names;
+        let met: Vec<Vec<super::Sym>> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|by| {
+                    scope.spawn(move || {
+                        (0..5_000)
+                            .map(|at| {
+                                let text = format!("name-{}", (at * 7 + by * 613) % 5_000);
+                                let sym = names.met(&text);
+                                assert_eq!(names.text(sym), text);
+                                assert_eq!(names.find(&text), Some(sym));
+                                sym
+                            })
+                            .collect()
+                    })
+                })
+                .collect();
+            threads.into_iter().map(|thread| thread.join().unwrap()).collect()
+        });
+        let mut all: Vec<u32> = met.iter().flatten().map(|sym| sym.0).collect();
+        all.sort_unstable();
+        all.dedup();
+        // Each has a number of its own, and none is left out.
+        assert_eq!(all, (first.0 + 1..=5_000).collect::<Vec<_>>());
+        assert_eq!(names.find("written"), Some(first));
+        assert_eq!(names.find("never met"), None);
     }
 }

@@ -115,6 +115,33 @@ const { status, body } = yield* createMessage({
 
 Both grant the service `roles/aiplatform.user`, the same role as Gemini.
 
+## Call OpenAI's models
+
+Vertex AI hosts OpenAI's GPT models too. [Apply for access](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/openai) through your Google Cloud account team, then enable the model in Model Garden. Until then its calls answer 404.
+
+Back a [model](/ai/models) with it:
+
+```typescript
+import * as AI from "@alchemy.run/ai";
+import * as AIGCP from "@alchemy.run/ai/GCP";
+
+export class Fast extends AI.Model<Fast>()("fast") {}
+
+export const FastLive = AIGCP.OpenAIModel(Fast, { model: "gpt-6-luna" });
+```
+
+`GCP.AIPlatform.CreateResponse` is the binding under it, which takes a request as OpenAI's Responses API does:
+
+```typescript
+// init
+const createResponse = yield* GCP.AIPlatform.CreateResponse("gpt-6-luna");
+
+// runtime
+const { status, body } = yield* createResponse({
+  body: JSON.stringify({ input: prompt, store: false }),
+});
+```
+
 ## Keep it private
 
 A public chat endpoint spends money on anyone's prompts. Leave

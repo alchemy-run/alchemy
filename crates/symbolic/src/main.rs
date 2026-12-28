@@ -262,16 +262,24 @@ fn run() {
             let mut whole = engine.check(&model);
             (whole.millis, whole.states, whole.settled, whole.transitions) = (0, 0, 0, 0);
             let mut left = open.clone();
+            // What each rule was searched for with, and whether that ended: where nothing more
+            // could come to it, searching again would go through the same models.
+            let mut had: Vec<(usize, Option<Vec<Sym>>, bool)> = Vec::new();
             for tight in [true, false] {
                 let mut groups: Vec<(Option<Vec<Sym>>, Vec<usize>)> = Vec::new();
+                let mut complete = true;
                 for at in &left {
                     let reached = model.reaching(leads, &[*at], tight);
+                    if let Some((_, _, ended)) = had.iter().find(|(of, with, _)| of == at && *with == reached)
+                    {
+                        complete &= *ended;
+                        continue;
+                    }
                     match groups.iter_mut().find(|(known, _)| *known == reached) {
                         Some((_, rules)) => rules.push(*at),
                         None => groups.push((reached, vec![*at])),
                     }
                 }
-                let mut complete = true;
                 for (relevant, rules) in groups {
                     if std::env::var_os("SYMBOLIC_SCOPE").is_some() {
                         eprintln!(
@@ -282,9 +290,10 @@ fn run() {
                                 .collect::<Vec<_>>())
                         );
                     }
-                    model.relevant = relevant;
+                    model.relevant = relevant.clone();
                     model.settled = (0..settled.len()).map(|at| !rules.contains(&at)).collect();
                     let found = engine.check(&model);
+                    had.extend(rules.iter().map(|at| (*at, relevant.clone(), found.complete)));
                     lap("searched");
                     for at in rules {
                         if let (Some(into), Some(from)) = (whole.rules.get_mut(at), found.rules.get(at))

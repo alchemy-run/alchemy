@@ -9,13 +9,14 @@ interface Answer {
 }
 
 /**
- * A session at `<url>/<harness>/<model>` (`fixtures/claude-sessions`) calls its
+ * A session at `<url>/<harness>/<model>` (`fixtures/model-sessions`) calls its
  * tools over several turns, and reads what it sent before from the prompt cache.
  *
  * What the Worker signs in with takes a while to be accepted after a deploy,
- * and a turn that failed is not run again: each attempt is a session of its own.
+ * and a turn that failed is not run again: each attempt is a session of its own,
+ * `times` more of them, 5 seconds apart.
  */
-export const converses = Effect.fn(function* (sessions: string) {
+export const converses = Effect.fn(function* (sessions: string, times = 12) {
   let attempt = 0;
   const { answers, rounds } = yield* Effect.suspend(() =>
     HttpClient.post(`${sessions}/try-${attempt++}`),
@@ -26,7 +27,7 @@ export const converses = Effect.fn(function* (sessions: string) {
         : Effect.flatMap(response.text, (text) => Effect.fail(new Error(text))),
     ),
     Effect.tapError((error) => Effect.logWarning(String(error))),
-    Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 12 }),
+    Effect.retry({ schedule: Schedule.spaced("5 seconds"), times }),
   );
 
   // The tool is off by a thousand: these can only have come from it.

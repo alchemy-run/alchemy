@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { Input } from "alchemy/Input";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 
 /** One Event Grid event (Event Grid schema). */
@@ -56,7 +57,7 @@ export type EventGridEventSourceService = <Req = never>(
   name: string,
   props: EventGridEventSourceProps,
   handler: (event: EventGridEvent) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source that runs a handler for Event Grid events from any source: a
@@ -162,5 +163,5 @@ export const consumeEvents = <Req = never>(
   name: string,
   props: EventGridEventSourceProps,
   handler: (event: EventGridEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, EventGridEventSource> =>
+): Effect.Effect<void, never, EventGridEventSource | HandlerRequirements<Req>> =>
   EventGridEventSource.use((source) => source(name, props, handler));

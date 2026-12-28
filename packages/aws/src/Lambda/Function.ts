@@ -1776,9 +1776,13 @@ export const Function: Platform<
           // WorkerBridge). The build's memo map is stripped so a Layer the
           // user `Effect.provide`s inside a handler builds per invocation.
           const services = Context.omit(Layer.CurrentMemoMap)(yield* Effect.context<never>());
+          // Neither side changes after init, so merge once per sandbox.
+          const registrations = handlers.map(({ handler, services: registered }) => ({
+            handler,
+            services: Context.merge(services, registered),
+          }));
           const dispatch = async (event: any, context: lambda.Context): Promise<any> => {
-            for (const { handler, services: registered } of handlers) {
-              const handlerServices = Context.merge(services, registered);
+            for (const { handler, services: handlerServices } of registrations) {
               const eff = handler(event);
               if (Effect.isEffect(eff)) {
                 // Each invocation gets a fresh request scope, matching the

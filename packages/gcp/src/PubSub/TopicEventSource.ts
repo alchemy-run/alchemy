@@ -1,5 +1,6 @@
 import type * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { Topic } from "./Topic.ts";
@@ -80,7 +81,7 @@ export type TopicEventSourceService = <Req = never>(
   topic: Topic,
   props: TopicEventSourceProps,
   process: TopicMessagesHandler<Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting a Pub/Sub {@link Topic} to the hosting compute.
@@ -158,17 +159,17 @@ export const TopicEventSource = Binding.Service<TopicEventSource>("GCP.PubSub.To
 export function consumeTopicMessages<Req = never, ResourceReq = never>(
   topic: Topic | Effect.Effect<Topic, never, ResourceReq>,
   process: TopicMessagesHandler<Req>,
-): Effect.Effect<void, never, TopicEventSource | ResourceReq>;
+): Effect.Effect<void, never, TopicEventSource | ResourceReq | HandlerRequirements<Req>>;
 export function consumeTopicMessages<Req = never, ResourceReq = never>(
   topic: Topic | Effect.Effect<Topic, never, ResourceReq>,
   props: TopicEventSourceProps,
   process: TopicMessagesHandler<Req>,
-): Effect.Effect<void, never, TopicEventSource | ResourceReq>;
+): Effect.Effect<void, never, TopicEventSource | ResourceReq | HandlerRequirements<Req>>;
 export function consumeTopicMessages<Req = never, ResourceReq = never>(
   topic: Topic | Effect.Effect<Topic, never, ResourceReq>,
   propsOrProcess: TopicEventSourceProps | TopicMessagesHandler<Req>,
   maybeProcess?: TopicMessagesHandler<Req>,
-): Effect.Effect<void, never, TopicEventSource | ResourceReq> {
+): Effect.Effect<void, never, TopicEventSource | ResourceReq | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as TopicEventSourceProps, propsOrProcess]

@@ -10,6 +10,8 @@ export * from "./CreateAgentSessionHttp.ts";
 export * from "./CountTokensHttp.ts";
 export * from "./CreateMessage.ts";
 export * from "./CreateMessageHttp.ts";
+export * from "./CreateResponse.ts";
+export * from "./CreateResponseHttp.ts";
 export * from "./DataSource.ts";
 export * from "./DeleteAgentMemory.ts";
 export * from "./DeleteAgentMemoryHttp.ts";

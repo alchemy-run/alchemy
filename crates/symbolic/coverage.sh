@@ -62,6 +62,9 @@ run() {
   local profiles
   profiles=$(mktemp -d)
   # The build that counts is slower, and a test that fails on it is a test that fails.
+  # What it counts is one table that all its threads write to, and they wait on each other to:
+  # with eight a search takes four times as long as with one.
+  export RAYON_NUM_THREADS=1
   case "$part" in
     domain)
       (cd "$root/packages/domain" &&
