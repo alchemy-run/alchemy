@@ -10,6 +10,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as EffectExit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import { WebSocketConstructor } from "effect/socket/Socket";
+import * as Stdio from "effect/Stdio";
+import * as Terminal from "effect/Terminal";
 import * as Alchemist from "@/Alchemist/index.ts";
 import * as Deploy from "@/Deploy.ts";
 import * as Destroy from "@/Destroy.ts";
@@ -103,6 +106,37 @@ describe("Alchemy.Stack runtime metadata", { tags: ["unit", "local"] }, () => {
     expect(InlineStack.stackName).toBe("InlineStack");
     expect(InlineStack).toHaveProperty("providers", undefined);
     expect(InlineStack).toHaveProperty("state", undefined);
+  });
+});
+
+describe("Alchemy.Stack runtime services", { tags: ["unit", "local"] }, () => {
+  it("runs a stack program requiring State and platform services", async () => {
+    const store = State.InMemoryService();
+    const stack = Alchemy.Stack(
+      "RuntimeServicesStack",
+      { providers: Layer.empty, state: Layer.succeed(State.State, store) },
+      Effect.gen(function* () {
+        const state = yield* yield* State.State;
+        const stdio = yield* Stdio.Stdio;
+        const terminal = yield* Terminal.Terminal;
+        const webSocket = yield* WebSocketConstructor;
+        return {
+          state: state.id === "inmemory",
+          stdio: stdio !== undefined,
+          terminal: terminal !== undefined,
+          webSocket: webSocket !== undefined,
+        };
+      }),
+    );
+    const output = await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(
+          Alchemist.plan({ stack, operation: "deploy", stage: "runtime-services" }),
+          Alchemist.apply,
+        ),
+      ).pipe(Effect.provide(Alchemist.layer())),
+    );
+    expect(output).toEqual({ state: true, stdio: true, terminal: true, webSocket: true });
   });
 });
 
