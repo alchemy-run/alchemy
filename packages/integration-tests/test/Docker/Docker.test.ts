@@ -1,4 +1,4 @@
-import { Docker, DockerLive, dockerLive } from "@alchemy.run/docker";
+import { Docker, DockerLive, dockerLive, inspectContainer } from "@alchemy.run/docker";
 import type { RegistryCredentials } from "@alchemy.run/docker/Docker";
 import { classifyDockerRegistryError } from "@alchemy.run/docker/RegistryError";
 import { assert, expect, layer } from "@alchemy.run/test";
@@ -10,6 +10,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { PlatformError, SystemError } from "effect/PlatformError";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import { authenticatedRegistry, scopedBuildx } from "./Runtime.ts";
@@ -531,5 +533,489 @@ describe("Docker.image", (it) => {
         expect(out.stdout.trim()).toBe("secondary");
       }),
     { tags: ["unit", "provider:docker", "local"] },
+  );
+});
+
+type InspectFixture = Layer.Layer<
+  ChildProcessSpawner.ChildProcessSpawner,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner
+>;
+
+const inspectFixture = (command: ChildProcess.Command): InspectFixture =>
+  Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.gen(function* () {
+      const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+      return ChildProcessSpawner.make(() => native.spawn(command));
+    }),
+  );
+
+const stdoutFixture = (stdout: string): InspectFixture =>
+  inspectFixture(ChildProcess.make("/usr/bin/printf", ["%s", stdout]));
+
+const missingContainerFixture = (name: string): InspectFixture =>
+  inspectFixture(
+    ChildProcess.make("/bin/sh", [
+      "-c",
+      'printf "%s" "$1" >&2; exit "$2"',
+      "sh",
+      `Error response from daemon: No such container: ${name}`,
+      "1",
+    ]),
+  );
+
+const withInspectFixture = <A, E>(fixture: InspectFixture, effect: Effect.Effect<A, E, Docker>) =>
+  effect.pipe(Effect.provide(dockerLive().pipe(Layer.provide(fixture))));
+
+const inspectWithFixture = (fixture: InspectFixture, name: string) =>
+  withInspectFixture(
+    fixture,
+    Effect.gen(function* () {
+      const docker = yield* Docker;
+      return yield* docker.container.inspect(name);
+    }),
+  );
+
+const inspectErrors = (fixture: InspectFixture, name = "worker") =>
+  withInspectFixture(
+    fixture,
+    Effect.gen(function* () {
+      const docker = yield* Docker;
+      return {
+        inspect: yield* docker.container.inspect(name).pipe(Effect.flip),
+        helper: yield* inspectContainer(name).pipe(Effect.flip),
+      };
+    }),
+  );
+
+const expectInvalidData = (error: PlatformError) => {
+  expect(error._tag).toBe("PlatformError");
+  expect(error.reason._tag).toBe("InvalidData");
+};
+
+const expectNotFound = (error: PlatformError) => {
+  expect(error._tag).toBe("PlatformError");
+  expect(error.reason._tag).toBe("NotFound");
+  expect(error.reason._tag).not.toBe("InvalidData");
+};
+
+const sparseContainer = {
+  Id: "container-id",
+  Image: "sha256:image-id",
+  State: { Status: "running" },
+  Created: "2026-01-01T00:00:00.000000000Z",
+  Config: { Image: "alpine:3.22", Cmd: null, Env: null, Labels: null },
+  HostConfig: {
+    PortBindings: null,
+    Binds: null,
+    ExtraHosts: null,
+    RestartPolicy: { Name: "no", MaximumRetryCount: 0 },
+    AutoRemove: false,
+  },
+  NetworkSettings: { Networks: null },
+};
+
+const nullableContainer = {
+  ...sparseContainer,
+  HostConfig: {
+    ...sparseContainer.HostConfig,
+    Dns: null,
+    DnsSearch: null,
+    DnsOptions: null,
+    PidsLimit: null,
+    Init: null,
+    Devices: null,
+    Ulimits: null,
+    CapAdd: null,
+    GroupAdd: null,
+    Binds: null,
+    ExtraHosts: null,
+  },
+  NetworkSettings: {
+    Networks: {
+      bridge: {
+        NetworkID: "network-id",
+        Aliases: null,
+        IPAMConfig: null,
+        DriverOpts: null,
+      },
+    },
+  },
+};
+
+const extendedContainer = {
+  ...sparseContainer,
+  State: {
+    Status: "running",
+    Running: true,
+    Health: { Status: "healthy", FailingStreak: 3 },
+  },
+  Config: {
+    ...sparseContainer.Config,
+    ExposedPorts: { "80/tcp": {} },
+  },
+  HostConfig: {
+    ...sparseContainer.HostConfig,
+    Mounts: [{ Type: "bind", Source: "/tmp/a", Destination: "/b" }],
+  },
+  NetworkSettings: {
+    SandboxID: "sandbox-id",
+    Networks: {
+      bridge: {
+        NetworkID: "network-id",
+        Aliases: null,
+        EndpointID: "endpoint-id",
+      },
+    },
+  },
+};
+
+const healthcheckContainer = {
+  ...sparseContainer,
+  Config: {
+    ...sparseContainer.Config,
+    Healthcheck: { Interval: 1000000000 },
+  },
+};
+
+const nullHealthcheckTestContainer = {
+  ...sparseContainer,
+  Config: {
+    ...sparseContainer.Config,
+    Healthcheck: { Test: null },
+  },
+};
+
+const deviceRequestContainer = {
+  ...sparseContainer,
+  HostConfig: {
+    ...sparseContainer.HostConfig,
+    DeviceRequests: [
+      {
+        Driver: "cdi",
+        Count: 0,
+        DeviceIDs: ["vendor.com/class=device"],
+        Capabilities: null,
+        Options: null,
+      },
+    ],
+  },
+};
+
+const omittedDeviceRequestContainer = {
+  ...sparseContainer,
+  HostConfig: {
+    ...sparseContainer.HostConfig,
+    DeviceRequests: [
+      {
+        Driver: "nvidia",
+        Count: -1,
+        DeviceIDs: null,
+      },
+    ],
+  },
+};
+
+const sentinel = "SECRET_SENTINEL";
+
+const sentinelContainer = {
+  ...sparseContainer,
+  Config: {
+    ...sparseContainer.Config,
+    Env: [`${sentinel}=value`],
+    Image: 123,
+  },
+};
+
+const malformedContainers = [
+  ["Config.Image", { ...sparseContainer, Config: { ...sparseContainer.Config, Image: 123 } }],
+  ["State", { ...sparseContainer, State: null }],
+  ["State.Status", { ...sparseContainer, State: { Status: "bogus" } }],
+  ["HostConfig", { ...sparseContainer, HostConfig: null }],
+] as const;
+
+describe("Docker.container.inspect validation", (it) => {
+  const tags = ["unit", "provider:docker", "provider:docker:container", "local"];
+
+  it.effect(
+    "rejects an empty inspect result with InvalidData",
+    () =>
+      Effect.gen(function* () {
+        const { inspect, helper } = yield* inspectErrors(stdoutFixture("[]"));
+        expectInvalidData(inspect);
+        expectInvalidData(helper);
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "rejects a null inspect entry with InvalidData",
+    () =>
+      Effect.gen(function* () {
+        const { inspect, helper } = yield* inspectErrors(stdoutFixture("[null]"));
+        expectInvalidData(inspect);
+        expectInvalidData(helper);
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "rejects an empty inspect object with InvalidData",
+    () =>
+      Effect.gen(function* () {
+        const { inspect, helper } = yield* inspectErrors(stdoutFixture("[{}]"));
+        expectInvalidData(inspect);
+        expectInvalidData(helper);
+      }),
+    { tags },
+  );
+
+  for (const [field, container] of malformedContainers) {
+    it.effect(
+      `rejects a malformed ${field} with InvalidData`,
+      () =>
+        Effect.gen(function* () {
+          const { inspect, helper } = yield* inspectErrors(
+            stdoutFixture(JSON.stringify([container])),
+          );
+          expectInvalidData(inspect);
+          expectInvalidData(helper);
+        }),
+      { tags },
+    );
+  }
+
+  it.effect(
+    "accepts a sparse valid container and projects its attributes",
+    () =>
+      Effect.gen(function* () {
+        const { container, attributes } = yield* withInspectFixture(
+          stdoutFixture(JSON.stringify([sparseContainer])),
+          Effect.gen(function* () {
+            const docker = yield* Docker;
+            return {
+              container: yield* docker.container.inspect("worker"),
+              attributes: yield* inspectContainer("worker"),
+            };
+          }),
+        );
+        expect(container.Id).toBe("container-id");
+        expect(container.Config.Image).toBe("alpine:3.22");
+        expect(container.State.Status).toBe("running");
+        expect(attributes.name).toBe("container-id");
+        expect(attributes.status).toBe("running");
+        expect(attributes.imageRef).toBe("alpine:3.22");
+        expect(attributes.ports).toEqual({});
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "accepts nullable optional fields",
+    () =>
+      Effect.gen(function* () {
+        const { container, attributes } = yield* withInspectFixture(
+          stdoutFixture(JSON.stringify([nullableContainer])),
+          Effect.gen(function* () {
+            const docker = yield* Docker;
+            return {
+              container: yield* docker.container.inspect("worker"),
+              attributes: yield* inspectContainer("worker"),
+            };
+          }),
+        );
+        expect(container.HostConfig.Dns).toBeNull();
+        expect(container.HostConfig.DnsSearch).toBeNull();
+        expect(container.HostConfig.DnsOptions).toBeNull();
+        expect(container.HostConfig.PidsLimit).toBeNull();
+        expect(container.HostConfig.Init).toBeNull();
+        expect(container.HostConfig.Devices).toBeNull();
+        expect(container.HostConfig.Ulimits).toBeNull();
+        expect(container.HostConfig.CapAdd).toBeNull();
+        expect(container.HostConfig.GroupAdd).toBeNull();
+        expect(container.HostConfig.Binds).toBeNull();
+        expect(container.HostConfig.ExtraHosts).toBeNull();
+        expect(container.NetworkSettings.Networks?.bridge?.Aliases).toBeNull();
+        expect(container.NetworkSettings.Networks?.bridge?.IPAMConfig).toBeNull();
+        expect(container.NetworkSettings.Networks?.bridge?.DriverOpts).toBeNull();
+        expect(attributes.capAdd).toBeUndefined();
+        expect(attributes.devices).toBeUndefined();
+        expect(attributes.ports).toEqual({});
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "accepts a healthcheck without Test and preserves its interval",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* inspectWithFixture(
+          stdoutFixture(JSON.stringify([healthcheckContainer])),
+          "worker",
+        );
+        expect(container.Config.Healthcheck?.Interval).toBe(1000000000);
+        expect(container.Config.Healthcheck?.Test).toBeUndefined();
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "accepts a healthcheck with a null Test",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* inspectWithFixture(
+          stdoutFixture(JSON.stringify([nullHealthcheckTestContainer])),
+          "worker",
+        );
+        expect(container.Config.Healthcheck?.Test).toBeNull();
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "accepts nullable device request capabilities and options",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* inspectWithFixture(
+          stdoutFixture(JSON.stringify([deviceRequestContainer])),
+          "worker",
+        );
+        const [request] = container.HostConfig.DeviceRequests ?? [];
+        expect(request).toEqual({
+          Driver: "cdi",
+          Count: 0,
+          DeviceIDs: ["vendor.com/class=device"],
+          Capabilities: null,
+          Options: null,
+        });
+        expect(request?.Capabilities).toBeNull();
+        expect(request?.Options).toBeNull();
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "accepts a device request without capabilities or options",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* inspectWithFixture(
+          stdoutFixture(JSON.stringify([omittedDeviceRequestContainer])),
+          "worker",
+        );
+        const [request] = container.HostConfig.DeviceRequests ?? [];
+        expect(request).toEqual({
+          Driver: "nvidia",
+          Count: -1,
+          DeviceIDs: null,
+        });
+        expect(request?.Capabilities).toBeUndefined();
+        expect(request?.Options).toBeUndefined();
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "preserves additional top-level and nested inspect fields",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* inspectWithFixture(
+          stdoutFixture(JSON.stringify([extendedContainer])),
+          "worker",
+        );
+        expect(container).toMatchObject({
+          Config: { ExposedPorts: { "80/tcp": {} } },
+          State: { Running: true, Health: { Status: "healthy", FailingStreak: 3 } },
+          HostConfig: { Mounts: [{ Type: "bind", Source: "/tmp/a", Destination: "/b" }] },
+          NetworkSettings: {
+            SandboxID: "sandbox-id",
+            Networks: { bridge: { EndpointID: "endpoint-id" } },
+          },
+        });
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "redacts inspect output from InvalidData diagnostics",
+    () =>
+      Effect.gen(function* () {
+        const { inspect, helper } = yield* inspectErrors(
+          stdoutFixture(JSON.stringify([sentinelContainer])),
+        );
+        for (const error of [inspect, helper]) {
+          expectInvalidData(error);
+          expect(error.reason.description ?? "").not.toContain(sentinel);
+          const serialized = yield* Effect.sync(() => JSON.stringify(error));
+          expect(serialized).not.toContain(sentinel);
+          if (error.cause !== undefined) {
+            expect(String(error.cause)).not.toContain(sentinel);
+            expect(JSON.stringify(error.cause)).not.toContain(sentinel);
+          }
+        }
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "redacts malformed inspect JSON from InvalidData diagnostics",
+    () =>
+      Effect.gen(function* () {
+        const malformed = `[{"Config":{"Env":["${sentinel}=value"]}`;
+        const { inspect, helper } = yield* inspectErrors(stdoutFixture(malformed));
+        for (const error of [inspect, helper]) {
+          expectInvalidData(error);
+          expect(error.reason.description ?? "").not.toContain(sentinel);
+          const serialized = yield* Effect.sync(() => JSON.stringify(error));
+          expect(serialized).not.toContain(sentinel);
+          if (error.cause !== undefined) {
+            expect(String(error.cause)).not.toContain(sentinel);
+            expect(JSON.stringify(error.cause)).not.toContain(sentinel);
+          }
+        }
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "keeps a missing container as NotFound distinct from InvalidData",
+    () =>
+      Effect.gen(function* () {
+        const { inspect, helper } = yield* inspectErrors(missingContainerFixture("worker"));
+        expectNotFound(inspect);
+        expectNotFound(helper);
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "validates every entry in a multi-entry inspect result",
+    () =>
+      Effect.gen(function* () {
+        const invalid = {
+          ...sparseContainer,
+          Config: { ...sparseContainer.Config, Image: 123 },
+        };
+        const { inspect, helper } = yield* inspectErrors(
+          stdoutFixture(JSON.stringify([sparseContainer, invalid])),
+        );
+        expectInvalidData(inspect);
+        expectInvalidData(helper);
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "returns the first entry when every inspect entry is valid",
+    () =>
+      Effect.gen(function* () {
+        const second = { ...sparseContainer, Id: "second-container-id" };
+        const container = yield* inspectWithFixture(
+          stdoutFixture(JSON.stringify([sparseContainer, second])),
+          "worker",
+        );
+        expect(container.Id).toBe("container-id");
+      }),
+    { tags },
   );
 });
