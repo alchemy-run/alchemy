@@ -691,9 +691,10 @@ export const SecurityGroupRuleProvider = () =>
 // Only current declarations with persisted physical ownership are delegated.
 export const declaredSecurityGroupRuleIds = Effect.fn(function* (groupId: string) {
   const stack = yield* Stack;
-  const state = yield* yield* State;
   const ids = new Set<string>();
   const resources = Object.values(stack.resources);
+  if (!resources.some((resource) => resource.Type === SecurityGroupRule.Type)) return ids;
+  const state = yield* yield* State;
   const upstream: Record<string, object> = {};
   // flatMap can return a resource absent from the target's syntactic upstreams.
   for (const source of resources) {
