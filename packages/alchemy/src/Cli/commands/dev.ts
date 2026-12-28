@@ -20,7 +20,7 @@ import { PARENT_PID_ENV, timedShutdownStep } from "../../Util/Shutdown.ts";
 import { traceParentEnv } from "../../Util/TraceParent.ts";
 import { DEV_RELOAD_EXIT_CODE, DevOptions } from "../DevOptions.ts";
 import { consoleSettingsEnv, currentConsoleSettings, RunLog } from "../GlobalLog.ts";
-import { suppressInterruptMessages } from "./errors.ts";
+import { setExitCode, suppressInterruptMessages } from "./errors.ts";
 import {
   configPath,
   envFile,
@@ -173,9 +173,10 @@ export const devCommand = Command.make(
       // Each child gets its own scope so a reload exit releases the old
       // handle before the replacement starts; the sidecar spawner lives in
       // the command scope and survives every restart.
-      yield* Effect.repeat(runChild, {
+      const code = yield* Effect.repeat(runChild, {
         until: (code) => code !== DEV_RELOAD_EXIT_CODE,
       });
+      if (code !== 0) yield* setExitCode(code);
     },
     (effect) =>
       VersionCheck.pipe(Effect.flatten, Effect.andThen(Effect.scoped(effect)), logCommandFailure),

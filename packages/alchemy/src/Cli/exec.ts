@@ -306,7 +306,7 @@ const makeExec = () =>
     // Single-pass runs park nothing. Otherwise Node reloads the stack graph in
     // this process; Bun exits for the supervisor to respawn (see above).
     const run = (yield* devOnce)
-      ? devKeepAlive(runDev(options))
+      ? runDev(options)
       : process.versions.bun !== undefined
         ? runBunDevWatcher(options)
         : runNodeDevWatcher(options);
