@@ -30,7 +30,7 @@ export const isDatabaseEmpty = (options: { accountId: string; databaseId: string
     });
     const rows = result.result[0]?.results as Array<{ n: number | string }> | undefined;
     const count = rows?.[0]?.n;
-    if (count === undefined) {
+    if (count === undefined || count === null || String(count).trim() === "") {
       return yield* Effect.die(
         `D1 returned no object count while checking whether database ${options.databaseId} is empty`,
       );
@@ -43,8 +43,9 @@ export const isDatabaseEmpty = (options: { accountId: string; databaseId: string
  * empty target. Fetches the SQL dump from the export's signed URL, reorders
  * it for foreign keys (all tables first, rows parent-first, then sequence
  * marks and stats, with indexes/triggers/views after the rows), and streams
- * the payload through the import flow. The target must be empty; source and
- * target must differ.
+ * the payload through the import flow. The target must be empty; importing
+ * into a database that already has the dump's tables fails. Source and target
+ * must differ.
  */
 export const cloneDatabase = (options: CloneDatabaseOptions) =>
   Effect.gen(function* () {

@@ -113,14 +113,14 @@ export type DatabaseProps = {
   importFiles?: string[];
   /**
    * Clone data from an existing database during creation by exporting the
-   * source and importing it into the new database. The dump is reordered for
-   * foreign keys: all tables are created first, rows are inserted
-   * parent-first, then sequence marks and stats are restored, and indexes,
-   * triggers and views are created after the rows.
+   * source and importing it into the new database. The dump is reordered so
+   * parent tables exist before child rows: all tables are created first, rows
+   * are inserted parent-first, then sequence marks and stats are restored,
+   * and indexes, triggers and views are created after the rows.
    *
-   * Runs on first creation. If the clone fails, the next deploy retries it
-   * on the resumed create (or adoption) while the target database is still
-   * empty. A non-empty target database is never overwritten, and changing
+   * Runs on first creation, and on a resumed create or adoption while the
+   * target database is still empty (so a failed clone retries on the next
+   * deploy). A non-empty target database is never overwritten, and changing
    * `clone` on an existing database has no effect.
    *
    * Accepts:
@@ -259,12 +259,13 @@ export type DatabaseLookup =
  * creation. It accepts a `D1Database` resource, a `{ databaseId }`, or a
  * `{ name }` to look up by name.
  *
- * The exported dump is reordered before import so foreign keys hold: all
- * tables are created first, rows are inserted parent-first, sequence marks
- * and stats are restored, and indexes, triggers and views are created after
- * the rows. If the clone fails, the next deploy retries it while the target
- * database is empty; a non-empty target is never overwritten, and changing
- * `clone` on an existing database has no effect.
+ * The exported dump is reordered before import so parent tables exist before
+ * child rows: all tables are created first, rows are inserted parent-first,
+ * sequence marks and stats are restored, and indexes, triggers and views are
+ * created after the rows. If the clone fails, the next deploy retries it on
+ * the resumed create or adoption while the target database is empty; a
+ * non-empty target is never overwritten, and changing `clone` on an existing
+ * database has no effect.
  *
  * **Example:** Clone by passing the source resource directly
  * ```typescript
@@ -276,11 +277,11 @@ export type DatabaseLookup =
  *
  * **Example:** Clone a database with foreign keys
  * ```typescript
- * const source = yield* Cloudflare.D1.Database("source-db");
+ * const source = yield* Cloudflare.D1.Database("source-db", {
+ *   importFiles: ["./seed.sql"], // a_child REFERENCES b_parent, created before b_parent
+ * });
  * const cloned = yield* Cloudflare.D1.Database("cloned-db", {
  *   clone: source,
- *   // Tables are created before rows, parent rows before child rows, and
- *   // triggers after the copied rows.
  * });
  * ```
  *

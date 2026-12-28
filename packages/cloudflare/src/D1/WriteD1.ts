@@ -31,9 +31,10 @@ export interface WriteD1Client extends ReadD1MetadataClient {
   ): Effect.Effect<void, d1.DeleteD1Error | SecretError, RuntimeContext>;
   /**
    * Copy another database's schema and data into an empty target: an export
-   * of the source, reordered for foreign keys and imported into the target,
-   * as the `Database` resource's `clone` does. The target must be empty; a
-   * non-empty target fails the import. Source and target must differ.
+   * of the source, reordered so parent tables exist before child rows and
+   * imported into the target, as the `Database` resource's `clone` does. The
+   * target must be empty; importing into a database that already has the
+   * dump's tables fails. Source and target must differ.
    */
   cloneDatabase(options: {
     sourceDatabaseId: string;

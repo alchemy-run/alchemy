@@ -28,6 +28,7 @@ const isIdentStart = (c: string) => /[A-Za-z_\u0080-\uFFFF]/.test(c);
 const isIdentChar = (c: string) => /[A-Za-z0-9_$\u0080-\uFFFF]/.test(c);
 // SQLite folds ASCII letters only; `K` and the Kelvin sign are distinct names.
 const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const asciiUpper = (s: string) => s.replace(/[a-z]/g, (c) => c.toUpperCase());
 
 const skipTrivia = (sql: string, i: number): number => {
   while (i < sql.length) {
@@ -106,7 +107,7 @@ const readKeyword = (sql: string, i: number): { value: string; end: number } | u
   if (i >= sql.length || !isIdentStart(sql[i])) return undefined;
   let j = i + 1;
   while (j < sql.length && isIdentChar(sql[j])) j++;
-  return { value: sql.slice(i, j).toUpperCase(), end: j };
+  return { value: asciiUpper(sql.slice(i, j)), end: j };
 };
 
 const skipIfNotExists = (sql: string, i: number): number => {
@@ -142,7 +143,7 @@ const scanReferences = (sql: string): string[] => {
     if (isIdentStart(c)) {
       let j = i + 1;
       while (j < sql.length && isIdentChar(sql[j])) j++;
-      const word = sql.slice(i, j).toUpperCase();
+      const word = asciiUpper(sql.slice(i, j));
       if (word === "REFERENCES") {
         const target = readQualifiedIdentifier(sql, j);
         if (target) {
@@ -181,7 +182,7 @@ const parseStatement = (raw: string): ParsedStatement => {
     case "ANALYZE": {
       const target = readQualifiedIdentifier(sql, first.end);
       const folded = target ? asciiLower(target.value) : undefined;
-      return folded === undefined || folded === "sqlite_schema"
+      return folded === undefined || folded === "sqlite_schema" || folded === "sqlite_master"
         ? { kind: "analyzeSchema", sql }
         : { kind: "analyzePost", sql };
     }
@@ -208,7 +209,7 @@ const parseStatement = (raw: string): ParsedStatement => {
       if (!target) return { kind: "other", sql };
       const folded = asciiLower(target.value);
       if (folded === "sqlite_sequence") return { kind: "deleteSequence", sql };
-      if (folded === "sqlite_stat1" || folded === "sqlite_stat4") {
+      if (folded === "sqlite_stat1" || folded === "sqlite_stat3" || folded === "sqlite_stat4") {
         return { kind: "deleteStats", sql };
       }
       return { kind: "other", sql };
@@ -418,11 +419,14 @@ export const reorderD1Dump = (input: string): string => {
 
   const sequenceInserts = inserts.filter((s) => s.table === "sqlite_sequence");
   const statInserts = inserts.filter(
-    (s) => s.table === "sqlite_stat1" || s.table === "sqlite_stat4",
+    (s) => s.table === "sqlite_stat1" || s.table === "sqlite_stat3" || s.table === "sqlite_stat4",
   );
   const dataInserts = inserts.filter(
     (s) =>
-      s.table !== "sqlite_sequence" && s.table !== "sqlite_stat1" && s.table !== "sqlite_stat4",
+      s.table !== "sqlite_sequence" &&
+      s.table !== "sqlite_stat1" &&
+      s.table !== "sqlite_stat3" &&
+      s.table !== "sqlite_stat4",
   );
 
   const byTable = new Map<string, ParsedStatement[]>();
@@ -492,7 +496,8 @@ export const reorderD1Dump = (input: string): string => {
   for (const s of statements) {
     if (
       s.kind === "deleteStats" ||
-      (s.kind === "insert" && (s.table === "sqlite_stat1" || s.table === "sqlite_stat4")) ||
+      (s.kind === "insert" &&
+        (s.table === "sqlite_stat1" || s.table === "sqlite_stat3" || s.table === "sqlite_stat4")) ||
       s.kind === "analyzePost"
     ) {
       out.push(emit(s.sql));

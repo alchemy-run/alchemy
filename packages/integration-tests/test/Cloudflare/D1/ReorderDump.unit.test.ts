@@ -424,7 +424,7 @@ describe("reorderD1Dump", () => {
   );
 
   test(
-    "runs ANALYZE before sqlite_stat inserts and after app data",
+    "runs ANALYZE before app data and sqlite_stat inserts",
     () => {
       const input = [
         "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);",
@@ -497,6 +497,38 @@ describe("reorderD1Dump", () => {
       withDb(
         reordered,
         (db) => {
+          expect(db.query("SELECT id, b_id FROM a").all()).toEqual([{ id: 1, b_id: 1 }]);
+          expect(db.query("SELECT id, a_id FROM b").all()).toEqual([{ id: 1, a_id: 1 }]);
+        },
+        { transaction: true },
+      );
+    },
+    { tags },
+  );
+
+  test(
+    "breaks a cycle before a dependent table when the dependent sorts first",
+    () => {
+      const input = [
+        "PRAGMA defer_foreign_keys=TRUE;",
+        "CREATE TABLE c (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a(id));",
+        "CREATE TABLE a (id INTEGER PRIMARY KEY, b_id INTEGER REFERENCES b(id));",
+        "CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a(id));",
+        "INSERT INTO c (id, a_id) VALUES (1, 1);",
+        "INSERT INTO a (id, b_id) VALUES (1, 1);",
+        "INSERT INTO b (id, a_id) VALUES (1, 1);",
+      ].join("\n");
+
+      const reordered = reorder(input);
+      const statements = statementsOf(reordered);
+      expect(indexOfStatement(statements, /^INSERT INTO\s+a\b/i)).toBeLessThan(
+        indexOfStatement(statements, /^INSERT INTO\s+c\b/i),
+      );
+
+      withDb(
+        reordered,
+        (db) => {
+          expect(db.query("SELECT id, a_id FROM c").all()).toEqual([{ id: 1, a_id: 1 }]);
           expect(db.query("SELECT id, b_id FROM a").all()).toEqual([{ id: 1, b_id: 1 }]);
           expect(db.query("SELECT id, a_id FROM b").all()).toEqual([{ id: 1, a_id: 1 }]);
         },
@@ -712,8 +744,10 @@ describe("reorderD1Dump", () => {
       ].join("\n");
       const withoutNewline =
         "CREATE TABLE t (id INTEGER PRIMARY KEY);\nINSERT INTO t (id) VALUES (1); -- trailing comment";
+      const commentBeforeSemicolon =
+        "CREATE TABLE t (id INTEGER PRIMARY KEY);\nINSERT INTO t (id) VALUES (1) -- trailing comment\n;";
 
-      for (const input of [withNewline, withoutNewline]) {
+      for (const input of [withNewline, withoutNewline, commentBeforeSemicolon]) {
         const reordered = reorder(input);
         expect(
           statementsOf(reordered).filter((statement) => statement.trimStart().startsWith("--")),
