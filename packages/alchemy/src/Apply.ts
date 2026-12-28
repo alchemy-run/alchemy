@@ -1084,11 +1084,10 @@ const executeNode = (
 
       yield* node.state.status === "replaced"
         ? commit<ReplacedResourceState>({
-            // Keep the replacement wrapper intact while changing the live
-            // replacement props; GC still has older generations to delete.
+            // Keep the last reconciled props and the older generation. A
+            // failed reconcile still needs a retry before cleanup can run.
             ...node.state,
-            attr: node.state.attr,
-            props: news,
+            updating: true,
             removalPolicy: node.resource.RemovalPolicy,
             providerMode: node.mode,
           })
@@ -1144,6 +1143,7 @@ const executeNode = (
           // The live replacement changed, but cleanup of older generations still
           // has to continue afterwards.
           ...node.state,
+          updating: undefined,
           attr,
           props: news,
           // Resolved payload, not raw `node.bindings` — see create commit.
