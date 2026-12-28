@@ -823,6 +823,7 @@ export const UserPoolProvider = () =>
               : { PasswordPolicy, SignInPolicy },
           DeletionProtection: news.deletionProtection ? "ACTIVE" : "INACTIVE",
           AutoVerifiedAttributes: news.autoVerifiedAttributes ?? observed.AutoVerifiedAttributes,
+          UserAttributeUpdateSettings: observed.UserAttributeUpdateSettings,
           MfaConfiguration: news.mfaConfiguration ?? "OFF",
           AdminCreateUserConfig:
             news.adminCreateUserOnly === undefined
