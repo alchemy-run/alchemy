@@ -172,7 +172,7 @@ export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output
       make: <A, Req>(
         options: StackProps<NoInfer<Req>>,
         effect: Effect.Effect<A, ConfigError, Req>,
-      ) => ConfiguredStack<A, NoInfer<Req>>;
+      ) => ConfiguredStack<A, Req>;
       stage: {
         readonly [S in Stages]: Effect.Effect<Self>;
       };
@@ -182,7 +182,7 @@ export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output
     stackName: string,
     options: StackProps<NoInfer<Req>>,
     eff: Effect.Effect<A, ConfigError, Req>,
-  ): ConfiguredStack<A, NoInfer<Req>>;
+  ): ConfiguredStack<A, Req>;
 } = Object.assign(
   taggedFunction(
     StackContext,
