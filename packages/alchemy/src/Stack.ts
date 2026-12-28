@@ -187,29 +187,16 @@ export type ConfiguredStackMeta<Req = never> = {
 } & StackProps<Req>;
 
 /**
- * Services a configured stack effect requires when run: the runtime services
- * `build`/`make` need (`StackEffectServices` minus `AuthProviders` and `State`,
- * which the stack build supplies) plus `Stage` (which the caller supplies).
- * `Alchemist.layer()` + `Effect.scoped` + `buildServices` supply these in the
- * CLI and tests.
- */
-export type ConfiguredStackServices = Exclude<StackEffectServices, AuthProviders | State> | Stage;
-
-/**
  * What `Alchemy.Stack(...)` returns, and what an `alchemy.run.ts`
  * default-exports: the stack program, not yet run, with its providers,
  * state store, and secrets attached.
  *
- * `Req` is metadata used to type `providers`; the configured stack effect
- * itself has error channel `ConfigError` and requires
- * {@link ConfiguredStackServices}, which the CLI/evaluator/test harness
- * supplies.
+ * `Req` is metadata used to type `providers`. The configured stack effect has
+ * error channel `ConfigError` and is intended to be run by the
+ * CLI/evaluator/test harness, which supplies the runtime services it needs
+ * (scope, platform services, auth/stores, and `Stage`).
  */
-export type ConfiguredStack<Output, Req> = Effect.Effect<
-  CompiledStack<Output>,
-  ConfigError,
-  ConfiguredStackServices
-> &
+export type ConfiguredStack<Output, Req> = Effect.Effect<CompiledStack<Output>, ConfigError> &
   ConfiguredStackMeta<Req>;
 
 /**
@@ -236,7 +223,7 @@ export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output
       stackName: string,
       options: StackProps<NoInfer<Req>>,
       eff: Effect.Effect<A, ConfigError, Req>,
-    ): Effect.Effect<Self, ConfigError, ConfiguredStackServices> & {
+    ): Effect.Effect<Self, ConfigError> & {
       new (_: never): A extends object ? A : {};
       readonly stackName: string;
       stage: {
@@ -286,14 +273,12 @@ export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output
                 options: StackProps<NoInfer<Req>>,
                 eff: Effect.Effect<A, ConfigError, Req>,
               ) =>
-                // @ts-expect-error generic Req is not assignable to the direct-call constraint
+                // @ts-expect-error
                 Stack(stackName, options, eff),
             },
           );
       }
       // The overloads above type the result; `make` takes `Req` behind the @ts-expect-error.
-      // `effecttsgo/missing-effect-context` also flags the `make` call's Effect relation
-      // because generic `Req` is not provably assignable to `ROut | StackProgramServices`.
       /* oxlint-disable effecttsgo/missing-effect-context */
       return eff!.pipe(
         // @ts-expect-error
@@ -313,7 +298,7 @@ export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output
       /* oxlint-enable effecttsgo/missing-effect-context */
     },
   ),
-) as any; // Overloads above are the public contract; implementation is not their intersection.
+) as any;
 
 const createStageProxy = (stackName: string) =>
   new Proxy(
