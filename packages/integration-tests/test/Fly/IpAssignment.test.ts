@@ -35,7 +35,7 @@ const waitUntilIpGone = (appName: string, ip: string) =>
     Effect.map((res) => ((res.ips ?? []).some((item) => item.ip === ip) ? "found" : "gone")),
     Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
     Effect.repeat({
-      schedule: Schedule.spaced("1 second"),
+      schedule: Schedule.min([Schedule.exponential("250 millis"), Schedule.spaced("1 second")]),
       until: (status) => status === "gone",
       times: 10,
     }),
@@ -51,20 +51,41 @@ const assignedAddresses = (appName: string) =>
     .listAppIPAssignments({ app_name: appName })
     .pipe(Effect.map((res) => (res.ips ?? []).filter((item) => item.egress !== true)));
 
+const fetchMeta = (
+  input: Parameters<typeof globalThis.fetch>[0],
+  init?: Parameters<typeof globalThis.fetch>[1],
+) => ({
+  method: (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase(),
+  pathname: new URL(input instanceof Request ? input.url : String(input)).pathname,
+});
+
+const bodyTextOf = (body: unknown): string | undefined => {
+  if (typeof body === "string") return body;
+  if (body instanceof Uint8Array) return new TextDecoder().decode(body);
+  return undefined;
+};
+
 // Fly sometimes answers 500 to an IP allocation. This wraps the real fetch and answers the
-// first allocation with a 500: after sending it to Fly when `allocated` (Fly allocated the
-// address anyway), or without sending it (nothing was allocated).
-const failFirstAllocation = (allocated: boolean) => {
+// first allocation (optionally filtered by JSON `type`) with a 500: after sending it to Fly
+// when `allocated` (Fly allocated the address anyway), or without sending it (nothing was
+// allocated).
+const failFirstAllocation = (allocated: boolean, targetType?: string, onFailed?: () => void) => {
   let failed = false;
   const fetch = (
     input: Parameters<typeof globalThis.fetch>[0],
     init?: Parameters<typeof globalThis.fetch>[1],
   ): Promise<Response> => {
-    const isAllocation =
-      init?.method === "POST" &&
-      /\/v1\/apps\/[^/]+\/ip_assignments$/.test(new URL(String(input)).pathname);
+    const { method, pathname } = fetchMeta(input, init);
+    const isAllocation = method === "POST" && /\/v1\/apps\/[^/]+\/ip_assignments$/.test(pathname);
     if (failed || !isAllocation) return globalThis.fetch(input, init);
+    if (targetType !== undefined) {
+      const bodyText = bodyTextOf(init?.body);
+      if (bodyText === undefined || !bodyText.includes(`"type":"${targetType}"`)) {
+        return globalThis.fetch(input, init);
+      }
+    }
     failed = true;
+    onFailed?.();
     const internalError = () =>
       new Response(JSON.stringify({ error: "internal server error" }), {
         status: 500,
@@ -73,6 +94,41 @@ const failFirstAllocation = (allocated: boolean) => {
     return allocated
       ? globalThis.fetch(input, init).then(internalError)
       : Promise.resolve(internalError());
+  };
+  return Effect.provideService(
+    FetchHttpClient.Fetch,
+    Object.assign(fetch, { preconnect: globalThis.fetch.preconnect }),
+  );
+};
+
+// Rewrites the first live IP allocation response to return an empty `ip` so
+// reconcile exercises the list-read recovery fallback against a real allocation.
+const blankFirstAllocationIp = (onBlanked: () => void) => {
+  let blanked = false;
+  const fetch = (
+    input: Parameters<typeof globalThis.fetch>[0],
+    init?: Parameters<typeof globalThis.fetch>[1],
+  ): Promise<Response> => {
+    const { method, pathname } = fetchMeta(input, init);
+    const isAllocation = method === "POST" && /\/v1\/apps\/[^/]+\/ip_assignments$/.test(pathname);
+    if (blanked || !isAllocation) return globalThis.fetch(input, init);
+    blanked = true;
+    return globalThis.fetch(input, init).then((response) => {
+      if (!response.ok) return response;
+      return response.json().then((body) => {
+        onBlanked();
+        return new Response(
+          JSON.stringify({
+            ...(typeof body === "object" && body !== null ? body : {}),
+            ip: "",
+          }),
+          {
+            status: response.status,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      });
+    });
   };
   return Effect.provideService(
     FetchHttpClient.Fetch,
@@ -572,6 +628,12 @@ describe.concurrent("IpAssignment", () => {
         expect(found?.appName).toEqual(deployed.app.appName);
         expect(found?.type).toEqual("v6");
 
+        // Remove out-of-band so destroy exercises the NotFound-on-delete fast path.
+        yield* machines.deleteAppIPAssignment({
+          app_name: deployed.app.appName,
+          ip: deployed.ip.ip,
+        });
+
         yield* stack.destroy();
 
         const ipGone = yield* waitUntilIpGone(deployed.app.appName, deployed.ip.ip);
@@ -614,7 +676,7 @@ describe.concurrent("IpAssignment", () => {
           expect(result.failure._tag).toEqual("BadRequest");
         } else {
           const ip = result.success.ip;
-          if (ip !== undefined && ip.length > 0) {
+          if (ip !== undefined && ip !== null && ip.length > 0) {
             yield* machines
               .deleteAppIPAssignment({
                 app_name: app.appName,
@@ -682,6 +744,99 @@ describe.concurrent("IpAssignment", () => {
         yield* stack.destroy();
         expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
       }).pipe(logLevel),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "an empty ip in the create response recovers via list without allocating a second address",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        let blanked = false;
+        const { app, ip } = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const app = yield* Fly.App("IpBlankResponseApp");
+              const ip = yield* Fly.IpAssignment("Ip", { app, type: "v6" });
+              return { app, ip };
+            }),
+          )
+          .pipe(
+            blankFirstAllocationIp(() => {
+              blanked = true;
+            }),
+          );
+        expect(blanked).toBe(true);
+        expect(ip.ip).toContain(":");
+        const assigned = yield* assignedAddresses(app.appName);
+        expect(assigned.map((item) => item.ip)).toEqual([ip.ip]);
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "syncOwnedAppAddresses allocates public and private addresses, recovers v6 500s, and releases public addresses when private",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const app = yield* stack.deploy(Fly.App("IpSyncOwnedApp"));
+
+        // A 500 after Fly allocated `v6` observes the existing address without allocating a duplicate.
+        let failedAllocated = false;
+        yield* Fly.syncOwnedAppAddresses(app.appName, true).pipe(
+          failFirstAllocation(true, "v6", () => {
+            failedAllocated = true;
+          }),
+        );
+        expect(failedAllocated).toBe(true);
+
+        const publicAssigned = yield* assignedAddresses(app.appName);
+        expect(publicAssigned).toHaveLength(3);
+        expect(publicAssigned.some((item) => item.shared === true)).toBe(true);
+        expect(
+          publicAssigned.some((item) => item.network !== undefined && item.network !== null),
+        ).toBe(true);
+        expect(
+          publicAssigned.some(
+            (item) =>
+              item.shared !== true &&
+              (item.network === undefined || item.network === null) &&
+              (item.ip ?? "").includes(":"),
+          ),
+        ).toBe(true);
+
+        // Switching to private reads existing assignments and releases public addresses.
+        yield* Fly.syncOwnedAppAddresses(app.appName, false);
+        const privateAssigned = yield* assignedAddresses(app.appName);
+        expect(privateAssigned).toHaveLength(1);
+        expect(privateAssigned[0]?.network).toMatchObject({ name: "" });
+
+        // Switching back to public when the first `v6` POST fails before reaching Fly retries cleanly.
+        let failedUnallocated = false;
+        yield* Fly.syncOwnedAppAddresses(app.appName, true).pipe(
+          failFirstAllocation(false, "v6", () => {
+            failedUnallocated = true;
+          }),
+        );
+        expect(failedUnallocated).toBe(true);
+        const restoredPublic = yield* assignedAddresses(app.appName);
+        expect(restoredPublic).toHaveLength(3);
+
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
     { tags, timeout: 120_000 },
   );
 
