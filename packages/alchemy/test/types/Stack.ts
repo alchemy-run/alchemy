@@ -20,9 +20,12 @@ import { State } from "@/State/State.ts";
 
 // Pins https://github.com/alchemy-run/alchemy/issues/1384: the Stack factory
 // attaches runtime metadata that the overloads previously omitted.
-// Pins https://github.com/alchemy-run/alchemy/issues/4488: stack bodies may
-// require the runtime's platform services and the stack's state store, while
-// custom services and custom errors stay rejected in direct calls.
+// Related to https://github.com/alchemy-run/alchemy/issues/4488 (the reported
+// diagnostics were consumer-side Effect.gen poisoning): stack bodies may
+// require the runtime's platform services and the stack's state store. The
+// type-level assertions below pin the constraint sets used by direct calls
+// (`StackProgramServices | ProviderServices` and `ConfigError`); `any` is
+// accepted by TypeScript assignability.
 
 type Expect<T extends true> = T;
 type HasStackName<T> = T extends { readonly stackName: string } ? true : false;
@@ -43,6 +46,7 @@ type _ConfiguredHasProviders = Expect<HasKey<typeof configured, "providers">>;
 type _ConfiguredHasState = Expect<HasKey<typeof configured, "state">>;
 
 configured satisfies Test.MakeOptions<never>;
+Test.make(configured);
 
 const classRef = Stack<{ value: string }, { value: string }>()("NamedStack");
 
@@ -56,6 +60,7 @@ type _MakeHasProviders = Expect<HasKey<typeof fromMake, "providers">>;
 type _MakeHasState = Expect<HasKey<typeof fromMake, "state">>;
 
 fromMake satisfies Test.MakeOptions<never>;
+Test.make(fromMake);
 
 class NamedStack extends Stack<
   NamedStack,
@@ -128,8 +133,8 @@ const withState = Stack(
 type _WithStateHasName = Expect<HasStackName<typeof withState>>;
 type _WithStateHasProviders = Expect<HasKey<typeof withState, "providers">>;
 type _WithStateHasState = Expect<HasKey<typeof withState, "state">>;
-// `Req` is not recoverable from `ConfiguredStack` for non-provider services
-// (see #4455), so assert that runtime services do not leak into `providers`.
+// `Req` is not recoverable from `ConfiguredStack` for non-provider services,
+// so assert that runtime services do not leak into `providers`.
 type _WithStateProviders = Expect<Equal<Layer.Success<typeof withState.providers>, never>>;
 type _WithStateError = Expect<Equal<ErrorOf<typeof withState>, Config.ConfigError>>;
 type _WithStateRequirements = Expect<Equal<RequirementsOf<typeof withState>, never>>;
@@ -142,6 +147,7 @@ class StatefulInlineStack extends Stack<StatefulInlineStack>()(
     yield* State;
     yield* Stdio.Stdio;
     yield* Terminal.Terminal;
+    yield* WebSocketConstructor;
     return { value: "ok" };
   }),
 ) {}
@@ -150,6 +156,22 @@ type _StatefulInlineHasName = Expect<HasStackName<typeof StatefulInlineStack>>;
 type _StatefulInlineError = Expect<Equal<ErrorOf<typeof StatefulInlineStack>, Config.ConfigError>>;
 type _StatefulInlineRequirements = Expect<Equal<RequirementsOf<typeof StatefulInlineStack>, never>>;
 
+class ConfigErrorInlineStack extends Stack<ConfigErrorInlineStack>()(
+  "ConfigErrorInlineStack",
+  { providers, state },
+  Effect.gen(function* () {
+    const value = yield* Config.String("SOME_CONFIG");
+    return { value };
+  }),
+) {}
+
+type _ConfigErrorInlineError = Expect<
+  Equal<ErrorOf<typeof ConfigErrorInlineStack>, Config.ConfigError>
+>;
+type _ConfigErrorInlineRequirements = Expect<
+  Equal<RequirementsOf<typeof ConfigErrorInlineStack>, never>
+>;
+
 const stateClassRef = Stack<{ value: string }, { value: string }>()("StateClassRef");
 const stateFromMake = stateClassRef.make(
   { providers, state },
@@ -157,6 +179,7 @@ const stateFromMake = stateClassRef.make(
     yield* State;
     yield* Stdio.Stdio;
     yield* Terminal.Terminal;
+    yield* WebSocketConstructor;
     return { value: "ok" };
   }),
 );
@@ -168,6 +191,21 @@ type _StateFromMakeProviders = Expect<Equal<Layer.Success<typeof stateFromMake.p
 type _StateFromMakeError = Expect<Equal<ErrorOf<typeof stateFromMake>, Config.ConfigError>>;
 type _StateFromMakeRequirements = Expect<Equal<RequirementsOf<typeof stateFromMake>, never>>;
 stateFromMake satisfies Test.MakeOptions<never>;
+
+const configErrorFromMake = stateClassRef.make(
+  { providers, state },
+  Effect.gen(function* () {
+    const value = yield* Config.String("SOME_CONFIG");
+    return { value };
+  }),
+);
+
+type _ConfigErrorFromMakeError = Expect<
+  Equal<ErrorOf<typeof configErrorFromMake>, Config.ConfigError>
+>;
+type _ConfigErrorFromMakeRequirements = Expect<
+  Equal<RequirementsOf<typeof configErrorFromMake>, never>
+>;
 
 // `make`'s inferred R includes the runtime services `build` requires, so only
 // its error and success channels are pinned here.
@@ -187,6 +225,24 @@ type _FromExportedMakeSuccess = Expect<
   Equal<Effect.Success<FromExportedMake>, CompiledStack<{ value: string }, StackServices>>
 >;
 
+const _configErrorFromExportedMake = () =>
+  make({ name: "ConfigErrorExportedMake", providers, state })(
+    Effect.gen(function* () {
+      const value = yield* Config.String("SOME_CONFIG");
+      return { value };
+    }),
+  );
+type ConfigErrorFromExportedMake = ReturnType<typeof _configErrorFromExportedMake>;
+type _ConfigErrorFromExportedMakeError = Expect<
+  Equal<ErrorOf<ConfigErrorFromExportedMake>, Config.ConfigError>
+>;
+type _ConfigErrorFromExportedMakeSuccess = Expect<
+  Equal<
+    Effect.Success<ConfigErrorFromExportedMake>,
+    CompiledStack<{ value: string }, StackServices>
+  >
+>;
+
 const configErrorStack = Stack(
   "ConfigErrorStack",
   { providers, state },
@@ -204,6 +260,9 @@ class CustomStackError extends Data.TaggedError("CustomStackError")<{
   readonly message: string;
 }> {}
 
+// These assertions pin the constraint sets used by the direct-call overload
+// (`StackProgramServices | ProviderServices` and `ConfigError`); they do not
+// exercise the call signature itself.
 type _CustomServiceRejected = Expect<
   Equal<IsAssignable<CustomService, StackProgramServices | ProviderServices>, false>
 >;

@@ -67,7 +67,7 @@ export type StackServices =
  * `Cloudflare.Access`, `Fly.Credentials`, `Neon.Credentials`) are not extracted
  * by `Extract<Req, ProviderServices>` and are rejected by the direct-call
  * constraint. Completing the markers or inferring provider services from the
- * providers layer is tracked separately (see #4455/#4456).
+ * providers layer is deferred to a follow-up.
  */
 export type ProviderServices =
   | ProviderCollectionLike
@@ -168,8 +168,9 @@ export type StackSecrets = SecretsOption<SecretProviders>;
  * services in `Req` are dropped by `Extract` and supplied by the runtime.
  *
  * `Extract<Req, ProviderServices>` only extracts provider services that opt in
- * to the {@link ProviderServices} markers; unmarked provider-layer services
- * are not extracted (see {@link ProviderServices}).
+ * to {@link ProviderServices} (via its markers or a `Provider` service tag);
+ * unmarked provider-layer services are not extracted (see
+ * {@link ProviderServices}).
  */
 export interface StackProps<Req> {
   providers: Layer.Layer<Extract<Req, ProviderServices>, never, StackServices>;
@@ -179,8 +180,8 @@ export interface StackProps<Req> {
 }
 
 /**
- * Runtime fields the Stack factory attaches to a configured stack effect.
- * Class-reference forms expose only `stackName` until `.make(...)`.
+ * Runtime fields the Stack factory attaches to a configured stack effect:
+ * `stackName` plus the stack's `providers`, `state`, and `secrets`.
  */
 export type ConfiguredStackMeta<Req = never> = {
   readonly stackName: string;
@@ -194,7 +195,8 @@ export type ConfiguredStackMeta<Req = never> = {
  * `Req` is metadata used to type `providers`. The configured stack effect has
  * error channel `ConfigError` and is intended to be run by the
  * CLI/evaluator/test harness, which supplies the runtime services it needs
- * (scope, platform services, auth/stores, and `Stage`).
+ * (e.g. scope, platform services, HTTP client, auth/stores, CLI
+ * context/interaction, and `Stage`).
  */
 export type ConfiguredStack<Output, Req> = Effect.Effect<CompiledStack<Output>, ConfigError> &
   ConfiguredStackMeta<Req>;
@@ -202,20 +204,27 @@ export type ConfiguredStack<Output, Req> = Effect.Effect<CompiledStack<Output>, 
 /**
  * Define a stack: a named collection of resources deployed together.
  *
- * `eff` is a stack program: every `yield*` operand must be an `Effect`, not a
- * plain value. Yielding a non-Effect (such as a `string`) or an unresolved
- * identifier can poison `Effect.gen` inference with `any`/`unknown` in its
- * error and requirements channels, which surfaces as `effecttsgo`
+ * `eff` is a stack program: every `yield*` operand must be yieldable (an
+ * `Effect` or an `Output` expression), not a plain value. Yielding a
+ * non-Effect (such as a `string`) or an unresolved identifier can poison
+ * `Effect.gen` inference with `any`/`unknown` in its error and requirements
+ * channels, which surfaces as `effecttsgo`
  * `any-unknown-in-error-context` (and, when the poisoned channels are
  * `unknown`, `missing-effect-context` and `missing-effect-error`)
  * diagnostics.
  *
  * The direct-call overload accepts stack programs requiring
  * {@link StackProgramServices} (including `State` and the runtime's platform
- * services) or services marked in {@link ProviderServices}; it rejects
+ * services) or services in {@link ProviderServices} (structural markers or a
+ * `Provider` service tag); it rejects
  * `unknown` requirements, custom services, and errors outside `ConfigError`.
  * `any` is not rejected by the constraint (TypeScript assignability), so a
  * program poisoned to `any` still compiles.
+ *
+ * Class-reference overloads (`Stack<Self>()(...)` and
+ * `Stack<Self, Shape, Stages>()` `.make`) keep an unconstrained `Req` because
+ * {@link ProviderServices} is not yet exhaustive; completing it is deferred to
+ * a follow-up.
  */
 export const Stack: Context.ServiceClass<Stack, "Stack", Omit<StackSpec, "output">> & {
   <Self>(): {
@@ -460,10 +469,10 @@ export const build = <ROut = never>(options: MakeStackProps<ROut>) =>
 /**
  * Build a stack's services with {@link build}, then run its program under them.
  *
- * `effect` is a stack program: every `yield*` operand must be an `Effect`, not
- * a plain value. Yielding a non-Effect or an unresolved identifier can poison
- * `Effect.gen` inference with `any`/`unknown` in its error and requirements
- * channels.
+ * `effect` is a stack program: every `yield*` operand must be yieldable (an
+ * `Effect` or an `Output` expression), not a plain value. Yielding a
+ * non-Effect or an unresolved identifier can poison `Effect.gen` inference
+ * with `any`/`unknown` in its error and requirements channels.
  *
  * `effect` may require the provider services in `ROut` or
  * {@link StackProgramServices} (including `State` and the runtime's platform
