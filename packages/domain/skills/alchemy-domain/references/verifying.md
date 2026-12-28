@@ -107,7 +107,7 @@ More: [Verifying a model: Pin a proof that rests on an inferred rule](https://al
 ```text
   ✓ Clock.NeverSeven: checked, not proved: one step does not keep it
       ▸ fails from  count = 5, by Tick with id = "", where it records Ticked
-        that state is not reached: the search reached every model its values make (249), and it is none of them
+        that state is not reached: the search reached every model its values make (128), and it is none of them
         in the search, count was 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20
         no inferred rule rules it out: these hold, and allow it: (clock) => clock.count >= 0
         to prove it: declare a rule of Clock that rules that state out
@@ -137,7 +137,7 @@ More: [Verifying a model: Give a whole number a most](https://alchemy.run/domain
 
 ```text
   – Bells.ABellIsRungFiveHundredTimes: not reached
-      the search reached every model its values make (18), and none makes it
+      the search reached every model its values make (9), and none makes it
       tried Ring with id = "bell-1" | "bell-2", times = 1 | 1000
 ```
 
