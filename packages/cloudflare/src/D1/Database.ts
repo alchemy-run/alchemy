@@ -26,7 +26,7 @@ import { localAccountId } from "../LocalAccount.ts";
 import { generateLocalId, LOCAL_PROVIDERS_URL, localRuntimeServices } from "../LocalRuntime.ts";
 import type { Providers } from "../Providers.ts";
 import { makeD1MigrationExecutor } from "./ApplyMigrations.ts";
-import { cloneDatabase } from "./CloneDatabase.ts";
+import { cloneDatabase, isDatabaseEmpty } from "./CloneDatabase.ts";
 import { importD1Database } from "./ImportDatabase.ts";
 import { localD1IsEmpty, withLocalD1Executor, withLocalD1Query } from "./LocalD1Gateway.ts";
 
@@ -113,8 +113,15 @@ export type DatabaseProps = {
   importFiles?: string[];
   /**
    * Clone data from an existing database during creation by exporting the
-   * source and importing it into the new database. Only applied during the
-   * `create` phase.
+   * source and importing it into the new database. The dump is reordered for
+   * foreign keys: all tables are created first, rows are inserted
+   * parent-first, then sequence marks and stats are restored, and indexes,
+   * triggers and views are created after the rows.
+   *
+   * Runs on first creation. If the clone fails, the next deploy retries it
+   * on the resumed create (or adoption) while the target database is still
+   * empty. A non-empty target database is never overwritten, and changing
+   * `clone` on an existing database has no effect.
    *
    * Accepts:
    * - another `D1Database` resource (uses its `databaseId`)
@@ -252,11 +259,28 @@ export type DatabaseLookup =
  * creation. It accepts a `D1Database` resource, a `{ databaseId }`, or a
  * `{ name }` to look up by name.
  *
+ * The exported dump is reordered before import so foreign keys hold: all
+ * tables are created first, rows are inserted parent-first, sequence marks
+ * and stats are restored, and indexes, triggers and views are created after
+ * the rows. If the clone fails, the next deploy retries it while the target
+ * database is empty; a non-empty target is never overwritten, and changing
+ * `clone` on an existing database has no effect.
+ *
  * **Example:** Clone by passing the source resource directly
  * ```typescript
  * const source = yield* Cloudflare.D1.Database("source-db");
  * const cloned = yield* Cloudflare.D1.Database("cloned-db", {
  *   clone: source,
+ * });
+ * ```
+ *
+ * **Example:** Clone a database with foreign keys
+ * ```typescript
+ * const source = yield* Cloudflare.D1.Database("source-db");
+ * const cloned = yield* Cloudflare.D1.Database("cloned-db", {
+ *   clone: source,
+ *   // Tables are created before rows, parent rows before child rows, and
+ *   // triggers after the copied rows.
  * });
  * ```
  *
@@ -484,7 +508,7 @@ export const ProviderLive = () =>
       }
       return undefined;
     }),
-    reconcile: Effect.fn(function* ({ id, news = {}, output }) {
+    reconcile: Effect.fn(function* ({ id, news = {}, olds, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = yield* createDatabaseName(id, news.name);
       const jurisdiction = news.jurisdiction ?? "default";
@@ -520,6 +544,7 @@ export const ProviderLive = () =>
       // exists; we tolerate the race by re-listing to find it.
       let databaseId: string;
       let databaseName: string;
+      let createdDatabase = false;
       const isFirstCreation = !observed;
       if (!observed) {
         const db = yield* d1
@@ -530,6 +555,11 @@ export const ProviderLive = () =>
             primaryLocationHint: news.primaryLocationHint,
           })
           .pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                createdDatabase = true;
+              }),
+            ),
             Effect.catchTag("InvalidProperty", () =>
               Effect.gen(function* () {
                 const match = yield* d1.listD1.items({ accountId: acct, name }).pipe(
@@ -572,9 +602,15 @@ export const ProviderLive = () =>
         databaseName = updated.name ?? databaseName;
       }
 
-      // Clone is a one-shot seed performed only on first creation.
-      // Re-running it on an existing database would clobber data.
-      if (isFirstCreation && news.clone) {
+      // Clone is a one-shot seed. It runs on first creation, and is retried on
+      // a resumed create (or adoption) while the target database is still
+      // empty: a failed import leaves the database empty, so the next deploy
+      // can finish the clone. A non-empty database is never overwritten.
+      if (
+        news.clone &&
+        (createdDatabase ||
+          (olds === undefined && (yield* isDatabaseEmpty({ accountId: acct, databaseId }))))
+      ) {
         const sourceId = yield* resolveCloneSource(news.clone, acct);
         yield* cloneDatabase({
           accountId: acct,

@@ -242,6 +242,18 @@ describe.sequential("D1 account bindings", () => {
           sql: "SELECT body FROM notes",
         })).result[0]?.results;
         expect(rows).toEqual([{ body: "seeded" }]);
+        const parents = (yield* queryDb({
+          accountId,
+          databaseId: made.id,
+          sql: "SELECT id FROM b_parent ORDER BY id",
+        })).result[0]?.results;
+        expect(parents).toEqual([{ id: "p1" }]);
+        const children = (yield* queryDb({
+          accountId,
+          databaseId: made.id,
+          sql: "SELECT id, parent_id FROM a_child ORDER BY id",
+        })).result[0]?.results;
+        expect(children).toEqual([{ id: "c1", parent_id: "p1" }]);
         yield* ok("DELETE", `${url}/databases/${made.id}`);
       }),
     { tags, timeout: 300_000 },

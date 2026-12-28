@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { hashMigrations } from "@alchemy.run/sql/SqlFile";
@@ -22,6 +23,7 @@ import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { waitForWorkerToBeDeleted } from "../Utils/Worker.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -1455,6 +1457,345 @@ test.provider(
         { id: 1, name: "square" },
         { id: 2, name: "circle" },
       ]);
+
+      yield* stack.destroy();
+      yield* waitForDatabaseToBeDeleted(source.databaseId, accountId);
+      yield* waitForDatabaseToBeDeleted(target.databaseId, accountId);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
+);
+
+test.provider(
+  "clones a database with foreign keys whose parent table sorts later",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectory({ prefix: "alchemy-d1-clone-fk-" });
+      const seedPath = path.join(dir, "seed.sql");
+      yield* fs.writeFileString(
+        seedPath,
+        [
+          "CREATE TABLE a_child (",
+          "  id TEXT PRIMARY KEY,",
+          "  parent_id TEXT NOT NULL REFERENCES b_parent(id)",
+          ");",
+          "CREATE TABLE b_parent (",
+          "  id TEXT PRIMARY KEY",
+          ");",
+          "CREATE TABLE items (",
+          "  id INTEGER PRIMARY KEY AUTOINCREMENT,",
+          "  name TEXT NOT NULL",
+          ");",
+          "CREATE TABLE audit (",
+          "  id INTEGER PRIMARY KEY AUTOINCREMENT,",
+          "  item_id INTEGER NOT NULL,",
+          "  action TEXT NOT NULL",
+          ");",
+          "INSERT INTO b_parent (id) VALUES ('p1');",
+          "INSERT INTO a_child (id, parent_id) VALUES ('c1', 'p1');",
+          "INSERT INTO items (name) VALUES ('one');",
+          "INSERT INTO items (name) VALUES ('two');",
+          "DELETE FROM items WHERE id = 2;",
+          "CREATE INDEX a_child_parent_id_idx ON a_child (parent_id);",
+          "CREATE VIEW child_parent AS",
+          "  SELECT c.id AS child_id, p.id AS parent_id",
+          "  FROM a_child c JOIN b_parent p ON p.id = c.parent_id;",
+          "CREATE TRIGGER items_audit AFTER INSERT ON items",
+          "BEGIN",
+          "  INSERT INTO audit (item_id, action) VALUES (NEW.id, 'inserted');",
+          "END;",
+        ].join("\n"),
+      );
+
+      yield* stack.destroy();
+
+      const { source, target } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const source = yield* Cloudflare.D1.Database("CloneFkSource", {
+            importFiles: [seedPath],
+          });
+          const target = yield* Cloudflare.D1.Database("CloneFkTarget", {
+            clone: { databaseId: source.databaseId },
+          });
+          return { source, target };
+        }),
+      );
+
+      expect(target.databaseId).not.toEqual(source.databaseId);
+
+      const parents = yield* getResults<{ id: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT id FROM b_parent ORDER BY id;",
+      );
+      expect(parents).toEqual([{ id: "p1" }]);
+
+      const children = yield* getResults<{ id: string; parent_id: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT id, parent_id FROM a_child ORDER BY id;",
+      );
+      expect(children).toEqual([{ id: "c1", parent_id: "p1" }]);
+
+      const items = yield* getResults<{ id: number; name: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT id, name FROM items ORDER BY id;",
+      );
+      expect(items).toEqual([{ id: 1, name: "one" }]);
+
+      const foreignKeys = yield* getResults<{ table: string; from: string; to: string }>(
+        accountId,
+        target.databaseId,
+        "PRAGMA foreign_key_list(a_child);",
+      );
+      expect(
+        foreignKeys.map((fk) => ({ table: fk.table, from: fk.from, to: fk.to })),
+      ).toContainEqual({ table: "b_parent", from: "parent_id", to: "id" });
+
+      const viewRows = yield* getResults<{ child_id: string; parent_id: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT child_id, parent_id FROM child_parent;",
+      );
+      expect(viewRows).toEqual([{ child_id: "c1", parent_id: "p1" }]);
+
+      const indexes = yield* getResults<{ name: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'a_child_parent_id_idx';",
+      );
+      expect(indexes).toEqual([{ name: "a_child_parent_id_idx" }]);
+
+      const triggers = yield* getResults<{ name: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'items_audit';",
+      );
+      expect(triggers).toEqual([{ name: "items_audit" }]);
+
+      // Wait for the cloned rows above before checking that the trigger did
+      // not fire on them: `getResults` retries an empty result set forever.
+      const audit = yield* queryAll<{ id: number }>(
+        accountId,
+        target.databaseId,
+        "SELECT id FROM audit ORDER BY id;",
+      );
+      expect(audit).toEqual([]);
+
+      yield* execSql(accountId, target.databaseId, "INSERT INTO items (name) VALUES ('three');");
+      const inserted = yield* getResults<{ id: number; name: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT id, name FROM items WHERE name = 'three';",
+      );
+      expect(inserted).toEqual([{ id: 3, name: "three" }]);
+
+      const auditAfterInsert = yield* getResults<{ item_id: number; action: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT item_id, action FROM audit ORDER BY id;",
+      );
+      expect(auditAfterInsert).toEqual([{ item_id: 3, action: "inserted" }]);
+
+      yield* stack.destroy();
+      yield* waitForDatabaseToBeDeleted(source.databaseId, accountId);
+      yield* waitForDatabaseToBeDeleted(target.databaseId, accountId);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
+);
+
+test.provider(
+  "retries clone on a resumed create when the target database is empty",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectory({ prefix: "alchemy-d1-clone-retry-" });
+      const seedPath = path.join(dir, "seed.sql");
+      yield* fs.writeFileString(
+        seedPath,
+        [
+          "CREATE TABLE a_child (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES b_parent(id));",
+          "CREATE TABLE b_parent (id TEXT PRIMARY KEY);",
+          "INSERT INTO b_parent (id) VALUES ('p1');",
+          "INSERT INTO a_child (id, parent_id) VALUES ('c1', 'p1');",
+        ].join("\n"),
+      );
+      const targetName = `d1-clone-retry-target-${crypto
+        .createHash("sha256")
+        .update(stack.stage)
+        .digest("hex")
+        .slice(0, 12)}`;
+
+      yield* stack.destroy();
+      const leftoverTargets = Array.from(
+        yield* d1.listD1.items({ accountId, name: targetName }).pipe(
+          Stream.filter((db) => db.name === targetName),
+          Stream.runCollect,
+        ),
+      );
+      for (const leftover of leftoverTargets) {
+        if (leftover.uuid) {
+          yield* d1
+            .deleteD1({ accountId, databaseId: leftover.uuid })
+            .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.void));
+        }
+      }
+
+      const missingSourceId = "00000000-0000-4000-8000-000000000000";
+      const failed = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const source = yield* Cloudflare.D1.Database("CloneRetrySource", {
+              importFiles: [seedPath],
+            });
+            const target = yield* Cloudflare.D1.Database("CloneRetryTarget", {
+              name: targetName,
+              clone: { databaseId: missingSourceId },
+            });
+            return { source, target };
+          }),
+        )
+        .pipe(
+          Effect.as(""),
+          Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause))),
+        );
+      expect(failed).toContain("DatabaseNotFound");
+
+      const createdTargets = Array.from(
+        yield* d1.listD1.items({ accountId, name: targetName }).pipe(
+          Stream.filter((db) => db.name === targetName),
+          Stream.runCollect,
+        ),
+      );
+      expect(createdTargets).toHaveLength(1);
+      const createdTargetId = createdTargets[0]!.uuid!;
+      expect(createdTargetId).toMatch(/^[0-9a-f-]{36}$/);
+
+      const schema = yield* queryAll<{ name: string }>(
+        accountId,
+        createdTargetId,
+        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view', 'trigger', 'index') AND substr(name, 1, 4) <> '_cf_' AND substr(name, 1, 7) <> 'sqlite_';",
+      );
+      expect(schema).toEqual([]);
+
+      const { source, target } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const source = yield* Cloudflare.D1.Database("CloneRetrySource", {
+            importFiles: [seedPath],
+          });
+          const target = yield* Cloudflare.D1.Database("CloneRetryTarget", {
+            name: targetName,
+            clone: { databaseId: source.databaseId },
+          });
+          return { source, target };
+        }),
+      );
+      expect(target.databaseId).toEqual(createdTargetId);
+
+      const parents = yield* getResults<{ id: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT id FROM b_parent ORDER BY id;",
+      );
+      expect(parents).toEqual([{ id: "p1" }]);
+      const children = yield* getResults<{ id: string; parent_id: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT id, parent_id FROM a_child ORDER BY id;",
+      );
+      expect(children).toEqual([{ id: "c1", parent_id: "p1" }]);
+
+      yield* stack.destroy();
+      yield* waitForDatabaseToBeDeleted(source.databaseId, accountId);
+      yield* waitForDatabaseToBeDeleted(target.databaseId, accountId);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
+);
+
+test.provider(
+  "does not re-clone on routine update",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectory({ prefix: "alchemy-d1-clone-update-" });
+      const seedPath = path.join(dir, "seed.sql");
+      yield* fs.writeFileString(
+        seedPath,
+        [
+          "CREATE TABLE a_child (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES b_parent(id));",
+          "CREATE TABLE b_parent (id TEXT PRIMARY KEY);",
+          "INSERT INTO b_parent (id) VALUES ('p1');",
+          "INSERT INTO a_child (id, parent_id) VALUES ('c1', 'p1');",
+        ].join("\n"),
+      );
+
+      yield* stack.destroy();
+
+      const { source, target } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const source = yield* Cloudflare.D1.Database("CloneUpdateSource", {
+            importFiles: [seedPath],
+          });
+          const target = yield* Cloudflare.D1.Database("CloneUpdateTarget", {
+            clone: { databaseId: source.databaseId },
+          });
+          return { source, target };
+        }),
+      );
+
+      const parents = yield* getResults<{ id: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT id FROM b_parent ORDER BY id;",
+      );
+      expect(parents).toEqual([{ id: "p1" }]);
+
+      yield* execSql(accountId, target.databaseId, "INSERT INTO b_parent (id) VALUES ('p2');");
+      const extra = yield* getResults<{ id: string }>(
+        accountId,
+        target.databaseId,
+        "SELECT id FROM b_parent WHERE id = 'p2';",
+      );
+      expect(extra).toEqual([{ id: "p2" }]);
+
+      const updated = yield* stack.deploy(
+        Effect.gen(function* () {
+          const source = yield* Cloudflare.D1.Database("CloneUpdateSource", {
+            importFiles: [seedPath],
+          });
+          const target = yield* Cloudflare.D1.Database("CloneUpdateTarget", {
+            clone: { databaseId: source.databaseId },
+            readReplication: { mode: "auto" },
+          });
+          return { source, target };
+        }),
+      );
+      expect(updated.target.databaseId).toEqual(target.databaseId);
+      const actualUpdatedTarget = yield* d1.getD1({
+        accountId,
+        databaseId: updated.target.databaseId,
+      });
+      expect(actualUpdatedTarget.readReplication?.mode).toEqual("auto");
+
+      const parentsAfterUpdate = yield* queryAll<{ id: string }>(
+        accountId,
+        updated.target.databaseId,
+        "SELECT id FROM b_parent ORDER BY id;",
+      );
+      expect(parentsAfterUpdate).toEqual([{ id: "p1" }, { id: "p2" }]);
+      const childrenAfterUpdate = yield* queryAll<{ id: string; parent_id: string }>(
+        accountId,
+        updated.target.databaseId,
+        "SELECT id, parent_id FROM a_child ORDER BY id;",
+      );
+      expect(childrenAfterUpdate).toEqual([{ id: "c1", parent_id: "p1" }]);
 
       yield* stack.destroy();
       yield* waitForDatabaseToBeDeleted(source.databaseId, accountId);
