@@ -53,6 +53,68 @@ describe("makeStatementExecutor", () => {
       }),
     tags,
   );
+
+  it.effect(
+    "ends a SurrealQL statement after its trailing comment",
+    () =>
+      Effect.gen(function* () {
+        const sent: string[] = [];
+        const execute = (sql: string) => Effect.sync(() => (sent.push(sql), []));
+        const executor = makeStatementExecutor({
+          dialect: "surrealql",
+          batch: "transaction",
+          execute,
+        });
+        yield* executor.batch(["DEFINE TABLE a -- b;", "CREATE a"]);
+        yield* executor.query("SELECT ?", ["it's \\"]);
+        expect(sent).toEqual([
+          "BEGIN;\nDEFINE TABLE a -- b;\n;\nCREATE a\n;\nCOMMIT;",
+          "SELECT 'it\\'s \\\\'",
+        ]);
+        // @ts-expect-error SurrealDB does not commit a request as a unit.
+        makeStatementExecutor({ dialect: "surrealql", batch: "atomic", execute });
+      }),
+    tags,
+  );
+});
+
+describe("makeStatementExecutor for SurrealQL", () => {
+  // Real retry spacing: the live clock.
+  it.live(
+    "sends a batch again only when another transaction got in its way",
+    () =>
+      Effect.gen(function* () {
+        const failures: MigrationError[] = [];
+        const sent: string[] = [];
+        const { batch } = makeStatementExecutor({
+          dialect: "surrealql",
+          batch: "transaction",
+          execute: (sql) =>
+            Effect.suspend(() => {
+              sent.push(sql);
+              const failure = failures.shift();
+              return failure ? Effect.fail(failure) : Effect.succeed([]);
+            }),
+        });
+
+        const conflict = new MigrationError({ message: "can be retried", conflict: true });
+        failures.push(conflict, conflict);
+        yield* batch(["DEFINE TABLE a"]);
+        expect(sent).toEqual(Array(3).fill("BEGIN;\nDEFINE TABLE a\n;\nCOMMIT;"));
+
+        // Whether these landed is for the history table to say.
+        for (const failure of [
+          new MigrationError({ message: "503", transient: true }),
+          new MigrationError({ message: "parse error" }),
+        ]) {
+          sent.length = 0;
+          failures.push(failure);
+          expect(yield* Effect.flip(batch(["DEFINE TABLE a"]))).toBe(failure);
+          expect(sent.length).toBe(1);
+        }
+      }),
+    tags,
+  );
 });
 
 describe("rowsFromCells", () => {

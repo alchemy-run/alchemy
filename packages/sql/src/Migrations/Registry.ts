@@ -8,6 +8,7 @@ import {
   MigrationError,
   type DrizzleV0LayoutError,
   type MigrationApplyError,
+  type MigrationDialect,
   type SqlExecutor,
 } from "./Format.ts";
 import { readMigrationRecords } from "./Records.ts";
@@ -115,7 +116,7 @@ export const applyMigrations = (options: {
 > =>
   Effect.gen(function* () {
     const { resolved, executor } = options;
-    const records = yield* readMigrationRecords(resolved.dir);
+    const records = yield* readMigrationRecords(resolved.dir, executor.dialect);
     yield* applyAlchemyFormat({
       executor,
       table: resolved.table,
@@ -123,8 +124,8 @@ export const applyMigrations = (options: {
     });
   });
 
-const hashMigrationsDir = (dir: string) =>
-  hashMigrations(dir).pipe(
+const hashMigrationsDir = (dir: string, dialect: MigrationDialect | undefined) =>
+  hashMigrations(dir, dialect).pipe(
     Effect.mapError(
       (cause) =>
         new MigrationError({
@@ -139,8 +140,14 @@ const hashMigrationsDir = (dir: string) =>
  * hashes (none when there is no `.sql` file to apply), so a plan refuses a
  * directory the deploy couldn't read: its layout, its records.
  */
-const checkRecords = (dir: string, hashes: Record<string, string>) =>
-  Object.keys(hashes).length === 0 ? Effect.void : Effect.asVoid(readMigrationRecords(dir));
+const checkRecords = (
+  dir: string,
+  hashes: Record<string, string>,
+  dialect: MigrationDialect | undefined,
+) =>
+  Object.keys(hashes).length === 0
+    ? Effect.void
+    : Effect.asVoid(readMigrationRecords(dir, dialect));
 
 /** The result of one migration sync, ready to stamp into attributes. */
 export interface MigrationRun {
@@ -159,6 +166,8 @@ export interface MigrationRun {
 export const runMigrations = <E, R>(options: {
   input: NormalizedMigrationsInput;
   stamped: StampedMigrationsState;
+  /** Required for `surrealql`, whose directories also hold `.surql` files. */
+  dialect?: MigrationDialect;
   withExecutor: (
     apply: (
       executor: SqlExecutor,
@@ -170,10 +179,18 @@ export const runMigrations = <E, R>(options: {
   ) => Effect.Effect<void, E, R>;
 }): Effect.Effect<MigrationRun, MigrationError | E, R | FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function* () {
-    const hashes = yield* hashMigrationsDir(options.input.dir);
+    const hashes = yield* hashMigrationsDir(options.input.dir, options.dialect);
     const resolved = resolveMigrations(options);
     if (Object.keys(hashes).length > 0) {
-      yield* options.withExecutor((executor) => applyMigrations({ resolved, executor }));
+      yield* options.withExecutor((executor) =>
+        executor.dialect === "surrealql" && options.dialect !== "surrealql"
+          ? Effect.fail(
+              new MigrationError({
+                message: `runMigrations needs dialect: "surrealql" to read the files a SurrealQL executor applies.`,
+              }),
+            )
+          : applyMigrations({ resolved, executor }),
+      );
     }
     return { resolved, hashes };
   });
@@ -228,6 +245,8 @@ export type MigrationHistoryChange =
  */
 export const classifyMigrationHistory = (options: {
   news: { migrations?: MigrationsInput };
+  /** Required for `surrealql`, whose directories also hold `.surql` files. */
+  dialect?: MigrationDialect;
   output:
     | {
         migrationsTable: string | undefined;
@@ -242,8 +261,8 @@ export const classifyMigrationHistory = (options: {
   Effect.gen(function* () {
     const input = migrationsInputOf(options.news);
     if (!input) return { kind: "none" } as const;
-    const newHashes = yield* hashMigrationsDir(input.dir);
-    yield* checkRecords(input.dir, newHashes);
+    const newHashes = yield* hashMigrationsDir(input.dir, options.dialect);
+    yield* checkRecords(input.dir, newHashes, options.dialect);
     const rewritten = rewrittenMigrationHistory(options.output?.migrationsHashes, newHashes);
     if (rewritten) {
       return { kind: "rewritten", ...rewritten } as const;
@@ -268,6 +287,8 @@ export const classifyMigrationHistory = (options: {
  */
 export const diffMigrations = (options: {
   news: { migrations?: MigrationsInput };
+  /** Required for `surrealql`, whose directories also hold `.surql` files. */
+  dialect?: MigrationDialect;
   output:
     | {
         migrationsTable: string | undefined;

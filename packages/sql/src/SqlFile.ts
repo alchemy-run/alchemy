@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type { MigrationDialect } from "./Migrations/Format.ts";
 
 export interface SqlFile {
   id: string;
@@ -11,19 +12,25 @@ export interface SqlFile {
 
 /**
  * Recursively list `.sql` files under `directory`, sorted by their numeric
- * prefix (e.g. `0001_init.sql`) and then by name.
+ * prefix (e.g. `0001_init.sql`) and then by name. For `surrealql`, `.surql`
+ * files are listed among them; two files with the same prefix sort by their
+ * full name, so `0001_init.sql` comes before `0001_init.surql`.
  */
-export const listSqlFiles = (directory: string) =>
+export const listSqlFiles = (directory: string, dialect?: MigrationDialect) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const entries = yield* fs.readDirectory(directory, { recursive: true });
 
     const sqlFiles = entries
-      .filter((name) => name.endsWith(".sql"))
+      .filter(
+        (name) => name.endsWith(".sql") || (dialect === "surrealql" && name.endsWith(".surql")),
+      )
       .sort((a, b) => {
         const aNum = getPrefix(a);
         const bNum = getPrefix(b);
-        if (aNum !== null && bNum !== null) return aNum - bNum;
+        if (aNum !== null && bNum !== null) {
+          return aNum - bNum || (dialect === "surrealql" ? a.localeCompare(b) : 0);
+        }
         if (aNum !== null) return -1;
         if (bNum !== null) return 1;
         return a.localeCompare(b);
@@ -48,8 +55,8 @@ export const readSqlFile = (directory: string, name: string) =>
     return file;
   });
 
-export const hashMigrations = (migrationsDir: string) =>
-  listSqlFiles(migrationsDir).pipe(
+export const hashMigrations = (migrationsDir: string, dialect?: MigrationDialect) =>
+  listSqlFiles(migrationsDir, dialect).pipe(
     Effect.map((files) => {
       const hashes: Record<string, string> = {};
       for (const file of files) hashes[file.id] = file.hash;

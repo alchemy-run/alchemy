@@ -4,7 +4,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { listSqlFiles, splitSqlStatements } from "../SqlFile.ts";
 import { detectLayout } from "./Detect.ts";
-import { MigrationError, type MigrationRecord } from "./Format.ts";
+import {
+  MigrationError,
+  type DrizzleV0LayoutError,
+  type MigrationDialect,
+  type MigrationRecord,
+} from "./Format.ts";
 import { DRIZZLE_DIR_PATTERN, timestampPrefixMillis } from "./Utils.ts";
 
 export {
@@ -74,9 +79,9 @@ export const readDrizzleDirRecords = (dir: string) =>
  * listing) so legacy state written against drizzle-layout dirs keeps
  * resolving.
  */
-export const readFlatRecords = (dir: string) =>
+export const readFlatRecords = (dir: string, dialect?: MigrationDialect) =>
   mapPlatformError(
-    listSqlFiles(dir).pipe(
+    listSqlFiles(dir, dialect).pipe(
       Effect.map((files) =>
         files.map((file): MigrationRecord => ({
           name: file.id,
@@ -90,10 +95,23 @@ export const readFlatRecords = (dir: string) =>
     `Failed to read migrations from ${dir}`,
   );
 
-/** Read migration records using the directory's detected layout. */
-export const readMigrationRecords = (dir: string) =>
-  detectLayout(dir).pipe(
-    Effect.flatMap((layout) =>
-      layout === "flat" ? readFlatRecords(dir) : readDrizzleDirRecords(dir),
-    ),
-  );
+/**
+ * Read migration records using the directory's detected layout. SurrealQL
+ * directories are always flat: the tools behind the other layouts don't
+ * generate it.
+ */
+export const readMigrationRecords = (
+  dir: string,
+  dialect?: MigrationDialect,
+): Effect.Effect<
+  MigrationRecord[],
+  MigrationError | DrizzleV0LayoutError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  dialect === "surrealql"
+    ? readFlatRecords(dir, dialect)
+    : detectLayout(dir).pipe(
+        Effect.flatMap((layout) =>
+          layout === "flat" ? readFlatRecords(dir) : readDrizzleDirRecords(dir),
+        ),
+      );

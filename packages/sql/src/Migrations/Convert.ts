@@ -70,6 +70,8 @@ const qualify = (table: string, dialect: SqlExecutor["dialect"], schema?: string
  *   skipped.
  * - wrangler (sqlite): `d1_migrations` in wrangler's shape — names carry
  *   over; hashes backfill from local records.
+ *
+ * None of these tools migrates SurrealDB, so nothing is probed there.
  */
 export const findForeignHistory = (options: {
   executor: SqlExecutor;
@@ -81,6 +83,7 @@ export const findForeignHistory = (options: {
   Effect.gen(function* () {
     const { executor, table, records } = options;
     const dialect = executor.dialect;
+    if (dialect === "surrealql") return undefined;
 
     // drizzle
     const drizzleSchema = dialect === "postgres" ? "drizzle" : undefined;

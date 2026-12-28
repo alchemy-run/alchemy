@@ -3,7 +3,7 @@
  * `splitSqliteStatements` (in `SqlFile.ts`), which also understands trigger
  * bodies.
  */
-export type ScriptDialect = "postgres" | "mysql" | "googlesql";
+export type ScriptDialect = "postgres" | "mysql" | "googlesql" | "surrealql";
 
 /** One statement of a script, without its terminating `;`. */
 export interface ScannedStatement {
@@ -20,8 +20,8 @@ export interface ScannedStatement {
    * keyword found in `code` can be sliced out of `sql`.
    */
   readonly code: string;
-  /** A comment or quoted span that never closed before the end of the script. */
-  readonly unterminated?: "comment" | "quote";
+  /** A comment, quoted span or `{ }` block that never closed before the end of the script. */
+  readonly unterminated?: "comment" | "quote" | "block";
 }
 
 interface Rules {
@@ -39,6 +39,12 @@ interface Rules {
   readonly quotes: ReadonlyArray<string>;
   /** Backslash escapes inside every quoted span. */
   readonly backslashEscapes: boolean;
+  /** `//` starts a line comment (SurrealQL). */
+  readonly slashComments?: boolean;
+  /** `;` inside `{ … }` separates the block's own statements (SurrealQL). */
+  readonly blocks?: boolean;
+  /** `/…/` regex literals and `⟨…⟩` identifiers (SurrealQL). */
+  readonly surrealLiterals?: boolean;
 }
 
 const RULES: Record<ScriptDialect, Rules> = {
@@ -68,6 +74,18 @@ const RULES: Record<ScriptDialect, Rules> = {
     tripleQuotes: true,
     quotes: ["'", '"', "`"],
     backslashEscapes: true,
+  },
+  surrealql: {
+    hashComments: true,
+    dashCommentNeedsSpace: false,
+    nestedBlockComments: false,
+    dollarQuotes: false,
+    tripleQuotes: false,
+    quotes: ["'", '"', "`"],
+    backslashEscapes: true,
+    slashComments: true,
+    blocks: true,
+    surrealLiterals: true,
   },
 };
 
@@ -100,7 +118,7 @@ const blockComment = (sql: string, i: number, nested: boolean): Span => {
 
 /**
  * The end of a quoted span starting at `i`. A doubled closing quote
- * escapes itself in every dialect except GoogleSQL; backslashes escape when
+ * escapes itself except in GoogleSQL and SurrealQL; backslashes escape when
  * the dialect (or a PostgreSQL `E'…'` string) says so, never in a GoogleSQL
  * raw string (`r'…'`).
  */
@@ -129,17 +147,31 @@ const quoted = (
   return { end: sql.length, closed: false };
 };
 
+/**
+ * Where a `/` starts a regex rather than divides: at the start of a
+ * statement, after an operator, or after a keyword that takes an expression.
+ */
+const REGEX_POSITION =
+  /(?:^|[^\s\w)\]}]|\b(?:and|assert|contains|else|in|inside|is|not|or|return|then|value|where))$/i;
+
+/** The end of the regex literal starting at `i`; `undefined` when `/` divides. */
+const regexLiteral = (sql: string, i: number, before: string): number | undefined => {
+  if (!REGEX_POSITION.test(before.trimEnd())) return undefined;
+  const literal = /^\/(?:\\.|[^\\/\n])+\//.exec(sql.slice(i, endOfLine(sql, i)))?.[0];
+  return literal === undefined ? undefined : i + literal.length;
+};
+
 const isWordChar = (ch: string | undefined) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 
 /**
  * Split a SQL script into statements on top-level `;`. Semicolons inside
- * strings, quoted identifiers, dollar-quoted bodies, and comments never
- * split, and each dialect's quoting and comment rules apply. Empty
- * statements are dropped.
+ * strings, quoted identifiers, dollar-quoted bodies, SurrealQL `{ }` blocks,
+ * and comments never split, and each dialect's quoting and comment rules
+ * apply. Empty statements are dropped.
  *
- * This is a lexer, not a parser: it does not understand statement bodies
- * that contain their own `;` outside quotes (procedural blocks), which
- * migrations for these engines don't use.
+ * This is a lexer, not a parser: outside SurrealQL it does not understand
+ * statement bodies that contain their own `;` outside quotes (procedural
+ * blocks), which migrations for these engines don't use.
  */
 export const scanSqlScript = (
   sql: string,
@@ -151,8 +183,10 @@ export const scanSqlScript = (
   let text = "";
   let code = "";
   let unterminated: ScannedStatement["unterminated"];
+  let depth = 0;
   const push = (end: number) => {
-    if (code.trim().length > 0) {
+    // A SurrealQL script is sent as scanned, so an open comment is not dropped.
+    if (code.trim().length > 0 || (rules.blocks && unterminated)) {
       statements.push({
         sql: sql.slice(start, end),
         text: text.trim(),
@@ -176,7 +210,11 @@ export const scanSqlScript = (
       ch === "-" &&
       next === "-" &&
       (!rules.dashCommentNeedsSpace || i + 2 >= sql.length || /\s/.test(sql[i + 2]!));
-    if (dashComment || (rules.hashComments && ch === "#")) {
+    if (
+      dashComment ||
+      (rules.hashComments && ch === "#") ||
+      (rules.slashComments && ch === "/" && next === "/")
+    ) {
       const end = endOfLine(sql, i);
       code += blank(sql.slice(i, end));
       text += " ";
@@ -190,6 +228,19 @@ export const scanSqlScript = (
       text += " ";
       i = span.end;
       continue;
+    }
+    if (rules.surrealLiterals && (ch === "⟨" || ch === "/")) {
+      const span =
+        ch === "⟨"
+          ? quoted(sql, i, "⟩", { backslashEscapes: true, doubledEscapes: false })
+          : { end: regexLiteral(sql, i, code) ?? i, closed: true };
+      if (!span.closed) unterminated = "quote";
+      if (span.end > i) {
+        code += mask(sql.slice(i, span.end));
+        text += sql.slice(i, span.end);
+        i = span.end;
+        continue;
+      }
     }
     if (rules.dollarQuotes && ch === "$" && !isWordChar(sql[i - 1])) {
       const tag = /^\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$/.exec(sql.slice(i))?.[0];
@@ -216,7 +267,7 @@ export const scanSqlScript = (
         rules.tripleQuotes && ch !== "`" && sql.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
       const span = quoted(sql, i, close, {
         backslashEscapes: !raw && (rules.backslashEscapes || escaped),
-        doubledEscapes: dialect !== "googlesql",
+        doubledEscapes: dialect !== "googlesql" && dialect !== "surrealql",
       });
       if (!span.closed) unterminated = "quote";
       code += mask(sql.slice(i, span.end));
@@ -224,7 +275,9 @@ export const scanSqlScript = (
       i = span.end;
       continue;
     }
-    if (ch === ";") {
+    if (rules.blocks && ch === "{") depth++;
+    if (rules.blocks && ch === "}" && depth > 0) depth--;
+    if (ch === ";" && depth === 0) {
       push(i);
       i++;
       continue;
@@ -233,6 +286,7 @@ export const scanSqlScript = (
     text += ch;
     i++;
   }
+  if (depth > 0) unterminated ??= "block";
   push(sql.length);
   return statements;
 };
