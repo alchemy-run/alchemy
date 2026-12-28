@@ -1068,14 +1068,14 @@ export const PERMISSION_GROUPS = [
     id: "04e557c45f60434c88a23b9f7c8169af",
     name: "DLS: Read",
     description:
-      "Grants read access to Data Localization Suite regions, BYOIP prefix bindings, and regional hostnames",
+      "Grants read access to Data Localization Suite regions, configuration checks, BYOIP prefix bindings, and regional hostnames",
     scopes: ["com.cloudflare.api.account"],
   },
   {
     id: "7e252e992042421c8f2cdef3ada208c9",
     name: "DLS: Write",
     description:
-      "Grants write access to BYOIP prefix bindings and regional hostnames, and read access to Data Localization Suite regions",
+      "Grants write access to BYOIP prefix bindings and regional hostnames, and read access to Data Localization Suite regions and configuration checks",
     scopes: ["com.cloudflare.api.account"],
   },
   {
@@ -1113,6 +1113,18 @@ export const PERMISSION_GROUPS = [
     name: "DNS Write",
     description: "Grants write access to DNS",
     scopes: ["com.cloudflare.api.account.zone"],
+  },
+  {
+    id: "ae071cd14c224ab5a5d739570dffdf7f",
+    name: "Delta Read",
+    description: "Grants read access to Delta",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "b55420a4a5e04c249c7672b3e7dbcc7b",
+    name: "Delta Write",
+    description: "Grants write access to Delta",
+    scopes: ["com.cloudflare.api.account"],
   },
   {
     id: "e199d584e69344eba202452019deafe3",
@@ -2201,6 +2213,18 @@ export const PERMISSION_GROUPS = [
     id: "714f9c13a5684c2885a793f5edb36f59",
     name: "Stream Write",
     description: "Grants write access to Cloudflare Stream",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "af4ff077cd37415da772896735cce8e6",
+    name: "Switchboard Read",
+    description: "Grants read access to Switchboard event catalogue and rules",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "df1dbca2fed6405e9070cb89d1874caf",
+    name: "Switchboard Write",
+    description: "Grants read and write access to Switchboard rules",
     scopes: ["com.cloudflare.api.account"],
   },
   {
