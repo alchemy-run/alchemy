@@ -514,6 +514,33 @@ export const cases: ReadonlyArray<Case> = [
     rows: ["method:reduce"],
     js: "s.list.reduce((sum, item) => sum + item, 0) === 6 && s.list.reduce((sum, item) => sum + item) === 6 && s.list.reduce((sum, item, at) => sum + at, '') === '012'",
   },
+  // A callback is given the item, its place and the list, and nothing more.
+  {
+    rows: ["method:map", "method:filter", "method:flatMap"],
+    js: "`${s.list.map((item, at, all) => all.length - item)}` === '0,2,1' && s.list.map((...given) => given.length)[0] === 3 && `${s.list.filter((item, at, all) => all.indexOf(item) === at)}` === '3,1,2' && `${s.list.flatMap((item, at, all) => all)}` === '3,1,2,3,1,2,3,1,2'",
+  },
+  {
+    rows: ["method:every", "method:some"],
+    js: "s.list.every((item, at, all) => all[at] === item) && !s.list.some((item, at, all) => all === undefined) && !s.list.some((...given) => given.length !== 3)",
+  },
+  {
+    rows: ["method:find", "method:findIndex", "method:findLast", "method:findLastIndex"],
+    js: "s.list.find((item, at, all) => all[at + 1] === 2) === 1 && s.list.findIndex((item, at, all) => all.length === 3) === 0 && s.list.findLast((item, at, all) => all.length === 3) === 2 && s.list.findLastIndex((item, at, all) => all.length === 3) === 2",
+  },
+  {
+    rows: ["method:reduce"],
+    js: "s.list.reduce((sum, item, at, all) => sum + all[at], 0) === 6 && s.list.reduce((sum, ...given) => sum + given.length, 0) === 9 && s.list.reduce((sum, item, at, all) => sum + all.length) === 9",
+  },
+  // The library hands some of its functions to the list's own, and calls the others itself.
+  {
+    rows: [
+      "library:Array.map",
+      "library:Array.some",
+      "library:Array.every",
+      "library:Array.filter",
+    ],
+    js: "Array.map(s.list, (...given) => given.length)[0] === 3 && Array.some(s.list, (...given) => given.length === 3) && Array.every(s.list, (...given) => given.length === 3) && Array.filter(s.list, (...given) => given.length === 2).length === 3",
+  },
   {
     rows: ["method:includes"],
     js: "s.list.includes(2) && !s.list.includes(9) && s.words.includes('a') && [0 / 0].includes(0 / 0) && [0].includes(0 * -1)",

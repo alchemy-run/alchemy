@@ -1872,9 +1872,10 @@ impl Program {
         } else {
             args.remove(0)
         };
-        // A function a list is given is handed each item and its place.
+        // A function a list is given is handed each item, its place and the list.
         let apply = |at: usize, item: &Value, host: &mut Option<&mut dyn Host>| {
-            self.call(&function, vec![item.clone(), Value::Num(at as f64)], line, host)
+            let given = vec![item.clone(), Value::Num(at as f64), receiver.clone()];
+            self.call(&function, given, line, host)
         };
         match name {
             "map" => {
@@ -2015,7 +2016,7 @@ impl Program {
                 for (at, item) in items.iter().enumerate().skip(from) {
                     total = self.call(
                         &function,
-                        vec![total, item.clone(), Value::Num(at as f64)],
+                        vec![total, item.clone(), Value::Num(at as f64), receiver.clone()],
                         line,
                         host,
                     )?;

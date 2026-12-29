@@ -249,11 +249,11 @@
   },
   "built-ins/Array/prototype/map": {
     "units": 263,
-    "run": 19
+    "run": 20
   },
   "built-ins/Array/prototype/filter": {
     "units": 386,
-    "run": 37
+    "run": 40
   },
   "built-ins/Array/prototype/flatMap": {
     "units": 57,
@@ -261,11 +261,11 @@
   },
   "built-ins/Array/prototype/every": {
     "units": 234,
-    "run": 17
+    "run": 18
   },
   "built-ins/Array/prototype/some": {
     "units": 234,
-    "run": 27
+    "run": 29
   },
   "built-ins/Array/prototype/find": {
     "units": 43,
@@ -273,7 +273,7 @@
   },
   "built-ins/Array/prototype/reduce": {
     "units": 249,
-    "run": 25
+    "run": 26
   },
   "built-ins/Array/prototype/includes": {
     "units": 123,
