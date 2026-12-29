@@ -112,10 +112,14 @@ const longId = (id: string) => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
-/** What is left of an envelope, in a list: when, for which command, and its trace's two ids. */
-type ShortEnvelope =
-  | readonly [at: unknown, commandId: string]
-  | readonly [at: unknown, commandId: string, trace: string, sampled: 0 | 1];
+/** What is left of an envelope, in a list: its stream, when, for which command, and its trace's two ids. */
+type ShortEnvelope = readonly [
+  stream: unknown,
+  at: unknown,
+  commandId: string,
+  trace?: string,
+  sampled?: 0 | 1,
+];
 
 /** Where a row keeps its {@link ShortEnvelope}. */
 const ENVELOPE = "v";
@@ -123,32 +127,27 @@ const ENVELOPE = "v";
 const shorten = (kept: Record<string, unknown>): Record<string, unknown> => {
   const { envelope, ...rest } = kept;
   if (!Predicate.isObject(envelope) || ENVELOPE in rest) return kept;
-  const { at, commandId, trace, ...others } = envelope as Record<string, unknown>;
+  const { stream, at, commandId, trace, ...others } = envelope as Record<string, unknown>;
   if (typeof commandId !== "string" || Object.keys(others).length > 0) return kept;
-  if (trace === undefined) return { ...rest, [ENVELOPE]: [at, shortId(commandId)] };
+  if (trace === undefined) return { ...rest, [ENVELOPE]: [stream, at, shortId(commandId)] };
   const { traceId, spanId, sampled } = trace as Record<string, unknown>;
   if (typeof traceId !== "string" || typeof spanId !== "string") return kept;
   if (!TRACE.test(traceId) || !SPAN.test(spanId)) return kept;
   return {
     ...rest,
-    [ENVELOPE]: [at, shortId(commandId), shortHex(traceId + spanId), sampled === true ? 1 : 0],
+    [ENVELOPE]: [stream, at, shortId(commandId), shortHex(traceId + spanId), sampled ? 1 : 0],
   };
 };
 
 const lengthen = (kept: Record<string, unknown>): Record<string, unknown> => {
   const { [ENVELOPE]: short, ...rest } = kept;
   if (!Array.isArray(short)) return kept;
-  const [at, commandId, ids, sampled] = short as unknown as ShortEnvelope;
-  if (ids === undefined) return { ...rest, envelope: { at, commandId: longId(commandId) } };
+  const [stream, at, commandId, ids, sampled] = short as unknown as ShortEnvelope;
+  const envelope = { stream, at, commandId: longId(commandId) };
+  if (ids === undefined) return { ...rest, envelope };
   const hex = longHex(ids);
-  return {
-    ...rest,
-    envelope: {
-      at,
-      commandId: longId(commandId),
-      trace: { traceId: hex.slice(0, 32), spanId: hex.slice(32), sampled: sampled === 1 },
-    },
-  };
+  const trace = { traceId: hex.slice(0, 32), spanId: hex.slice(32), sampled: sampled === 1 };
+  return { ...rest, envelope: { ...envelope, trace } };
 };
 
 /**

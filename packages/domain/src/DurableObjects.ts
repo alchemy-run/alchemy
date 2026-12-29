@@ -4671,9 +4671,10 @@ export const makePlatform = <R>(
                       ),
                     ),
                   receipt: (id, lookup) =>
-                    unwrapDefects<ReceiptResult | undefined>(
+                    // JSON between objects (Rivet's) has no `undefined`: none is `null`.
+                    unwrapDefects<ReceiptResult | null | undefined>(
                       namespace.getByName(id).receipt(id, lookup),
-                    ),
+                    ).pipe(Effect.map((found) => found ?? undefined)),
                   state: (id) =>
                     announce.pipe(
                       Effect.andThen(

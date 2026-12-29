@@ -181,17 +181,17 @@ const CASES: ReadonlyArray<{
   /** The most bytes a record may take, over every object that keeps something of it. */
   readonly ceiling: number;
 }> = [
-  { record: "note", n: 1, size: 100, ceiling: Infinity },
-  { record: "note", n: 1, size: 2_000, ceiling: Infinity },
-  { record: "note", n: 100, size: 100, ceiling: Infinity },
-  { record: "note", n: 100, size: 2_000, ceiling: Infinity },
-  { record: "contact", n: 1, size: 100, ceiling: Infinity },
-  { record: "contact", n: 100, size: 100, ceiling: Infinity },
-  { record: "contact", n: 100, size: 2_000, ceiling: Infinity },
-  { record: "message", n: 1, size: 100, ceiling: Infinity },
-  { record: "message", n: 100, size: 100, ceiling: Infinity },
-  { record: "lead", n: 1, size: 100, ceiling: Infinity },
-  { record: "lead", n: 100, size: 100, ceiling: Infinity },
+  { record: "note", n: 1, size: 100, ceiling: 13_000 },
+  { record: "note", n: 1, size: 2_000, ceiling: 21_000 },
+  { record: "note", n: 100, size: 100, ceiling: 58_000 },
+  { record: "note", n: 100, size: 2_000, ceiling: 520_000 },
+  { record: "contact", n: 1, size: 100, ceiling: 25_000 },
+  { record: "contact", n: 100, size: 100, ceiling: 130_000 },
+  { record: "contact", n: 100, size: 2_000, ceiling: 1_050_000 },
+  { record: "message", n: 1, size: 100, ceiling: 25_000 },
+  { record: "message", n: 100, size: 100, ceiling: 72_000 },
+  { record: "lead", n: 1, size: 100, ceiling: 25_000 },
+  { record: "lead", n: 100, size: 100, ceiling: 72_000 },
 ];
 
 describe.sequential(

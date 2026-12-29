@@ -1,6 +1,8 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import { entryBase, seqOfKey, unpackRow } from "@alchemy.run/domain/internal/Rows";
+import type { ViewEntry } from "@alchemy.run/domain/Platform";
 import { describe, expect, it } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Clock from "effect/Clock";
@@ -910,6 +912,34 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         yield* MilestoneWriter.caughtUp(legacy);
         expect((yield* logged).at(-1)).toBe(1030);
       }).pipe(Effect.scoped, Effect.provide(milestonesOnSimHost(stats, disk)));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "an event and an entry are stored without what their keys already say",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      return Effect.gen(function* () {
+        yield* booked;
+        const rows = (cls: string, prefix: string) =>
+          [...disk.objects.values()]
+            .filter((object) => object.cls.endsWith(cls))
+            .flatMap(({ data }) => [...data])
+            .filter(([key]) => key.startsWith(prefix))
+            .map(([, row]) => row as Record<string, unknown>);
+        for (const [cls, prefix] of [
+          ["LedgerAggregate", "event:"],
+          ["TotalsView", "entry:"],
+        ] as const) {
+          const stored = rows(cls, prefix);
+          expect(stored).toHaveLength(ENTRIES);
+          for (const row of stored) {
+            expect(row["~"]).toBe(2);
+            expect(row).not.toHaveProperty("envelope");
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(booksOn(disk)));
     },
     { timeout: 60_000 },
   );
@@ -1963,7 +1993,7 @@ describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () =>
           yield* Deferred.succeed(deliver, undefined);
           yield* eventually(() => entries().length === 2);
           const [first, second] = entries().map(
-            ([, entry]) => (entry as { readonly envelope: { readonly at: number } }).envelope.at,
+            ([key, entry]) => unpackRow<ViewEntry>(entry, entryBase(seqOfKey(key))).envelope.at,
           );
           expect(second!).toBeLessThan(first!);
         }).pipe(
