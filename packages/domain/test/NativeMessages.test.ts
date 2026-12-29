@@ -415,10 +415,11 @@ it.effect(
   "a state that is reached is not told to be ruled out, and one input is said to try",
   () =>
     Effect.gen(function* () {
-      const found = yield* reports(new URL("Feedback.model.ts", fixtures));
+      const found = yield* reports(new URL("Forget.model.ts", fixtures));
       const reached = found
         .flatMap(({ report }) => report.rules)
         .filter((rule) => rule.standing === "checked" && rule.why?.reached === true);
+      expect(reached.map((rule) => rule.name)).toEqual(["Patron.ForgottenOnlyWhenAsked"]);
       for (const rule of reached) {
         expect(rule.why!.fixes.some((fix) => fix.fix === "declare" && fix.rule === undefined)).toBe(
           false,
