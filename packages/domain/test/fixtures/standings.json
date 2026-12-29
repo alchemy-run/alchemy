@@ -16,7 +16,7 @@
     ]
   },
   "Arrivals.Street": {
-    "AShopThatOpenedOverItsAlarmSaysSo": "checked (not-followed): what Sign holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "AShopThatOpenedOverItsAlarmSaysSo": "checked (order-matters): what Sign holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
     "TheBoardSaysWhichAreOpen": "proved",
     "TheDoorSaysWhichAreOpen": "proved",
     "models reached": 1215,
@@ -25,8 +25,8 @@
     ]
   },
   "Arrivals.Halls": {
-    "TheLastIsATock": "checked (not-followed): what Hall holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
-    "TheHallHearsNoClockItHasNot": "checked (not-followed): what Hall holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "TheLastIsATock": "checked (order-matters): what Hall holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "TheHallHearsNoClockItHasNot": "checked (order-matters): what Hall holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
     "models reached": 5,
     "taken for granted": [
       "Hall is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
@@ -54,7 +54,7 @@
     ]
   },
   "Arrivals.Square": {
-    "EveryClockHasADial": "checked (not-followed): what Sign holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "EveryClockHasADial": "checked (order-matters): what Sign holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
     "models reached": 884,
     "taken for granted": [
       "Sign is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
@@ -190,7 +190,7 @@
     "models reached": 257
   },
   "Emptied.Emptied": {
-    "WhatIsKeptIsTheBalance": "checked (not-followed): the proof is not followed through DoubleDeposits: line 66, `.every(…)` is something only a search runs",
+    "WhatIsKeptIsTheBalance": "checked (not-followed): the proof stops in DoubleDeposits: Emptied.model.ts:66: `.every(…)`",
     "SomethingWasWithdrawn": "reached",
     "Coffer.NeverOverdrawn": "proved, given exact-numbers",
     "Coffer.CountsItsDeposits": "proved, given exact-numbers",
@@ -286,7 +286,7 @@
     "models reached": 9
   },
   "Feedback.Letters": {
-    "Letter.AMarkIsShort": "checked (not-followed): the proof is not followed through Stamp: line 187, `a function(…)` is something only a search runs",
+    "Letter.AMarkIsShort": "checked (not-followed): the proof stops in Stamp: Feedback.model.ts:187: `a function(…)`",
     "models reached": 1,
     "not run": ["Feedback.model.ts:187: the operator **"]
   },
@@ -300,9 +300,9 @@
     "models reached": 4
   },
   "Fleet.Fleet": {
-    "AGarageHoldsItsVans": "checked (not-followed): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
-    "NoGarageIsKeptEmpty": "checked (not-followed): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
-    "AFullGarageWasNoticed": "checked (not-followed): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "AGarageHoldsItsVans": "checked (order-matters): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "NoGarageIsKeptEmpty": "checked (order-matters): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "AFullGarageWasNoticed": "checked (order-matters): what Garages holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
     "NoGarageHoldsTwo": "broken",
     "taken for granted": [
       "Garages is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone",
@@ -337,7 +337,7 @@
     ]
   },
   "Gate.Gates": {
-    "NoGateFires": "checked (not-followed): the proof is not followed through Arm: line 9000007, `.identical(…)` is something only a search runs",
+    "NoGateFires": "checked (not-followed): the proof stops in Arm: Gate.model.ts:34: `DateTime.isGreaterThan(…)`",
     "models reached": 8
   },
   "Guestbook.Visits": {
@@ -376,7 +376,7 @@
     "models reached": 132
   },
   "Journal.Journal": {
-    "EveryNoteIsLogged": "checked (not-followed): the proof is not followed through Redact: line 78, `.some(…)` is something only a search runs",
+    "EveryNoteIsLogged": "checked (not-followed): the proof stops in Redact: Journal.model.ts:78: `.some(…)`",
     "Note.EditsAreCounted": "proved",
     "not run": [
       "what compacts Note is not run in a search: a view or a projection is built from its events"
@@ -441,40 +441,40 @@
     "Page.AndGivesTheFirstThatIsFalse": "proved",
     "Page.AndGivesTheLastWhereAllAre": "proved",
     "Page.CoalesceKeepsWhatIsFalse": "proved",
-    "Page.CoalesceLeavesNothing": "checked (not-followed): the proof is not followed through the rule: line 150, a value read by its place, `list[i]` is something only a search runs",
+    "Page.CoalesceLeavesNothing": "checked (not-followed): the proof stops in the rule: Language.model.ts:150: a value read by its place, `list[i]`",
     "Page.NotTurnsAround": "proved",
-    "Page.NothingIsNotWhatIsNotThere": "checked (not-followed): the proof is not followed through the rule: line 153, a value read by its place, `list[i]` is something only a search runs",
-    "Page.WhatIsNotThereIsItself": "checked (not-followed): the proof is not followed through the rule: line 154, a value read by its place, `list[i]` is something only a search runs",
+    "Page.NothingIsNotWhatIsNotThere": "checked (not-followed): the proof stops in the rule: Language.model.ts:153: a value read by its place, `list[i]`",
+    "Page.WhatIsNotThereIsItself": "checked (not-followed): the proof stops in the rule: Language.model.ts:154: a value read by its place, `list[i]`",
     "Page.NoPlaceIsPastTheEnd": "proved",
     "Page.NoPlaceIsBeforeTheStart": "proved",
     "Page.NoPlaceIsBetweenTwo": "proved",
     "Page.AChainStopsAtNothing": "proved",
     "Page.AConditionalPicksOne": "proved",
     "Page.AnObjectKeepsTheOrderItWasWrittenIn": "proved",
-    "Page.AnObjectListsItsValuesInOrder": "checked (not-followed): the proof is not followed through the rule: line 165, `Object.values(…)` is something only a search runs",
-    "Page.AnObjectListsItsEntriesInOrder": "checked (not-followed): the proof is not followed through the rule: line 167, `Object.entries(…)` is something only a search runs",
+    "Page.AnObjectListsItsValuesInOrder": "checked (not-followed): the proof stops in the rule: Language.model.ts:165: `Object.values(…)`",
+    "Page.AnObjectListsItsEntriesInOrder": "checked (not-followed): the proof stops in the rule: Language.model.ts:167: `Object.entries(…)`",
     "Page.AnObjectHasAsManyKeysAsNames": "proved",
     "Page.ALaterFieldWins": "proved",
     "Page.AnEarlierSpreadLoses": "proved",
     "Page.ASpreadKeepsTheRest": "proved",
     "Page.AFieldThatIsNotThere": "proved",
     "Page.AFieldByName": "proved",
-    "Page.AComputedName": "checked (not-followed): the proof is not followed through the rule: line 175, an object written out is something only a search runs",
-    "Page.AShorthandField": "checked (not-followed): the proof is not followed through the rule: line 176, `named(…)` is something only a search runs",
+    "Page.AComputedName": "checked (not-followed): the proof stops in the rule: Language.model.ts:175: an object written out",
+    "Page.AShorthandField": "checked (not-followed): the proof stops in the rule: Language.model.ts:176: `named(…)`",
     "Page.ANamedFieldAndTheRest": "proved",
     "Page.AListSpreadsInPlace": "proved",
-    "Page.AListSpreadsInOrder": "checked (not-followed): the proof is not followed through the rule: line 181, a value read by its place, `list[i]` is something only a search runs",
+    "Page.AListSpreadsInOrder": "checked (not-followed): the proof stops in the rule: Language.model.ts:181: a value read by its place, `list[i]`",
     "Page.AListJoinsAnother": "proved",
-    "Page.AListMaps": "checked (not-followed): the proof is not followed through the rule: line 183, a value read by its place, `list[i]` is something only a search runs",
+    "Page.AListMaps": "checked (not-followed): the proof stops in the rule: Language.model.ts:183: a value read by its place, `list[i]`",
     "Page.AListKeeps": "proved",
-    "Page.AListFindsTheFirst": "checked (not-followed): the proof is not followed through the rule: line 185, `.find(…)` is something only a search runs",
-    "Page.AListFindsNothing": "checked (not-followed): the proof is not followed through the rule: line 186, `.find(…)` is something only a search runs",
+    "Page.AListFindsTheFirst": "checked (not-followed): the proof stops in the rule: Language.model.ts:185: `.find(…)`",
+    "Page.AListFindsNothing": "checked (not-followed): the proof stops in the rule: Language.model.ts:186: `.find(…)`",
     "Page.AnEmptyListHasNoneAndAll": "proved",
     "Page.AListFlattensOneLevel": "proved",
     "Page.AListAddsUp": "proved",
     "Page.AListOfTextHoldsOne": "proved",
-    "Page.TheMostOfAList": "checked (not-followed): the proof is not followed through the rule: line 193, `Math.max(…)` is something only a search runs",
-    "Page.AListTakenApart": "checked (not-followed): the proof is not followed through the rule: line 194, `firstOf(…)` is something only a search runs",
+    "Page.TheMostOfAList": "checked (not-followed): the proof stops in the rule: Language.model.ts:193: `Math.max(…)`",
+    "Page.AListTakenApart": "checked (not-followed): the proof stops in the rule: Language.model.ts:194: `firstOf(…)`",
     "Page.AShortListTakenApart": "proved",
     "Page.ATextJoins": "proved",
     "Page.ATextInATemplate": "proved",
@@ -488,11 +488,11 @@
     "Page.ALoopSkipsAtAContinue": "proved",
     "Page.ALoopCountsUp": "proved",
     "Page.ALoopRunsWhileItHolds": "proved",
-    "Page.AnArgumentLeftOutTakesWhatItIsGiven": "checked (not-followed): the proof is not followed through the rule: line 212, `given(…)` is something only a search runs",
+    "Page.AnArgumentLeftOutTakesWhatItIsGiven": "checked (not-followed): the proof stops in the rule: Language.model.ts:212: `given(…)`",
     "Page.AnArgumentThatIsNotThereTakesItToo": "proved",
     "Page.TheRestOfTheArguments": "proved",
     "Page.AFunctionKeepsWhatItWasMadeWith": "proved",
-    "Page.ANumberHasBits": "skipped",
+    "Page.ANumberHasBits": "skipped (not-run): Language.model.ts:217: the operator |",
     "Page.AFunctionReturnsEarly": "proved",
     "Blot.AnEmptyListIsFalse": "broken",
     "Blot.OrGivesATruth": "broken",
@@ -512,19 +512,23 @@
     ]
   },
   "Language.Drafts": {
-    "Draft.HasFewMarks": "checked (not-followed): the proof is not followed through EditDraft: line 288, `guarded(…)` is something only a search runs",
+    "Draft.HasFewMarks": "checked (not-followed): the proof stops in EditDraft: Language.model.ts:288: `guarded(…)`",
     "models reached": 1,
     "not run": ["Language.model.ts:274: a statement the engine does not run: TryStatement"]
   },
   "Language.Sheaves": {
     "Sheaf.IsNeverWeighed": "broken",
     "models reached": 3,
-    "not run": [".length read of null, which throws: write ?. where it may not be there"]
+    "not run": [
+      "Language.model.ts:324: .length read of null, which throws: write ?. where it may not be there"
+    ]
   },
   "Language.Stubs": {
-    "Stub.IsStampedByNobody": "checked (not-followed): the proof is not followed through StampStub: it has something only a search runs",
+    "Stub.IsStampedByNobody": "checked (not-followed): the proof stops in StampStub: it has code a proof does not follow",
     "models reached": 1,
-    "not run": [".commandId of what a handler is given, which the engine does not give one"]
+    "not run": [
+      "Language.model.ts:360: .commandId of what a handler is given, which the engine does not give one"
+    ]
   },
   "Language.Folios": {
     "Folio.HoldsOnlyWhatItsSchemaSays": "proved",
@@ -579,12 +583,12 @@
     "Meter.FeesAreNeverBelowNothing": "proved",
     "Meter.FeesAreNoMoreThanWhatWasPaid": "proved",
     "Meter.FeesAreNoMoreThanSixACharge": "broken",
-    "Tally.NeverBelowNothing": "checked (not-followed): the proof is not followed through Count: a loop that ends on a value that is not known is something only a search runs"
+    "Tally.NeverBelowNothing": "checked (not-followed): the proof stops in Count: Loops.model.ts:85: a loop that ends on a value that is not known"
   },
   "Mall.Mall": {
-    "TakingsAreTheSales": "checked (not-followed): the proof is not followed through Sell: line 109, `.reduce(…)` is something only a search runs",
+    "TakingsAreTheSales": "checked (not-followed): the proof stops in Sell: Mall.model.ts:109: `.reduce(…)`",
     "AShopWithASaleHasTakings": "proved",
-    "BestIsAtLeastNow": "checked (not-followed): what Best holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+    "BestIsAtLeastNow": "checked (order-matters): what Best holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
     "EverySaleHasAReceipt": "proved",
     "TakingsNeverFall": "broken",
     "models reached": 482,
@@ -598,77 +602,77 @@
     "models reached": 80
   },
   "Numbers.Numbers": {
-    "Tab.WritesAHugeNumberWithAnExponent": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesALongNumberInFull": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesATinyNumberWithAnExponent": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesASmallNumberInFull": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesTheMostANumberIs": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesTheLeastANumberIs": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesASumAsItRounds": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesAWholeNumberBare": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesAFraction": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.WritesTheEdge": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.JoinsANumberToText": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.JoinsTextToANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.JoinsNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.JoinsATruth": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.JoinsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.ZeroIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.ZeroIsNotOtherThanNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.NotANumberIsNotItself": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.NotANumberIsNeverTheSame": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.InfinityIsItself": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.AListHoldsNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.AListHoldsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.AListHoldsAWholeNumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.NothingIsLooselyUndefined": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.ANumberIsNotLooselyNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.NotANumberIsNeitherSide": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.InfinityIsPastEverything": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.NegativeZeroIsNotBelowZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.TextIsOrderedByLetter": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.TextIsOrderedByHalves": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.NotANumberIsFalse": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.NegativeZeroIsFalse": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.InfinityIsTrue": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.ASumRounds": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.PastTheEdgeNothingIsAdded": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.ARemainderKeepsTheSignOfWhatIsDivided": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.ARemainderOfAFraction": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.ARemainderByZeroIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.DividingByZeroIsInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.InfinityLessInfinityIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.NegatingZeroIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.RoundsAHalfUp": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.RoundsANegativeHalfUp": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.RoundsJustUnderAHalfDown": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.RoundsAWholeNumberToItself": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.RoundsToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.CeilsToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.TruncatesToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.FloorsBelowZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.RoundsWhatIsNoNumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.TheMostOfNotANumberIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.TheMostOfTheZeroesIsZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.TheLeastOfTheZeroesIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.TheMostOfNothingIsNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.TheSizeOfNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.APlaceBeforeTheFirstHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.APlaceBetweenTwoHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.APlaceThatIsNoNumberHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.APlacePastTheLastHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.APlaceHoldsWhatIsThere": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.APlaceInAText": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.ATextIsAsLongAsItsHalves": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.AListIsAsLongAsItIs": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.AListHandsEachPlace": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.AListKeepsByPlace": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.AListAddsUpFromItsFirst": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
-    "Tab.AListAddsUpItsPlaces": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesAHugeNumberWithAnExponent": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesALongNumberInFull": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesATinyNumberWithAnExponent": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesASmallNumberInFull": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesTheMostANumberIs": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesTheLeastANumberIs": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesNegativeZeroAsZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesInfinity": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesNegativeInfinity": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesNotANumber": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesASumAsItRounds": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesAWholeNumberBare": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesAFraction": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.WritesTheEdge": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.JoinsANumberToText": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.JoinsTextToANumber": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.JoinsNegativeZeroAsZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.JoinsATruth": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.JoinsNothing": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.ZeroIsNegativeZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.ZeroIsNotOtherThanNegativeZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.NotANumberIsNotItself": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.NotANumberIsNeverTheSame": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.InfinityIsItself": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.AListHoldsNegativeZeroAsZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.AListHoldsNotANumber": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.AListHoldsAWholeNumber": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.NothingIsLooselyUndefined": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.ANumberIsNotLooselyNothing": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.NotANumberIsNeitherSide": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.InfinityIsPastEverything": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.NegativeZeroIsNotBelowZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.TextIsOrderedByLetter": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.TextIsOrderedByHalves": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.NotANumberIsFalse": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.NegativeZeroIsFalse": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.InfinityIsTrue": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.ASumRounds": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.PastTheEdgeNothingIsAdded": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.ARemainderKeepsTheSignOfWhatIsDivided": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.ARemainderOfAFraction": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.ARemainderByZeroIsNotANumber": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.DividingByZeroIsInfinity": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.InfinityLessInfinityIsNotANumber": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.NegatingZeroIsNegativeZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.RoundsAHalfUp": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.RoundsANegativeHalfUp": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.RoundsJustUnderAHalfDown": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.RoundsAWholeNumberToItself": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.RoundsToNegativeZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.CeilsToNegativeZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.TruncatesToNegativeZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.FloorsBelowZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.RoundsWhatIsNoNumber": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.TheMostOfNotANumberIsNotANumber": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.TheMostOfTheZeroesIsZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.TheLeastOfTheZeroesIsNegativeZero": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.TheMostOfNothingIsNegativeInfinity": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.TheSizeOfNegativeInfinity": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.APlaceBeforeTheFirstHoldsNothing": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.APlaceBetweenTwoHoldsNothing": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.APlaceThatIsNoNumberHoldsNothing": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.APlacePastTheLastHoldsNothing": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.APlaceHoldsWhatIsThere": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.APlaceInAText": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.ATextIsAsLongAsItsHalves": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.AListIsAsLongAsItIs": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.AListHandsEachPlace": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.AListKeepsByPlace": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.AListAddsUpFromItsFirst": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
+    "Tab.AListAddsUpItsPlaces": "checked (not-followed): the proof stops in FillTab: Numbers.model.ts:108: a value read by its place, `list[i]`",
     "Smudge.WritesAHugeNumberInFull": "broken",
     "Smudge.WritesNegativeZero": "broken",
     "Smudge.WritesInfinityShort": "broken",
@@ -793,7 +797,7 @@
     ]
   },
   "Pantry.Topped": {
-    "TheMostIsAtLeastNow": "checked (not-followed): the proof is not followed through ShelveTin: line 277, `.every(…)` is something only a search runs",
+    "TheMostIsAtLeastNow": "checked (not-followed): the proof stops in ShelveTin: Pantry.model.ts:277: `.every(…)`",
     "TheMostIsNow": "broken"
   },
   "Parcel.Post": {
@@ -990,8 +994,8 @@
     ]
   },
   "Safe.Mirrored": {
-    "AHoldingSaysTheBalance": "checked (not-followed): the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
-    "ReservesAreTheBalances": "checked (not-followed): the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
+    "AHoldingSaysTheBalance": "checked (not-followed): the proof stops in DoubleDeposits: Safe.model.ts:118: `.every(…)`",
+    "ReservesAreTheBalances": "checked (not-followed): the proof stops in DoubleDeposits: Safe.model.ts:118: `.every(…)`",
     "Coffer.NeverOverdrawn": "broken",
     "Coffer.CountsItsDeposits": "proved, given exact-numbers",
     "taken for granted": [
@@ -1035,7 +1039,7 @@
   "Split.Split": {
     "PurseNeverOverdrawn": "proved, given exact-numbers",
     "NoPurseHoldsTwo": "broken",
-    "CountedWithALoop": "skipped",
+    "CountedWithALoop": "skipped (not-run): Split.model.ts:15: a statement the engine does not run: TryStatement",
     "models reached": 24,
     "not run": [
       "CountedWithALoop is a rule the engine does not run: Split.model.ts:15: a statement the engine does not run: TryStatement"
@@ -1097,7 +1101,7 @@
   "Stride.Strides": {
     "Stride.NeverOnFive": "proved, assuming what the solver found",
     "Stride.NeverBehind": "proved",
-    "Tag.NeverLong": "checked (not-followed): the proof is not followed through the rule: line 43, `/` is something only a search runs",
+    "Tag.NeverLong": "checked (not-followed): the proof stops in the rule: Stride.model.ts:43: `/`",
     "models reached": 4,
     "taken for granted": [
       "no instance of Stride records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
@@ -1277,7 +1281,7 @@
     "Volume.ReadBackFails": "broken",
     "Volume.TaggedTurn": "proved",
     "Volume.TaggedTurnOnce": "broken",
-    "Volume.BetweenBounds": "checked (not-followed): the proof is not followed through the rule: line 9000007, `.identical(…)` is something only a search runs"
+    "Volume.BetweenBounds": "checked (not-followed): the proof stops in the rule: Volume.model.ts:56: `Number.between(…)`"
   },
   "Vote.Election": {
     "CastBallotsAreCounted": "proved",
@@ -1285,9 +1289,9 @@
     "AtMostTwoBallots": "checked (not-inductive): Cast is not shown to keep it",
     "NoBallotWeighsLessThanNothing": "proved",
     "ACopyHoldsAtMostTwo": "checked (not-inductive): Cast is not shown to keep it",
-    "ALoopCountsAtMostTwo": "checked (not-followed): the proof is not followed through Cast: a loop over a list that is not known whole is something only a search runs",
-    "ArrayFromHoldsAtMostTwo": "skipped",
-    "TheFirstBallotIsLight": "checked (not-followed): the proof is not followed through Cast: line 89, a value read by its place, `list[i]` is something only a search runs",
+    "ALoopCountsAtMostTwo": "checked (not-followed): the proof stops in Cast: Vote.model.ts:83: a loop over a list that is not known whole",
+    "ArrayFromHoldsAtMostTwo": "skipped (not-run): Vote.model.ts:87: Array.from, which the engine has no model for",
+    "TheFirstBallotIsLight": "checked (not-followed): the proof stops in Cast: Vote.model.ts:89: a value read by its place, `list[i]`",
     "Ballot.AnUncastBallotWeighsNothing": "proved",
     "not run": [
       "ArrayFromHoldsAtMostTwo is a rule the engine does not run: Vote.model.ts:87: Array.from, which the engine has no model for"
