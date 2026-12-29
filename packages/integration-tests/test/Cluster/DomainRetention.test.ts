@@ -240,7 +240,7 @@ describe(
         yield* timer.put("scheduled:expire", "token-1");
         // Cancelled six days later: its week starts then.
         yield* setTime(T0 + 6 * DAY);
-        yield* timer.put("scheduled:expire", "cancelled");
+        yield* timer.put("scheduled:expire", { t: T0 + 6 * DAY });
         yield* setTime(T0 + 8 * DAY);
         yield* sweep(sql, "Bank");
         expect(yield* keysOf("Bank/Bank.HoldAggregate/h")).toEqual(["scheduled:expire"]);

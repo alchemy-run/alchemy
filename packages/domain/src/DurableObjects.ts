@@ -4313,11 +4313,13 @@ export const makePlatform = <R>(
             host.declare(
               hosted,
               name,
-              Effect.map(bindState(impl), (methods) => ({
-                ...methods,
-                // Upkeep's visit: the object has started, and tidied its storage as it did.
-                visit: () => Effect.succeed(true),
-              })),
+              bindState(impl).pipe(
+                Effect.map((methods) => ({
+                  ...methods,
+                  // Upkeep's visit: the object has started, and tidied its storage as it did.
+                  visit: () => Effect.succeed(true),
+                })),
+              ),
               runs,
             ),
             (namespace) => Effect.sync(() => declared.set(name, namespace)),
