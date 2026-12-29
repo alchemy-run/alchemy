@@ -28,6 +28,7 @@ import {
   writeLegacyRow,
 } from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
+import { volumeDeployments } from "./volumeDeployments.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
 const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
@@ -200,6 +201,11 @@ test.provider(
         }),
         created.db,
       );
+
+      // Railway deploys the service itself when it gets the volume. A second
+      // deployment would stop the database while it initializes the disk.
+      const deployments = yield* volumeDeployments(created.db);
+      expect(deployments.map((deployment) => deployment.status)).toEqual(["SUCCESS"]);
 
       expect(created.db.serviceId).toEqual(expect.any(String));
       expect(created.db.serviceId.length).toBeGreaterThan(0);

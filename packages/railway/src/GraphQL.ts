@@ -159,6 +159,101 @@ export const environmentVolumes = <Mapped>(
     );
   });
 
+interface DatabaseVolume {
+  readonly projectId: string;
+  readonly environmentId: string;
+  readonly serviceId: string;
+  readonly volumeInstanceId: string;
+}
+
+const volumeCreatedAt = Query.fn((id: string) => ({
+  createdAt: Railway.volumeInstance({ id }).createdAt,
+}));
+
+/** The service's deployments since its volume was created, newest first. */
+const volumeDeployments = Effect.fn(function* (volume: DatabaseVolume) {
+  const { projectId, environmentId, serviceId } = volume;
+  const { createdAt } = yield* volumeCreatedAt(volume.volumeInstanceId);
+  const deployments = yield* collect(
+    Railway.deployments({ input: { projectId, environmentId, serviceId }, first: 20 }).pipe(
+      Query.map((deployment) => ({
+        status: deployment.status,
+        createdAt: deployment.createdAt,
+      })),
+    ),
+  );
+  return deployments
+    .filter((deployment) => Date.parse(deployment.createdAt) >= Date.parse(createdAt))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+});
+
+/**
+ * Whether a database's volume still waits for a first deployment to finish.
+ * Railway marks a deployment that ran and was replaced `REMOVED`.
+ */
+export const awaitsFirstDeployment = (volume: DatabaseVolume) =>
+  volumeDeployments(volume).pipe(
+    Effect.map((deployments) => {
+      const latest = deployments[0]?.status;
+      return (
+        latest !== "FAILED" &&
+        latest !== "CRASHED" &&
+        !deployments.some(({ status }) => ["SUCCESS", "SLEEPING", "REMOVED"].includes(status))
+      );
+    }),
+  );
+
+class FirstDeploymentPending extends Data.TaggedError("Railway.FirstDeploymentPending")<{
+  serviceId: string;
+  status: string;
+}> {}
+
+/**
+ * Wait for the first deployment on a database's volume, without ever stopping
+ * it: a database stopped while it initializes an empty disk leaves a non-empty
+ * one, which its next start won't initialize.
+ *
+ * Railway deploys a service itself when it gets a volume, so `deploy` runs only
+ * when no deployment appears within a minute. The wait then allows 10 minutes,
+ * as `Railway.Service` does, and returns even if the deployment is unfinished.
+ */
+export const waitForFirstDeployment = <E, R>(
+  volume: DatabaseVolume,
+  deploy: Effect.Effect<unknown, E, R>,
+) =>
+  Effect.gen(function* () {
+    const { serviceId } = volume;
+    const latest = volumeDeployments(volume).pipe(
+      Effect.flatMap(([deployment]) =>
+        deployment === undefined
+          ? Effect.fail(new FirstDeploymentPending({ serviceId, status: "pending" }))
+          : Effect.succeed(deployment),
+      ),
+    );
+    yield* latest.pipe(
+      Effect.retry({
+        while: (e) => e._tag === "Railway.FirstDeploymentPending",
+        times: 30,
+        schedule: Schedule.spaced("2 seconds"),
+      }),
+      Effect.catchTag("Railway.FirstDeploymentPending", () => deploy),
+    );
+    yield* latest.pipe(
+      Effect.flatMap(({ status }) =>
+        ["SUCCESS", "FAILED", "CRASHED", "REMOVED"].includes(status)
+          ? Effect.void
+          : Effect.fail(new FirstDeploymentPending({ serviceId, status })),
+      ),
+      Effect.retry({
+        while: (e) => e._tag === "Railway.FirstDeploymentPending",
+        times: 60,
+        schedule: Schedule.spaced("10 seconds"),
+      }),
+      Effect.catchTag("Railway.FirstDeploymentPending", () => Effect.void),
+      Effect.timeoutOrElse({ duration: "10 minutes", orElse: () => Effect.void }),
+    );
+  });
+
 /** Enumerate existing service instances without probing absent service/environment pairs. */
 export const environmentServiceInstances = <Mapped>(
   environmentId: string,
