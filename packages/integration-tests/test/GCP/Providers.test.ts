@@ -1,10 +1,12 @@
 import { createServer } from "node:http";
 import * as GCP from "@alchemy.run/gcp";
+import { stateEnvironment } from "@alchemy.run/gcp/StateStore/State";
 import { expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Alchemy from "alchemy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import { ArtifactStore, createArtifactStore } from "alchemy/Artifacts";
 import { AuthProvidersLive } from "alchemy/Auth/AuthProvider";
@@ -24,6 +26,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -198,18 +201,50 @@ it.live(
   () => {
     const writes: string[] = [];
     return Effect.gen(function* () {
-      const state = yield* Layer.build(
-        GCP.state().pipe(
-          Layer.provide(
-            GCP.fromAccessToken({ accessToken: Redacted.make("provided-token"), project: PROJECT }),
-          ),
-        ),
+      const credentials = GCP.fromAccessToken({
+        accessToken: Redacted.make("provided-token"),
+        project: PROJECT,
+      });
+      const environment = yield* GCP.GcpEnvironment.current.pipe(
+        Effect.provide(stateEnvironment().pipe(Layer.provide(credentials))),
       );
-      const environment = yield* Context.get(state, GCP.GcpEnvironment);
       expect(environment.project).toBe(PROJECT);
       expect(Redacted.value(environment.accessToken)).toBe("provided-token");
+
+      // What the store resolved stays inside it: a stack hands everything its
+      // state layer outputs to the providers, which take it for their own.
+      const state = yield* Layer.build(GCP.state().pipe(Layer.provide(credentials)));
+      expect(Option.isNone(Context.getOption(state, GCP.GcpEnvironment))).toBe(true);
+      expect(Option.isNone(Context.getOption(state, GCP.Credentials))).toBe(true);
       expect(writes).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(context(writes)));
+  },
+  { tags: ["unit", "provider:gcp", "local"] },
+);
+
+// https://github.com/alchemy-run/alchemy/issues/4788
+it.live(
+  "a stack's GCP providers keep their own region and project next to GCP.state()",
+  () => {
+    const credentials = (project: string) =>
+      GCP.fromAccessToken({ accessToken: Redacted.make(`${project}-token`), project });
+    return Effect.gen(function* () {
+      const { output } = yield* Alchemy.Stack(
+        "StateEnvironment",
+        {
+          providers: GCP.providers().pipe(
+            Layer.provide(credentials(PROJECT)),
+            Layer.provideMerge(GCP.region("europe-west1")),
+          ),
+          state: GCP.state().pipe(Layer.provide(credentials("state-project"))),
+        },
+        Effect.gen(function* () {
+          const { project, region } = yield* GCP.GcpEnvironment.current.pipe(Effect.orDie);
+          return { project, region };
+        }),
+      );
+      expect(output).toEqual({ project: PROJECT, region: "europe-west1" });
+    }).pipe(Effect.scoped, Effect.provide(context([])));
   },
   { tags: ["unit", "provider:gcp", "local"] },
 );

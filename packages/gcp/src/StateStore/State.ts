@@ -200,7 +200,13 @@ export const state = (options: GcsStateOptions = {}) =>
 
       return yield* Effect.cached(make);
     }),
-  ).pipe(Layer.provideMerge(stateEnvironment()), Layer.orDie);
+  ).pipe(
+    // `provide`, not `provideMerge`: a stack hands everything this layer
+    // outputs to its providers, and `GCP.providers()` takes a `GcpEnvironment`
+    // or `Credentials` in context over its own, `GCP.region` included.
+    Layer.provide(stateEnvironment()),
+    Layer.orDie,
+  );
 
 /**
  * Construct a Cloud Storage-backed `StateService`. Resolving the project and
