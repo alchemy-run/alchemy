@@ -13052,13 +13052,16 @@ impl Code {
 /// real code does not have.
 pub static LENIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The rules nobody declared that are left untried, each by its place among the model's
-/// checks: how it is found out which of them a proof needs.
+/// The rules that are left untried, each by its place among the model's checks: ones nobody
+/// declared, to find out which of them a proof needs, and ones that are known not to be had.
 static WITHOUT: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
-/// Leave these rules nobody declared untried, in every proof from here on.
-pub fn without(helpers: Vec<usize>) {
-    *WITHOUT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = helpers;
+/// Leave these rules untried, in every proof from here on: the ones left until now.
+pub fn without(rules: Vec<usize>) -> Vec<usize> {
+    std::mem::replace(
+        &mut *WITHOUT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+        rules,
+    )
 }
 
 /// The rules the last proofs took of the state a command finds, each by its place.
@@ -14009,12 +14012,20 @@ static KEPT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::ne
 /// An answer is kept by the question's text, so it is the answer to that question whatever
 /// asks it: a change to a model, or to how the engine writes a question, is another text.
 /// Whether a set of assertions can all be true does not depend on the solver that says so.
-pub fn remember(directory: &str) {
+///
+/// Each model keeps its own, under its name: all of a file is read before anything is asked,
+/// and what other models asked is of no use to this one. Two of one name share a file, which
+/// is as right and only longer.
+pub fn remember(directory: &str, model: &str) {
     let directory = std::path::Path::new(directory);
     if std::fs::create_dir_all(directory).is_err() {
         return;
     }
-    let file = directory.join("answers");
+    let named: String = model
+        .chars()
+        .map(|letter| if letter.is_alphanumeric() { letter } else { '_' })
+        .collect();
+    let file = directory.join(format!("{named}.answers"));
     if let Ok(text) = std::fs::read_to_string(&file) {
         let mut known = ANSWERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let known = known.get_or_insert_with(Default::default);
@@ -14718,7 +14729,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
     let mut assumed: Vec<usize> = (0..model.checks.len())
         .filter(|at| {
             let check = &model.checks[*at];
-            if check.helper && without.contains(at) {
+            if without.contains(at) {
                 return false;
             }
             let Some(aggregate) = place(check.of).filter(|at| provable[*at]) else {
@@ -15369,6 +15380,10 @@ fn kept_by_what_is_found(
     if !model.decisions.is_empty() {
         return found;
     }
+    let without = WITHOUT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     for (place, aggregate) in model.aggregates.iter().enumerate() {
         if !provable.get(place).copied().unwrap_or(false)
             || loosed(model, aggregate.name)
@@ -15383,6 +15398,7 @@ fn kept_by_what_is_found(
             .filter(|at| {
                 let check = &model.checks[*at];
                 check.of == aggregate.name
+                    && !without.contains(at)
                     && !check.transition
                     && !check.helper
                     && check.lifted.is_none()

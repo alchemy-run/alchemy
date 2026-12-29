@@ -112,11 +112,88 @@ type Took = Vec<Option<(Sym, Arc<str>)>>;
 /// An event as it was recorded: on which instance, and which of the model's times it was.
 type Recorded = (Sym, Arc<str>, Value, u8);
 
+/// What a projection was given: under a key, an event and its source's state.
+type Fed = (Sym, Arc<str>, Value, Value);
+
+/// What a saga's run was given: the saga, its key, the name, and what was given.
+type Signal = (Sym, Arc<str>, Arc<str>, Value);
+
 /// What the views hold, and what the projections were given, once given some events.
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
 struct Told {
-    views: Vec<(Sym, Arc<str>, Value)>,
-    fed: Vec<(Sym, Arc<str>, Value, Value)>,
+    views: Shared<Vec<(Sym, Arc<str>, Value)>>,
+    fed: Shared<Vec<Fed>>,
+}
+
+/// A list as the models that hold the same one hold it: one for all of them, with its number
+/// worked out once. A step copies the lists it changes, and leaves the rest be.
+#[derive(Default)]
+struct Shared<T>(Arc<Numbered<T>>);
+
+#[derive(Default)]
+struct Numbered<T> {
+    list: T,
+    print: std::sync::OnceLock<u128>,
+}
+
+impl<T: Clone> Clone for Numbered<T> {
+    /// It is copied to be changed: its number is another's by then.
+    fn clone(&self) -> Self {
+        Numbered {
+            list: self.list.clone(),
+            print: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T> From<T> for Shared<T> {
+    fn from(list: T) -> Self {
+        Shared(Arc::new(Numbered {
+            list,
+            print: std::sync::OnceLock::new(),
+        }))
+    }
+}
+
+impl<T: Clone> Shared<T> {
+    /// The list itself: taken where nothing else holds it, and a copy where something does.
+    fn own(self) -> T {
+        Arc::try_unwrap(self.0).map_or_else(|held| held.list.clone(), |held| held.list)
+    }
+}
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0.list
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        let held = Arc::make_mut(&mut self.0);
+        held.print = std::sync::OnceLock::new();
+        &mut held.list
+    }
+}
+
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.list == other.0.list
+    }
+}
+impl<T: Eq> Eq for Shared<T> {}
+
+impl<T: std::hash::Hash> std::hash::Hash for Shared<T> {
+    fn hash<H: std::hash::Hasher>(&self, into: &mut H) {
+        self.0.print.get_or_init(|| print_of(&self.0.list)).hash(into);
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
@@ -126,26 +203,26 @@ pub(super) struct State {
     instances: Vec<Arc<Instance>>,
     tasks: Vec<Held>,
     /// The saga runs that have started, each once.
-    started: Vec<(Sym, Arc<str>)>,
+    started: Shared<Vec<(Sym, Arc<str>)>>,
     /// What each saga's run was given, by saga, key and name: the first of each stands.
-    signals: Vec<(Sym, Arc<str>, Arc<str>, Value)>,
+    signals: Shared<Vec<Signal>>,
     /// The commands scheduled, each to land some time from now.
     timers: Vec<(Sym, Value)>,
     /// Each key of each view the engine folds, with what it holds.
-    views: Vec<(Sym, Arc<str>, Value)>,
+    views: Shared<Vec<(Sym, Arc<str>, Value)>>,
     /// What a view some reaction reads held under a key before an event it has been given
     /// here and a platform may not have given it yet, oldest first: nothing for a key it
     /// did not hold. A reaction reads the oldest of a key, until the view catches up.
     behind: Vec<(Sym, Arc<str>, Value)>,
     /// What each projection was given that the instances do not show: under a key, an event
     /// and its source's state.
-    fed: Vec<(Sym, Arc<str>, Value, Value)>,
+    fed: Shared<Vec<Fed>>,
     /// What every instance recorded, in the order it was recorded, with the time it was:
     /// kept where a rewrite is followed by building views again.
-    log: Vec<Recorded>,
+    log: Shared<Vec<Recorded>>,
     /// What a view that what comes first makes a difference to was given last, in the order it
     /// was: each can still come before another. Kept where such a view is.
-    recent: Vec<Recorded>,
+    recent: Shared<Vec<Recorded>>,
     /// What each such view held before that, and what each projection it tells was given.
     earlier: Told,
     /// A saga's step was run again: one is, in a sequence.
@@ -1044,7 +1121,12 @@ fn retold(model: &Model, state: &State, told: Told) -> Told {
         .iter()
         .filter(|(view, ..)| !sways(model, *view))
         .cloned()
-        .chain(told.views.into_iter().filter(|(view, ..)| sways(model, *view)))
+        .chain(
+            told.views
+                .own()
+                .into_iter()
+                .filter(|(view, ..)| sways(model, *view)),
+        )
         .collect();
     views.sort_by(|one, two| (one.0, &*one.1).cmp(&(two.0, &*two.1)));
     let mut fed: Vec<_> = state
@@ -1052,11 +1134,14 @@ fn retold(model: &Model, state: &State, told: Told) -> Told {
         .iter()
         .filter(|(name, ..)| !of(*name))
         .cloned()
-        .chain(told.fed.into_iter().filter(|(name, ..)| of(*name)))
+        .chain(told.fed.own().into_iter().filter(|(name, ..)| of(*name)))
         .collect();
     // What was given under one key stays in the order it was.
     fed.sort_by(|one, two| (one.0, &*one.1).cmp(&(two.0, &*two.1)));
-    Told { views, fed }
+    Told {
+        views: views.into(),
+        fed: fed.into(),
+    }
 }
 
 /// One instance, addressed: an aggregate's by its name and id, or the value that keys it.
@@ -1385,6 +1470,7 @@ fn rewrite_now(
     if model.replayed.contains(&aggregate) {
         let mut left = became.map(|became| became.into_iter());
         state.log = std::mem::take(&mut state.log)
+            .own()
             .into_iter()
             .filter_map(|(of, under, event, at)| {
                 if of != aggregate || under != *id {
@@ -1395,7 +1481,8 @@ fn rewrite_now(
                     .flatten()
                     .map(|event| (of, under, event, at))
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         rebuild(model, state)?;
     }
     Ok(())
@@ -1475,7 +1562,7 @@ fn rebuild(model: &Model, state: &mut State) -> Res<()> {
     state.behind.clear();
     state.fed.clear();
     let mut built = Ok(());
-    for (aggregate, id, event, at) in &log {
+    for (aggregate, id, event, at) in log.iter() {
         state.clock = *at;
         let source = reference(model, Some(*aggregate), id);
         built = deliver(model, state, *aggregate, &source, &Value::Undef, event);
@@ -2179,6 +2266,8 @@ impl Expanded {
 
 /// How many models of a level are gone on from at once.
 const PART: usize = 16_384;
+/// The fewest: with less than this each, the processors wait on each other.
+const LEAST_PART: usize = 64;
 
 /// How one step of a reaction ended.
 enum Stepped {
@@ -3056,6 +3145,7 @@ impl Search<'_> {
                     let mut became = became.into_iter();
                     let gone = events.is_none();
                     next.log = std::mem::take(&mut next.log)
+                        .own()
                         .into_iter()
                         .filter_map(|(of, under, event, at)| {
                             if of != aggregate || under != id {
@@ -3066,7 +3156,8 @@ impl Search<'_> {
                             }
                             became.next().flatten().map(|event| (of, under, event, at))
                         })
-                        .collect();
+                        .collect::<Vec<_>>()
+                        .into();
                     if let Err(stop) = rebuild(model, &mut next) {
                         note(stop, &mut out.unread);
                         continue;
@@ -3202,6 +3293,8 @@ impl Engine for Explicit {
         if model.open && !model.reach && done(&broken, &strayed) {
             level.clear();
         }
+        // How many models were gone on from.
+        let mut gone_on = 0usize;
         'search: loop {
             while !level.is_empty() {
                 let skip: Vec<bool> = broken
@@ -3212,7 +3305,15 @@ impl Engine for Explicit {
                 let batch = std::mem::take(&mut level);
                 // A part of the level at a time: what each model leads to is held only until
                 // it has been put with the rest.
-                for part in batch.chunks(PART) {
+                let mut rest = batch.as_slice();
+                while !rest.is_empty() {
+                    // No more than reach the limit, going by how many each led to so far: a
+                    // search stops between parts, and one part can lead to many times itself.
+                    let room = model.limit.saturating_sub(seen.len());
+                    let each = (seen.len() / gone_on.max(1)).max(1);
+                    let (part, after) = rest.split_at(rest.len().min((room / each).clamp(LEAST_PART, PART)));
+                    rest = after;
+                    gone_on += part.len();
                     let expanded: Vec<Expanded> = part
                         .par_iter()
                         .map(|(state, at)| search.expand(state, nodes[*at as usize].used, &skip))
@@ -3349,6 +3450,7 @@ impl Engine for Explicit {
             not_run: Vec::new(),
             assumed: Vec::new(),
             refuted: Vec::new(),
+            alone: Default::default(),
             watched: watched
                 .into_iter()
                 .zip(met)

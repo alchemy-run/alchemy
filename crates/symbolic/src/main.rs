@@ -68,6 +68,7 @@ fn run() {
         .passes
         .iter()
         .flatten()
+        .chain(&request.alone)
         .find(|pass| !prove::PASSES.contains(&pass.as_str()))
     {
         fail(&format!(
@@ -139,11 +140,13 @@ fn run() {
     // The rules the proofs took of the state a command finds: those nobody declared among
     // them are the ones kept.
     let mut taken = Vec::new();
+    // What each way of proving the request names proves by itself.
+    let mut alone: Vec<(String, Vec<bool>)> = Vec::new();
     if request.proofs {
         // What the program is given goes with it, each part after a tab.
         let solver = solver_of_request(&request);
         if let Some(directory) = &request.cache {
-            prove::remember(directory);
+            prove::remember(directory, &request.model);
         }
         prove::LENIENT.store(!request.strict, std::sync::atomic::Ordering::Relaxed);
         // Each rule proved, by its place in a report.
@@ -171,6 +174,8 @@ fn run() {
                 }
             };
         let found = prove::prove(&model, &solver, request.passes.as_deref());
+        // What was had by any way at all, by its place among the checks.
+        let had = found.0.clone();
         solver_of = Some(solver.clone());
         if request.strict || request.exact {
             assumed = prove::assumed(&model, &solver, &found.0, None);
@@ -207,7 +212,14 @@ fn run() {
             let kept = prove::hold();
             prove::forget();
             prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
+            // Less is taken for granted here, so nothing is proved that was not before: what
+            // was not is left untried, and so is what the solver gave up on.
+            let untried = (0..model.checks.len())
+                .filter(|at| !taken.contains(at) && !had.get(*at).copied().unwrap_or(false))
+                .collect();
+            let left = prove::without(untried);
             let found = prove::prove(&model, &solver, request.passes.as_deref());
+            prove::without(left);
             let mut sure = vec![false; first + declared];
             assumed = prove::assumed(&model, &solver, &found.0, None);
             placed(&model, found, &mut sure);
@@ -221,6 +233,16 @@ fn run() {
                 assumed.extend(prove::assumed(&model, &solver, &[], Some(&loose)));
             }
             lap("proved again, of any numbers");
+        }
+        // Each of these ways by itself, of what was asked already where it was.
+        for pass in &request.alone {
+            let kept = prove::hold();
+            prove::forget();
+            let found = prove::prove(&model, &solver, Some(std::slice::from_ref(pass)));
+            prove::give_back(&kept);
+            let mut held = vec![false; first + declared];
+            placed(&model, found, &mut held);
+            alone.push((pass.clone(), held));
         }
     }
     if said {
@@ -608,6 +630,13 @@ fn run() {
         ));
     }
     report.refuted = refuted;
+    report.alone = alone
+        .into_iter()
+        .map(|(pass, held)| {
+            let names = report.rules.iter().zip(held).filter(|(_, held)| *held);
+            (pass, names.map(|(rule, _)| rule.name.clone()).collect())
+        })
+        .collect();
     report.not_run = report.unread.iter().map(|said| feedback::not_run(said)).collect();
     // The built-in search has a view catch up as a step of its own. One written out for a
     // model checker does not, and says what that takes for granted.

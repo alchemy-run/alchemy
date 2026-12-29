@@ -259,7 +259,7 @@ it.effect(
       expect(other.questions!.solved).toBeGreaterThan(0);
       expect(other.rules).toEqual(fresh.rules);
       // A file cut off in the middle of a line, or with something else in it, is read past.
-      fs.appendFileSync(path.join(cache, "answers"), "not an answer\n0123 1\n00ff");
+      fs.appendFileSync(path.join(cache, "Strides.answers"), "not an answer\n0123 1\n00ff");
       const mended = yield* check(Strides, StridesApi as never, "Stride");
       expect(mended.questions!.solved).toBe(0);
       expect(mended.rules).toEqual(first.rules);
