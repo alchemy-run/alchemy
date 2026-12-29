@@ -929,15 +929,17 @@ export const sandboxHandle = (
       );
       return {
         id: running.execId,
-        output: Stream.merge(
-          Stream.map(running.output("TASK_EXEC_STDIO_FILE_DESCRIPTOR_STDOUT"), (data) => ({
+        output: running.output("TASK_EXEC_STDIO_FILE_DESCRIPTOR_STDOUT").pipe(
+          Stream.map((data) => ({
             fd: "stdout" as const,
             data,
           })),
-          Stream.map(running.output("TASK_EXEC_STDIO_FILE_DESCRIPTOR_STDERR"), (data) => ({
-            fd: "stderr" as const,
-            data,
-          })),
+          Stream.merge(
+            Stream.map(running.output("TASK_EXEC_STDIO_FILE_DESCRIPTOR_STDERR"), (data) => ({
+              fd: "stderr" as const,
+              data,
+            })),
+          ),
         ),
         write: (data: string | Uint8Array) => running.write(data),
         kill: (signal: "SIGTERM" | "SIGKILL" = "SIGTERM") =>
@@ -1075,9 +1077,9 @@ export const sandboxHandle = (
         const url = new URL(request.url, "http://sandbox");
         // The tunnel routes by host, so a proxied request's own `host` goes.
         return ops.http.execute(
-          HttpClientRequest.setUrl(
-            HttpClientRequest.removeHeader(request, "host"),
-            `${origin}${url.pathname}${url.search}`,
+          request.pipe(
+            HttpClientRequest.removeHeader("host"),
+            HttpClientRequest.setUrl(`${origin}${url.pathname}${url.search}`),
           ),
         );
       }) as SandboxPortOf<never>["fetch"],

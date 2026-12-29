@@ -286,13 +286,14 @@ const unwrapRpcStreamHandler = <Args extends Array<any>, Success, Error>(
   flow(
     (...args) => serializeRpcArgs(args) as Args,
     (args) =>
-      Stream.unwrap(
-        Effect.map(currentTraceParent, (parent) =>
+      currentTraceParent.pipe(
+        Effect.map((parent) =>
           Stream.fromReadableStream({
             evaluate: () => handler(args, parent),
             onError: (error) => error as Error,
           }),
         ),
+        Stream.unwrap,
       ),
   );
 

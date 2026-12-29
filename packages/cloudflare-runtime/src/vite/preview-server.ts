@@ -144,11 +144,9 @@ const makeHandleSweep = (): (() => void) => {
 };
 
 const makePreviewContext = () =>
-  Layer.unwrap(
-    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
-      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
-    ),
-  ).pipe(
+  optionalEnv("CLOUDFLARE_ACCOUNT_ID").pipe(
+    Effect.map((accountId) => RuntimeServices.layerRuntime({ api: { accountId: accountId! } })),
+    Layer.unwrap,
     Layer.provideMerge(PlatformServices),
     Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
   );

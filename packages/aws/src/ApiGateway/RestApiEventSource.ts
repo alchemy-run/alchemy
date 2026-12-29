@@ -1,6 +1,7 @@
 import type * as lambda from "aws-lambda";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { RestApi } from "./RestApi.ts";
 
 /**
@@ -35,7 +36,7 @@ export type RestApiEventSourceService = <Req = never>(
   api: RestApi,
   props: RestApiRouteProps,
   handler: (event: RestApiEvent) => Effect.Effect<RestApiResult, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting a {@link RestApi} route to the hosting Lambda
@@ -112,6 +113,6 @@ export function onRestApiRoute<Req = never>(
   api: RestApi,
   props: RestApiRouteProps,
   handler: (event: RestApiEvent) => Effect.Effect<RestApiResult, never, Req>,
-): Effect.Effect<void, never, RestApiEventSource> {
+): Effect.Effect<void, never, RestApiEventSource | HandlerRequirements<Req>> {
   return RestApiEventSource.use((source) => source(api, props, handler));
 }

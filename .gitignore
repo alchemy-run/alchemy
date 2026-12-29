@@ -125,6 +125,8 @@ packages/domain/bench/latest.json
 
 # What the support tests write while they run.
 /packages/domain/test/.generated/
+/packages/domain/test/.messages/
+/packages/domain/test/.proofs/
 *.profraw
 
 # The library as the engine runs it: written by `crates/symbolic/build.rs` from

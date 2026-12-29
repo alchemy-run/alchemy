@@ -83,6 +83,7 @@ import {
   type WireWorkerBinding,
   type WorkerBinding,
   type WorkerSettingsBinding,
+  holdsPlaintextSecret,
   toUploadBindings,
 } from "./WorkerBinding.ts";
 import { createWorkerName } from "./WorkerName.ts";
@@ -301,6 +302,8 @@ const observabilityCovered = (desired: unknown, observed: unknown): boolean => {
 const toPreviewWireKey = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
 const toPreviewWire = (value: unknown): unknown => {
+  // A secret goes to the SDK as is, which reveals it only in the request.
+  if (Redacted.isRedacted(value)) return value;
   if (Array.isArray(value)) return value.map(toPreviewWire);
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
@@ -2710,7 +2713,11 @@ export const LiveWorkerProvider = () =>
             if (metadataBindings.some((b) => b.name === key)) continue;
             const secretText = secretTextFromEnvValue(value);
             if (secretText !== undefined) {
-              metadataBindings.push({ type: "secret_text", name: key, text: secretText });
+              metadataBindings.push({
+                type: "secret_text",
+                name: key,
+                text: Redacted.make(secretText),
+              });
             } else if (typeof value === "string") {
               metadataBindings.push({ type: "plain_text", name: key, text: value });
             } else {
@@ -4938,7 +4945,15 @@ export const LiveWorkerProvider = () =>
               ),
             );
           }),
-        diff: Effect.fn(function* ({ id, fqn, news: desired, olds, output, newBindings }) {
+        diff: Effect.fn(function* ({
+          id,
+          fqn,
+          news: desired,
+          olds,
+          output,
+          oldBindings,
+          newBindings,
+        }) {
           const { accountId } = yield* yield* CloudflareEnvironment;
           // Effect-valued `env` entries (tagged Worker classes / resource
           // Effects — the circular-bindings pattern) never resolve at plan
@@ -5142,6 +5157,13 @@ export const LiveWorkerProvider = () =>
           // update even when nothing else changed, so reconcile re-records
           // the immutable Worker ID.
           const legacyWorkerId = cachedWorkerId(output.workerId, output.workerName) === undefined;
+          // Records written by older releases hold `secret_text` values and
+          // `secret_key` material in plain text. The metadata hash compares
+          // secrets by value, so plan one update for reconcile to store them
+          // `Redacted`.
+          const plaintextSecretStored = oldBindings.some((binding) =>
+            binding.data.bindings?.some(holdsPlaintextSecret),
+          );
           // Previews deployed by older releases recorded no namespaces, so
           // their classes' container applications never attached. Plan one
           // update so reconcile records them.
@@ -5155,6 +5177,7 @@ export const LiveWorkerProvider = () =>
               .some(({ className }) => className in (output.durableObjectNamespaces ?? {}));
           if (
             legacyWorkerId ||
+            plaintextSecretStored ||
             previewNamespacesMissing ||
             retirementPending ||
             domainsChanged ||

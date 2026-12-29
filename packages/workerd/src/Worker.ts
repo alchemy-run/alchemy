@@ -289,13 +289,15 @@ export interface WorkerdRuntimeContext extends WorkerRuntimeContext {
  * reads the pool from its own context.
  */
 const hostDeclared = (worker: Worker) =>
-  Effect.flatMap(
-    Effect.serviceOption(PoolHost),
-    Option.match({
-      // Its provider reports the missing pool, naming the Worker.
-      onNone: () => Effect.void,
-      onSome: (pool) => pool.host(worker),
-    }),
+  PoolHost.pipe(
+    Effect.serviceOption,
+    Effect.flatMap(
+      Option.match({
+        // Its provider reports the missing pool, naming the Worker.
+        onNone: () => Effect.void,
+        onSome: (pool) => pool.host(worker),
+      }),
+    ),
   );
 
 const createRuntimeContext = (id: string): WorkerdRuntimeContext => {

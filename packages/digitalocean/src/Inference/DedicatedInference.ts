@@ -182,7 +182,10 @@ export const DedicatedInferenceProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observe(output.dedicatedInferenceId);
-      return Option.getOrUndefined(Option.map(observed, (di) => toAttrs(di, output.token)));
+      return observed.pipe(
+        Option.map((di) => toAttrs(di, output.token)),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

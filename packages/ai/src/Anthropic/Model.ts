@@ -3,12 +3,13 @@
  *
  * @module
  */
-import { AnthropicClient, AnthropicLanguageModel } from "@effect/ai-anthropic";
+import { AnthropicClient, type AnthropicLanguageModel } from "@effect/ai-anthropic";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import { anthropicLanguageModel, type AnthropicParameters } from "../internal/anthropic.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
@@ -29,13 +30,21 @@ export interface ModelOptions extends HarnessOptions {
    * @default Anthropic's own API
    */
   readonly apiUrl?: string;
-  /** Request parameters every call is made with: `max_tokens, temperature`, and the rest of Anthropic's. */
-  readonly parameters?: Omit<typeof AnthropicLanguageModel.Config.Service, "model">;
+  /**
+   * Request parameters every call is made with: `max_tokens, metadata`, and
+   * the rest of Anthropic's. `cache_control` also decides how long what the
+   * harness caches lives, and `null` turns its caching off. What you set
+   * here wins over what the harness asks for.
+   */
+  readonly parameters?: AnthropicParameters;
 }
 
 /**
  * Back a model with one of Anthropic's. The key is read from
  * `ANTHROPIC_API_KEY` unless you pass one.
+ *
+ * Pi and OpenCode cache their prompts on it by themselves, for five minutes
+ * after each use. `cache_control` in `parameters` changes that.
  *
  * **Example:** A model on Anthropic
  * ```typescript
@@ -72,7 +81,20 @@ export interface ModelOptions extends HarnessOptions {
  * export const SmartLive = AIAnthropic.Model(Smart, {
  *   model: "claude-opus-5-5",
  *   apiKey: Config.Redacted("TEAM_ANTHROPIC_API_KEY"),
- *   parameters: { temperature: 0 },
+ *   parameters: { max_tokens: 16_000 },
+ * });
+ * ```
+ *
+ * **Example:** Caching the prompt for an hour
+ * ```typescript
+ * import * as AI from "@alchemy.run/ai";
+ * import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+ *
+ * export class Smart extends AI.Model<Smart>()("smart") {}
+ *
+ * export const SmartLive = AIAnthropic.Model(Smart, {
+ *   model: "claude-opus-5-5",
+ *   parameters: { cache_control: { type: "ephemeral", ttl: "1h" } },
  * });
  * ```
  *
@@ -94,12 +116,9 @@ export const Model = <Self, const Ms extends List = List>(
     Effect.gen(function* () {
       // Read here, while the runtime is constructed: that is what binds the secret.
       const key = Redacted.isRedacted(apiKey) ? apiKey : yield* apiKey;
-      return model.layer(
-        AnthropicLanguageModel.layer({ model: id, config: parameters }).pipe(
-          Layer.provide(AnthropicClient.layer({ apiKey: key, apiUrl })),
-          Layer.provide(FetchHttpClient.layer),
-        ),
-        harness,
+      const client = AnthropicClient.layer({ apiKey: key, apiUrl }).pipe(
+        Layer.provide(FetchHttpClient.layer),
       );
+      return model.layer(anthropicLanguageModel(id, parameters, client), harness);
     }),
   );

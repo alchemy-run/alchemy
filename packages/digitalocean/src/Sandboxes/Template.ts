@@ -132,7 +132,7 @@ export const TemplateProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const checkpoint = yield* observeCheckpoint(output.checkpointId);
-      return Option.getOrUndefined(Option.map(checkpoint, toAttrs));
+      return checkpoint.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

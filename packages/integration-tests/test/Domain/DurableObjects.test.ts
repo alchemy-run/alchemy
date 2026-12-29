@@ -1995,6 +1995,19 @@ describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () =>
 
 // ---------------------------------------------------------------- a key takes each source's events in order
 
+/** A policy beside the projection: each counter's outbox has two consumers. */
+class Reactor extends Domain.Policy("Reactor", {
+  from: [Counter],
+  key: Schema.String,
+  keyOf: { Counted: () => "all" },
+  on: [Counted],
+}) {}
+class CountingAndReacting extends Domain.Model("Counting", {
+  aggregates: [Counter],
+  projections: [AllCounts],
+  policies: [Reactor],
+}) {}
+
 describe("a key takes each source's events in order", { tags: ["unit"] }, () => {
   /** `lost`: how many of the scanner's first `bfFloors` calls fail. */
   const waitingCommitFirst = (lost: number) => () => {
@@ -2088,4 +2101,112 @@ describe("a key takes each source's events in order", { tags: ["unit"] }, () => 
   it.live("and when the scanner's first call for what waits there is lost", waitingCommitFirst(1), {
     timeout: 60_000,
   });
+
+  it.live(
+    "a delivery that fails while its outbox lists newer rows goes again before them",
+    () => {
+      /** What each consumer handled. */
+      const projected: Array<string> = [];
+      const reacted: Array<string> = [];
+      /** The consumers that were sent c's second event. */
+      const sent = new Set<string>();
+      /** c's third event is in its outbox. */
+      const staged = Deferred.makeUnsafe<void>();
+      /** c's outbox lists the rows staged since its last look. */
+      const listing = Deferred.makeUnsafe<void>();
+      const failing = { next: 0 };
+      const sim = simHost(
+        { rowsRead: 0 },
+        {
+          // The policy's commit for c's second event fails once.
+          failPut: (key) => key === "seen:Counter/c" && failing.next > 0 && failing.next-- > 0,
+          intercept: ({ cls, method, args }, run) => {
+            if (method !== "receive") return run;
+            // A projection is sent its key first.
+            const deliveries = deliveriesOf(args[cls === COUNTS ? 1 : 0]);
+            if (!deliveries.some((d) => d.seq === 2)) return run;
+            sent.add(cls);
+            // The projection answers once there is a newer row to list, the policy during that list.
+            return Deferred.await(cls === COUNTS ? staged : listing).pipe(Effect.andThen(run));
+          },
+        },
+      );
+      const host: DurableObjects.Host = {
+        ...sim.host,
+        // The outbox's look for newer rows takes a while, as a read behind the input gate can.
+        declare: (model, cls, impl, runs) =>
+          sim.host.declare(
+            model,
+            cls,
+            Effect.gen(function* () {
+              const state = yield* DurableObjects.ObjectState;
+              const list = <T>(options?: DurableObjects.ListOptions) =>
+                options?.prefix === "outbox:" && options.startAfter !== undefined
+                  ? Deferred.succeed(listing, undefined).pipe(
+                      Effect.andThen(Effect.sleep("50 millis")),
+                      Effect.andThen(state.storage.list<T>(options)),
+                    )
+                  : state.storage.list<T>(options);
+              return yield* Effect.provideService(impl, DurableObjects.ObjectState, {
+                ...state,
+                storage: { ...state.storage, list },
+              });
+            }),
+            runs,
+          ),
+      };
+      const rows = (object: string, prefix: string) =>
+        [...(sim.disk.objects.get(object)?.data.keys() ?? [])].filter((row) =>
+          row.startsWith(prefix),
+        );
+      /** Every event left c's outbox, and the policy ran for all it took. */
+      const delivered = eventually(
+        () =>
+          rows("Counting.CounterAggregate/c", "outbox:").length === 0 &&
+          rows("Counting.ReactorPolicy/all", "inbox:").length === 0,
+      );
+      return Effect.gen(function* () {
+        const counters = yield* Counter;
+        yield* counters.send(new Count({ id: "c" }));
+        yield* delivered;
+        failing.next = 1;
+        yield* counters.send(new Count({ id: "c" }));
+        yield* eventually(() => sent.size === 2);
+        yield* counters.send(new Count({ id: "c" }));
+        yield* Deferred.succeed(staged, undefined);
+        yield* delivered;
+        expect(failing.next).toBe(0);
+        yield* eventually(() => projected.length === 3);
+        expect(projected).toEqual(["Counter/c#1", "Counter/c#2", "Counter/c#3"]);
+        expect(reacted).toEqual(["Counter/c#1", "Counter/c#2", "Counter/c#3"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          CountingAndReacting.layer(
+            Layer.mergeAll(
+              AllCounts.toLayer(
+                Effect.succeed(
+                  Effect.fn(function* (batch) {
+                    for (const { envelope } of batch)
+                      projected.push(`${envelope.stream}#${envelope.seq}`);
+                  }),
+                ),
+              ),
+              Reactor.toLayer(
+                Effect.succeed(
+                  Effect.fn(function* ({ envelope }) {
+                    reacted.push(`${envelope.stream}#${envelope.seq}`);
+                  }),
+                ),
+              ),
+            ),
+          ).pipe(
+            Layer.provideMerge(DurableObjects.makePlatform(host)),
+            Layer.provideMerge(SecureRandom.layerWebCrypto),
+          ),
+        ),
+      );
+    },
+    { timeout: 60_000 },
+  );
 });

@@ -11,9 +11,26 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { ConverseRequest } from "./Converse.ts";
 import type { ConverseStreamRequest } from "./ConverseStream.ts";
+
+/**
+ * What a Bedrock `LanguageModel` reads under `bedrock` in the provider
+ * options of a prompt's messages and parts: `cachePoint` caches the prompt up
+ * to and including the one it is on. It is sent to the Claude models that
+ * take cache points, and left out for every other model. An entry lives for
+ * five minutes after its last use unless `ttl` says an hour, which Claude
+ * models older than 4.5 do not take and are never sent.
+ */
+export const BedrockPromptOptions = Schema.Struct({
+  cachePoint: Schema.Struct({
+    type: Schema.Literal("default"),
+    ttl: Schema.optionalKey(Schema.Literals(["5m", "1h"])),
+  }),
+});
 
 /**
  * Inference parameters applied to every request made through the
@@ -205,6 +222,24 @@ export const withModelParameters =
  * );
  * ```
  *
+ * ### Prompt Caching
+ * **Example:** Cache a Long System Prompt
+ * A cache point ends the prefix Claude caches. Later calls that start with
+ * the same tools and system prompt read it from the cache.
+ * ```typescript
+ * const response = yield* LanguageModel.generateText({
+ *   prompt: [
+ *     {
+ *       role: "system",
+ *       content: handbook,
+ *       options: { bedrock: { cachePoint: { type: "default" } } },
+ *     },
+ *     { role: "user", content: "How do I file an expense?" },
+ *   ],
+ * }).pipe(Effect.provide(model));
+ * // response.usage.inputTokens.cacheRead
+ * ```
+ *
  * @binding
  */
 export interface LanguageModel extends Binding.Service<
@@ -231,6 +266,8 @@ export interface MakeLanguageModelOptions {
   readonly converseStream: (
     request: ConverseStreamRequest,
   ) => Effect.Effect<bedrock.ConverseStreamResponse, bedrock.ConverseStreamError>;
+  /** The model the callables run unless a call names another. */
+  readonly modelId?: string;
   /** Default inference parameters for every call. */
   readonly parameters?: LanguageModelParameters;
 }
@@ -251,6 +288,7 @@ export const makeLanguageModelLayer = (
 export const makeLanguageModel = ({
   converse,
   converseStream,
+  modelId,
   parameters,
 }: MakeLanguageModelOptions): Effect.Effect<AiLanguageModel.LanguageModel> =>
   AiLanguageModel.make({
@@ -263,6 +301,7 @@ export const makeLanguageModel = ({
           options,
           parameters: mergeParameters(parameters, call),
           modelId: call.modelId,
+          defaultModelId: modelId,
         });
         const response = yield* converse(request).pipe(
           Effect.mapError((cause) => toAiError(cause, "generateText")),
@@ -278,6 +317,7 @@ export const makeLanguageModel = ({
             options,
             parameters: mergeParameters(parameters, call),
             modelId: call.modelId,
+            defaultModelId: modelId,
           });
           const response = yield* converseStream(request).pipe(
             Effect.mapError((cause) => toAiError(cause, "streamText")),
@@ -339,53 +379,109 @@ interface ConverseMessages {
   readonly messages: bedrock.Message[];
 }
 
-const toUserContent = (parts: Prompt.UserMessage["content"]): bedrock.ContentBlock[] =>
-  parts.flatMap((p): bedrock.ContentBlock[] => {
-    if (p.type === "text") return p.text.length > 0 ? [{ text: p.text }] : [];
-    if (p.type === "file") {
-      const block = fileToImageBlock(p.data, p.mediaType);
-      return block === undefined ? [] : [block];
-    }
-    return [];
+/** Claude releases that take no cache points. */
+const UNCACHED_CLAUDE = ["claude-instant", "claude-v1", "claude-v2", "claude-3-"];
+/** Claude releases that take cache points, but only for five minutes. */
+const SHORT_CACHE_CLAUDE = [
+  "claude-3-5-sonnet-20241022",
+  "claude-3-5-haiku-20241022",
+  "claude-3-7-sonnet",
+  "claude-sonnet-4-20250514",
+  "claude-opus-4-20250514",
+  "claude-opus-4-1-20250805",
+];
+
+type CachePoint = { readonly cachePoint: bedrock.CachePointBlock };
+
+const decodePromptOptions = Schema.decodeUnknownOption(BedrockPromptOptions);
+
+/**
+ * The cache point the first of `marked` that has one asks for, as `modelId`
+ * takes it. Bedrock rejects a request with a cache point for a model that
+ * takes none.
+ */
+const cachePointFor =
+  (modelId: string | undefined) =>
+  (
+    ...marked: ReadonlyArray<{ readonly options: Prompt.ProviderOptions } | undefined>
+  ): CachePoint[] => {
+    if (modelId === undefined || !modelId.includes("anthropic.claude-")) return [];
+    const point = marked
+      .map((each) => Option.getOrUndefined(decodePromptOptions(each?.options.bedrock))?.cachePoint)
+      .find((each) => each !== undefined);
+    if (point === undefined) return [];
+    const short = SHORT_CACHE_CLAUDE.some((id) => modelId.includes(id));
+    if (!short && UNCACHED_CLAUDE.some((id) => modelId.includes(id))) return [];
+    return [
+      {
+        cachePoint: {
+          type: "default",
+          ...(point.ttl === undefined || short ? {} : { ttl: point.ttl }),
+        },
+      },
+    ];
+  };
+
+/** `convert` each part, with a cache point after a part, or a message, that asks for one. */
+const withCachePoints = <Part extends { readonly options: Prompt.ProviderOptions }>(
+  message: { readonly content: ReadonlyArray<Part>; readonly options: Prompt.ProviderOptions },
+  convert: (part: Part) => bedrock.ContentBlock[],
+  cachePoint: ReturnType<typeof cachePointFor>,
+): bedrock.ContentBlock[] =>
+  message.content.flatMap((part, index) => {
+    const blocks = convert(part);
+    // A cache point follows content: a part that became nothing takes none.
+    if (blocks.length === 0) return blocks;
+    const last = index === message.content.length - 1;
+    return [...blocks, ...cachePoint(part, last ? message : undefined)];
   });
 
-const toAssistantContent = (parts: Prompt.AssistantMessage["content"]): bedrock.ContentBlock[] =>
-  parts.flatMap((p): bedrock.ContentBlock[] => {
-    // Reasoning parts are not replayed: Bedrock requires the original
-    // cryptographic signature alongside replayed reasoning, which the
-    // framework does not round-trip. Models tolerate its absence.
-    if (p.type === "text") return p.text.length > 0 ? [{ text: p.text }] : [];
-    if (p.type === "tool-call") {
-      return [
+const toUserContent = (p: Prompt.UserMessage["content"][number]): bedrock.ContentBlock[] => {
+  if (p.type === "text") return p.text.length > 0 ? [{ text: p.text }] : [];
+  if (p.type === "file") {
+    const block = fileToImageBlock(p.data, p.mediaType);
+    return block === undefined ? [] : [block];
+  }
+  return [];
+};
+
+const toAssistantContent = (
+  p: Prompt.AssistantMessage["content"][number],
+): bedrock.ContentBlock[] => {
+  // Reasoning parts are not replayed: Bedrock requires the original
+  // cryptographic signature alongside replayed reasoning, which the
+  // framework does not round-trip. Models tolerate its absence.
+  if (p.type === "text") return p.text.length > 0 ? [{ text: p.text }] : [];
+  if (p.type === "tool-call") {
+    return [
+      {
+        toolUse: {
+          toolUseId: p.id,
+          name: p.name,
+          input: toolCallInput(p.params),
+        },
+      },
+    ];
+  }
+  return [];
+};
+
+const toToolResultContent = (p: Prompt.ToolMessage["content"][number]): bedrock.ContentBlock[] =>
+  p.type === "tool-result"
+    ? [
         {
-          toolUse: {
+          toolResult: {
             toolUseId: p.id,
-            name: p.name,
-            input: toolCallInput(p.params),
+            content:
+              typeof p.result === "string" ? [{ text: p.result }] : [{ json: p.result ?? {} }],
+            ...(p.isFailure ? { status: "error" as const } : {}),
           },
         },
-      ];
-    }
-    return [];
-  });
+      ]
+    : [];
 
-const toToolResultContent = (parts: Prompt.ToolMessage["content"]): bedrock.ContentBlock[] =>
-  parts.flatMap((p): bedrock.ContentBlock[] =>
-    p.type === "tool-result"
-      ? [
-          {
-            toolResult: {
-              toolUseId: p.id,
-              content:
-                typeof p.result === "string" ? [{ text: p.result }] : [{ json: p.result ?? {} }],
-              ...(p.isFailure ? { status: "error" as const } : {}),
-            },
-          },
-        ]
-      : [],
-  );
-
-const convertPrompt = (prompt: Prompt.Prompt): ConverseMessages => {
+const convertPrompt = (prompt: Prompt.Prompt, modelId: string | undefined): ConverseMessages => {
+  const cachePoint = cachePointFor(modelId);
   const system: bedrock.SystemContentBlock[] = [];
   const messages: bedrock.Message[] = [];
 
@@ -405,16 +501,18 @@ const convertPrompt = (prompt: Prompt.Prompt): ConverseMessages => {
   for (const message of prompt.content) {
     switch (message.role) {
       case "system":
-        if (message.content.length > 0) system.push({ text: message.content });
+        if (message.content.length > 0) {
+          system.push({ text: message.content }, ...cachePoint(message));
+        }
         break;
       case "user":
-        append("user", toUserContent(message.content));
+        append("user", withCachePoints(message, toUserContent, cachePoint));
         break;
       case "assistant":
-        append("assistant", toAssistantContent(message.content));
+        append("assistant", withCachePoints(message, toAssistantContent, cachePoint));
         break;
       case "tool":
-        append("user", toToolResultContent(message.content));
+        append("user", withCachePoints(message, toToolResultContent, cachePoint));
         break;
     }
   }
@@ -496,12 +594,14 @@ const toConverseRequest = ({
   options,
   parameters,
   modelId,
+  defaultModelId,
 }: {
   readonly options: AiLanguageModel.ProviderOptions;
   readonly parameters: LanguageModelParameters | undefined;
   readonly modelId?: string | undefined;
+  readonly defaultModelId?: string | undefined;
 }): ConverseRequest & ConverseStreamRequest => {
-  const { system, messages } = convertPrompt(options.prompt);
+  const { system, messages } = convertPrompt(options.prompt, modelId ?? defaultModelId);
   const toolConfig = toToolConfig(options.tools, options.toolChoice, messages);
   const inferenceConfig: bedrock.InferenceConfiguration = {
     ...(parameters?.maxTokens !== undefined ? { maxTokens: parameters.maxTokens } : {}),
@@ -619,10 +719,15 @@ const toResponseParts = (response: bedrock.ConverseResponse): Array<Response.Par
 // per-event `parts` buffer is mutable but scoped to one event.
 // ---------------------------------------------------------------------------
 
-interface OpenBlock {
-  readonly kind: "text" | "reasoning" | "tool";
-  readonly id: string;
-}
+type OpenBlock =
+  | { readonly kind: "text" | "reasoning"; readonly id: string }
+  | {
+      readonly kind: "tool";
+      readonly id: string;
+      readonly name: string;
+      /** The JSON of the arguments, as far as it has arrived. */
+      readonly input: string;
+    };
 
 interface StreamState {
   readonly blocks: ReadonlyMap<number, OpenBlock>;
@@ -643,7 +748,7 @@ type StreamParts = Array<Response.StreamPartEncoded>;
 const openBlock = (
   state: StreamState,
   index: number,
-  block: OpenBlock & { readonly kind: "text" | "reasoning" },
+  block: Exclude<OpenBlock, { readonly kind: "tool" }>,
   parts: StreamParts,
 ): StreamState => {
   parts.push(
@@ -684,7 +789,12 @@ const handleBlockStart = (
     name: toolUse.name,
   });
   const blocks = new Map(state.blocks);
-  blocks.set(event.contentBlockIndex, { kind: "tool", id: toolUse.toolUseId });
+  blocks.set(event.contentBlockIndex, {
+    kind: "tool",
+    id: toolUse.toolUseId,
+    name: toolUse.name,
+    input: "",
+  });
   return { ...state, blocks };
 };
 
@@ -736,17 +846,48 @@ const handleBlockDelta = (
 
     if (delta.toolUse !== undefined) {
       const block = s.blocks.get(index);
-      if (block !== undefined && delta.toolUse.input.length > 0) {
-        parts.push({
-          type: "tool-params-delta",
-          id: block.id,
-          delta: delta.toolUse.input,
-        });
-      }
-      return s;
+      if (block?.kind !== "tool" || delta.toolUse.input.length === 0) return s;
+      parts.push({
+        type: "tool-params-delta",
+        id: block.id,
+        delta: delta.toolUse.input,
+      });
+      const blocks = new Map(s.blocks);
+      blocks.set(index, { ...block, input: block.input + delta.toolUse.input });
+      return { ...s, blocks };
     }
 
     return s;
+  });
+
+/**
+ * The call a finished tool block makes, which is what runs the tool. A tool
+ * that takes nothing may be called with no input at all.
+ */
+const toolCallOf = ({
+  id,
+  name,
+  input,
+}: Extract<OpenBlock, { readonly kind: "tool" }>): Effect.Effect<
+  Response.StreamPartEncoded,
+  AiError.AiError
+> =>
+  Effect.try({
+    try: (): Response.StreamPartEncoded => ({
+      type: "tool-call",
+      id,
+      name,
+      params: input.trim() === "" ? {} : JSON.parse(input),
+    }),
+    catch: (cause) =>
+      AiError.AiError.make({
+        module: "AWS.Bedrock.LanguageModel",
+        method: "streamText",
+        reason: AiError.ToolParameterValidationError.make({
+          toolName: name,
+          description: `The arguments are not whole JSON: ${String(cause)}`,
+        }),
+      }),
   });
 
 const streamExceptionOf = (event: bedrock.ConverseStreamOutput): unknown =>
@@ -776,7 +917,10 @@ const handleStreamEvent = (
     } else if (event.contentBlockDelta !== undefined) {
       s = yield* handleBlockDelta(s, event.contentBlockDelta, parts, idGen);
     } else if (event.contentBlockStop !== undefined) {
-      s = closeBlock(s, event.contentBlockStop.contentBlockIndex, parts);
+      const index = event.contentBlockStop.contentBlockIndex;
+      const block = s.blocks.get(index);
+      s = closeBlock(s, index, parts);
+      if (block?.kind === "tool") parts.push(yield* toolCallOf(block));
     } else if (event.messageStop !== undefined) {
       s = { ...s, stopReason: event.messageStop.stopReason };
     } else if (event.metadata !== undefined) {

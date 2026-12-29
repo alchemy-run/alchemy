@@ -160,7 +160,10 @@ export function layer(
   // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the overloads carry the types; this implementation is erased
   return Effect.isEffect(execute)
     ? // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the overloads carry the types; this implementation is erased
-      Layer.unwrap(Effect.map(execute, (handler) => layer(workflow, handler)))
+      execute.pipe(
+        Effect.map((handler) => layer(workflow, handler)),
+        Layer.unwrap,
+      )
     : Layer.merge(
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the overloads carry the types; this implementation is erased
         workflow.toLayer(execute as any) as Layer.Layer<never, never, any>,

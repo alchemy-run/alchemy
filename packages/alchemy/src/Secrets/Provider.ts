@@ -65,13 +65,14 @@ export const resolveSecretsOption = <T>(
  *
  * @internal
  */
-export const CredentialsConfig = ConfigProvider.layer(
-  Effect.map(ConfigProvider.ConfigProvider, (pinned) => {
+export const CredentialsConfig = ConfigProvider.ConfigProvider.pipe(
+  Effect.map((pinned) => {
     const shell = ConfigProvider.fromEnv({ preserveEmptyStrings: true });
     return ConfigProvider.make((path) =>
       (path[0] === "ALCHEMY_PROFILE" ? pinned : shell).load(path),
     );
   }),
+  ConfigProvider.layer,
 );
 
 /** The layer shape every secrets provider builds: it reads the configuration assembled so far and provides the merged one. */

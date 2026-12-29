@@ -32,12 +32,14 @@
     "./Anthropic": "./src/Anthropic/index.ts",
     "./Archil": "./src/Archil/index.ts",
     "./AWS": "./src/AWS/index.ts",
+    "./Azure": "./src/Azure/index.ts",
     "./Boat": "./src/Boat/index.ts",
     "./ClaudeCode": "./src/ClaudeCode/index.ts",
     "./Cloudflare": "./src/Cloudflare/index.ts",
     "./Daytona": "./src/Daytona/index.ts",
     "./E2B": "./src/E2B/index.ts",
     "./EffectCluster": "./src/EffectCluster/index.ts",
+    "./GCP": "./src/GCP/index.ts",
     "./Modal": "./src/Modal/index.ts",
     "./OpenAI": "./src/OpenAI/index.ts",
     "./Rivet": "./src/Rivet/index.ts",
@@ -69,6 +71,12 @@
         "bun": "./src/AWS/index.ts",
         "worker": "./src/AWS/index.ts",
         "default": "./lib/AWS/index.js"
+      },
+      "./Azure": {
+        "types": "./lib/Azure/index.d.ts",
+        "bun": "./src/Azure/index.ts",
+        "worker": "./src/Azure/index.ts",
+        "default": "./lib/Azure/index.js"
       },
       "./Boat": {
         "types": "./lib/Boat/index.d.ts",
@@ -106,6 +114,12 @@
         "worker": "./src/EffectCluster/index.ts",
         "default": "./lib/EffectCluster/index.js"
       },
+      "./GCP": {
+        "types": "./lib/GCP/index.d.ts",
+        "bun": "./src/GCP/index.ts",
+        "worker": "./src/GCP/index.ts",
+        "default": "./lib/GCP/index.js"
+      },
       "./Modal": {
         "types": "./lib/Modal/index.d.ts",
         "bun": "./src/Modal/index.ts",
@@ -125,6 +139,7 @@
         "default": "./lib/Rivet/index.js"
       },
       "./AWS/internal/*": null,
+      "./Cloudflare/internal/*": null,
       "./internal/*": null,
       "./*": {
         "types": "./lib/*.d.ts",
@@ -141,17 +156,19 @@
     "build:package": "node scripts/build.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-codemode": "1.5.0",
+    "@earendil-works/pi-codemode": "1.10.0",
     "acorn": "8.18.0"
   },
   "devDependencies": {
     "@alchemy.run/archil": "workspace:*",
     "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/azure": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/daytona": "workspace:*",
     "@alchemy.run/e2b": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/modal": "workspace:*",
     "@alchemy.run/rivet": "workspace:*",
     "@effect/ai-anthropic": "catalog:",
@@ -164,11 +181,13 @@
   "peerDependencies": {
     "@alchemy.run/archil": "workspace:*",
     "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/azure": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/daytona": "workspace:*",
     "@alchemy.run/e2b": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/modal": "workspace:*",
     "@alchemy.run/rivet": "workspace:*",
     "@effect/ai-anthropic": "catalog:",
@@ -181,6 +200,9 @@
       "optional": true
     },
     "@alchemy.run/aws": {
+      "optional": true
+    },
+    "@alchemy.run/azure": {
       "optional": true
     },
     "@alchemy.run/boat": {
@@ -196,6 +218,9 @@
       "optional": true
     },
     "@alchemy.run/effect-cluster": {
+      "optional": true
+    },
+    "@alchemy.run/gcp": {
       "optional": true
     },
     "@alchemy.run/modal": {

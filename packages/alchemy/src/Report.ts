@@ -105,41 +105,43 @@ export class Cli extends Context.Service<Cli, CLIService>()("CLI") {}
 export const renderApply =
   (plan: Plan, options?: PlanDisplayOptions) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.flatMap(
-      Effect.serviceOption(Cli),
-      Option.match({
-        onNone: () => effect,
-        onSome: (cli) =>
-          Effect.gen(function* () {
-            const session = yield* cli.startApplySession(plan, options);
-            // Dev keeps the widget mounted after apply settles and parks in the
-            // ambient scope; bind the widget's teardown to that scope so a reload
-            // or Ctrl+C removes it instead of stacking it under the next one.
-            if (options?.dev && session.close !== undefined) {
-              const scope = yield* Effect.serviceOption(Scope.Scope);
-              if (Option.isSome(scope)) {
-                yield* Scope.addFinalizer(scope.value, session.close);
+    Cli.pipe(
+      Effect.serviceOption,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => effect,
+          onSome: (cli) =>
+            Effect.gen(function* () {
+              const session = yield* cli.startApplySession(plan, options);
+              // Dev keeps the widget mounted after apply settles and parks in the
+              // ambient scope; bind the widget's teardown to that scope so a reload
+              // or Ctrl+C removes it instead of stacking it under the next one.
+              if (options?.dev && session.close !== undefined) {
+                const scope = yield* Effect.serviceOption(Scope.Scope);
+                if (Option.isSome(scope)) {
+                  yield* Scope.addFinalizer(scope.value, session.close);
+                }
               }
-            }
-            return yield* effect.pipe(
-              onEvent((event) =>
-                event.type === "apply.resource.status" || event.type === "apply.resource.note"
-                  ? session.emit(event)
-                  : Effect.void,
-              ),
-              Effect.tap((value) =>
-                options?.dev && session.setOutput !== undefined
-                  ? session.setOutput(value)
-                  : Effect.void,
-              ),
-              Effect.onExit((exit) =>
-                Exit.isSuccess(exit)
-                  ? session.done("success")
-                  : Cause.hasInterruptsOnly(exit.cause)
-                    ? Effect.void
-                    : session.done("failure"),
-              ),
-            );
-          }),
-      }),
+              return yield* effect.pipe(
+                onEvent((event) =>
+                  event.type === "apply.resource.status" || event.type === "apply.resource.note"
+                    ? session.emit(event)
+                    : Effect.void,
+                ),
+                Effect.tap((value) =>
+                  options?.dev && session.setOutput !== undefined
+                    ? session.setOutput(value)
+                    : Effect.void,
+                ),
+                Effect.onExit((exit) =>
+                  Exit.isSuccess(exit)
+                    ? session.done("success")
+                    : Cause.hasInterruptsOnly(exit.cause)
+                      ? Effect.void
+                      : session.done("failure"),
+                ),
+              );
+            }),
+        }),
+      ),
     );

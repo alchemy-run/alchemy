@@ -1656,11 +1656,9 @@ const build = (
           if (Effect.isEffect(decision)) {
             const context = yield* RequestContext.restore(input.context);
             const settled = settle(
-              yield* Effect.exit(
-                Effect.provideContext(
-                  decidedAt(decision, now),
-                  context as Context.Context<unknown>,
-                ),
+              yield* decidedAt(decision, now).pipe(
+                Effect.provideContext(context as Context.Context<unknown>),
+                Effect.exit,
               ),
             );
             if (settled._tag === "Failed")
@@ -1843,11 +1841,9 @@ const build = (
           if (Effect.isEffect(decision)) {
             const context = yield* RequestContext.restore(input.context);
             const settled = settle(
-              yield* Effect.exit(
-                Effect.provideContext(
-                  decidedAt(decision, now),
-                  context as Context.Context<unknown>,
-                ),
+              yield* decidedAt(decision, now).pipe(
+                Effect.provideContext(context as Context.Context<unknown>),
+                Effect.exit,
               ),
             );
             if (settled._tag === "Failed")

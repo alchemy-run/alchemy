@@ -10,7 +10,8 @@
     "test/Prisma/ORM/fixtures/psl/generated/contract.json",
     "test/Prisma/ORM/fixtures/variants/generated/contract.json",
     "test/Docker/dockerfile-conformance/cases.json",
-    "test/Docker/dockerfile-conformance/words/expected.json"
+    "test/Docker/dockerfile-conformance/words/expected.json",
+    "test/Pi/fixtures/store-1.5.0.json"
   ],
   "exclude": [
     // Prisma migration packages are self-emitting Node scripts whose

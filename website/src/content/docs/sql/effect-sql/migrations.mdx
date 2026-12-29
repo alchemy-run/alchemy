@@ -52,6 +52,20 @@ The same prop exists on `Neon.Project`, `Neon.Branch`,
 - Applied history only moves forward; see
   [Change migration history safely](#change-migration-history-safely).
 
+A directory uses one layout. Once it holds a
+`<timestamp>_<name>/migration.sql`, every migration must have that shape.
+A `.sql` file outside those directories fails with a `MigrationError`
+that names it:
+
+```text
+migrations/
+  20260101000000_init/migration.sql
+  0003_fix.sql                        ← refused: would never run
+```
+
+Move it to a timestamped directory that sorts last. Other files inside a
+migration's own directory, such as Prisma's `down.sql`, are ignored.
+
 For a database that already exists, deployed or being adopted,
 `alchemy plan` reads the directory the way a deploy will: a layout
 Alchemy can't read, such as drizzle-kit's pre-v1 `meta/_journal.json`,

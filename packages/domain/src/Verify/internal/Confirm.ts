@@ -120,6 +120,7 @@ const stepOf = (
   | { readonly command: string; readonly input: unknown; readonly as?: unknown }
   | { readonly passes: number }
   | "reaction"
+  | "read"
   | undefined => {
   const text = line.trim();
   // Time passes, by as much as the engine says: later commands are stamped with it.
@@ -133,6 +134,8 @@ const stepOf = (
   // One thing that reacts, by its name alone: one handled again, or run late, is a way
   // delivery goes wrong that a real run is not driven to.
   if (/^↳ [A-Za-z_]\w*$/.test(text)) return "reaction";
+  // One that reads, some time before what it does next.
+  if (/^↳ [A-Za-z_]\w* reads [A-Za-z_]\w*$/.test(text)) return "read";
   // A view given an event it was behind on: one more thing a platform does in its turn.
   if (/^⟳ [A-Za-z_]\w* catches up$/.test(text)) return "reaction";
   const found = /^([A-Za-z_]\w*) (\{.*?\})(?: as (\{.*\}))?$/.exec(text);
@@ -338,7 +341,9 @@ export const send = (
             // a story's clock starts.
             probed.advance((options.times?.length ? options.times : timesOf({}))[0]!);
             for (const step of steps) {
-              if (step === "reaction") {
+              // A reaction that is run whole reads as it does what it does.
+              if (step === "read" && !apart) continue;
+              if (step === "reaction" || step === "read") {
                 if (options.through) {
                   for (let round = 0; round < 16; round++) {
                     yield* control.drain;

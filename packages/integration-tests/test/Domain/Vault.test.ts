@@ -400,11 +400,12 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
   it.live("a value sealed in server code opens, and not under another subject or a later key", () =>
     Effect.gen(function* () {
       const vault = yield* Domain.Vault;
-      const sealed = yield* vault.seal(Name, "c-1", "Sam");
-      expect(sealed.box).not.toContain("Sam");
-      expect(yield* vault.open(Name, sealed)).toEqual(Option.some("Sam"));
+      const sealed = yield* vault.seal(Name, "c-1", "Sam Lee");
+      // A space is in no base64, so a box holds this only where it was not sealed.
+      expect(sealed.box).not.toContain("Sam Lee");
+      expect(yield* vault.open(Name, sealed)).toEqual(Option.some("Sam Lee"));
       // The same value seals to a different box each time.
-      expect((yield* vault.seal(Name, "c-1", "Sam")).box).not.toBe(sealed.box);
+      expect((yield* vault.seal(Name, "c-1", "Sam Lee")).box).not.toBe(sealed.box);
 
       // A box is bound to its subject: under another one it is refused.
       yield* vault.seal(Name, "c-2", "Alex");
@@ -418,12 +419,12 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
       yield* vault.shred("c-1");
       expect(yield* vault.open(Name, sealed)).toEqual(Option.none());
       // Nothing is sealed for a shredded subject again.
-      const late = yield* vault.seal(Name, "c-1", "Sam").pipe(Effect.flip);
+      const late = yield* vault.seal(Name, "c-1", "Sam Lee").pipe(Effect.flip);
       expect(late._tag).toBe("SubjectShredded");
       // Shredded for reuse, it gets a new key: what was shredded stays unreadable.
       yield* vault.shred("c-1", { reuse: true });
-      const again = yield* vault.seal(Name, "c-1", "Sam");
-      expect(yield* vault.open(Name, again)).toEqual(Option.some("Sam"));
+      const again = yield* vault.seal(Name, "c-1", "Sam Lee");
+      expect(yield* vault.open(Name, again)).toEqual(Option.some("Sam Lee"));
       expect(yield* vault.open(Name, sealed)).toEqual(Option.none());
     }).pipe(Effect.provide(Sealing)),
   );
@@ -444,7 +445,7 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const customers = yield* Customer;
       const exit = yield* customers
-        .import("c-1", [new Registered({ name: Name.plain("c-1", "Sam") })], {
+        .import("c-1", [new Registered({ name: Name.plain("c-1", "Sam Lee") })], {
           commandId: "import-1",
         })
         .pipe(Effect.exit);
@@ -453,10 +454,10 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
       const vault = yield* Domain.Vault;
       yield* customers.import(
         "c-1",
-        [new Registered({ name: yield* vault.seal(Name, "c-1", "Sam") })],
+        [new Registered({ name: yield* vault.seal(Name, "c-1", "Sam Lee") })],
         { commandId: "import-2" },
       );
-      expect(yield* storedText("c-1")).not.toContain("Sam");
+      expect(yield* storedText("c-1")).not.toContain("Sam Lee");
     }).pipe(Effect.provide(peopleOn("in memory"))),
   );
 

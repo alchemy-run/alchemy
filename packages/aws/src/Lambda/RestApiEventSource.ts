@@ -120,10 +120,12 @@ export const RestApiEventSource = Layer.effect(
                 // AWS_PROXY integrations require the full Lambda invocation
                 // URI. Region is derived from the function ARN so the
                 // binding needs no ambient environment.
-                uri: Output.map(
-                  Lambda.qualifiedArnOf(host),
-                  (arn: string) =>
-                    `arn:${arn.split(":")[1]}:apigateway:${arn.split(":")[3]}:lambda:path/2015-03-31/functions/${arn}/invocations`,
+                uri: host.pipe(
+                  Lambda.qualifiedArnOf,
+                  Output.map(
+                    (arn: string) =>
+                      `arn:${arn.split(":")[1]}:apigateway:${arn.split(":")[3]}:lambda:path/2015-03-31/functions/${arn}/invocations`,
+                  ),
                 ),
               },
             });

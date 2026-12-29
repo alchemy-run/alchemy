@@ -2471,6 +2471,7 @@ export default defineConfig({
               label: "AI",
               items: [
                 { label: "Azure OpenAI", link: "/azure/ai/openai" },
+                { label: "Claude", link: "/azure/ai/claude" },
                 { label: "Agents", link: "/azure/ai/agents" },
                 { label: "AI Search", link: "/azure/ai/search" },
                 { label: "Document Intelligence", link: "/azure/ai/document-intelligence" },

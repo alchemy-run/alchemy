@@ -485,7 +485,7 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 
 ## GCP — AI
 
-- [Vertex AI](https://alchemy.run/gcp/ai/vertex-ai) — Call Gemini on Vertex AI from Cloud Run with the GenerateContent binding — no API key, just the service's own identity.
+- [Vertex AI](https://alchemy.run/gcp/ai/vertex-ai) — Call Gemini and Claude on Vertex AI from Cloud Run — no API key, just the service's own identity.
 
 ## GCP — Messaging & events
 
@@ -579,6 +579,7 @@ Azure as Stack resources — Azure Functions, Container Apps, AKS, Storage, Cosm
 - [Agents](https://alchemy.run/azure/ai/agents) — Run agents on the Azure AI Foundry Agent Service — a Foundry account and project, a model deployment, then create agents, start threads and runs, poll them, and answer tool calls from a Function.
 - [AI Search](https://alchemy.run/azure/ai/search) — Run Azure AI Search — a search service, an index schema with suggesters, scoring and vector fields — and load and query documents from a Function with Entra ID roles on the index.
 - [Azure OpenAI](https://alchemy.run/azure/ai/openai) — Deploy gpt-4.1-mini and an embeddings model on an Azure AI services account, and call them from a Function with its managed identity, with no API key.
+- [Claude](https://alchemy.run/azure/ai/claude) — Call Anthropic's Claude on a Microsoft Foundry account from an Azure Function or any other runtime, with its own identity and no API key.
 - [Content Safety](https://alchemy.run/azure/ai/content-safety) — Screen user input and model output with Azure AI Content Safety — score text and images for harm, catch prompt injection, match blocklists — and set content filters on your Azure OpenAI deployments.
 - [Document Intelligence](https://alchemy.run/azure/ai/document-intelligence) — Extract text, tables and fields from PDFs and images with Azure AI Document Intelligence — start an analysis from a Function with a prebuilt model, then read the result, with Entra roles on the account.
 - [Language, speech & vision](https://alchemy.run/azure/ai/language-speech-vision) — Call Azure AI Language, Translator, Speech and Vision from a Function — sentiment, entities and PII, translation, transcription and image analysis — each with one Entra role on your Azure AI services account.
@@ -1675,4 +1676,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~371 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~372 KB) — only fetch it when you need to locate a specific resource's reference page.

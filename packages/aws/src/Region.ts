@@ -31,9 +31,9 @@ export const of = (region: string) => Layer.succeed(Region.Region, Effect.succee
 export const region = (name: RegionName) => of(name);
 
 export const fromEnvOrElse = (region: string) =>
-  Layer.succeed(
-    Region.Region,
-    Effect.map(optionalEnv("AWS_REGION"), (configured) => configured ?? region),
+  optionalEnv("AWS_REGION").pipe(
+    Effect.map((configured) => configured ?? region),
+    Layer.succeed(Region.Region),
   );
 
 // Deferred with `Effect.suspend` so it does not dereference `AWSEnvironment`

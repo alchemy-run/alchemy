@@ -52,12 +52,12 @@ export const waitForSettled = <
   resourceId: string,
   read: Effect.Effect<A | undefined, E, R>,
 ): Effect.Effect<A | undefined, E | QuickSightOperationFailed, R> =>
-  Effect.flatMap(
-    Effect.repeat(read, {
+  read.pipe(
+    Effect.repeat({
       schedule: Schedule.max([Schedule.fixed("5 seconds"), Schedule.recurs(30)]),
       until: (observed) => observed === undefined || !isInProgress(observed.status),
     }),
-    (observed): Effect.Effect<A | undefined, QuickSightOperationFailed> =>
+    Effect.flatMap((observed): Effect.Effect<A | undefined, QuickSightOperationFailed> =>
       observed !== undefined && isFailed(observed.status)
         ? Effect.fail(
             new QuickSightOperationFailed({
@@ -67,6 +67,7 @@ export const waitForSettled = <
             }),
           )
         : Effect.succeed(observed),
+    ),
   );
 
 /**

@@ -14,12 +14,14 @@ import type * as Upload from "@distilled.cloud/s3/Upload";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as SandboxBase from "alchemy/Sandbox";
 import { shellQuote } from "alchemy/Util/shell";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -560,14 +562,13 @@ export const makeReadDiskClient = (
   share: ShareStrategy,
 ): ReadDiskClient => {
   const body = (key: string, range?: string) =>
-    Stream.unwrap(
-      Effect.map(
-        Effect.flatMap(ref, (r) => S3.getObject({ Bucket: bucketOf(r), Key: key, Range: range })),
-        (object) => object.Body ?? Stream.empty,
-      ),
+    ref.pipe(
+      Effect.flatMap((r) => S3.getObject({ Bucket: bucketOf(r), Key: key, Range: range })),
+      Effect.map((object) => object.Body ?? Stream.empty),
+      Stream.unwrap,
     );
   const get = (key: string, options?: { readonly range?: string }) =>
-    run(Effect.map(Stream.runCollect(body(key, options?.range)), concatBytes));
+    run(body(key, options?.range).pipe(Stream.runCollect, Effect.map(concatBytes)));
   return {
     get,
     getText: (key) => Effect.map(get(key), (bytes) => new TextDecoder().decode(bytes)),
@@ -586,15 +587,15 @@ export const makeReadDiskClient = (
       ),
     list: (prefix, options) =>
       run.stream(
-        Stream.unwrap(
-          Effect.map(ref, (r) =>
+        ref.pipe(
+          Effect.map((r) =>
             S3.listObjectsV2.pages({
               Bucket: bucketOf(r),
               Prefix: prefix,
               Delimiter: options?.recursive ? undefined : "/",
             }),
           ),
-        ).pipe(
+          Stream.unwrap,
           Stream.flatMap((page) =>
             Stream.fromIterable(
               (page.Contents ?? []).map((object): ObjectSummary => ({
@@ -807,6 +808,10 @@ export const makeDiskHandle = (
 const commandLine = (command: Command) =>
   typeof command === "string" ? command : command.map(shellQuote).join(" ");
 
+/** Open a process's connection in the caller's scope. */
+const openProcess = <E, R2>(connection: Layer.Layer<Process.Process, E, R2>) =>
+  Effect.map(Layer.build(connection), Context.get(Process.Process));
+
 /** Times a command's socket is re-attached after Archil drops it. */
 const EXEC_REATTACHES = 3;
 
@@ -824,7 +829,7 @@ const execToCompletion = (sid: string, command: string, options: Process.RunOpti
       let stdout = "";
       let stderr = "";
       let cursor = 0;
-      const drain = (process: Process.Process) =>
+      const drain = (process: Process.Process["Service"]) =>
         process.output.pipe(
           Stream.runForEach((chunk) =>
             Effect.sync(() => {
@@ -835,12 +840,12 @@ const execToCompletion = (sid: string, command: string, options: Process.RunOpti
           ),
           Effect.andThen(process.exit),
         );
-      const started = yield* Process.run(sid, command, options);
+      const started = yield* openProcess(Process.run(sid, command, options));
       const exit = yield* drain(started).pipe(
         Effect.catchTag("ProcessError", (dropped) =>
           dropped.message === "Process connection closed before exit"
             ? // Suspended, so each attempt resumes from the newest cursor.
-              Effect.suspend(() => Process.attach(sid, started.id, cursor)).pipe(
+              Effect.suspend(() => openProcess(Process.attach(sid, started.id, cursor))).pipe(
                 Effect.flatMap(drain),
                 Effect.retry({
                   while: (error) => error._tag === "ProcessError",
@@ -940,7 +945,7 @@ export const makeSandboxOps = (
     authorize(Effect.flatMap(sid, use));
   const attrs = <E, R2>(use: (sid: string) => Effect.Effect<{ data: archil.Sandbox }, E, R2>) =>
     call((id) => use(id).pipe(Effect.flatMap(({ data }) => observeSandbox(data))));
-  const toProcess = (process: Process.Process): SandboxProcess => ({
+  const toProcess = (process: Process.Process["Service"]): SandboxProcess => ({
     id: process.id,
     output: process.output.pipe(
       Stream.map((chunk) => ({ fd: chunk.stream, data: chunk.data, offset: chunk.offset })),
@@ -988,7 +993,9 @@ export const makeSandboxOps = (
         : awake((id) =>
             Effect.scoped(
               Effect.gen(function* () {
-                const process = yield* Process.run(id, commandLine(command), runOptions(options));
+                const process = yield* openProcess(
+                  Process.run(id, commandLine(command), runOptions(options)),
+                );
                 yield* process.write(options.stdin!);
                 yield* process.closeStdin;
                 const out = new TextDecoder();
@@ -1014,20 +1021,22 @@ export const makeSandboxOps = (
             ),
           ),
     start: (command, options) =>
-      awake((id) => Process.run(id, commandLine(command), runOptions(options))).pipe(
+      awake((id) => openProcess(Process.run(id, commandLine(command), runOptions(options)))).pipe(
         Effect.map(toProcess),
       ),
     attach: (processId, offset) =>
-      awake((id) => Process.attach(id, processId, offset)).pipe(Effect.map(toProcess)),
+      awake((id) => openProcess(Process.attach(id, processId, offset))).pipe(Effect.map(toProcess)),
     files,
     pty: {
       open: (options) =>
         awake((id) =>
-          Process.run(id, commandLine(options.command ?? "bash"), {
-            cwd: options.cwd,
-            env: options.env === undefined ? undefined : { ...options.env },
-            terminal: { cols: options.cols, rows: options.rows },
-          }),
+          openProcess(
+            Process.run(id, commandLine(options.command ?? "bash"), {
+              cwd: options.cwd,
+              env: options.env === undefined ? undefined : { ...options.env },
+              terminal: { cols: options.cols, rows: options.rows },
+            }),
+          ),
         ).pipe(
           Effect.map((process): PtyConnection => ({
             id: process.id,
@@ -1115,8 +1124,8 @@ export const makeSandboxOps = (
     revokePortToken: (tokenId) => call((id) => revokePortToken(id, tokenId)),
     listPortTokens: () =>
       authorize.stream(
-        Stream.unwrap(
-          Effect.map(sid, (id) =>
+        sid.pipe(
+          Effect.map((id) =>
             Stream.paginate(undefined as string | undefined, (cursor) =>
               archil
                 .listSandboxPortTokens({ sid: id, cursor })
@@ -1128,6 +1137,7 @@ export const makeSandboxOps = (
                 ),
             ),
           ),
+          Stream.unwrap,
         ),
       ),
     setEgress: (egress) =>

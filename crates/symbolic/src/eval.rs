@@ -133,6 +133,8 @@ pub struct Program {
     /// The library as the prelude writes it: each function by its module and its name, as
     /// it was lowered, and what it is once something has read it.
     prelude: FxHashMap<Sym, Written>,
+    /// What the schema of each event and command says one is made of, by its class.
+    pub shapes: FxHashMap<Sym, Type>,
 }
 
 /// A module of the library the prelude writes: its source and where it is among the files,
@@ -274,6 +276,7 @@ impl Program {
             modules,
             unmade: FxHashMap::default(),
             prelude,
+            shapes: FxHashMap::default(),
         };
         // One thing of a module under a name of the file's own: `import { pipe } from "effect"`.
         for (local, of, member) in program.module.members.clone() {
@@ -526,13 +529,17 @@ impl Program {
         let mut env = closure.env.clone();
         let mut args = args.into_iter();
         for pattern in &closure.function.params {
-            env = self.bind(pattern, args.next().unwrap_or(Value::Undef), env)?;
+            env = self
+                .bind(pattern, args.next().unwrap_or(Value::Undef), env)
+                .map_err(|stop| self.on(stop, || closure.function.line()))?;
         }
         if let Some(rest) = &closure.function.rest {
             env = self.bind(rest, Value::Arr(Arc::new(args.collect())), env)?;
         }
         match &closure.function.body {
-            Body::Expr(expr) => self.eval(expr, &env, host),
+            Body::Expr(expr) => self
+                .eval(expr, &env, host)
+                .map_err(|stop| self.on(stop, || expr.line())),
             Body::Block(statements) => Ok(self.exec(statements, &mut env, host)?.unwrap_or(Value::Undef)),
         }
     }
@@ -550,7 +557,37 @@ impl Program {
     }
 
     fn flow(&self, statements: &[Stmt], env: &mut Env, host: &mut Option<&mut dyn Host>) -> Res<Flow> {
-        for statement in statements {
+        let mut at = 0;
+        self.flow_to(statements, env, host, &mut at)
+            .map_err(|stop| self.on(stop, || statements.get(at).and_then(Stmt::line)))
+    }
+
+    /// What stopped a run, said to be on a line, where it says none itself: a line of the
+    /// model's, as a run comes back to it from the library's own code.
+    fn on(&self, stop: Stop, line: impl FnOnce() -> Option<u32>) -> Stop {
+        let known = |line: u32| {
+            let file = self.module.files.get((line / crate::lower::FILE) as usize);
+            line > 0 && !file.is_some_and(|file| file.starts_with("effect/"))
+        };
+        match stop {
+            Stop::Unread(unread) if !known(unread.line) => Stop::Unread(Unread {
+                line: line().filter(|line| *line > 0).unwrap_or(unread.line),
+                what: unread.what,
+            }),
+            stop => stop,
+        }
+    }
+
+    /// Run a block, keeping which of its statements it has come to.
+    fn flow_to(
+        &self,
+        statements: &[Stmt],
+        env: &mut Env,
+        host: &mut Option<&mut dyn Host>,
+        at: &mut usize,
+    ) -> Res<Flow> {
+        for (place, statement) in statements.iter().enumerate() {
+            *at = place;
             match statement {
                 Stmt::Let(pattern, expr) => {
                     let value = self.eval(expr, env, host)?;
@@ -1729,7 +1766,7 @@ impl Program {
                     return self.instantiate(*class, args.first().unwrap_or(&Value::Undef), line);
                 }
                 Lib::Class(class) if name == "make" => {
-                    return Ok(self.make(*class, args.first()));
+                    return self.held_to(*class, args.first(), line);
                 }
                 Lib::Optic(steps) => return self.optic_method(steps, name, args, line, host),
                 _ => {}
@@ -1990,6 +2027,7 @@ impl Program {
             "includes" => {
                 let from = self.from(args.first(), items.len(), line)?;
                 for item in items.iter().skip(from) {
+                    crate::scope::compared(item, &function);
                     let found = match (item, &function) {
                         (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
                         (a, b) => match a.same(b) {
@@ -2342,7 +2380,7 @@ impl Program {
             Lib::Schema(described) => described.ty.clone(),
             Lib::Member(module, member) if self.names.text(*module) == "Schema" => {
                 match self.names.text(*member) {
-                    "String" => Type::String,
+                    "String" => Type::TEXT,
                     "Boolean" => Type::Bool,
                     "Null" => Type::Null,
                     "Undefined" => Type::Undef,
@@ -2432,7 +2470,7 @@ impl Program {
                     "RationalFromString" => Some(Shape::Made(Made::From(
                         "Rational",
                         "isRational",
-                        Box::new(Shape::Ty(Type::String)),
+                        Box::new(Shape::Ty(Type::TEXT)),
                         ("fromString", true),
                         ("format", false),
                     ))),
@@ -2440,18 +2478,18 @@ impl Program {
                     "DurationFromString" => Some(Shape::Made(Made::From(
                         "Duration",
                         "isDuration",
-                        Box::new(Shape::Ty(Type::String)),
+                        Box::new(Shape::Ty(Type::TEXT)),
                         ("fromInput", true),
                         ("", false),
                     ))),
                     "BigDecimalFromString" => Some(Shape::Made(Made::From(
                         "BigDecimal",
                         "isBigDecimal",
-                        Box::new(Shape::Ty(Type::String)),
+                        Box::new(Shape::Ty(Type::TEXT)),
                         ("fromString", true),
                         ("format", false),
                     ))),
-                    "StringForLiteralAutocomplete" => Some(Shape::Ty(Type::String)),
+                    "StringForLiteralAutocomplete" => Some(Shape::Ty(Type::TEXT)),
                     "TrueLiterals" | "FalseLiterals" => Some(Shape::Union(
                         if self.names.text(*member) == "TrueLiterals" {
                             ["true", "yes", "on", "1", "y"]
@@ -2481,7 +2519,7 @@ impl Program {
                     "ObjectKeyword" => Some(Shape::Object),
                     "BigInt" => Some(Shape::Big(Vec::new())),
                     "PropertyKey" => Some(Shape::Union(vec![
-                        Shape::Ty(Type::String),
+                        Shape::Ty(Type::TEXT),
                         Shape::Ty(Type::Num {
                             int: false,
                             finite: true,
@@ -2588,7 +2626,7 @@ impl Program {
                     _ => None,
                 };
                 match self.shaped(&args[0])? {
-                    Shape::Ty(Type::String) => Some(Shape::Record(Box::new(of), 0, None)),
+                    Shape::Ty(Type::TEXT) => Some(Shape::Record(Box::new(of), 0, None)),
                     Shape::Ty(key @ Type::Lit { .. }) => Some(Shape::Struct(vec![named(&key)?])),
                     Shape::Ty(Type::Union { of: keys }) if !keys.is_empty() => {
                         keys.iter().map(named).collect::<Option<_>>().map(Shape::Struct)
@@ -2989,7 +3027,14 @@ impl Program {
                     Shape::Big(checks)
                 }
                 (_, Check::BigBound(..)) => return None,
-                (Shape::Ty(Type::String), check) => Shape::Str(vec![check.clone()]),
+                (Shape::Ty(Type::String { min, max }), check) => {
+                    let mut checks = Vec::new();
+                    if min.is_some() || max.is_some() {
+                        checks.push(Check::Len(min.unwrap_or(0), max));
+                    }
+                    checks.push(check.clone());
+                    Shape::Str(checks)
+                }
                 (Shape::Str(mut checks), check) => {
                     checks.push(check.clone());
                     Shape::Str(checks)
@@ -3307,6 +3352,42 @@ impl Program {
         }
     }
 
+    /// `new Class(given)`, as the code writes it. An event or a command is held to its schema
+    /// where it is made: one of anything else throws, and whatever was making it did nothing.
+    fn held_to(&self, class: Sym, given: Option<&Value>, line: u32) -> Res<Value> {
+        let made = self.make(class, given);
+        // A field is given something that only stands for it while it is learned which values
+        // to try: that is past what its schema allows, and is held to nothing.
+        if crate::scope::weighing() {
+            return Ok(made);
+        }
+        // One left out may be a field its class has a value of its own for.
+        let whole = |shape: &Type| match (shape, &made) {
+            (Type::Struct { fields, .. }, Value::Obj(obj)) => fields
+                .keys()
+                .all(|name| self.names.find(name).is_some_and(|key| obj.get(key).is_some())),
+            _ => false,
+        };
+        match self.shapes.get(&class) {
+            Some(shape) if whole(shape) && allows(shape, &made, &self.names) == Some(false) => {
+                unread(
+                    line,
+                    format!(
+                        "new {}({}) throws: {}",
+                        self.names.text(class),
+                        match &made {
+                            // A tag is its class's to give, and nobody's to pass.
+                            Value::Obj(obj) => fields_written(obj, Some(self.tag), &self.names),
+                            other => code_of(other, &self.names),
+                        },
+                        refused(shape, &made, "", &self.names)
+                    ),
+                )
+            }
+            _ => Ok(made),
+        }
+    }
+
     pub(crate) fn make(&self, class: Sym, given: Option<&Value>) -> Value {
         let fields: Vec<(Sym, Value)> = match given {
             Some(Value::Obj(obj)) => obj.fields.clone(),
@@ -3431,9 +3512,9 @@ impl Program {
             };
         }
         match &**inner {
-            // `yield* Aggregate` and `yield* Saga` give the way to reach it.
+            // `yield* Aggregate`, `yield* Decision` and `yield* Saga` give the way to reach it.
             Lib::Class(class) => match self.kind(*class) {
-                Kind::Aggregate => Ok(lib(Lib::Client(*class))),
+                Kind::Aggregate | Kind::Decision => Ok(lib(Lib::Client(*class))),
                 Kind::Saga => Ok(lib(Lib::Runs(*class))),
                 Kind::External => Ok(lib(Lib::System(*class))),
                 Kind::View => Ok(lib(Lib::Reads(*class))),
@@ -3447,7 +3528,7 @@ impl Program {
                 _ => unread(
                     line,
                     format!(
-                        "yield* {}, which is no aggregate or saga",
+                        "yield* {}, which is no aggregate, decision or saga",
                         self.names.text(*class)
                     ),
                 ),
@@ -4134,13 +4215,9 @@ impl Program {
             Expr::Call(callee, args, line) => {
                 let named = callee;
                 // What is called is said to be where the call is, where it says nowhere itself.
-                let callee = self.eval(callee, env, host).map_err(|stop| match stop {
-                    Stop::Unread(unread) if unread.line == 0 => Stop::Unread(Unread {
-                        line: *line,
-                        what: unread.what,
-                    }),
-                    stop => stop,
-                })?;
+                let callee = self
+                    .eval(callee, env, host)
+                    .map_err(|stop| self.on(stop, || Some(*line)))?;
                 // What is called is not there to call: it is said by its name, so whoever
                 // reads the report knows which method or function the engine has no way to run.
                 if !matches!(callee, Value::Fn(_) | Value::Lib(_)) {
@@ -4171,23 +4248,23 @@ impl Program {
                 self.call(&callee, values, *line, host)
             }
             // Only what the model declares is made here: `new Date()` is not.
-            Expr::New(class, _) if !self.module.classes.contains_key(class) => unread(
-                0,
+            Expr::New(class, _, line) if !self.module.classes.contains_key(class) => unread(
+                *line,
                 format!(
                     "new {}, which the model does not declare",
                     self.names.text(*class)
                 ),
             ),
-            Expr::New(class, args) => {
+            Expr::New(class, args, line) => {
                 let given = match args.first() {
                     Some(arg) => Some(self.eval(arg, env, host)?),
                     None => None,
                 };
                 // A schema's class holds what it is made of to its checks.
                 if matches!(self.kind(*class), Kind::Class | Kind::TaggedClass) {
-                    return self.instantiate(*class, &given.unwrap_or(Value::Undef), 0);
+                    return self.instantiate(*class, &given.unwrap_or(Value::Undef), *line);
                 }
-                Ok(self.make(*class, given.as_ref()))
+                self.held_to(*class, given.as_ref(), *line)
             }
             Expr::Function(function) => Ok(Value::Fn(Arc::new(Closure {
                 function: function.clone(),
@@ -5631,15 +5708,178 @@ const SCHEMA_ANSWERS: &[&str] = &[
     "toStandardSchemaV1",
 ];
 
+/// What of a value its schema refuses, said to whoever wrote it: the first field at fault, what
+/// it is, and what is allowed there.
+fn refused(ty: &Type, value: &Value, path: &str, names: &Names) -> String {
+    match (ty, value) {
+        (Type::Struct { fields, .. }, Value::Obj(obj)) => {
+            for (name, inner) in fields {
+                let held = names
+                    .find(name)
+                    .and_then(|key| obj.get(key))
+                    .unwrap_or(&Value::Undef);
+                if allows(inner, held, names) == Some(false) {
+                    let dot = if path.is_empty() { "" } else { "." };
+                    return refused(inner, held, &format!("{path}{dot}{name}"), names);
+                }
+            }
+        }
+        (Type::List { of }, Value::Arr(held)) => {
+            for (at, one) in held.iter().enumerate() {
+                if allows(of, one, names) == Some(false) {
+                    return refused(of, one, &format!("{path}[{at}]"), names);
+                }
+            }
+        }
+        _ => {}
+    }
+    let held = code_of(value, names);
+    let subject = if path.is_empty() {
+        "it".to_string()
+    } else {
+        format!("`{path}`")
+    };
+    match wanted(ty) {
+        Some(wanted) => format!("{subject} is {held}, and its schema allows only {wanted}"),
+        None => format!("{subject} is {held}, which its schema does not allow"),
+    }
+}
+
+/// A value as JavaScript writes it, for a person to read.
+fn code_of(value: &Value, names: &Names) -> String {
+    match value {
+        Value::Undef => "undefined".to_string(),
+        Value::Big(held) => format!("{held}n"),
+        Value::Arr(items) => {
+            let items: Vec<String> = items.iter().map(|item| code_of(item, names)).collect();
+            format!("[{}]", items.join(", "))
+        }
+        // What a class or the library makes is written as a report writes it anywhere.
+        Value::Obj(obj) if obj.class.is_none() => fields_written(obj, None, names),
+        held => held.shown(names),
+    }
+}
+
+/// An object's fields as an object is written, but for one of them.
+fn fields_written(obj: &Obj, but: Option<Sym>, names: &Names) -> String {
+    let fields: Vec<String> = obj
+        .fields
+        .iter()
+        .filter(|(name, _)| Some(*name) != but)
+        .map(|(name, held)| {
+            let name = names.text(*name);
+            let plain = !name.starts_with(|first: char| first.is_ascii_digit())
+                && name
+                    .chars()
+                    .all(|one| one.is_alphanumeric() || one == '_' || one == '$')
+                && !name.is_empty();
+            let name = if plain {
+                name.to_string()
+            } else {
+                format!("{name:?}")
+            };
+            format!("{name}: {}", code_of(held, names))
+        })
+        .collect();
+    if fields.is_empty() {
+        "{}".to_string()
+    } else {
+        format!("{{ {} }}", fields.join(", "))
+    }
+}
+
+/// What a schema allows, in words, where a few say it.
+fn wanted(ty: &Type) -> Option<String> {
+    let bounded = |kind: &str, bounds: [(&str, Option<String>); 4]| {
+        if let [(_, Some(least)), (_, None), (_, Some(most)), (_, None)] = &bounds {
+            return format!("{kind} from {least} to {most}");
+        }
+        let bounds: Vec<String> = bounds
+            .into_iter()
+            .filter_map(|(word, bound)| bound.map(|bound| format!("{word} {bound}")))
+            .collect();
+        if bounds.is_empty() {
+            kind.to_string()
+        } else {
+            format!("{kind} {}", bounds.join(" and "))
+        }
+    };
+    Some(match ty {
+        Type::Num {
+            int,
+            finite,
+            min,
+            max,
+            xmin,
+            xmax,
+        } => {
+            let said = |bound: &Option<f64>| bound.map(|bound| bound.to_string());
+            let kind = match (int, finite) {
+                (true, _) => "a whole number",
+                (_, true) => "a finite number",
+                _ => "a number",
+            };
+            bounded(
+                kind,
+                [
+                    ("at least", said(min)),
+                    ("above", said(xmin)),
+                    ("at most", said(max)),
+                    ("below", said(xmax)),
+                ],
+            )
+        }
+        Type::Big { min, max, xmin, xmax } => {
+            let said = |bound: &Option<String>| bound.as_ref().map(|bound| format!("{bound}n"));
+            bounded(
+                "a bigint",
+                [
+                    ("at least", said(min)),
+                    ("above", said(xmin)),
+                    ("at most", said(max)),
+                    ("below", said(xmax)),
+                ],
+            )
+        }
+        Type::String { min, max } => {
+            let said = |bound: &Option<usize>| bound.map(|bound| bound.to_string());
+            match (min, max) {
+                (None, None) => "a string".to_string(),
+                _ => bounded(
+                    "a string of length",
+                    [
+                        ("at least", said(min)),
+                        ("", None),
+                        ("at most", said(max)),
+                        ("", None),
+                    ],
+                ),
+            }
+        }
+        Type::Bool => "a boolean".to_string(),
+        Type::Null => "null".to_string(),
+        Type::Undef | Type::Absent => "undefined".to_string(),
+        Type::Lit { value } => value.to_string(),
+        Type::Decimal => "a BigDecimal".to_string(),
+        Type::List { .. } => "a list".to_string(),
+        Type::Union { of } => of.iter().map(wanted).collect::<Option<Vec<_>>>()?.join(" or "),
+        Type::Struct { .. } | Type::Any => return None,
+    })
+}
+
 /// Whether a value is what a schema says, where the schema is read whole: nothing where a
 /// part the answer turns on is not.
 pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
     Some(match (ty, value) {
         (Type::Any, _) => return None,
-        (Type::String, value) => matches!(value, Value::Str(_)),
+        (Type::String { min, max }, Value::Str(held)) => {
+            let long = held.encode_utf16().count();
+            min.is_none_or(|least| long >= least) && max.is_none_or(|most| long <= most)
+        }
+        (Type::String { .. }, _) => false,
         (Type::Bool, value) => matches!(value, Value::Bool(_)),
         (Type::Null, value) => matches!(value, Value::Null),
-        (Type::Undef, value) => matches!(value, Value::Undef),
+        (Type::Undef | Type::Absent, value) => matches!(value, Value::Undef),
         (Type::Lit { value: wanted }, value) => match (wanted, value) {
             (serde_json::Value::String(wanted), Value::Str(held)) => **wanted == **held,
             (serde_json::Value::Number(wanted), Value::Num(held)) => wanted.as_f64() == Some(*held),

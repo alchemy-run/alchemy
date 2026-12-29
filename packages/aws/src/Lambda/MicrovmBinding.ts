@@ -136,7 +136,7 @@ export const makeImageBinding = <Req, Res, Err, Self>(
         // resolved per bind because a host with a created key signs in the image's own region
         const run = yield* AWSBindings.withCredentials(
           options.operation,
-          Effect.succeed(Effect.map(imageArn, regionFromArn)),
+          imageArn.pipe(Effect.map(regionFromArn), Effect.succeed),
         );
 
         if (!globalThis.__ALCHEMY_RUNTIME__) {
