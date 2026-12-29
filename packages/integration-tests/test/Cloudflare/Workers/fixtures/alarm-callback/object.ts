@@ -47,6 +47,8 @@ export interface Snapshot {
   cleanupWrite: string | null;
   rows: { value: string }[];
   alarm: number | null;
+  /** The object's size as Cloudflare counts it: its pages in use. */
+  bytes: number;
   pendingJobs: {
     callback: string;
     id: string;
@@ -305,6 +307,7 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
             "SELECT value FROM application_values ORDER BY value",
           )).toArray(),
           alarm: yield* storage.getAlarm(),
+          bytes: storage.sql.databaseSize,
           pendingJobs,
         };
         return result;

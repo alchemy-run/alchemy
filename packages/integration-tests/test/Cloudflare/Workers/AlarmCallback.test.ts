@@ -247,6 +247,9 @@ describe.concurrent.each([
         );
         expect(result.snapshot.pendingJobs).toEqual([]);
         expect(result.snapshot.alarm).toBeNull();
+        // Its schema, its rows, Cloudflare's own alarm row, and the fixture's
+        // table with its key: with no job left, nothing of the scheduler's.
+        expect(result.snapshot.bytes).toBeLessThanOrEqual(5 * 4096);
       }),
       { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
     );

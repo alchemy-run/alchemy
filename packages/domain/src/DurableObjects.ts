@@ -56,6 +56,7 @@ import { type Routed, targetId } from "./CatchUp.ts";
 import { DecisionsUnsupported, DefinitionError } from "./DefinitionError.ts";
 import * as FanOut from "./FanOut.ts";
 import { admitStreamWrite, advanceStreamMeta } from "./InMemory.ts";
+import { entryLog } from "./internal/EntryLog.ts";
 import {
   entryBase,
   eventBase,
@@ -298,17 +299,16 @@ const allRows = Effect.fn(function* <T>(storage: ObjectStorage, prefix: string) 
   }
 });
 
-/** The storage list that reads exactly the `entry:` rows in `range`. */
-const entryRange = (range: ListRange | undefined): ListOptions => {
+/** What of the `entry:` rows a list reads for exactly those in `range`. */
+const entryRange = (range: ListRange | undefined): Omit<ListOptions, "prefix"> => {
   const limit = range?.limit === undefined ? {} : { limit: Math.max(0, range.limit) };
   return range?.order === "desc"
     ? {
-        prefix: "entry:",
         ...(range.after === undefined ? {} : { end: `entry:${pad(range.after)}` }),
         reverse: true,
         ...limit,
       }
-    : { prefix: "entry:", start: `entry:${pad((range?.after ?? 0) + 1)}`, ...limit };
+    : { start: `entry:${pad((range?.after ?? 0) + 1)}`, ...limit };
 };
 
 /**
@@ -2890,6 +2890,7 @@ const viewObject = Effect.fn(function* (
   random: Random,
 ) {
   const state = withRows(yield* ObjectState, ENTRY_ROWS);
+  const log = entryLog(state.storage);
   const expiry = yield* makeExpiry;
   const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
   const stored = state.storage
@@ -2901,7 +2902,7 @@ const viewObject = Effect.fn(function* (
   const reset = Effect.gen(function* () {
     if (!stale(yield* stored)) return;
     yield* clearPrefixes(["entry:", "in:", "rev:", "rev-wait:", "revised:"]);
-    yield* state.storage.delete(["snapshot", "routed", "in-seq", "revs"]);
+    yield* state.storage.delete(["snapshot", "routed", "in-seq", "revs", "entry-moved"]);
   });
   // `revs`: the revisions this key holds (`rev:<source>|<seq>` rows) until
   // their source says it has sent them all, the last it took from each
@@ -2917,21 +2918,13 @@ const viewObject = Effect.fn(function* (
   const entriesAfter = (after: number) =>
     stored.pipe(
       Effect.flatMap((snapshot) =>
-        stale(snapshot)
-          ? Effect.succeed([])
-          : state.storage
-              .list<ViewEntry>({ prefix: "entry:", start: `entry:${pad(after + 1)}` })
-              .pipe(Effect.map((rows) => [...rows.values()])),
+        stale(snapshot) ? Effect.succeed([]) : log.list({ start: `entry:${pad(after + 1)}` }),
       ),
     );
   const entriesIn = (range: ListRange | undefined) =>
     stored.pipe(
       Effect.flatMap((snapshot) =>
-        stale(snapshot)
-          ? Effect.succeed([])
-          : state.storage
-              .list<ViewEntry>(entryRange(range))
-              .pipe(Effect.map((rows) => [...rows.values()])),
+        stale(snapshot) ? Effect.succeed([]) : log.list(entryRange(range)),
       ),
     );
   const target = kit.target;
@@ -2998,21 +2991,19 @@ const viewObject = Effect.fn(function* (
         }
       }
       if (!result.changed) return;
-      const rows: Record<string, ViewEntry> = {};
-      for (const entry of result.entries) rows[`entry:${pad(entry.seq)}`] = entry;
       // The key's input log: every delivery it applied, in order, with what it emitted.
       const accepted = result.inputs;
       const inputs = (yield* state.storage.get<number>("in-seq")) ?? 0;
       const emitted = new Map(result.entries.map((entry) => [entry.seq, entry] as const));
       const base = viewInputBase(kit.name, key, (seq) => emitted.get(seq));
-      const log: Record<string, unknown> = {};
+      const taken: Record<string, unknown> = {};
       accepted.forEach((input, index) => {
-        log[`in:${pad(inputs + index + 1)}`] = packRow(input, base);
+        taken[`in:${pad(inputs + index + 1)}`] = packRow(input, base);
       });
-      if (accepted.length > 0) yield* putRows(state.storage, Object.entries(log));
+      if (accepted.length > 0) yield* putRows(state.storage, Object.entries(taken));
       yield* state.storage.put("in-seq", inputs + accepted.length);
       yield* state.storage.put("snapshot", result.snapshot);
-      if (result.entries.length > 0) yield* putRows(state.storage, Object.entries(rows));
+      yield* log.append(result.entries, before.state, result.snapshot.state);
       const live = yield* Backfill.routeCommit(
         sourceFor(key),
         kit.targets,
@@ -3069,7 +3060,7 @@ const viewObject = Effect.fn(function* (
       yield* state.storage.delete(waiting);
       yield* state.storage.put(row, all);
     });
-    const entries = (yield* allRows<ViewEntry>(state.storage, "entry:")).map(([, entry]) => entry);
+    const entries = yield* log.all;
     const entryAt = new Map(entries.map((entry) => [entry.seq, entry] as const));
     const inputBase = viewInputBase(kit.name, key, (seq) => entryAt.get(seq));
     let inputs: ReadonlyArray<StoredViewInput> = (yield* allRows<unknown>(
@@ -3117,18 +3108,17 @@ const viewObject = Effect.fn(function* (
       ),
     );
     yield* state.storage.put("in-seq", folded.inputs.length);
-    const removed = changes.filter((change) => change.after === undefined);
-    if (removed.length > 0) {
-      for (const batch of Arr.chunksOf(removed, 128)) {
-        yield* state.storage.delete(batch.map((change) => `entry:${pad(change.seq)}`));
+    if (changes.length > 0) {
+      const now = new Map(entryAt);
+      for (const change of changes) {
+        if (change.after === undefined) now.delete(change.seq);
+        else now.set(change.seq, change.after);
       }
+      yield* log.replace(
+        [...now.values()].sort((a, b) => a.seq - b.seq),
+        snapshot.state,
+      );
     }
-    yield* putRows(
-      state.storage,
-      changes.flatMap((change) =>
-        change.after === undefined ? [] : [[`entry:${pad(change.seq)}`, change.after] as const],
-      ),
-    );
     yield* state.storage.put("snapshot", snapshot);
     // An entry it had is revised; one it now emits besides is new to its consumers.
     const stamped = stampRevisions(
@@ -3260,12 +3250,7 @@ const viewObject = Effect.fn(function* (
       singleSource: (target) => planOf(target)?.singleSource === true,
       model,
       targets: () => kit.targets,
-      log: (after, limit) =>
-        runtime.provide(
-          state.storage
-            .list<ViewEntry>({ prefix: "entry:", start: `entry:${pad(after + 1)}`, limit })
-            .pipe(Effect.map((rows) => [...rows.values()])),
-        ),
+      log: (after, limit) => runtime.provide(log.list({ start: `entry:${pad(after + 1)}`, limit })),
       version: runtime.provide(Effect.map(read, (snapshot) => snapshot.seq)),
       routed: runtime.provide(state.storage.get<Routed>("routed")),
       pending: (target) => runtime.provide(pendingDeliveries(state, target)),
@@ -4106,7 +4091,7 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
       .pipe(Effect.map((rows) => [...rows.values()]));
   const entriesIn = (range: ListRange | undefined) =>
     state.storage
-      .list<StreamEntry>(entryRange(range))
+      .list<StreamEntry>({ prefix: "entry:", ...entryRange(range) })
       .pipe(Effect.map((rows) => [...rows.values()]));
   const latest = (meta: StreamMeta) =>
     meta.seq === 0 ? Effect.undefined : state.storage.get<StreamEntry>(`entry:${pad(meta.seq)}`);

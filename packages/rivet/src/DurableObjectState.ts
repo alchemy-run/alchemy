@@ -238,27 +238,37 @@ const TRANSACTION_TIMEOUT: Duration.Input = "30 seconds";
 /** RivetKit's own transaction timeout trails ours, so ours ends it first. */
 const TRANSACTION_TIMEOUT_MARGIN = 5_000;
 
-/** Create Alchemy's storage tables. Run from the actor's database migration. @internal */
+/**
+ * Create Alchemy's storage tables. Run from the actor's database migration.
+ * Each is `WITHOUT ROWID`: its rows are kept in its key's index, where a
+ * table with a rowid keeps every key twice, in at least two pages.
+ *
+ * @internal
+ */
 export const migrateStorage = async (db: ActorContextLike["db"]) => {
-  await db.execute(
-    `CREATE TABLE IF NOT EXISTS ${KV_TABLE} (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)`,
-  );
-  await db.execute(
-    `CREATE TABLE IF NOT EXISTS ${META_TABLE} (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)`,
-  );
-  await db.execute(
-    `CREATE TABLE IF NOT EXISTS ${CALLBACKS_TABLE} (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)`,
-  );
+  for (const table of [KV_TABLE, META_TABLE, CALLBACKS_TABLE]) {
+    await db.execute(
+      `CREATE TABLE IF NOT EXISTS ${table} (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) WITHOUT ROWID`,
+    );
+  }
 };
 
+/** A stored value: its bytes, or the base64 text of them that earlier releases wrote. */
+type StoredValue = Uint8Array | string;
+
 // Values keep their structured-clone shape (Maps, Dates, typed arrays):
-// v8-serialized, base64 in a TEXT column.
+// v8-serialized, as a blob, which a TEXT column keeps as it is.
 let v8Module: Promise<typeof import("node:v8")> | undefined;
 const v8 = () => (v8Module ??= import("node:v8"));
 const encode = (value: unknown) =>
-  Effect.promise(async () => Buffer.from((await v8()).serialize(value)).toString("base64"));
-const decode = <T>(text: string) =>
-  Effect.promise(async () => (await v8()).deserialize(Buffer.from(text, "base64")) as T);
+  Effect.promise(async () => new Uint8Array((await v8()).serialize(value)));
+const decode = <T>(stored: StoredValue) =>
+  Effect.promise(
+    async () =>
+      (await v8()).deserialize(
+        typeof stored === "string" ? Buffer.from(stored, "base64") : Buffer.from(stored),
+      ) as T,
+  );
 
 /**
  * Rows one statement writes or deletes: well inside SQLite's limit on bound
@@ -464,7 +474,11 @@ export const clearCallbackWake = (c: ActorContextLike) =>
 const makeCallbackHost = (c: ActorContextLike, handler: CallbackWakeHandler): CallbackHost => ({
   storage: {
     get: <T>(key: string) =>
-      query<{ value: string }>(c, `SELECT value FROM ${CALLBACKS_TABLE} WHERE key = ?`, key).pipe(
+      query<{ value: StoredValue }>(
+        c,
+        `SELECT value FROM ${CALLBACKS_TABLE} WHERE key = ?`,
+        key,
+      ).pipe(
         Effect.flatMap((rows) =>
           rows[0] === undefined ? Effect.undefined : decode<T>(rows[0].value),
         ),
@@ -484,7 +498,7 @@ const makeCallbackHost = (c: ActorContextLike, handler: CallbackWakeHandler): Ca
       ),
     list: <T>({ prefix }: { readonly prefix: string }) =>
       Effect.gen(function* () {
-        const rows = yield* query<{ key: string; value: string }>(
+        const rows = yield* query<{ key: string; value: StoredValue }>(
           c,
           `SELECT key, value FROM ${CALLBACKS_TABLE} WHERE substr(key, 1, ?) = ? ORDER BY key`,
           prefix.length,
@@ -533,7 +547,7 @@ export const makeDurableObjectState = (
 
   const ops: Omit<DurableObjectStorage, "transaction"> = {
     get: <T>(key: string) =>
-      query<{ value: string }>(c, `SELECT value FROM ${KV_TABLE} WHERE key = ?`, key).pipe(
+      query<{ value: StoredValue }>(c, `SELECT value FROM ${KV_TABLE} WHERE key = ?`, key).pipe(
         Effect.flatMap((rows) =>
           rows[0] === undefined ? Effect.undefined : decode<T>(rows[0].value),
         ),
@@ -593,7 +607,7 @@ export const makeDurableObjectState = (
         const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
         const order = options.reverse ? "DESC" : "ASC";
         const limit = options.limit !== undefined ? ` LIMIT ${Math.max(0, options.limit | 0)}` : "";
-        const rows = yield* query<{ key: string; value: string }>(
+        const rows = yield* query<{ key: string; value: StoredValue }>(
           c,
           `SELECT key, value FROM ${KV_TABLE}${where} ORDER BY key ${order}${limit}`,
           ...args,

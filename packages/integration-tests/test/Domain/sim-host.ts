@@ -25,7 +25,7 @@ export interface Stats {
 export type FailPut = (key: string) => boolean;
 
 /** Sorted key-value storage that counts the rows it reads, as Durable Object billing does. */
-const makeStorage = (
+export const simStorage = (
   stats: Stats,
   data: Map<string, unknown>,
   failPut?: FailPut,
@@ -170,7 +170,7 @@ export const simHost = (
         options.inputGate || options.storage ? Effect.runSync(makeInputGate) : undefined;
       const asCall = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         inputGate === undefined ? effect : inputGate.call(effect);
-      const stored = makeStorage(stats, saved.data, options.failPut);
+      const stored = simStorage(stats, saved.data, options.failPut);
       const storage =
         options.storage !== undefined
           ? options.storage(id, inputGate!)
