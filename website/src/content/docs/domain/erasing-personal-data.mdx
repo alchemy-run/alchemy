@@ -140,6 +140,33 @@ export const AccountCardsLive = AccountCards.toLayer(
 
 A model with a rewrite won't build until every projection the rewrite reaches has a `rewrite` handler. A projection whose store should keep its rows writes a handler that does nothing, so the choice is on the page.
 
+## Keep a list of where the data went
+
+The erasure has to find every account that recorded the name. `CustomerDashboard` lists only the accounts a customer holds now: it drops one that closed or changed hands, whose `AccountOpened` still has the name. A view of its own keeps them all.
+
+```typescript title="packages/domain/src/Customer/OpenedAccounts.view.ts"
+import * as Domain from "@alchemy.run/domain";
+import * as Schema from "effect/Schema";
+import { Account } from "../Account/Account.aggregate.ts";
+import { AccountId } from "../Account/Account.id.ts";
+import { Customer } from "./Customer.aggregate.ts";
+
+/**
+ * Every account a customer opened, closed and reassigned ones too: the ones
+ * that hold their name. Only {@link EraseCustomer} reads it.
+ */
+export class OpenedAccounts extends Domain.View("OpenedAccounts", {
+  from: [Account],
+  key: Customer,
+  keyOf: { AccountOpened: ({ event }) => Customer.ref(event.customerId) },
+  state: Schema.Struct({ accounts: Schema.Array(AccountId) }),
+  initial: { accounts: [] },
+  evolve: {
+    AccountOpened: (opened, _, { source }) => ({ accounts: [...opened.accounts, source.id] }),
+  },
+}) {}
+```
+
 ## Run it as one process
 
 Three aggregates have to be rewritten, and a failure between two of them must not leave the customer half forgotten. A saga runs each rewrite as a step and picks up where it stopped.
@@ -155,8 +182,8 @@ import { AccountId } from "../Account/Account.id.ts";
 import { ForgetOwner } from "../Account/ForgetOwner.rewrite.ts";
 import { Customer } from "./Customer.aggregate.ts";
 import { CustomerId } from "./Customer.id.ts";
-import { CustomerDashboard } from "./CustomerDashboard.view.ts";
 import { DeleteCustomer } from "./DeleteCustomer.rewrite.ts";
+import { OpenedAccounts } from "./OpenedAccounts.view.ts";
 import { ReleaseUsername } from "./ReleaseUsername.rewrite.ts";
 import { Username } from "./Username.ts";
 import { UsernameClaim } from "./UsernameClaim.aggregate.ts";
@@ -180,7 +207,7 @@ export const EraseCustomerLive = EraseCustomer.toLayer(
     const accounts = yield* Account;
     const customers = yield* Customer;
     const claims = yield* UsernameClaim;
-    const dashboards = yield* CustomerDashboard;
+    const opened = yield* OpenedAccounts;
     const vault = yield* Domain.Vault;
 
     return Effect.fn(function* ({ key }) {
@@ -193,11 +220,9 @@ export const EraseCustomerLive = EraseCustomer.toLayer(
         }),
         execute: Effect.gen(function* () {
           const customer = yield* customers.get(key);
-          const dashboard = yield* dashboards.get(Customer.ref(key)).pipe(Effect.orDie);
+          const theirs = yield* opened.get(Customer.ref(key)).pipe(Effect.orDie);
           return {
-            accounts: Object.keys(Option.getOrUndefined(dashboard)?.balances ?? {}).map(
-              (id) => Account.ref(id).id,
-            ),
+            accounts: Option.getOrUndefined(theirs)?.accounts ?? [],
             username: customer._tag === "Registered" ? customer.username : null,
           };
         }),

@@ -65,6 +65,10 @@
       "ContactDetails.AnAddressIsSealedForItsCustomer": {
         "kind": "transition",
         "source": "({ command, after }) =>\n      after.address === null || after.address.subject === command.customerId"
+      },
+      "Account.NoMoneyLeavesAFrozenAccount": {
+        "kind": "transition",
+        "source": "({ before, after }) =>\n      before._tag !== \"Open\" ||\n      after._tag !== \"Open\" ||\n      before.frozen === null ||\n      after.balance >= before.balance"
       }
     },
     "Account": {
@@ -87,6 +91,10 @@
       "OnlyAnAgentChangesTheOwner": {
         "kind": "transition",
         "source": "({ before, after, events }) => {\n      if (before._tag !== \"Open\" || after._tag !== \"Open\") return true;\n      if (before.customerId === after.customerId) return true;\n      // The event that changes the owner records who did it.\n      return events.some((event) => event._tag === \"OwnerChanged\" && event.by._tag === \"Agent\");\n    }"
+      },
+      "NoMoneyLeavesAFrozenAccount": {
+        "kind": "transition",
+        "source": "({ before, after }) =>\n      before._tag !== \"Open\" ||\n      after._tag !== \"Open\" ||\n      before.frozen === null ||\n      after.balance >= before.balance"
       }
     }
   }

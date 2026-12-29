@@ -274,7 +274,7 @@ console.log(Verify.render(report));
 ```
 
 ```text
-Bank: 16 rules
+Bank: 17 rules
 
   ✓ Bank.TransfersLoseNoMoney: proved, of every state and every input
   ✓ Bank.NoTransferLeftPending: proved, of every state and every input
@@ -291,12 +291,13 @@ Bank: 16 rules
   ✓ Account.NeverOverdrawn: proved, of every state and every input
   ✓ Account.WithinDailyLimit: proved, of every state and every input
   ✓ Account.AClosedAccountStaysClosed: proved, of every state and every input
+  ✓ Account.NoMoneyLeavesAFrozenAccount: proved, of every state and every input
   ✓ Account.MoneyLeavesOnlyByWithdrawalOrTransfer: proved, of every state and every input
   ✓ Account.OnlyAnAgentChangesTheOwner: proved, of every state and every input
   ✓ Registration.TheNameGoesToWhoRegistered: proved, of every state and every input
   ✓ Registration.OnlyAFreeNameIsClaimed: proved, of every state and every input
 
-Searched for the rest: every order of any number of commands and what reacts to them, 233,374 models, in 3.0s
+Searched for the rest: every order of any number of commands and what reacts to them, 134,906 models, in 1.7s
 
 Assumed
   - what is added up across instances is exact: no total is too big to hold
@@ -902,7 +903,9 @@ A number that need not be whole is tried between two whole ones. One its schema 
 
 A text that names an instance is given two ids, and the ids reactions make of them. A short search with a text of its own in every field shows which fields name which aggregate. That is how a deposit is sent to `customer-1-main`, the account the bank's policy opens for `customer-1`.
 
-A check the engine can't make a value for needs the schema to say some. `examples` are tried in place of anything it would make:
+A text held to a pattern is tried with two texts the pattern allows, so an id with a format of its own needs nothing said of it.
+
+A check no value is found for needs the schema to say some. `examples` are tried in place of anything the engine would make:
 
 ```typescript
 const Email = Schema.String.check(Schema.isPattern(/^[^@]+@[^@]+$/)).annotate({
@@ -1372,7 +1375,7 @@ decide: {
   WithdrawMoney: Effect.fn(function* (account, cmd, { now }) {
     yield* Effect.annotateCurrentSpan("bank.amount", cmd.amount);
     const o = yield* authorized(account);
-    if (o.frozen) return yield* new Frozen({ reason: o.frozen });
+    if (o.frozen !== null) return yield* new Frozen({ reason: o.frozen });
     if (cmd.amount > o.balance)
       return yield* new InsufficientFunds({ balance: o.balance, requested: cmd.amount });
     const used = o.today.day === DateTime.formatIsoDate(now) ? o.today.withdrawn : 0;
