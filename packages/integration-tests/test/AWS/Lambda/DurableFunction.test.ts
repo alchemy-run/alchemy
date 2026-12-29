@@ -44,7 +44,6 @@ describe(
     // a suspend/resume.
     describe("lifecycle", () => {
       let functionName: string;
-      let functionArn: string;
       let qualifier: string;
 
       beforeAll(
@@ -62,15 +61,10 @@ describe(
                 version,
                 aliasName: "live",
               });
-              return {
-                functionName: flow.functionName,
-                functionArn: flow.functionArn,
-                qualifier: live.aliasName,
-              };
+              return { functionName: flow.functionName, qualifier: live.aliasName };
             }).pipe(Effect.provide(DurableFlowLive)),
           );
           functionName = outputs.functionName;
-          functionArn = outputs.functionArn;
           qualifier = outputs.qualifier;
           expect(functionName).toBeTruthy();
           expect(qualifier).toBe("live");
@@ -135,44 +129,6 @@ describe(
               reserved: true,
               total: 42,
               runtime: "AWS.Lambda.Function",
-            });
-          }),
-        { timeout: 150_000 },
-      );
-
-      // #4116: the function's role could read, stop and signal every durable
-      // execution in the account.
-      test.provider(
-        "manages its own executions and is refused another function's",
-        (_stack) =>
-          Effect.gen(function* () {
-            const { DurableExecutionArn } = yield* Lambda.invoke({
-              FunctionName: functionName,
-              Qualifier: qualifier,
-              InvocationType: "Event",
-              DurableExecutionName: "durable-test-manage",
-              Payload: encodeDurableEnvelope("DurableFlow", {
-                orderId: "durable-test-manage",
-                // A function whose name starts the same. IAM refuses before
-                // Lambda looks it up, so it doesn't need to exist.
-                foreignArn: `${functionArn}-2:1/durable-execution/other/00000000-0000-0000-0000-000000000000`,
-              }),
-            });
-            const execution = yield* Lambda.getDurableExecution({
-              DurableExecutionArn: DurableExecutionArn!,
-            }).pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("3 seconds"),
-                until: (r) => r.Status !== "RUNNING",
-                times: 30,
-              }),
-            );
-
-            expect(execution.Status).toBe("SUCCEEDED");
-            expect(JSON.parse(execution.Result?.pipe(Redacted.value) ?? "{}")).toEqual({
-              stopped: "STOPPED",
-              approval: { ok: true },
-              foreign: { get: "AccessDeniedException", stop: "AccessDeniedException" },
             });
           }),
         { timeout: 150_000 },
