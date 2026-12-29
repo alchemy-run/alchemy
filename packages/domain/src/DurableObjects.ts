@@ -734,7 +734,7 @@ const LANES = 6;
  */
 const PASS_MS = 5_000;
 
-/** A failed wake hands the drain to its callback after the first retry delay. */
+/** How long a drain's first failure waits: its callback's first retry delay. */
 const DRAIN_RETRY_MS = 2_000;
 
 /**
@@ -843,6 +843,8 @@ const queue = Effect.fn(function* <Row>(
     let seenStagings = stagings;
     let lastPageFull = false;
     let failure: Cause.Cause<never> | undefined;
+    /** Whether this run handed any rows on. */
+    let handed = false;
     /** Hand a lane's waiting rows on, and delete them once their work succeeds. */
     const send = (lane: string) =>
       Effect.suspend(() => {
@@ -867,6 +869,7 @@ const queue = Effect.fn(function* <Row>(
           Effect.flatMap((exit) => {
             busy.delete(lane);
             if (Exit.isFailure(exit)) failure ??= exit.cause as Cause.Cause<never>;
+            else handed = true;
             return Queue.offer(ended, undefined);
           }),
           Effect.forkChild,
@@ -918,7 +921,19 @@ const queue = Effect.fn(function* <Row>(
         return late;
       }
     }).pipe(holding(lease), Effect.ensuring(lease.release));
-    if (failure !== undefined) return yield* Effect.failCause(failure);
+    if (failure !== undefined) {
+      if (!handed || Cause.hasInterrupts(failure)) return yield* Effect.failCause(failure);
+      // Rows went through before one failed: progress, so what failed starts
+      // its own backoff instead of taking over that of the rows before it.
+      yield* Effect.logError(`Domain ${name} failed; retrying`, failure);
+      return yield* callback
+        .schedule("drain", {
+          after: DRAIN_RETRY_MS,
+          payload: {},
+          progress: yield* exclusively(advance),
+        })
+        .pipe(Effect.orDie);
+    }
     // Out of time: a new run takes the rest. Progress, so it keeps its retry budget.
     if (more) {
       yield* callback
@@ -937,8 +952,11 @@ const queue = Effect.fn(function* <Row>(
     `domain:${name}`,
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Durable Object provides its state and RuntimeContext on every event
     onWake.pipe(
-      Effect.catchCause(() =>
-        callback.schedule("drain", { after: DRAIN_RETRY_MS, payload: {} }).pipe(Effect.ignore),
+      Effect.catchCause((cause) =>
+        Effect.logError(`Domain ${name} failed; retrying`, cause).pipe(
+          Effect.andThen(callback.schedule("drain", { after: DRAIN_RETRY_MS, payload: {} })),
+          Effect.ignore,
+        ),
       ),
     ) as Effect.Effect<void>,
   );
