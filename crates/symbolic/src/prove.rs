@@ -6865,6 +6865,8 @@ impl Run<'_> {
             let from = Box::new(self.items_of(from)?);
             return Some(Items::Made(from, method.clone(), function.clone()));
         }
+        // Of some of them, which `kept_each` tells apart by what is after the mark, or of all.
+        let rest = rest.split('#').next().unwrap_or(rest);
         let (model, names) = (self.model, &self.program.names);
         let is = |of: Sym, kind: &str| rest.strip_prefix(names.text(of)) == Some(kind);
         for one in &model.aggregates {

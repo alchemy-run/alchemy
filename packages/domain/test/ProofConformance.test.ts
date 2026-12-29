@@ -33,7 +33,7 @@ interface Answered extends Asked {
   readonly value: unknown;
 }
 
-const dir = new URL("./.generated/proofs/", import.meta.url);
+const dir = new URL("./.proofs/", import.meta.url);
 const written = new URL("./fixtures/proofs.json", import.meta.url);
 
 beforeAll(() => {
@@ -151,7 +151,11 @@ export class ${name}Api extends Domain.Api("${name}Api", {
 
 /** Asked in a rule: of a state a command can make anything its schema allows. */
 const ruled = (name: string, all: ReadonlyArray<Answered>) => {
-  const groups = Map.groupBy(all, (one) => one.over.join(","));
+  const groups = new Map<string, Array<Answered>>();
+  for (const one of all) {
+    const over = one.over.join(",");
+    groups.set(over, [...(groups.get(over) ?? []), one]);
+  }
   const made: Array<string> = [];
   const rules = new Map<Answered, string>();
   // An aggregate's rules are taken together, and asked again without each that fails: here

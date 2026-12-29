@@ -77,7 +77,7 @@ The cases above hold how code is *read*, in one step from any state. Each way of
 ## Not held yet
 
 - **A state that has grown to an infinity.** Arithmetic that could come to `NaN` in one step is refused, but a number doubled by a thousand commands gets there one safe step at a time. A state is taken to hold finite numbers.
-- **A sum over a list or over every instance** is taken to stay exact, and so is each step on the way to it.
+- **A sum of whole numbers over a list or over every instance** is taken to stay exact, and so is each step on the way to it: the report says so. What is multiplied by one is rounded as anything is, and a sum of numbers that may not be whole is not followed where which is added first could differ.
 - **The library**, beyond `Math` and `Object`. A proof runs its own code, so it is read by the cases above, but no case asks a proof about each function.
 - **Each way of proving**, beyond what the tests named above hold.
 
@@ -102,7 +102,7 @@ export SYMBOLIC_BINARY=$PWD/../../crates/target/release/symbolic
 pnpm exec vitest run test/ProofConformance.test.ts
 UPDATE_STANDINGS=1 pnpm exec vitest run test/ProofConformance.test.ts   # then read the diff
 PROOFS=3000 PROOFS_SEED=7 pnpm exec vitest run test/ProofConformance.test.ts -t "at random"
-KEEP_GENERATED=1 pnpm exec vitest run test/ProofConformance.test.ts     # keeps test/.generated/proofs
+KEEP_GENERATED=1 pnpm exec vitest run test/ProofConformance.test.ts     # keeps test/.proofs
 ```
 
 When random code finds something, cut it down and add it to `support/proofs.ts` before you fix it.

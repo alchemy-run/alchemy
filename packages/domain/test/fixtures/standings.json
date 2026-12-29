@@ -71,7 +71,7 @@
     "models reached": 43,
     "taken for granted": [
       "no instance of Basket records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Board.Board": {
@@ -156,7 +156,7 @@
     "models reached": 3205,
     "taken for granted": [
       "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Cubby.Cubbies": {
@@ -191,7 +191,7 @@
     "EchoedIsWhatWasCalled": "broken",
     "models reached": 257,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Emptied.Emptied": {
@@ -267,7 +267,7 @@
     "AFareIsFinished": "reached",
     "models reached": 7754,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Feedback.Wallets": {
@@ -342,7 +342,7 @@
     "taken for granted": [
       "the whole numbers Crate holds stay ones JavaScript holds exactly, none past 9007199254740991: FillCrate is not shown to keep them so",
       "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Gate.Gates": {
@@ -422,7 +422,7 @@
     "models reached": 1,
     "taken for granted": [
       "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Label.Shelf": {
@@ -587,7 +587,7 @@
     "taken for granted": [
       "no instance of Bill records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
       "the whole numbers Room holds stay ones JavaScript holds exactly, none past 9007199254740991: TakeSeat is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Loops.Loops": {
@@ -730,7 +730,7 @@
     "models reached": 1,
     "taken for granted": [
       "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pairs.Overwriting": {
@@ -758,7 +758,7 @@
     "models reached": 1217,
     "taken for granted": [
       "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pairs.Tipping": {
@@ -769,7 +769,7 @@
     "models reached": 73,
     "taken for granted": [
       "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pairs.Writing": {
@@ -788,7 +788,7 @@
     "models reached": 1,
     "taken for granted": [
       "the whole numbers Tin holds stay ones JavaScript holds exactly, none past 9007199254740991: FillTin is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pantry.Smudged": {
@@ -796,7 +796,7 @@
     "TheStockroomHoldsEveryTin": "broken",
     "models reached": 180,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pantry.Noted": {
@@ -833,7 +833,7 @@
     "ChimedNoMoreThanRung": "broken",
     "models reached": 713,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Piles.Piles": {
@@ -862,7 +862,7 @@
     "Pile.IsNotFirstIsLast": "broken",
     "Pile.IsNotOneOfEach": "broken",
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Recast.Tray": {
@@ -883,7 +883,7 @@
     "models reached": 7118,
     "taken for granted": [
       "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Relay.Solo": {
@@ -905,28 +905,28 @@
     "models reached": 1,
     "taken for granted": [
       "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Remit.Bare": {
     "NothingIsLost": "broken",
     "models reached": 94606,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Remit.Leaky": {
     "NothingIsLost": "broken",
     "models reached": 27986,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Remit.Stuck": {
     "NothingIsLost": "broken",
     "models reached": 41484,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Remit.Reopened": {
@@ -954,7 +954,7 @@
     "models reached": 269,
     "taken for granted": [
       "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Rewritten.Lowered": {
@@ -994,13 +994,13 @@
     "TheLastIsGivenNoMoreThanTheFirst": "proved",
     "models reached": 1,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Row.LongRow": {
     "TheLastIsGivenNoMoreThanTheFirst": "checked (not-inductive): GiveLoft is not shown to keep it",
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Rush.Rush": {
@@ -1022,7 +1022,7 @@
     "taken for granted": [
       "the whole numbers Crate holds stay ones JavaScript holds exactly, none past 9007199254740991: FillCrate is not shown to keep them so",
       "the whole numbers Depot holds stay ones JavaScript holds exactly, none past 9007199254740991: FillDepot is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Safe.Safe": {
@@ -1053,7 +1053,7 @@
     "models reached": 57,
     "taken for granted": [
       "the whole numbers Pan2 holds stay ones JavaScript holds exactly, none past 9007199254740991: a step is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Shop.Shop": {
@@ -1074,14 +1074,14 @@
     "models reached": 192,
     "taken for granted": [
       "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: DrawPurse is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Slips.Slips": {
     "PaidIsWhatWasDrawn": "broken",
     "models reached": 41375,
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Split.Split": {
@@ -1123,7 +1123,7 @@
     "taken for granted": [
       "the whole numbers Crate holds stay ones JavaScript holds exactly, none past 9007199254740991: FillCrate is not shown to keep them so",
       "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Stalls.Stalls": {
@@ -1235,7 +1235,7 @@
     "models reached": 1,
     "taken for granted": [
       "the whole numbers Till holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Till.Leaky": {
@@ -1245,7 +1245,7 @@
     "models reached": 199,
     "taken for granted": [
       "the whole numbers Till holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Turns.Doored": {
@@ -1310,7 +1310,7 @@
     "models reached": 1,
     "taken for granted": [
       "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Vault.Forgetting": {
@@ -1321,7 +1321,7 @@
     "models reached": 1,
     "taken for granted": [
       "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Volume.Volumes": {
@@ -1350,7 +1350,7 @@
       "ArrayFromHoldsAtMostTwo is a rule the engine does not run: Vote.model.ts:87: Array.from, which the engine has no model for"
     ],
     "taken for granted": [
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Wary.Wary": {
@@ -1365,7 +1365,7 @@
     "models reached": 167,
     "taken for granted": [
       "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: Fund is not shown to keep them so",
-      "what is added up over a list, or over every instance, and what is added to it, stays within 9007199254740991 at every step of adding it up: past that JavaScript rounds"
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   }
 }
