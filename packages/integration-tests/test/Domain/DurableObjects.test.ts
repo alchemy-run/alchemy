@@ -468,13 +468,9 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
     return Effect.gen(function* () {
       const ledgers = yield* Ledger;
       yield* ledgers.send(new BookMany({ id: "main", count: 60 }));
-      yield* TestClock.withLive(eventually(() => failed > 0));
-      for (let seconds = 0; seconds < 40 && delivered.size < 59; seconds++) {
-        yield* TestClock.adjust("1 second");
-        yield* TestClock.withLive(Effect.sleep("20 millis"));
-      }
-      // Each pass that hands rows on is progress: the next is 2 seconds later, not twice as long.
-      expect({ delivered: delivered.size, failed }).toMatchObject({ delivered: 59 });
+      // The clock never moves: every other lane is sent in the run the first one fails in.
+      yield* TestClock.withLive(eventually(() => delivered.size === 59));
+      expect(failed).toBe(1);
       // With nothing left but the failing lane, its retries back off.
       const before = failed;
       yield* TestClock.adjust("1 minute");
@@ -488,6 +484,39 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         ),
       ),
     );
+  });
+
+  it.effect("rows behind whole pages of a failing lane's still reach their own", () => {
+    let failed = 0;
+    let taken = 0;
+    const sim = simHost(
+      { rowsRead: 0 },
+      {
+        transactionalAlarm: true,
+        intercept: (call, run) => {
+          if (call.method !== "receive") return run;
+          if (call.cls === "Imports.AuditBookingsPolicy") {
+            failed += 1;
+            return reportDefects(Effect.die(new Error("audit unavailable")));
+          }
+          if (call.cls !== "Imports.TotalsView") return run;
+          const rows = deliveriesOf(call.args[1] ?? call.args[0]).length;
+          return run.pipe(Effect.tap(() => Effect.sync(() => void (taken += rows))));
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      // A drain lists 4,000 rows at a time. Once the view has its own, the policy's
+      // fill the first page, which fails, and all of the second.
+      yield* (yield* Ledger).send(new BookMany({ id: "main", count: 8_001 }));
+      yield* TestClock.withLive(eventually(() => failed > 0 && taken === 8_001));
+      // That run is over: only the policy's rows are left, and its lease is gone.
+      const outbox = sim.disk.objects.get("Imports.LedgerAggregate/main")!.data;
+      const left = () => [...outbox.keys()].filter((key) => key.startsWith("outbox:")).length;
+      yield* TestClock.withLive(eventually(() => left() === 8_001 && !outbox.has("outbox-lease")));
+      yield* sendOne;
+      yield* TestClock.withLive(eventually(() => taken === 8_002));
+    }).pipe(Effect.scoped, Effect.provide(importsOn(DurableObjects.makePlatform(sim.host))));
   });
 
   it.effect("a policy that got past a failing event retries the next failure soon", () => {

@@ -14,6 +14,15 @@ export class CallbackError extends Data.TaggedError("CallbackError")<{
   readonly cause?: unknown;
 }> {}
 
+/**
+ * How long a job waits after its first failed attempt; each further failure
+ * doubles it.
+ *
+ * @internal For `Callbacks` implementations, and work that fails before it
+ * becomes a job.
+ */
+export const CALLBACK_RETRY_MS = 2_000;
+
 export type CallbackScheduleOptions<Payload> = {
   /** JSON-serializable data delivered to the callback. */
   readonly payload: Payload;

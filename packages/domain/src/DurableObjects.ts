@@ -1,4 +1,4 @@
-import { makeCallback, makeWake } from "alchemy/Callback";
+import { CALLBACK_RETRY_MS, makeCallback, makeWake } from "alchemy/Callback";
 /**
  * A domain model on Durable Objects, for any runtime that hosts them:
  * Cloudflare, Rivet, Effect Cluster. Every aggregate instance, view key,
@@ -734,9 +734,6 @@ const LANES = 6;
  */
 const PASS_MS = 5_000;
 
-/** How long a drain's first failure waits: its callback's first retry delay. */
-const DRAIN_RETRY_MS = 2_000;
-
 /**
  * A durable, ordered work queue in the instance's storage. Rows are written
  * in the same transaction as the state change that produced them, and
@@ -748,7 +745,7 @@ const DRAIN_RETRY_MS = 2_000;
  * has one call to `process` in flight at a time, given its rows in order,
  * and its next call takes every row of the lane staged meanwhile (up to
  * `batch`): a busy lane sends more per call instead of falling behind. Lanes
- * run at once, so a slow target holds up only its own rows.
+ * run at once, so a slow or failing target holds up only its own rows.
  *
  * A queue drains only from its callback, as an event of its own, never in
  * the background of the call that staged its rows. A host may drop
@@ -843,6 +840,12 @@ const queue = Effect.fn(function* <Row>(
     let seenStagings = stagings;
     let lastPageFull = false;
     let failure: Cause.Cause<never> | undefined;
+    // Lanes that failed in this run. Their rows stay stored for the retry, and
+    // none of them is sent before it: a target that took a newer row would
+    // ignore the failed one as old.
+    const failed = new Set<string>();
+    /** Set by a failure that ends the run: the only lane's, or an interruption. */
+    let stopped = false;
     /** Whether this run handed any rows on. */
     let handed = false;
     /** Hand a lane's waiting rows on, and delete them once their work succeeds. */
@@ -868,8 +871,13 @@ const queue = Effect.fn(function* <Row>(
           Effect.exit,
           Effect.flatMap((exit) => {
             busy.delete(lane);
-            if (Exit.isFailure(exit)) failure ??= exit.cause as Cause.Cause<never>;
-            else handed = true;
+            if (Exit.isFailure(exit)) {
+              const interrupted = Cause.hasInterrupts(exit.cause);
+              if (failure === undefined || interrupted) failure = exit.cause as Cause.Cause<never>;
+              if (interrupted || options?.lane === undefined) stopped = true;
+              failed.add(lane);
+              waiting.delete(lane);
+            } else handed = true;
             return Queue.offer(ended, undefined);
           }),
           Effect.forkChild,
@@ -877,8 +885,8 @@ const queue = Effect.fn(function* <Row>(
       });
     const more = yield* Effect.gen(function* () {
       while (true) {
-        const late = failure !== undefined || (yield* Clock.currentTimeMillis) - started >= PASS_MS;
-        if (!late) {
+        const late = (yield* Clock.currentTimeMillis) - started >= PASS_MS;
+        if (!late && !stopped) {
           let listed = 0;
           for (const rows of waiting.values()) listed += rows.length;
           // Listed ahead only so far: rows wait in memory until their lane frees.
@@ -902,6 +910,7 @@ const queue = Effect.fn(function* <Row>(
             for (const [key, row] of page) {
               listedThrough = key;
               const lane = laneOf(row);
+              if (failed.has(lane)) continue;
               const entry = [key, row, JSON.stringify(row).length] as const;
               const rows = waiting.get(lane);
               if (rows === undefined) waiting.set(lane, [entry]);
@@ -909,10 +918,7 @@ const queue = Effect.fn(function* <Row>(
             }
           }
           for (const [lane, rows] of waiting) {
-            // A lane may have failed while the list above ran. Its failed rows
-            // are no longer waiting, so sending its next ones would skip them:
-            // the target takes the newer rows, then ignores the retry as old.
-            if (failure !== undefined || busy.size >= LANES) break;
+            if (stopped || busy.size >= LANES) break;
             if (rows.length > 0 && !busy.has(lane)) yield* send(lane);
           }
         }
@@ -920,27 +926,26 @@ const queue = Effect.fn(function* <Row>(
           yield* Queue.take(ended);
           continue;
         }
+        // A full page of failed lanes' rows: other lanes' may follow it.
+        if (!late && !stopped && lastPageFull) continue;
         // Nothing in flight: every lane is idle, so nothing is left listed.
-        return late;
+        return late && !stopped;
       }
     }).pipe(holding(lease), Effect.ensuring(lease.release));
     if (failure !== undefined) {
       if (!handed || Cause.hasInterrupts(failure)) return yield* Effect.failCause(failure);
-      // Rows went through before one failed: progress, so what failed starts
-      // its own backoff instead of taking over that of the rows before it.
       yield* Effect.logError(`Domain ${name} failed; retrying`, failure);
-      return yield* callback
+    }
+    // A new run takes the rest: at once when this one ran out of time, or as a
+    // first retry when only failed lanes are left. Rows went through, so its
+    // backoff starts over; a run that hands nothing on fails above.
+    if (more || failure !== undefined) {
+      yield* callback
         .schedule("drain", {
-          after: DRAIN_RETRY_MS,
+          after: more ? 0 : CALLBACK_RETRY_MS,
           payload: {},
           progress: yield* exclusively(advance),
         })
-        .pipe(Effect.orDie);
-    }
-    // Out of time: a new run takes the rest. Progress, so it keeps its retry budget.
-    if (more) {
-      yield* callback
-        .schedule("drain", { after: 0, payload: {}, progress: yield* exclusively(advance) })
         .pipe(Effect.orDie);
     }
   }) as Effect.Effect<void>;
@@ -957,7 +962,7 @@ const queue = Effect.fn(function* <Row>(
     onWake.pipe(
       Effect.catchCause((cause) =>
         Effect.logError(`Domain ${name} failed; retrying`, cause).pipe(
-          Effect.andThen(callback.schedule("drain", { after: DRAIN_RETRY_MS, payload: {} })),
+          Effect.andThen(callback.schedule("drain", { after: CALLBACK_RETRY_MS, payload: {} })),
           Effect.ignore,
         ),
       ),
