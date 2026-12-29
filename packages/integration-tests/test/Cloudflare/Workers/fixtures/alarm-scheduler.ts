@@ -63,6 +63,8 @@ export const makeAlarmScheduler = Effect.gen(function* () {
           return rows[0];
         },
         next: () => iterator.next(),
+        columnNames: Object.keys(rows[0] ?? {}),
+        raw: () => rows.map((row) => Object.values(row))[Symbol.iterator](),
         [Symbol.iterator]: () => iterator,
         rowsRead: scanned(query) ?? rows.length,
         rowsWritten: after - before,

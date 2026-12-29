@@ -3,6 +3,7 @@ import { describe, expect, it } from "@alchemy.run/test";
 import { CallbackError } from "alchemy/Callback";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import type { AlarmCallback, AlarmRetryPolicy } from "alchemy/Workers/Workerd/AlarmCallback";
+import * as Move from "alchemy/Workers/Workerd/DurableObjectMove";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -937,6 +938,33 @@ describe(
           fixture.seal();
           expect([rows, schedulerTables(fixture).length > 0]).toEqual([rows, kept]);
         }
+      }).pipe(Effect.scoped, Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("runs a job whose table a move writes into a running object", () =>
+      Effect.gen(function* () {
+        const source = yield* makeAlarmScheduler;
+        const from = yield* source.register("work", (_: string) => Effect.void);
+        source.seal();
+        yield* from.schedule("a", { after: "1 second", payload: "moved" });
+
+        const target = yield* makeAlarmScheduler;
+        const delivered: Array<string> = [];
+        const callback = yield* target.register("work", (payload: string) =>
+          Effect.sync(() => void delivered.push(payload)),
+        );
+        target.seal();
+        // It has looked, and found no tables.
+        expect(yield* callback.getStatus("a")).toBeUndefined();
+        for (let at: Move.SqlCursor | null = null; ;) {
+          const page: Move.SqlPage = yield* Move.sqlPage(source.raw.storage, at);
+          yield* Move.putSql(target.raw.storage, page);
+          if (page.next === null) break;
+          at = page.next;
+        }
+        yield* Move.rearm(target.raw.storage, null);
+        yield* target.fire;
+        expect(delivered).toEqual(["moved"]);
       }).pipe(Effect.scoped, Effect.provide(RuntimeContext.phantom)),
     );
 

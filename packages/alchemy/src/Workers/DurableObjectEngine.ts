@@ -397,24 +397,24 @@ const executionObject = <State>(
         (rows) => rows.length > 0,
       );
       /**
-       * Whether the tables are there: an object only asked about has none.
-       * Read again when a transaction, which may have created them, fails.
+       * The tables read as there: an object only asked about has none. Never
+       * that they are absent, as they can come from elsewhere while this
+       * instance lives: a Domain's layout change moves an execution's storage
+       * into it. Read again when a transaction, which may have created them,
+       * fails.
        */
-      let opened = yield* hasTables;
+      let opened = false;
       /** Create what an execution under way needs. Call in the transaction that writes to it. */
       const open = Effect.suspend(() => {
         opened = true;
         return query(`${EXECUTION}${JOURNAL}`);
       });
 
-      const readExecution = Effect.suspend(() =>
-        opened
-          ? Effect.map(
-              query<ExecutionRow>("SELECT * FROM workflow_execution"),
-              (rows): ExecutionRow | undefined => rows[0],
-            )
-          : Effect.undefined,
-      );
+      const readExecution: Effect.Effect<ExecutionRow | undefined> = Effect.gen(function* () {
+        if (!opened) opened = yield* hasTables;
+        if (!opened) return undefined;
+        return (yield* query<ExecutionRow>("SELECT * FROM workflow_execution"))[0];
+      });
       /** Drop the journal of an execution that has its result: nothing replays it again. */
       const dropJournal = query(
         JOURNAL_TABLES.map((table) => `DROP TABLE IF EXISTS ${table};`).join("\n"),

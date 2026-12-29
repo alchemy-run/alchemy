@@ -260,6 +260,22 @@ describe(
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );
 
+    // A Domain's layout change copies an execution's tables into an object that is running.
+    it.effect("an execution whose storage arrives after its object started is found", () =>
+      Effect.gen(function* () {
+        const moved = yield* makeExecution();
+        const id = yield* Once.executionId({ id: "n", wait: false });
+        expect(yield* moved.poll(id)).toEqual(Option.none());
+        const { db } = moved.fixture;
+        db.exec(EARLIER_TABLES);
+        db.query("INSERT INTO workflow_execution (id, execution_id, payload) VALUES (1, ?, ?)").run(
+          id,
+          JSON.stringify({ id: "n", wait: false }),
+        );
+        expect(yield* moved.poll(id)).toEqual(Option.some(Workflow.Suspended.make({})));
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
     it.effect("an execution an earlier engine finished gives up its journal", () =>
       Effect.gen(function* () {
         const earlier = yield* makeExecution();
