@@ -727,7 +727,8 @@ pub enum Expr {
     Member(Box<Expr>, Sym),
     Index(Box<Expr>, Box<Expr>),
     Call(Box<Expr>, Vec<Expr>, u32),
-    New(Sym, Vec<Expr>),
+    /// `new Class(…)`, and the line it is written on.
+    New(Sym, Vec<Expr>, u32),
     Function(Arc<Function>),
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),

@@ -1191,6 +1191,8 @@ pub fn not_run(said: &str) -> crate::model::NotRun {
         .or_else(|| code.strip_prefix("an expression the engine does not run: "))
     {
         table(&["syntax"], form)
+    } else if code.starts_with("new ") && code.contains(") throws: ") {
+        Some("refuse the input before it is made, or have its schema allow it".to_string())
     } else {
         code.split_once(": write ")
             .map(|(_, instead)| format!("write {instead}"))

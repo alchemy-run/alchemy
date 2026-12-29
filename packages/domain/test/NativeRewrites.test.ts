@@ -21,7 +21,7 @@ const check = (file: URL, model: string) =>
     });
     expect(report.refuted ?? []).toEqual([]);
     // A rewrite that makes an event its schema refuses throws, and is said to.
-    const thrown = "its schema does not allow, which throws";
+    const thrown = ") throws: ";
     expect((report.unread ?? []).filter((one) => !JSON.stringify(one).includes(thrown))).toEqual(
       [],
     );
@@ -94,8 +94,11 @@ export class BoxesApi extends Domain.Api("BoxesApi", {
         cache: false,
       });
       expect(report.rules.map((rule) => rule.standing)).toEqual(["checked"]);
-      expect(JSON.stringify(report.unread)).toContain(
-        "a Took its schema does not allow, which throws",
+      expect((report.unread ?? []).join("\n")).toContain(
+        "Overfull.model.ts:15: new Took({ n: 5 }) throws: `n` is 5, and its schema allows only a whole number from 1 to 4",
+      );
+      expect(report.notRun?.[0]?.instead).toBe(
+        "refuse the input before it is made, or have its schema allow it",
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,

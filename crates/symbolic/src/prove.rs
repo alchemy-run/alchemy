@@ -3471,7 +3471,8 @@ impl<'m> Run<'m> {
                 | Expr::Or(a, b)
                 | Expr::Coalesce(a, b) => line_of(a).or_else(|| line_of(b)),
                 Expr::Cond(a, b, c) => line_of(a).or_else(|| line_of(b)).or_else(|| line_of(c)),
-                Expr::Template(_, parts) | Expr::New(_, parts) => parts.iter().find_map(line_of),
+                Expr::New(_, _, line) => Some(*line),
+                Expr::Template(_, parts) => parts.iter().find_map(line_of),
                 Expr::Array(items) => items.iter().find_map(|item| match item {
                     Item::One(expr) | Item::Spread(expr) => line_of(expr),
                 }),
@@ -3516,7 +3517,7 @@ impl<'m> Run<'m> {
             Expr::Template(..) => "a text written with `${…}`".to_string(),
             Expr::Array(_) => "a list written out".to_string(),
             Expr::Object(_) => "an object written out".to_string(),
-            Expr::New(class, _) => format!("`new {}(…)`", names.text(*class)),
+            Expr::New(class, ..) => format!("`new {}(…)`", names.text(*class)),
             Expr::Cond(..) => "`a ? b : c`".to_string(),
             Expr::And(..) => "`&&`".to_string(),
             Expr::Or(..) => "`||`".to_string(),
@@ -3782,7 +3783,7 @@ impl<'m> Run<'m> {
                 }
                 self.call(&callee, values, *line)
             }
-            Expr::New(class, args) => {
+            Expr::New(class, args, _) => {
                 let given = match args.first() {
                     Some(arg) => Some(self.expr(arg, scope)?),
                     None => None,
@@ -5169,7 +5170,7 @@ fn free(function: &Function) -> Vec<Sym> {
                         }
                     }
                 }
-                Expr::New(_, args) => {
+                Expr::New(_, args, _) => {
                     for arg in args {
                         self.expr(arg);
                     }
@@ -10914,7 +10915,7 @@ pub(crate) fn mentions(expr: &Expr, name: Sym) -> bool {
     match expr {
         Expr::Lit(_) | Expr::Unread(..) => false,
         Expr::Var(named, _) => *named == name,
-        Expr::New(class, args) => *class == name || args.iter().any(|arg| mentions(arg, name)),
+        Expr::New(class, args, _) => *class == name || args.iter().any(|arg| mentions(arg, name)),
         Expr::Member(object, _) => mentions(object, name),
         Expr::Index(object, index) => mentions(object, name) || mentions(index, name),
         Expr::Call(callee, args, _) => mentions(callee, name) || args.iter().any(|arg| mentions(arg, name)),
@@ -16599,7 +16600,7 @@ pub fn lists_read(rule: &Value) -> Option<Vec<Sym>> {
                 }
                 object => read(object, model, out),
             },
-            Expr::New(_, args) => args.iter().all(|arg| read(arg, model, out)),
+            Expr::New(_, args, _) => args.iter().all(|arg| read(arg, model, out)),
             Expr::Index(object, index) => read(object, model, out) && read(index, model, out),
             Expr::Call(callee, args, _) => {
                 read(callee, model, out) && args.iter().all(|arg| read(arg, model, out))
@@ -16926,7 +16927,7 @@ fn signalled(model: &Model) -> Vec<Arc<str>> {
     fn given(expr: &Expr, names: &Names, out: &mut Vec<Arc<str>>) {
         match expr {
             Expr::Lit(_) | Expr::Unread(..) | Expr::Var(..) => {}
-            Expr::New(_, args) => args.iter().for_each(|arg| given(arg, names, out)),
+            Expr::New(_, args, _) => args.iter().for_each(|arg| given(arg, names, out)),
             Expr::Member(object, _) => given(object, names, out),
             Expr::Index(object, index) => {
                 given(object, names, out);
