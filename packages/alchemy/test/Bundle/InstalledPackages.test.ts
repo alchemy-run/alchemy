@@ -859,6 +859,23 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
           ].join("\n"),
         },
         {
+          name: "nub.lock",
+          content: [
+            "lockfileVersion: '9.0'",
+            "importers:",
+            "  .:",
+            "    dependencies:",
+            "      sharp:",
+            "        specifier: ^0.34.0",
+            "        version: 0.34.5",
+            "snapshots:",
+            "  sharp@0.34.5:",
+            "    dependencies:",
+            "      semver: 7.7.3",
+            "  semver@7.7.3: {}",
+          ].join("\n"),
+        },
+        {
           // pnpm 12: pnpm's own environment lock document, then the project
           // lockfile as a second YAML document.
           name: "pnpm-lock.yaml",
@@ -1146,6 +1163,117 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
     ).pipe(Effect.provide(NodeServices.layer));
   });
 
+  // Nub locks an alias this way too when a real package has its name and version.
+  for (const lockfileName of ["pnpm-lock.yaml", "nub.lock"]) {
+    it.effect(`pins the package behind a pnpm-style alias from ${lockfileName}`, () =>
+      withLockfileFixture(
+        {
+          prefix: "alchemy-external-pnpm-lock-alias-",
+          packageJson: {
+            dependencies: {
+              alias: "npm:@scope/real@^1.0.0",
+              fork: "github:acme/real",
+              parent: "^1.0.0",
+            },
+          },
+          lockfileName,
+          lockfileContent: [
+            "lockfileVersion: '9.0'",
+            "importers:",
+            "  .:",
+            "    dependencies:",
+            "      alias:",
+            "        specifier: npm:@scope/real@^1.0.0",
+            "        version: '@scope/real@1.2.3(peer@3.0.0)'",
+            "      fork:",
+            "        specifier: github:acme/real",
+            "        version: real@https://codeload.github.com/acme/real/tar.gz/abc",
+            "      parent:",
+            "        specifier: ^1.0.0",
+            "        version: 1.0.0",
+            "snapshots:",
+            "  '@scope/real@1.2.3(peer@3.0.0)':",
+            "    dependencies:",
+            "      peer: 3.0.0",
+            "  leaf@2.4.0:",
+            "    dependencies:",
+            "      deep: 5.0.0",
+            "  deep@5.0.0: {}",
+            "  parent@1.0.0:",
+            "    dependencies:",
+            "      leaf-cjs: leaf@2.4.0",
+            "  peer@3.0.0: {}",
+            "  real@https://codeload.github.com/acme/real/tar.gz/abc: {}",
+          ].join("\n"),
+        },
+        ({ cwd }) =>
+          Effect.gen(function* () {
+            const identity = yield* resolvePackageInstallIdentity({
+              cwd,
+              requested: { alias: "*", fork: "*", parent: "*" },
+            });
+            expect(identity.resolved).toEqual({
+              alias: "npm:@scope/real@1.2.3",
+              fork: "real@https://codeload.github.com/acme/real/tar.gz/abc",
+              parent: "1.0.0",
+            });
+            expect(identity.overrides).toEqual({
+              "@scope/real@1.2.3": { peer: "3.0.0" },
+              "parent@1.0.0": { "leaf-cjs": "npm:leaf@2.4.0", deep: "5.0.0" },
+            });
+          }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+    );
+  }
+
+  it.effect("pins the package behind an alias from nub.lock", () =>
+    withLockfileFixture(
+      {
+        prefix: "alchemy-external-nub-lock-alias-",
+        packageJson: { dependencies: { alias: "npm:real@^1.0.0", parent: "^1.0.0" } },
+        lockfileName: "nub.lock",
+        lockfileContent: [
+          "lockfileVersion: '9.0'",
+          "importers:",
+          "  .:",
+          "    dependencies:",
+          "      alias:",
+          "        specifier: npm:real@^1.0.0",
+          "        version: 1.2.3",
+          "      parent:",
+          "        specifier: ^1.0.0",
+          "        version: 1.0.0",
+          "packages:",
+          "  alias@1.2.3:",
+          "    aliasOf: real",
+          "  leaf-cjs@2.4.0:",
+          "    aliasOf: leaf",
+          "  parent@1.0.0: {}",
+          "snapshots:",
+          "  alias@1.2.3:",
+          "    dependencies:",
+          "      leaf-cjs: 2.4.0",
+          "  leaf-cjs@2.4.0: {}",
+          "  parent@1.0.0:",
+          "    dependencies:",
+          "      leaf-cjs: 2.4.0",
+        ].join("\n"),
+      },
+      ({ cwd }) =>
+        Effect.gen(function* () {
+          const identity = yield* resolvePackageInstallIdentity({
+            cwd,
+            requested: { alias: "*", parent: "*" },
+          });
+          expect(identity.resolved).toEqual({ alias: "npm:real@1.2.3", parent: "1.0.0" });
+          expect(identity.overrides).toEqual({
+            "real@1.2.3": { "leaf-cjs": "npm:leaf@2.4.0" },
+            "parent@1.0.0": { "leaf-cjs": "npm:leaf@2.4.0" },
+          });
+        }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("disambiguates pnpm peer-variant resolutions without failing", () =>
     withLockfileFixture(
       {
@@ -1227,7 +1355,12 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
   it.effect("includes package-manager lockfiles in the external package identity", () =>
     Effect.gen(function* () {
       const lockfileContent = (
-        lockfileName: "bun.lock" | "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock",
+        lockfileName:
+          | "bun.lock"
+          | "nub.lock"
+          | "package-lock.json"
+          | "pnpm-lock.yaml"
+          | "yarn.lock",
         version: string,
       ) => {
         switch (lockfileName) {
@@ -1245,6 +1378,7 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
                 "node_modules/sharp": { version },
               },
             });
+          case "nub.lock":
           case "pnpm-lock.yaml":
             return [
               "lockfileVersion: '9.0'",
@@ -1264,6 +1398,7 @@ describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
 
       for (const lockfileName of [
         "bun.lock",
+        "nub.lock",
         "package-lock.json",
         "pnpm-lock.yaml",
         "yarn.lock",

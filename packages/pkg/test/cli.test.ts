@@ -475,6 +475,7 @@ describe("partial publication", () => {
   test("shared build inputs and configured prefixes select everything", () => {
     for (const file of [
       "pnpm-lock.yaml",
+      "nub.lock",
       "package.json",
       ".github/workflows/pkg.yml",
       "scripts/build.ts",

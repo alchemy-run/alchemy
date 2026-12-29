@@ -1,5 +1,6 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { exec } from "alchemy/Util/exec";
+import { lockfileNames } from "alchemy/Util/Lockfile";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -138,12 +139,8 @@ export interface WorkspacePackage {
 /** Shared inputs that invalidate every configured package. */
 export const REBUILD_ALL_PATHS = [
   "package.json",
-  "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  "package-lock.json",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
+  ...lockfileNames,
   "tsconfig.json",
   "tsconfig.base.json",
   "turbo.json",

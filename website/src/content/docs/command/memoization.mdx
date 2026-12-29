@@ -40,8 +40,9 @@ By default, every non-gitignored file under `cwd`: `include`
 defaults to `["**/*"]`, and `exclude` defaults to the `.gitignore`
 rules collected from `cwd` up to the repository root, plus
 `**/.git/**`. The nearest package-manager lockfile (`bun.lock`,
-`package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`, found by
-walking upward — so a monorepo-root lockfile counts) is hashed too.
+`nub.lock`, `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`,
+found by walking upward — so a monorepo-root lockfile counts) is
+hashed too.
 Narrow the scope with explicit globs when the default is too broad:
 
 ```typescript

@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import type * as rolldown from "rolldown";
 import { parseAllDocuments, parse as parseYaml } from "yaml";
 import { exec } from "../Util/exec.ts";
+import { lockfileNames } from "../Util/Lockfile.ts";
 import { sha256, sha256Object } from "../Util/sha256.ts";
 import { BundleError } from "./Bundle.ts";
 
@@ -102,14 +103,6 @@ const builtins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]
 const symbolicLinkMode = fsConstants.S_IFLNK | 0o777;
 
 const incompatibleVersionPrefixes = ["workspace:", "file:", "link:", "portal:", "patch:"] as const;
-
-const lockfileNames = [
-  "bun.lock",
-  "bun.lockb",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-] as const;
 
 /**
  * Parses a module specifier into its package root, or `undefined` when the
@@ -757,6 +750,7 @@ const parseLockedInstallPlan = (options: LockParseOptions): PackageInstallPlan =
   switch (options.name) {
     case "package-lock.json":
       return parsePackageLock(options);
+    case "nub.lock":
     case "pnpm-lock.yaml":
       return parsePnpmLock(options);
     case "bun.lock":
@@ -875,8 +869,21 @@ const parsePnpmLock = (options: {
     asRecord(importers?.[importerKey]) ?? (importerKey === "." ? lockfile : undefined);
   const resolved = { ...options.resolved };
   const overrides: MutablePackageOverrides = {};
-  const packages = asRecord(lockfile?.snapshots) ?? asRecord(lockfile?.packages) ?? {};
+  const metadata = asRecord(lockfile?.packages) ?? {};
+  const packages = asRecord(lockfile?.snapshots) ?? metadata;
   const roots: Array<LockedGraphRoot<string>> = [];
+  // `nub.lock` is pnpm's v9 format, except that an npm alias is locked under
+  // the alias's own name, with the package it stands for in `aliasOf`.
+  const actualName = (name: string, version: string) =>
+    stringValue(asRecord(metadata[`${name}@${version}`])?.aliasOf) ?? name;
+  const lockedSpec = (name: string, rawVersion: string | undefined) => {
+    const alias = findPnpmAlias(packages, rawVersion);
+    if (alias !== undefined) return lockedInstallSpec(name, alias.name, alias.version);
+    const version = pnpmInstallSpec(name, rawVersion);
+    return version === undefined
+      ? undefined
+      : lockedInstallSpec(name, actualName(name, version), version);
+  };
 
   for (const packageName of options.candidates) {
     const entry = dependencyEntry(importer, packageName);
@@ -887,7 +894,7 @@ const parsePnpmLock = (options: {
       continue;
     }
     const rawVersion = typeof entry === "string" ? entry : stringValue(record?.version);
-    const installSpec = pnpmInstallSpec(packageName, rawVersion);
+    const installSpec = lockedSpec(packageName, rawVersion);
     if (installSpec !== undefined) {
       resolved[packageName] = installSpec;
       const packageKey = findPnpmPackageKey(packages, packageName, rawVersion);
@@ -895,7 +902,7 @@ const parsePnpmLock = (options: {
       if (packageKey !== undefined && root !== undefined) {
         roots.push({
           node: packageKey,
-          rootSelector: `${root.name}@${root.version}`,
+          rootSelector: `${actualName(root.name, root.version)}@${root.version}`,
         });
       }
     }
@@ -916,7 +923,7 @@ const parsePnpmLock = (options: {
             typeof dependencyEntryValue === "string"
               ? dependencyEntryValue
               : stringValue(asRecord(dependencyEntryValue)?.version);
-          const installSpec = pnpmInstallSpec(dependencyName, rawVersion);
+          const installSpec = lockedSpec(dependencyName, rawVersion);
           if (installSpec === undefined) return [];
           const childKey = findPnpmPackageKey(packages, dependencyName, rawVersion);
           return [{ dependencyName, installSpec, node: childKey }];
@@ -1158,12 +1165,22 @@ const pnpmInstallSpec = (
   return version;
 };
 
+/**
+ * The package an alias stands for: pnpm locks the alias at that package's key,
+ * `semver@6.3.0`. A key with a URL isn't one, as npm only aliases registry packages.
+ */
+const findPnpmAlias = (packages: JsonRecord, rawVersion: string | undefined) =>
+  rawVersion === undefined || /^[^(]*:/.test(rawVersion) || packages[rawVersion] === undefined
+    ? undefined
+    : parsePnpmPackageKey(rawVersion);
+
 const findPnpmPackageKey = (
   packages: JsonRecord,
   dependencyName: string,
   rawVersion: string | undefined,
 ): string | undefined => {
   if (rawVersion === undefined) return undefined;
+  if (findPnpmAlias(packages, rawVersion) !== undefined) return rawVersion;
   let version = rawVersion.startsWith("/") ? rawVersion.slice(1) : rawVersion;
   let actualName = dependencyName;
   if (version.startsWith("npm:")) {

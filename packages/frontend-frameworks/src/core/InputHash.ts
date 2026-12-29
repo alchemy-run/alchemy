@@ -8,6 +8,7 @@ import {
   type WalkEntryType,
 } from "@alchemy.run/node-utils/ignore-rules";
 import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
+import { lockfileNames } from "alchemy/Util/Lockfile";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -64,14 +65,6 @@ export const sha256Object = (value: unknown): Effect.Effect<string> =>
 export const packageVersion: Effect.Effect<string> = Effect.promise(
   () => import("../../package.json", { with: { type: "json" } }),
 ).pipe(Effect.map((pkg) => pkg.default.version));
-
-const LOCKFILE_NAMES = [
-  "bun.lock",
-  "bun.lockb",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-];
 
 const isNotFound = (error: PlatformError) => error.reason._tag === "NotFound";
 
@@ -232,7 +225,7 @@ const hashDirectory = Effect.fn(function* (
     return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
   });
   if (memo?.lockfile ?? !(memo?.include || memo?.exclude)) {
-    const lockfile = yield* findUp(rootDir, LOCKFILE_NAMES);
+    const lockfile = yield* findUp(rootDir, lockfileNames);
     if (lockfile !== undefined) {
       const relative = path.relative(rootDir, lockfile).replaceAll("\\", "/");
       if (!files.includes(relative)) files.push(relative);
