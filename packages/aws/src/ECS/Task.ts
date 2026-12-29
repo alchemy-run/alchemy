@@ -734,33 +734,77 @@ export const createTaskRoleIfNotExists = Effect.fn(function* ({
 });
 
 /**
- * Ensure the ECS execution role exists with the standard execution policy
- * (plus any additional managed policies) attached.
+ * Converge a task-owned role's managed policies on `desired`: attach the ones
+ * the role lacks, and detach the ones the previous deploy declared
+ * (`previous`) that are no longer desired. Policies the resource never
+ * declared are left alone, so attachments made outside alchemy survive.
+ *
+ * `previous` is the last committed props, so an ARN attached by a deploy that
+ * then failed, and was removed before the next successful one, stays attached
+ * until the resource is deleted.
+ */
+export const syncRoleManagedPolicies = Effect.fn(function* ({
+  roleName,
+  desired,
+  previous,
+}: {
+  roleName: string;
+  desired: ReadonlyArray<string>;
+  previous: ReadonlyArray<string>;
+}) {
+  if (desired.length === 0 && previous.length === 0) return;
+  const attached = yield* iam.listAttachedRolePolicies.items({ RoleName: roleName }).pipe(
+    Stream.runCollect,
+    Effect.map((policies) => new Set(Array.from(policies, (policy) => policy.PolicyArn))),
+  );
+  const wanted = new Set(desired);
+  // A `LimitExceededException` means the policy was NOT attached, so it fails
+  // the deploy rather than shipping a role missing its declared permissions.
+  yield* Effect.forEach(
+    [...wanted].filter((policyArn) => !attached.has(policyArn)),
+    (policyArn) => iam.attachRolePolicy({ RoleName: roleName, PolicyArn: policyArn }),
+    { concurrency: "unbounded", discard: true },
+  );
+  yield* Effect.forEach(
+    previous.filter((policyArn) => attached.has(policyArn) && !wanted.has(policyArn)),
+    (policyArn) =>
+      iam
+        .detachRolePolicy({ RoleName: roleName, PolicyArn: policyArn })
+        .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
+    { concurrency: "unbounded", discard: true },
+  );
+});
+
+/**
+ * Ensure the ECS execution role exists and carries the standard execution
+ * policy plus `managedPolicyArns`. Pass the known `roleArn` to skip the
+ * create; the policy sync runs either way, so changes to the list reach a
+ * role that already exists.
  */
 export const ensureTaskExecutionRole = Effect.fn(function* ({
   id,
   roleName,
+  roleArn,
   managedPolicyArns,
+  previousManagedPolicyArns,
 }: {
   id: string;
   roleName: string;
-  managedPolicyArns?: string[];
+  roleArn?: string;
+  managedPolicyArns?: ReadonlyArray<string>;
+  previousManagedPolicyArns?: ReadonlyArray<string>;
 }) {
-  const roleArn = yield* createTaskRoleIfNotExists({ id, roleName });
+  const executionRoleArn = roleArn ?? (yield* createTaskRoleIfNotExists({ id, roleName }));
   const { partition } = yield* AWSEnvironment.current;
-  const policies = [
-    managedPolicyArn(partition, "service-role/AmazonECSTaskExecutionRolePolicy"),
-    ...(managedPolicyArns ?? []),
-  ];
-  for (const policyArn of policies) {
-    yield* iam
-      .attachRolePolicy({
-        RoleName: roleName,
-        PolicyArn: policyArn,
-      })
-      .pipe(Effect.catchTag("LimitExceededException", () => Effect.void));
-  }
-  return roleArn;
+  yield* syncRoleManagedPolicies({
+    roleName,
+    desired: [
+      managedPolicyArn(partition, "service-role/AmazonECSTaskExecutionRolePolicy"),
+      ...(managedPolicyArns ?? []),
+    ],
+    previous: previousManagedPolicyArns ?? [],
+  });
+  return executionRoleArn;
 });
 
 /** Inline policy granting the execution role read access to `environmentFiles`. */
@@ -1458,7 +1502,7 @@ export const TaskProvider = () =>
               output.port,
           };
         }),
-        reconcile: Effect.fn(function* ({ id, news: declared, bindings, output, session }) {
+        reconcile: Effect.fn(function* ({ id, news: declared, olds, bindings, output, session }) {
           const mountCapabilities = yield* taskMountCapabilities(id, declared, bindings);
           const news = withMountInstall(declared, mountCapabilities);
           // Prefer the deployed name: regenerating would target a different
@@ -1483,22 +1527,18 @@ export const TaskProvider = () =>
           const taskRoleArn =
             output?.taskRoleArn ??
             (yield* createTaskRoleIfNotExists({ id, roleName: taskRoleName }));
-          const executionRoleArn =
-            output?.executionRoleArn ??
-            (yield* ensureTaskExecutionRole({
-              id,
-              roleName: executionRoleName,
-              managedPolicyArns: news.executionRoleManagedPolicyArns,
-            }));
-
-          for (const policyArn of news.taskRoleManagedPolicyArns ?? []) {
-            yield* iam
-              .attachRolePolicy({
-                RoleName: taskRoleName,
-                PolicyArn: policyArn,
-              })
-              .pipe(Effect.catchTag("LimitExceededException", () => Effect.void));
-          }
+          const executionRoleArn = yield* ensureTaskExecutionRole({
+            id,
+            roleName: executionRoleName,
+            roleArn: output?.executionRoleArn,
+            managedPolicyArns: news.executionRoleManagedPolicyArns,
+            previousManagedPolicyArns: olds?.executionRoleManagedPolicyArns,
+          });
+          yield* syncRoleManagedPolicies({
+            roleName: taskRoleName,
+            desired: news.taskRoleManagedPolicyArns ?? [],
+            previous: olds?.taskRoleManagedPolicyArns ?? [],
+          });
 
           // Environment files: the execution role reads the referenced S3
           // objects at task start.

@@ -819,6 +819,90 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:ecs", "provider:aws:iam", "live"], timeout: 240_000 },
 );
 
+// Regression: `executionRoleManagedPolicyArns` used to be attached only when
+// the execution role was created, so an ARN added later never reached the
+// role, and an ARN removed from either list was never detached. Change both
+// lists across deploys and verify the attached policies out of band.
+test.provider(
+  "syncs managed policy lists on update (image form)",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const ecsExecutionPolicy =
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy";
+      const policyA = "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess";
+      const policyB = "arn:aws:iam::aws:policy/AmazonSQSReadOnlyAccess";
+
+      const deployService = (props: {
+        executionRoleManagedPolicyArns: string[];
+        taskRoleManagedPolicyArns: string[];
+      }) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const cluster = yield* Cluster("ManagedPolicySyncCluster", {
+              clusterName: "alchemy-test-ecs-service-managed-policy-sync",
+            });
+            return yield* Service("ManagedPolicySyncService", {
+              cluster,
+              image: "busybox:stable",
+              command: ["sh", "-c", "while true; do sleep 30; done"],
+              port: 80,
+              desiredCount: 0,
+              ...props,
+            });
+          }),
+        );
+
+      const listAttachedArns = (roleName: string) =>
+        iam
+          .listAttachedRolePolicies({ RoleName: roleName })
+          .pipe(Effect.map((r) => (r.AttachedPolicies ?? []).map((p) => p.PolicyArn).sort()));
+
+      const created = yield* deployService({
+        executionRoleManagedPolicyArns: [policyA],
+        taskRoleManagedPolicyArns: [policyA],
+      });
+      const { taskRoleName, executionRoleName } = created;
+      if (!taskRoleName || !executionRoleName) {
+        return yield* Effect.die(new Error("image-form service returned no role names"));
+      }
+      expect(yield* listAttachedArns(executionRoleName)).toEqual(
+        [ecsExecutionPolicy, policyA].sort(),
+      );
+      expect(yield* listAttachedArns(taskRoleName)).toEqual([policyA]);
+
+      // Add B to the existing execution role, swap A for B on the task role.
+      yield* deployService({
+        executionRoleManagedPolicyArns: [policyA, policyB],
+        taskRoleManagedPolicyArns: [policyB],
+      });
+      expect(yield* listAttachedArns(executionRoleName)).toEqual(
+        [ecsExecutionPolicy, policyA, policyB].sort(),
+      );
+      expect(yield* listAttachedArns(taskRoleName)).toEqual([policyB]);
+
+      // Removing every declared ARN keeps the standard execution policy.
+      yield* deployService({
+        executionRoleManagedPolicyArns: [],
+        taskRoleManagedPolicyArns: [],
+      });
+      expect(yield* listAttachedArns(executionRoleName)).toEqual([ecsExecutionPolicy]);
+      expect(yield* listAttachedArns(taskRoleName)).toEqual([]);
+
+      yield* stack.destroy();
+
+      for (const roleName of [taskRoleName, executionRoleName]) {
+        const roleGone = yield* iam.getRole({ RoleName: roleName }).pipe(
+          Effect.map(() => false),
+          Effect.catchTag("NoSuchEntityException", () => Effect.succeed(true)),
+        );
+        expect(roleGone).toBe(true);
+      }
+    }),
+  { tags: ["provider:aws", "provider:aws:ecs", "provider:aws:iam", "live"], timeout: 300_000 },
+);
+
 // A deploy that creates the service but fails while waiting for it to
 // stabilize saves no attributes. Destroying the stack must still remove the
 // task definition, roles and log group the service created for itself.
