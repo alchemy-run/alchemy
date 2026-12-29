@@ -36,8 +36,8 @@ import {
   type DurableFunctionInitServices,
   type DurableFunctionProps,
 } from "./DurableFunction.ts";
-import { durableFunctionPolicyStatements } from "./DurablePolicy.ts";
 import { Function } from "./Function.ts";
+import { durableExecutionStatements } from "./internal.ts";
 import { qualifierOf } from "./QualifiedArn.ts";
 
 type WorkflowNames<W> = W extends Workflow.Workflow<infer Name, any, any, any> ? Name : never;
@@ -215,13 +215,8 @@ export const DurableFunctionEngine = <
     for (const host of hosts) {
       const fn = yield* host;
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        // The engine invokes the host and manages its durable executions; the
-        // host's own role holds the checkpoint and callback-heartbeat permissions.
         yield* bind`AWS.Lambda.DurableFunctionEngine(${fn})`({
-          policyStatements: durableFunctionPolicyStatements(fn.functionArn, {
-            invoke: true,
-            manage: true,
-          }),
+          policyStatements: durableExecutionStatements(fn.functionArn),
         });
       }
       const functionName = yield* fn.functionName;

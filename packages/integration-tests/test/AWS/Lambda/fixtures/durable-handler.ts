@@ -2,6 +2,7 @@ import * as Lambda from "@alchemy.run/aws/Lambda";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "durable-handler.ts");
@@ -30,7 +31,61 @@ export default DurableFlow.make(
     timeout: Duration.seconds(60),
   },
   Effect.gen(function* () {
-    return Effect.fn(function* (input: { orderId: string }) {
+    const self = yield* Lambda.DurableFunctionScope;
+
+    /**
+     * Every handle method, called from inside the function with its own role: on
+     * an execution it starts, and on `foreignArn`, another function's.
+     */
+    const manage = Effect.fn(function* (name: string, foreignArn: string) {
+      const executionArn = yield* Lambda.Durable.step(
+        "start",
+        Effect.gen(function* () {
+          yield* self.start({ name, params: { orderId: name, hold: true } });
+          const { DurableExecutions } = yield* self.list({ name }).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: (page) => (page.DurableExecutions?.length ?? 0) > 0,
+              times: 20,
+            }),
+          );
+          return DurableExecutions![0]!.DurableExecutionArn;
+        }).pipe(Effect.orDie),
+      );
+      const stopped = yield* Lambda.Durable.step(
+        "stop",
+        Effect.gen(function* () {
+          yield* self.stop(executionArn);
+          return (yield* self.get(executionArn)).Status;
+        }).pipe(Effect.orDie),
+      );
+      const approval = yield* Lambda.Durable.waitForCallback<unknown>(
+        "approval",
+        (callbackId) =>
+          self
+            .sendCallbackHeartbeat(callbackId)
+            .pipe(Effect.andThen(self.sendCallbackSuccess(callbackId, { ok: true })), Effect.orDie),
+        { timeout: "2 minutes", heartbeatTimeout: "1 minute" },
+      );
+      const foreign = yield* Lambda.Durable.step(
+        "foreign",
+        Effect.all({
+          get: self.get(foreignArn).pipe(
+            Effect.as("allowed"),
+            Effect.catch((error) => Effect.succeed(error._tag)),
+          ),
+          stop: self.stop(foreignArn).pipe(
+            Effect.as("allowed"),
+            Effect.catch((error) => Effect.succeed(error._tag)),
+          ),
+        }),
+      );
+      return { stopped, approval, foreign };
+    });
+
+    return Effect.fn(function* (input: { orderId: string; hold?: boolean; foreignArn?: string }) {
+      if (input.hold) yield* Lambda.Durable.sleep("hold", "10 minutes");
+      if (input.foreignArn) return yield* manage(`${input.orderId}-child`, input.foreignArn);
       const reserved = yield* Lambda.Durable.step(
         "reserve",
         Effect.succeed({ orderId: input.orderId, reserved: true }),

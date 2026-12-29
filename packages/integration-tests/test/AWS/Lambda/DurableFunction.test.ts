@@ -3,7 +3,6 @@ import { encodeDurableEnvelope } from "@alchemy.run/aws/Lambda/DurableBridge";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
-import * as iam from "@distilled.cloud/aws/iam";
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -15,44 +14,6 @@ import DurableFlowLive, { DurableFlow } from "./fixtures/durable-handler";
 const testOptions = { providers: AWS.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 const sharedStack = Core.scratchStack(testOptions, "LambdaDurable");
-
-interface InlinePolicyStatement {
-  Effect: string;
-  Action?: string | string[];
-  Resource?: string | string[];
-}
-
-const inlinePolicyStatements = (roleName: string) =>
-  Effect.gen(function* () {
-    const { PolicyNames } = yield* iam.listRolePolicies({ RoleName: roleName });
-    const policies = yield* Effect.forEach(
-      PolicyNames.filter((name) => name !== "AlchemyDenyLogGroupCreate"),
-      (PolicyName) => iam.getRolePolicy({ RoleName: roleName, PolicyName }),
-    );
-    return policies.flatMap((policy) => {
-      const parsed = JSON.parse(decodeURIComponent(policy.PolicyDocument)) as {
-        Statement?: InlinePolicyStatement | InlinePolicyStatement[];
-      };
-      return parsed.Statement === undefined
-        ? []
-        : Array.isArray(parsed.Statement)
-          ? parsed.Statement
-          : [parsed.Statement];
-    });
-  });
-
-const durableGrants = (statements: InlinePolicyStatement[], actions: ReadonlySet<string>) =>
-  statements
-    .filter((statement) => statement.Effect === "Allow")
-    .flatMap((statement) => {
-      const statementActions =
-        typeof statement.Action === "string" ? [statement.Action] : (statement.Action ?? []);
-      const statementResources =
-        typeof statement.Resource === "string" ? [statement.Resource] : (statement.Resource ?? []);
-      return statementActions
-        .filter((action) => actions.has(action))
-        .flatMap((action) => statementResources.map((resource) => ({ action, resource })));
-    });
 
 describe(
   "Lambda DurableFunction",
@@ -84,7 +45,6 @@ describe(
     describe("lifecycle", () => {
       let functionName: string;
       let functionArn: string;
-      let roleName: string;
       let qualifier: string;
 
       beforeAll(
@@ -105,18 +65,14 @@ describe(
               return {
                 functionName: flow.functionName,
                 functionArn: flow.functionArn,
-                roleName: flow.function.roleName,
                 qualifier: live.aliasName,
               };
             }).pipe(Effect.provide(DurableFlowLive)),
           );
           functionName = outputs.functionName;
           functionArn = outputs.functionArn;
-          roleName = outputs.roleName;
           qualifier = outputs.qualifier;
           expect(functionName).toBeTruthy();
-          expect(functionArn).toBeTruthy();
-          expect(roleName).toBeTruthy();
           expect(qualifier).toBe("live");
         }),
         // ~35s in isolation, but the deploy bundles + npm-vendors the Durable
@@ -184,52 +140,42 @@ describe(
         { timeout: 150_000 },
       );
 
+      // #4116: the function's role could read, stop and signal every durable
+      // execution in the account.
       test.provider(
-        "self-binding grants durable actions only on the function's ARNs",
+        "manages its own executions and is refused another function's",
         (_stack) =>
           Effect.gen(function* () {
-            const qualifiedArn = `${functionArn}:*`;
-            const durableActions = new Set([
-              "lambda:CheckpointDurableExecution",
-              "lambda:GetDurableExecutionState",
-              "lambda:InvokeFunction",
-              "lambda:ListDurableExecutionsByFunction",
-              "lambda:GetDurableExecution",
-              "lambda:GetDurableExecutionHistory",
-              "lambda:StopDurableExecution",
-              "lambda:SendDurableExecutionCallbackSuccess",
-              "lambda:SendDurableExecutionCallbackFailure",
-              "lambda:SendDurableExecutionCallbackHeartbeat",
-            ]);
-            const grants = durableGrants(yield* inlinePolicyStatements(roleName), durableActions);
-            const resourcesOf = (action: string) =>
-              Array.from(
-                new Set(
-                  grants.filter((grant) => grant.action === action).map((grant) => grant.resource),
-                ),
-              ).sort();
+            const { DurableExecutionArn } = yield* Lambda.invoke({
+              FunctionName: functionName,
+              Qualifier: qualifier,
+              InvocationType: "Event",
+              DurableExecutionName: "durable-test-manage",
+              Payload: encodeDurableEnvelope("DurableFlow", {
+                orderId: "durable-test-manage",
+                // A function whose name starts the same. IAM refuses before
+                // Lambda looks it up, so it doesn't need to exist.
+                foreignArn: `${functionArn}-2:1/durable-execution/other/00000000-0000-0000-0000-000000000000`,
+              }),
+            });
+            const execution = yield* Lambda.getDurableExecution({
+              DurableExecutionArn: DurableExecutionArn!,
+            }).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("3 seconds"),
+                until: (r) => r.Status !== "RUNNING",
+                times: 30,
+              }),
+            );
 
-            expect(grants.every((grant) => grant.resource !== "*")).toBe(true);
-            for (const action of [
-              "lambda:CheckpointDurableExecution",
-              "lambda:GetDurableExecutionState",
-              "lambda:GetDurableExecution",
-              "lambda:GetDurableExecutionHistory",
-              "lambda:StopDurableExecution",
-              "lambda:SendDurableExecutionCallbackSuccess",
-              "lambda:SendDurableExecutionCallbackFailure",
-              "lambda:SendDurableExecutionCallbackHeartbeat",
-            ]) {
-              expect(resourcesOf(action)).toEqual([qualifiedArn]);
-            }
-            for (const action of [
-              "lambda:InvokeFunction",
-              "lambda:ListDurableExecutionsByFunction",
-            ]) {
-              expect(resourcesOf(action)).toEqual([functionArn, qualifiedArn].sort());
-            }
+            expect(execution.Status).toBe("SUCCEEDED");
+            expect(JSON.parse(execution.Result?.pipe(Redacted.value) ?? "{}")).toEqual({
+              stopped: "STOPPED",
+              approval: { ok: true },
+              foreign: { get: "AccessDeniedException", stop: "AccessDeniedException" },
+            });
           }),
-        { timeout: 30_000 },
+        { timeout: 150_000 },
       );
     });
   },

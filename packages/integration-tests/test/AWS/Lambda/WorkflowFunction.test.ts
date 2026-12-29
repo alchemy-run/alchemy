@@ -45,44 +45,6 @@ const request = <T>(target: string, method: "GET" | "POST" = "GET") =>
 const freshId = (prefix: string) =>
   Effect.sync(() => `${prefix}-${crypto.randomUUID().slice(0, 8)}`);
 
-interface InlinePolicyStatement {
-  Effect: string;
-  Action?: string | string[];
-  Resource?: string | string[];
-}
-
-const inlinePolicyStatements = (roleName: string) =>
-  Effect.gen(function* () {
-    const { PolicyNames } = yield* iam.listRolePolicies({ RoleName: roleName });
-    const policies = yield* Effect.forEach(
-      PolicyNames.filter((name) => name !== "AlchemyDenyLogGroupCreate"),
-      (PolicyName) => iam.getRolePolicy({ RoleName: roleName, PolicyName }),
-    );
-    return policies.flatMap((policy) => {
-      const parsed = JSON.parse(decodeURIComponent(policy.PolicyDocument)) as {
-        Statement?: InlinePolicyStatement | InlinePolicyStatement[];
-      };
-      return parsed.Statement === undefined
-        ? []
-        : Array.isArray(parsed.Statement)
-          ? parsed.Statement
-          : [parsed.Statement];
-    });
-  });
-
-const durableGrants = (statements: InlinePolicyStatement[], actions: ReadonlySet<string>) =>
-  statements
-    .filter((statement) => statement.Effect === "Allow")
-    .flatMap((statement) => {
-      const statementActions =
-        typeof statement.Action === "string" ? [statement.Action] : (statement.Action ?? []);
-      const statementResources =
-        typeof statement.Resource === "string" ? [statement.Resource] : (statement.Resource ?? []);
-      return statementActions
-        .filter((action) => actions.has(action))
-        .flatMap((action) => statementResources.map((resource) => ({ action, resource })));
-    });
-
 describe(
   "Lambda WorkflowFunction",
   { tags: ["provider:aws", "provider:aws:lambda", "live"] },
@@ -98,9 +60,8 @@ describe(
               functionName: host.functionName,
               version: host.version,
               url: caller.functionUrl,
-              hostFunctionArn: host.functionArn,
-              hostRoleName: host.roleName,
-              callerRoleName: caller.roleName,
+              hostRoleArn: host.roleArn,
+              callerRoleArn: caller.roleArn,
             };
           }).pipe(Effect.provide(Layer.mergeAll(HostLive, CallerLive))),
         );
@@ -113,96 +74,13 @@ describe(
           functionName: outputs.functionName,
           aliasVersion: outputs.version!,
           url,
-          hostFunctionArn: outputs.hostFunctionArn,
-          hostRoleName: outputs.hostRoleName,
-          callerRoleName: outputs.callerRoleName,
+          hostRoleArn: outputs.hostRoleArn,
+          callerRoleArn: outputs.callerRoleArn,
         };
       }),
       { timeout: 600_000 },
     );
     afterAll(sharedStack.destroy(), { timeout: 120_000 });
-
-    test.provider(
-      "durable IAM policies are scoped to the host function",
-      (_stack) =>
-        Effect.gen(function* () {
-          const { hostFunctionArn, hostRoleName, callerRoleName } = yield* deployed;
-          const qualifiedArn = `${hostFunctionArn}:*`;
-          const durableActions = new Set([
-            "lambda:CheckpointDurableExecution",
-            "lambda:GetDurableExecutionState",
-            "lambda:InvokeFunction",
-            "lambda:ListDurableExecutionsByFunction",
-            "lambda:GetDurableExecution",
-            "lambda:GetDurableExecutionHistory",
-            "lambda:StopDurableExecution",
-            "lambda:SendDurableExecutionCallbackSuccess",
-            "lambda:SendDurableExecutionCallbackFailure",
-            "lambda:SendDurableExecutionCallbackHeartbeat",
-          ]);
-          const grantsOf = (statements: InlinePolicyStatement[]) => {
-            const grants = durableGrants(statements, durableActions);
-            return {
-              all: grants,
-              resources: (action: string) =>
-                Array.from(
-                  new Set(
-                    grants
-                      .filter((grant) => grant.action === action)
-                      .map((grant) => grant.resource),
-                  ),
-                ).sort(),
-            };
-          };
-
-          const host = grantsOf(yield* inlinePolicyStatements(hostRoleName));
-          expect(host.all.every((grant) => grant.resource !== "*")).toBe(true);
-          for (const action of [
-            "lambda:CheckpointDurableExecution",
-            "lambda:GetDurableExecutionState",
-            "lambda:GetDurableExecution",
-            "lambda:GetDurableExecutionHistory",
-            "lambda:StopDurableExecution",
-            "lambda:SendDurableExecutionCallbackSuccess",
-            "lambda:SendDurableExecutionCallbackFailure",
-            "lambda:SendDurableExecutionCallbackHeartbeat",
-          ]) {
-            expect(host.resources(action)).toEqual([qualifiedArn]);
-          }
-          for (const action of [
-            "lambda:InvokeFunction",
-            "lambda:ListDurableExecutionsByFunction",
-          ]) {
-            expect(host.resources(action)).toEqual([hostFunctionArn, qualifiedArn].sort());
-          }
-
-          const caller = grantsOf(yield* inlinePolicyStatements(callerRoleName));
-          expect(caller.all.every((grant) => grant.resource !== "*")).toBe(true);
-          for (const action of [
-            "lambda:GetDurableExecution",
-            "lambda:GetDurableExecutionHistory",
-            "lambda:StopDurableExecution",
-            "lambda:SendDurableExecutionCallbackSuccess",
-            "lambda:SendDurableExecutionCallbackFailure",
-          ]) {
-            expect(caller.resources(action)).toEqual([qualifiedArn]);
-          }
-          for (const action of [
-            "lambda:InvokeFunction",
-            "lambda:ListDurableExecutionsByFunction",
-          ]) {
-            expect(caller.resources(action)).toEqual([hostFunctionArn, qualifiedArn].sort());
-          }
-          for (const action of [
-            "lambda:CheckpointDurableExecution",
-            "lambda:GetDurableExecutionState",
-            "lambda:SendDurableExecutionCallbackHeartbeat",
-          ]) {
-            expect(caller.resources(action)).toEqual([]);
-          }
-        }),
-      { timeout: 30_000 },
-    );
 
     conformance({
       test,
@@ -266,6 +144,72 @@ describe(
           });
           // The version the alias serves, not `$LATEST`.
           expect(Version).toBe(aliasVersion);
+        }),
+      { timeout: 120_000 },
+    );
+
+    // #4116: both roles could read, stop and signal every durable execution in
+    // the account.
+    test.provider(
+      "the host and its caller reach the host's executions and no other function's",
+      (_stack) =>
+        Effect.gen(function* () {
+          const { functionName, hostRoleArn, callerRoleArn } = yield* deployed;
+          const run = yield* greet(yield* freshId("scope"));
+          const [execution] = yield* executionsOf("Greet", run.executionId);
+          const executionArn = execution!.DurableExecutionArn;
+          const functionArn = executionArn.slice(
+            0,
+            executionArn.indexOf(functionName) + functionName.length,
+          );
+          // A function whose name starts the same.
+          const neighbour = (arn: string) => arn.replace(functionName, `${functionName}-2`);
+
+          /** The actions IAM allows a role on a resource. */
+          const allowed = (roleArn: string, actions: string[], resourceArn: string) =>
+            iam
+              .simulatePrincipalPolicy({
+                PolicySourceArn: roleArn,
+                ActionNames: actions,
+                ResourceArns: [resourceArn],
+              })
+              .pipe(
+                Effect.map((result) =>
+                  (result.EvaluationResults ?? [])
+                    .filter((evaluation) => evaluation.EvalDecision === "allowed")
+                    .map((evaluation) => evaluation.EvalActionName),
+                ),
+              );
+
+          const functionActions = [
+            "lambda:InvokeFunction",
+            "lambda:ListDurableExecutionsByFunction",
+          ];
+          const callerActions = [
+            "lambda:GetDurableExecution",
+            "lambda:GetDurableExecutionHistory",
+            "lambda:StopDurableExecution",
+            "lambda:SendDurableExecutionCallbackSuccess",
+            "lambda:SendDurableExecutionCallbackFailure",
+          ];
+          const hostOnlyActions = [
+            "lambda:SendDurableExecutionCallbackHeartbeat",
+            "lambda:CheckpointDurableExecution",
+            "lambda:GetDurableExecutionState",
+          ];
+          const executionActions = [...callerActions, ...hostOnlyActions];
+
+          for (const [roleArn, expected] of [
+            [hostRoleArn, executionActions],
+            [callerRoleArn, callerActions],
+          ] as const) {
+            expect(yield* allowed(roleArn, executionActions, executionArn)).toEqual(expected);
+            expect(yield* allowed(roleArn, executionActions, neighbour(executionArn))).toEqual([]);
+            for (const arn of [functionArn, `${functionArn}:live`]) {
+              expect(yield* allowed(roleArn, functionActions, arn)).toEqual(functionActions);
+              expect(yield* allowed(roleArn, functionActions, neighbour(arn))).toEqual([]);
+            }
+          }
         }),
       { timeout: 120_000 },
     );
