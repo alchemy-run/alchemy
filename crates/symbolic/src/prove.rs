@@ -9,6 +9,11 @@
 //! Only what is certain is called proved. Code this does not run, a writer it
 //! does not know of, a solver that is not there or does not answer: each
 //! leaves the rule as the search left it.
+//!
+//! What is made of code here may allow more than JavaScript does, and never less. Read
+//! `AGENTS.md` beside this crate before changing how anything is read, and add its cases to
+//! `packages/domain/test/support/proofs.ts`: `ProofConformance.test.ts` holds each to
+//! what JavaScript makes of it.
 
 use crate::eval::{Program, binary};
 use crate::ir::*;
@@ -494,6 +499,10 @@ fn said_of_lists(queries: &mut [Query]) {
             said.push_str(&format!("(assert {fact})\n"));
         }
         query.text.insert_str(untold.at, &said);
+        // What is said of the items can round where nothing else asked does.
+        if said.contains("(js") && !query.text.starts_with(ROUNDED) {
+            query.text.insert_str(0, ROUNDED);
+        }
     });
 }
 
@@ -618,6 +627,12 @@ struct Run<'m> {
     /// What was made of each of an aggregate's other instances, by the name of the part:
     /// the aggregate, and the function each instance was given to.
     mapped: Vec<(String, Sym, S)>,
+    /// What each part of a list was made of, by its name: the part it was made of, by which
+    /// method, and the function that was given each item.
+    origins: Vec<(String, String, String, S)>,
+    /// The parts of lists that hold whole numbers and nothing else, by name, where it is a
+    /// function given each item that makes them.
+    wholes: Vec<String>,
     /// What each thing in a part of a list is, by the name of the part, where a schema says.
     typed: Vec<(String, Type)>,
     /// What is asked of the lists whose items a schema says enough of, and the parts of lists
@@ -770,21 +785,72 @@ fn lengths(term: &str, min: &Option<usize>, max: &Option<usize>) -> Vec<String> 
         .collect()
 }
 
+/// What JavaScript makes of a sum, a difference or a product of whole numbers, which the
+/// solver works out exactly: that very number where it is one JavaScript holds exactly, and
+/// past that some whole number past that, on the same side of nothing. Which one is not
+/// said, but the same exact number is always rounded to the same one. Whatever is proved of
+/// `js` is so of the sum as it is rounded.
+///
+/// `js.real` is the same of numbers that may not be whole: what comes to a whole number held
+/// exactly is that number, and anything else is some number on the same side of nothing. One
+/// that is an infinity to JavaScript is, to the solver, only some number past the exact ones.
+///
+/// `js.text` is how a whole number is written: its digits, up to where JavaScript writes a
+/// power of ten, and past that some text.
+const ROUNDED: &str = "(declare-fun js.far (Int) Int)
+(define-fun js ((t Int)) Int (ite (<= (- 9007199254740991) t 9007199254740991) t (ite (> t 0) (+ 9007199254740992 (abs (js.far t))) (- (- 9007199254740992) (abs (js.far t))))))
+(declare-fun js.near (Real) Real)
+(define-fun js.real ((t Real)) Real (ite (and (is_int t) (<= (- 9007199254740991.0) t 9007199254740991.0)) t (ite (> t 9007199254740991.0) (+ 9007199254740991.0 (abs (js.near t))) (ite (< t (- 9007199254740991.0)) (- (- 9007199254740991.0) (abs (js.near t))) (ite (> t 0.0) (abs (js.near t)) (- (abs (js.near t))))))))
+(declare-fun js.long (Int) String)
+(define-fun js.text ((t Int)) String (ite (<= (- 1000000000000000000000) t) (ite (< t 0) (ite (= t (- 1000000000000000000000)) (js.long t) (str.++ \"-\" (int.to.str (- t)))) (ite (< t 1000000000000000000000) (int.to.str t) (js.long t))) (js.long t)))
+";
+
+/// The most products one number can be made of and still be one JavaScript has a number for:
+/// each is of numbers of 53 bits at most, and past 1,024 bits there is only an infinity.
+const PRODUCTS: usize = 16;
+
+/// The name every sum over things that are not known begins with.
+const SUM: &str = "rest!sum";
+
+/// Whether a term speaks of what is added up over a list, whatever it is known by: a sum of
+/// a part that is not known, one asked of the items of a list, or one as far as it has got.
+fn sums(term: &str) -> bool {
+    [SUM, "sum~", "acc~"].iter().any(|known| term.contains(known))
+}
+
+/// Whether something proved leans on a sum over things that are not known staying exact.
+static SUMMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether some sum, difference or product of whole numbers was taken as exact, being told to:
+/// what was proved then is asked again with it rounded, as it is where it is too large.
+static TAKEN_EXACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The way from a function to what it is known by, for as long as the engine runs: one
+/// number for each function that is not the same as another. What a function is known by may
+/// be where something is kept, so what is there is kept with it.
+static KNOWN: std::sync::Mutex<Option<rustc_hash::FxHashMap<String, usize>>> = std::sync::Mutex::new(None);
+
 /// A number as the solver reads it, and whether it is whole.
 fn number(value: f64) -> Option<(String, bool)> {
     if !value.is_finite() {
         return None;
     }
-    let whole = value.fract() == 0.0 && value.abs() < 9e15;
+    let whole = value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_992.0;
     let written = if whole {
         format!("{}", value.abs() as i64)
     } else {
-        // Written in full, with a point: the solver reads a number with none as a whole one.
-        let full = format!("{}", value.abs());
-        if full.contains('.') {
-            full
+        // The number JavaScript holds, which `0.1` is not: a fraction over a power of two.
+        let bits = value.abs().to_bits();
+        let (power, digits) = ((bits >> 52) as i32, bits & ((1 << 52) - 1));
+        let (digits, power) = match power {
+            0 => (digits, -1074),
+            power => (digits | (1 << 52), power - 1075),
+        };
+        let two = |power: i32| num_traits::Pow::pow(Whole::from(2u8), power.unsigned_abs());
+        if power >= 0 {
+            format!("{}.0", Whole::from(digits) * two(power))
         } else {
-            format!("{full}.0")
+            format!("(/ {digits}.0 {}.0)", two(power))
         }
     };
     Some((
@@ -847,6 +913,14 @@ fn finite(ty: &Type) -> bool {
         Type::Struct { fields, .. } => fields.values().all(finite),
         Type::Union { of } => of.iter().all(finite),
         _ => true,
+    }
+}
+
+/// A number with its sign turned round, which JavaScript does exactly.
+fn negated(value: &S) -> P<S> {
+    match value {
+        S::Num(term, whole) => Ok(S::Num(format!("(- {term})"), *whole)),
+        _ => Err(gave_up()),
     }
 }
 
@@ -974,7 +1048,10 @@ impl<'m> Run<'m> {
     fn quietly(&mut self, expr: &Expr, scope: &Scope) -> Option<S> {
         let (was_quiet, was_forked) = (self.quiet, self.forked);
         let (declared, path) = (self.declared.len(), self.path.len());
-        let (generic, unknown) = (self.generic.len(), self.unknown.len());
+        let generic = self.generic.len();
+        let (unknown, typed, mapped) = (self.unknown.len(), self.typed.len(), self.mapped.len());
+        let (wholes, origins) = (self.wholes.len(), self.origins.len());
+        let noted = self.noted.as_ref().map(Vec::len);
         let threw = self.threw;
         self.quiet = true;
         self.forked = false;
@@ -990,7 +1067,15 @@ impl<'m> Run<'m> {
                 // Any other instance met on the way is forgotten with what was said of
                 // it: kept, it would be read again by names nothing declares any more.
                 self.generic.truncate(generic);
+                // So is each name for something taken of a part that is not known.
                 self.unknown.truncate(unknown);
+                self.typed.truncate(typed);
+                self.mapped.truncate(mapped);
+                self.wholes.truncate(wholes);
+                self.origins.truncate(origins);
+                if let (Some(noted), Some(had)) = (self.noted.as_mut(), noted) {
+                    noted.truncate(had);
+                }
                 self.threw = threw;
                 None
             }
@@ -1125,7 +1210,7 @@ impl<'m> Run<'m> {
                 S::Bool(name)
             }
             Type::Null => S::Val(Value::Null),
-            Type::Undef => S::Val(Value::Undef),
+            Type::Undef | Type::Absent => S::Val(Value::Undef),
             Type::Lit { value } => S::Val(match value {
                 serde_json::Value::String(text) => Value::str(text),
                 serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or_else(gave_up)?),
@@ -1184,6 +1269,16 @@ impl<'m> Run<'m> {
             Type::Struct { fields, .. } => {
                 let mut made = Vec::with_capacity(fields.len());
                 for (key, inner) in fields {
+                    // A field that may not be there is each in turn: not there, and there.
+                    let inner = match inner {
+                        Type::Union { of } if of.contains(&Type::Absent) => {
+                            &of[self.choose(of.len() as u32) as usize]
+                        }
+                        inner => inner,
+                    };
+                    if *inner == Type::Absent {
+                        continue;
+                    }
                     let value = self.any(inner, &format!("{hint}.{key}"), checked)?;
                     made.push((self.program.names.met(key), value));
                 }
@@ -1596,7 +1691,39 @@ impl<'m> Run<'m> {
                     Binary::Sub => "-",
                     _ => "*",
                 };
-                Ok(S::Num(format!("({written} {a} {b})"), whole))
+                let exact = format!("({written} {a} {b})");
+                if exact.matches("(* ").count() > PRODUCTS {
+                    halt("a product of so many numbers that it may be an infinity".to_string());
+                    return Err(gave_up());
+                }
+                // A sum over things that are not known is taken to stay exact, and so is
+                // what is added to it: see `SUMMED`, by which the report says so.
+                if whole && operator != Binary::Mul && sums(&exact) {
+                    return Ok(S::Num(exact, true));
+                }
+                // Told to take whole numbers as exact, one is. Of a fraction nothing was told.
+                if whole && LENIENT.load(std::sync::atomic::Ordering::Relaxed) {
+                    TAKEN_EXACT.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(S::Num(exact, true));
+                }
+                if !whole {
+                    // An infinity less an infinity, or times nothing, is `NaN`, which no
+                    // number of the solver's is: what could come to that is not followed.
+                    let endless = |term: &str| term.contains("(js.real");
+                    let none = match operator {
+                        Binary::Mul => endless(&a) || endless(&b),
+                        _ => endless(&a) && endless(&b),
+                    };
+                    if none {
+                        halt(
+                            "arithmetic that could come to `NaN`, on numbers that may not be whole,"
+                                .to_string(),
+                        );
+                        return Err(gave_up());
+                    }
+                    return Ok(S::Num(format!("(js.real {exact})"), false));
+                }
+                Ok(S::Num(format!("(js {exact})"), true))
             }
             // What is left of a whole number divided by a whole number that is known and
             // above nothing: it keeps the sign of what is divided, as JavaScript has it.
@@ -1637,6 +1764,9 @@ impl<'m> Run<'m> {
             S::Num(term, false) => self.made_text("written!as", "Real", term),
             S::Str(term) => term.clone(),
             S::Bool(term) => format!("(ite {term} \"true\" \"false\")"),
+            S::Num(term, true) if !LENIENT.load(std::sync::atomic::Ordering::Relaxed) => {
+                format!("(js.text {term})")
+            }
             S::Num(term, true) | S::Big(term) => {
                 format!("(ite (< {term} 0) (str.++ \"-\" (int.to.str (- {term}))) (int.to.str {term}))")
             }
@@ -2111,7 +2241,7 @@ impl<'m> Run<'m> {
                             let nothing = S::Val(Value::Num(0.0));
                             let above = self.binary(Binary::Ge, given.clone(), nothing.clone())?;
                             if let Truth::Term(term) = self.truth(&above) {
-                                let below = self.binary(Binary::Sub, nothing.clone(), given.clone())?;
+                                let below = negated(&given)?;
                                 if let Some(made) = self.either(&term, &given, &below) {
                                     return Ok(made);
                                 }
@@ -2119,7 +2249,7 @@ impl<'m> Run<'m> {
                             if self.test(&above) {
                                 Ok(given)
                             } else {
-                                self.binary(Binary::Sub, nothing, given)
+                                negated(&given)
                             }
                         }
                         // `Workflow.addFinalizer(run)`: run when the saga ends.
@@ -2890,6 +3020,7 @@ impl<'m> Run<'m> {
         let base = self.path.len();
         let (declared, unknown) = (self.declared.len(), self.unknown.len());
         let (typed, mapped, began) = (self.typed.len(), self.mapped.len(), self.fresh);
+        let (wholes, origins) = (self.wholes.len(), self.origins.len());
         let parts = self.parts.len();
         let noted = self.noted.as_ref().map(Vec::len);
         let generic = self.generic.len();
@@ -2939,6 +3070,8 @@ impl<'m> Run<'m> {
             self.unknown.truncate(unknown);
             self.typed.truncate(typed);
             self.mapped.truncate(mapped);
+            self.wholes.truncate(wholes);
+            self.origins.truncate(origins);
             self.parts.truncate(parts);
             // And any other instance they met, which is named by what is taken back.
             self.generic.truncate(generic);
@@ -3647,7 +3780,7 @@ impl<'m> Run<'m> {
                         self.argument(arg, scope, &mut values)?;
                     }
                     if let S::List(list) = &object {
-                        let made = self.listed(&list.clone(), *name, values, *line);
+                        let made = self.listed(&list.clone(), *name, values, None, *line);
                         // What throws of an item throws only where the list has such a one,
                         // and nothing before it settled what was asked.
                         self.threw = false;
@@ -3683,10 +3816,12 @@ impl<'m> Run<'m> {
                                 && self.noted.is_none()
                                 && method == "filter"
                                 && let [function] = values.as_slice()
+                                && takes(function, 1)
                             {
                                 return self.kept_where(&list, &function.clone(), *line);
                             }
-                            let made = self.listed(&list, *name, values, *line);
+                            let whole = S::Arr(items.clone());
+                            let made = self.listed(&list, *name, values, Some(&whole), *line);
                             self.threw = false;
                             return Ok(match made? {
                                 S::List(made) if made.rests.is_empty() => {
@@ -3697,8 +3832,11 @@ impl<'m> Run<'m> {
                         }
                         // `find(so)`: each in turn, until one is.
                         if let ("find", [function]) = (method, values.as_slice()) {
-                            for item in items.iter() {
-                                let so = self.call(function, vec![item.clone()], *line)?;
+                            let whole = S::Arr(items.clone());
+                            for (at, item) in items.iter().enumerate() {
+                                let place = S::Val(Value::Num(at as f64));
+                                let given = vec![item.clone(), place, whole.clone()];
+                                let so = self.call(function, given, *line)?;
                                 if self.test(&so) {
                                     return Ok(item.clone());
                                 }
@@ -3964,6 +4102,13 @@ impl<'m> Run<'m> {
             Truth::Term(term) => term,
         };
         let mut text = String::new();
+        if [&goal]
+            .into_iter()
+            .chain(&self.path)
+            .any(|term| term.contains("(js"))
+        {
+            text.push_str(ROUNDED);
+        }
         for line in &self.declared {
             text.push_str(line);
             text.push('\n');
@@ -4061,7 +4206,17 @@ impl<'m> Run<'m> {
                         format!("(or {})", ways.join(" "))
                     })
                     .collect();
-                Truth::Term(format!("(and true {})", each.join(" ")))
+                // An instance that has recorded fewer events than the report says holds none
+                // within a stride of the largest that is exact: nothing is asked of others.
+                let near: Vec<String> = was
+                    .iter()
+                    .map(|one| format!("(<= {} (- {SAFE} {stride}))", size((one, true))))
+                    .collect();
+                Truth::Term(format!(
+                    "(=> (and true {}) (and true {}))",
+                    near.join(" "),
+                    each.join(" ")
+                ))
             } else {
                 Truth::Known(false)
             };
@@ -4075,10 +4230,21 @@ impl<'m> Run<'m> {
     /// rounded.
     fn found(&mut self, aggregate: Sym, state: S) -> S {
         if loosed(self.model, aggregate) {
-            self.any_whole(&state, &[])
-        } else {
-            state
+            return self.any_whole(&state, &[]);
         }
+        // Where no step is shown to keep them exact outright, the report says how many events
+        // no instance records, and no step takes one further than a stride: by then the
+        // largest is not past half of the exact ones. That is taken here, where it is said.
+        if strided(self.model, aggregate) {
+            let mut held = Vec::new();
+            whole_numbers(&state, &mut held);
+            let (stride, _) = STRIDES[STRIDES.len() - 1];
+            for term in held {
+                self.path
+                    .push(format!("(<= (- {stride} {SAFE}) {term} (- {SAFE} {stride}))"));
+            }
+        }
+        state
     }
 
     /// The state a step leaves an instance in. Where the aggregate's whole numbers are not
@@ -4242,7 +4408,7 @@ impl<'m> Run<'m> {
                 S::Val(Value::Null) => yes,
                 _ => no,
             },
-            Type::Undef => match value {
+            Type::Undef | Type::Absent => match value {
                 S::Val(Value::Undef) => yes,
                 _ => no,
             },
@@ -4329,6 +4495,12 @@ impl<'m> Run<'m> {
                 let mut goals = Vec::new();
                 if *int && !whole {
                     goals.push(format!("(is_int {term})"));
+                }
+                // What was added up or multiplied may have come to an infinity, which a
+                // state is never taken to hold: it is one JavaScript holds exactly, or it
+                // is not shown to be a number at all.
+                if !*int && term.contains("(js.real") {
+                    goals.push(format!("(<= (- {SAFE}.0) {term} {SAFE}.0)"));
                 }
                 for (bound, operator) in [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")] {
                     if let Some(bound) = bound {
@@ -4952,7 +5124,7 @@ fn adding(function: &Function) -> Option<Function> {
 /// Whether a function makes the same of each event a rewrite changes as of the event it
 /// was: asked once of each function and rewrite, of any event and any input.
 fn unmoved(model: &Model, given: &Given, by: usize, method: &str, named: usize, function: &S) -> bool {
-    let key = format!("unmoved {by} {method} {named}");
+    let key = format!("unmoved {by} {method} {named} {}", granted(given));
     if let Some((_, known)) = SETTLED.lock().unwrap().iter().find(|(known, _)| *known == key) {
         return *known;
     }
@@ -5012,15 +5184,65 @@ fn unmoved(model: &Model, given: &Given, by: usize, method: &str, named: usize, 
     settled
 }
 
-/// What was settled of each function a list of instances was given to: whether what it
-/// makes of an instance is never below nothing. A function is the same one for as long as
-/// the engine runs, so each is settled once.
+/// What was settled of each function the items of a list were given to, by what was asked of
+/// it. A function is the same one for as long as the engine runs, so each is settled once of
+/// whatever was taken for granted then: see `granted`.
 static SETTLED: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// What is taken for granted while something is settled, as part of what it is known by: a
+/// rule taken as holding then may be given up later, and what rested on it with it.
+fn granted(given: &Given) -> String {
+    let exact = LENIENT.load(std::sync::atomic::Ordering::Relaxed);
+    format!("{exact} {:?} {:?}", given.provable, given.assumed)
+}
+
+/// Any item of a part of a list, of which nothing more is known than what the part is of: an
+/// aggregate's instances, what one recorded, a view's rows, what a projection was given, or
+/// what a schema says. Nothing where the part is of something else.
+enum Items {
+    Instance(Sym),
+    Event(Vec<(Sym, Type)>),
+    Row(usize),
+    Given(Vec<(Sym, Type)>),
+    Of(Type),
+    /// What a method of lists makes of each item of another part.
+    Made(Box<Items>, String, S),
+}
+
+/// Whether what a function makes of any item of a part is a whole number, or for `flatMap`
+/// whole numbers and nothing else.
+fn makes_whole(model: &Model, given: &Given, key: &str, items: &Items, flat: bool, function: &S) -> bool {
+    let key = format!("whole {key} {}", granted(given));
+    if let Some((_, known)) = SETTLED.lock().unwrap().iter().find(|(known, _)| *known == key) {
+        return *known;
+    }
+    let mut unused = Vec::new();
+    let ran = ways(model, given, &mut unused, |run, _| {
+        let Some(item) = run.any_item(items)? else {
+            return Ok(());
+        };
+        let made = run.call(function, vec![item], 0)?;
+        let whole = |run: &Run, made: &S| matches!(run.numeric(made), Some((_, true)));
+        let so = match (&made, flat) {
+            (S::Arr(items), true) => items.iter().all(|item| whole(run, item)),
+            (S::Val(Value::Arr(items)), true) => items.iter().all(|item| whole(run, &S::Val(item.clone()))),
+            (S::List(list), true) => {
+                list.items.iter().all(|item| whole(run, item))
+                    && list.rests.iter().all(|rest| run.of_wholes(rest))
+            }
+            _ => whole(run, &made),
+        };
+        if so { Ok(()) } else { Err(gave_up()) }
+    });
+    SETTLED.lock().unwrap().push((key, ran.is_ok()));
+    ran.is_ok()
+}
 
 /// Whether what a function makes of any instance of an aggregate is a number not below
 /// nothing: of any state the aggregate's proved rules allow.
 fn none_below(model: &Model, given: &Given, named: &str, aggregate: Sym, function: &S) -> bool {
-    if let Some((_, known)) = SETTLED.lock().unwrap().iter().find(|(key, _)| key == named) {
+    let named = format!("below {named} {}", granted(given));
+    if let Some((_, known)) = SETTLED.lock().unwrap().iter().find(|(key, _)| *key == named) {
         return *known;
     }
     let mut queries = Vec::new();
@@ -5046,7 +5268,7 @@ fn none_below(model: &Model, given: &Given, named: &str, aggregate: Sym, functio
     });
     let settled =
         ran.is_ok() && answers(&given.solver, &queries).is_some_and(|answered| answered.iter().all(|no| *no));
-    SETTLED.lock().unwrap().push((named.to_string(), settled));
+    SETTLED.lock().unwrap().push((named, settled));
     settled
 }
 
@@ -5058,6 +5280,166 @@ type InHand = (Sym, S, Option<S>, bool, Vec<S>);
 /// The place of a rule of the model among what the solver is asked.
 fn whole_of(at: usize) -> usize {
     usize::MAX / 8 + at
+}
+
+/// Whether a function reads no more than this many of what it is given. One of the library may
+/// tell how many it was given, and is taken to.
+fn takes(function: &S, most: usize) -> bool {
+    let of = |inner: &Function| inner.params.len() <= most && inner.rest.is_none();
+    match function {
+        S::Fn(inner, _) => of(inner),
+        S::Val(Value::Fn(closure)) => of(&closure.function),
+        _ => false,
+    }
+}
+
+/// How deep what a function holds is looked into, for what it is known by.
+const HELD: u32 = 8;
+
+/// What a function is known by: the code it was written as, and all it holds that is not
+/// declared once for the whole model.
+fn known_by(function: &Arc<Function>, scope: &Scope, depth: u32, out: &mut String) -> P<()> {
+    if depth > HELD {
+        return Err(gave_up());
+    }
+    if function.written != 0 {
+        out.push_str(&format!("f{}", function.written));
+    } else {
+        // Where it is kept says which it is only for as long as it is kept.
+        std::mem::forget(function.clone());
+        out.push_str(&format!("p{}", Arc::as_ptr(function) as usize));
+    }
+    out.push('[');
+    for name in free(function) {
+        let Some(held) = scope.get(name) else { continue };
+        out.push_str(&format!("{}=", name.0));
+        match &held {
+            S::Fn(inner, scope) => known_by(inner, scope, depth + 1, out)?,
+            S::Val(value) => known_by_value(value, depth + 1, out)?,
+            _ => return Err(gave_up()),
+        }
+        out.push(';');
+    }
+    out.push(']');
+    Ok(())
+}
+
+fn known_by_value(value: &Value, depth: u32, out: &mut String) -> P<()> {
+    if depth > HELD {
+        return Err(gave_up());
+    }
+    match value {
+        Value::Undef => out.push('u'),
+        Value::Null => out.push('n'),
+        Value::Bool(value) => out.push_str(if *value { "t" } else { "f" }),
+        Value::Num(value) => out.push_str(&format!("#{:x}", value.to_bits())),
+        Value::Big(value) => out.push_str(&format!("{value}n")),
+        Value::Str(value) => out.push_str(&format!("{value:?}")),
+        Value::Arr(items) => {
+            out.push('(');
+            for item in items.iter() {
+                known_by_value(item, depth + 1, out)?;
+                out.push(',');
+            }
+            out.push(')');
+        }
+        Value::Obj(obj) => {
+            out.push_str(&format!("{{{:?} ", obj.class));
+            for (name, held) in &obj.fields {
+                out.push_str(&format!("{}:", name.0));
+                known_by_value(held, depth + 1, out)?;
+                out.push(',');
+            }
+            out.push('}');
+        }
+        Value::Fn(closure) => {
+            let scope = Scope {
+                local: None,
+                base: closure.env.clone(),
+            };
+            known_by(&closure.function, &scope, depth + 1, out)?;
+        }
+        Value::Lib(inner) => match &**inner {
+            Lib::Member(module, member) => out.push_str(&format!("m{}.{}", module.0, member.0)),
+            Lib::Class(class) => out.push_str(&format!("c{}", class.0)),
+            Lib::Tagged(tags, reads) => out.push_str(&format!("g{tags:?}{reads}")),
+            _ => {
+                std::mem::forget(inner.clone());
+                out.push_str(&format!("l{}", Arc::as_ptr(inner) as *const u8 as usize));
+            }
+        },
+        #[allow(unreachable_patterns)]
+        _ => return Err(gave_up()),
+    }
+    Ok(())
+}
+
+/// `js` said without a function, for clauses, which can have none: a name for each sum it is
+/// of, and what `ROUNDED` says of that sum.
+#[derive(Default)]
+struct Rounded {
+    known: Vec<(String, String)>,
+}
+
+impl Rounded {
+    /// A term with each `(js <sum>)` in it as the name for it. Nothing where the term has a
+    /// number written as text, which is a function too.
+    fn of(&mut self, term: &str) -> Option<String> {
+        let mut term = term.to_string();
+        if term.contains("(js.") {
+            return None;
+        }
+        // The last there is has none inside it.
+        while let Some(at) = term.rfind("(js ") {
+            let (mut depth, mut quoted, mut end) = (0i32, false, None);
+            for (place, c) in term[at..].char_indices() {
+                match c {
+                    '"' => quoted = !quoted,
+                    '(' if !quoted => depth += 1,
+                    ')' if !quoted => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(at + place);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let end = end?;
+            let sum = term[at + 4..end].to_string();
+            let name = match self.known.iter().find(|(known, _)| *known == sum) {
+                Some((_, name)) => name.clone(),
+                None => {
+                    let name = format!("js!{}", self.known.len());
+                    self.known.push((sum, name.clone()));
+                    name
+                }
+            };
+            term.replace_range(at..=end, &name);
+        }
+        Some(term)
+    }
+
+    /// The names to say it of every value of, and what is so of each.
+    fn said(&self) -> (String, String) {
+        let names = self
+            .known
+            .iter()
+            .map(|(_, name)| format!(" ({name} Int)"))
+            .collect();
+        let told = self
+            .known
+            .iter()
+            .map(|(sum, name)| {
+                format!(
+                    "(ite (<= (- {SAFE}) {sum} {SAFE}) (= {name} {sum}) (ite (> {sum} 0) (> {name} {SAFE}) (< {name} (- {SAFE}))))"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        (names, told)
+    }
 }
 
 /// The names a function uses that it does not itself bind.
@@ -5369,14 +5751,27 @@ impl Run<'_> {
                     Type::Struct { fields, .. } => {
                         let mut all: Fields = vec![Default::default()];
                         for (key, inner) in fields {
-                            let ways = self.ways(inner, &format!("{at}.{key}"))?;
+                            let at = format!("{at}.{key}");
+                            // One that may not be there is another way for the whole to be.
+                            let mut ways: Vec<(Option<S>, Vec<String>)> = Vec::new();
+                            let kinds = match inner {
+                                Type::Union { of } if of.contains(&Type::Absent) => {
+                                    ways.push((None, Vec::new()));
+                                    of.iter().filter(|kind| **kind != Type::Absent).collect()
+                                }
+                                inner => vec![inner],
+                            };
+                            for kind in kinds {
+                                let there = self.ways(kind, &at)?;
+                                ways.extend(there.into_iter().map(|(value, facts)| (Some(value), facts)));
+                            }
                             let name = self.run.program.names.met(key);
                             all = all
                                 .iter()
                                 .flat_map(|(made, facts)| {
                                     ways.iter().map(move |(value, more)| {
                                         let mut made = made.clone();
-                                        made.push((name, value.clone()));
+                                        made.extend(value.clone().map(|value| (name, value)));
                                         (made, facts.iter().chain(more).cloned().collect())
                                     })
                                 })
@@ -5810,13 +6205,8 @@ impl Run<'_> {
         let Some(parts) = self.in_parts(list) else {
             return Ok(None);
         };
-        // Its second argument is the place of the item, which is not known.
-        let params = match function {
-            S::Fn(inner, _) => inner.params.len(),
-            S::Val(Value::Fn(closure)) => closure.function.params.len(),
-            _ => 1,
-        };
-        if params > if method == "reduce" { 2 } else { 1 } {
+        // What comes after the item is its place, which is not known, and the list.
+        if !matches!(method, "includes" | "at") && !takes(function, if method == "reduce" { 2 } else { 1 }) {
             return Ok(None);
         }
         let told = |term: String| match term.as_str() {
@@ -5947,6 +6337,10 @@ impl Run<'_> {
                 let mut sum = start.clone();
                 for item in &list.items {
                     sum = self.call(function, vec![sum, item.clone()], line)?;
+                }
+                // A sum that is not whole goes by which is added first: see `added_up`.
+                if !matches!(self.numeric(&sum), Some((_, true))) {
+                    return Ok(None);
                 }
                 let mut each = Vec::with_capacity(parts.len());
                 for part in &parts {
@@ -6331,7 +6725,24 @@ impl Run<'_> {
 
     /// A sum so far, and what each part of a list that is not known adds up to. The items that
     /// are known are in the sum.
-    fn added_up(&mut self, list: &SList, mut sum: S) -> P<S> {
+    fn added_up(&mut self, list: &SList, mut sum: S, alone: bool) -> P<S> {
+        // Numbers that may not be whole come to one number or another by which are added first,
+        // and which come first is not known. Only where all of them are one part is what they
+        // come to one thing, and what it began from is then part of what that thing is.
+        let begins_whole = matches!(self.numeric(&sum), Some((_, true)));
+        if !begins_whole || !list.rests.iter().all(|rest| self.of_wholes(rest)) {
+            let (true, [rest], S::Val(Value::Num(start))) = (alone, list.rests.as_slice(), &sum) else {
+                halt(
+                    "a sum of numbers that may not be whole, which goes by which is added first,".to_string(),
+                );
+                return Err(gave_up());
+            };
+            if self.noted.is_some() {
+                return Err(gave_up());
+            }
+            let from = format!("sum from {:x}", start.to_bits());
+            return Ok(S::Num(self.taken(&from, rest, "Real"), false));
+        }
         if self.noted.is_some() && !list.rests.is_empty() {
             let mut known = S::Val(Value::Num(0.0));
             for item in &list.items {
@@ -6348,12 +6759,7 @@ impl Run<'_> {
                 .unknown
                 .iter()
                 .any(|(known, _)| *known == format!("sum {rest}"));
-            // Whole numbers add up to a whole number.
-            let whole = self
-                .typed
-                .iter()
-                .any(|(name, ty)| name == rest && matches!(ty, Type::Num { int: true, .. }));
-            let name = self.taken("sum", rest, if whole { "Int" } else { "Real" });
+            let name = self.taken("sum", rest, "Int");
             // Numbers none of which is below nothing come to no less than nothing.
             if fresh {
                 let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
@@ -6361,42 +6767,149 @@ impl Run<'_> {
                     && !self.loose
                     && none_below(self.model, &self.given, rest, of, &function)
                 {
-                    self.path.push(against(">=", (&name, whole), ("0", true)));
+                    self.path.push(against(">=", (&name, true), ("0", true)));
                 }
             }
-            sum = self.binary(Binary::Add, sum, S::Num(name, whole))?;
+            sum = self.binary(Binary::Add, sum, S::Num(name, true))?;
         }
         Ok(sum)
     }
 
-    /// What a function is, as part of the name of what it makes of a part that is not known.
-    fn named(&self, function: &S) -> P<usize> {
-        match function {
-            // Written the same, and reading nothing but what it is given and what the model's
-            // files declare, two functions are one: what each makes of a part that is not
-            // known is the same thing. A function that closed over anything is only itself.
-            S::Fn(inner, scope) if inner.written != 0 => {
-                let closed = free(inner).into_iter().any(|name| {
-                    let mut at = &scope.local;
-                    while let Some(local) = at {
-                        if local.name == name {
-                            return true;
-                        }
-                        at = &local.parent;
-                    }
-                    false
-                });
-                Ok(if closed {
-                    Arc::as_ptr(inner) as usize
-                } else {
-                    inner.written as usize
-                })
+    /// An item of a part of a list that stands for any there is. Nothing where, on this way
+    /// through, there is none.
+    fn any_item(&mut self, items: &Items) -> P<Option<S>> {
+        let model = self.model;
+        let names = &model.program.names;
+        let any_event = |run: &mut Self, kinds: &[(Sym, Type)]| -> P<S> {
+            if kinds.is_empty() {
+                return Err(gave_up());
             }
-            S::Fn(inner, _) => Ok(Arc::as_ptr(inner) as usize),
-            S::Val(Value::Fn(closure)) => Ok(Arc::as_ptr(&closure.function) as usize),
-            S::Val(Value::Lib(inner)) => Ok(Arc::as_ptr(inner) as *const u8 as usize),
-            _ => Err(gave_up()),
+            let (class, ty) = &kinds[run.choose(kinds.len() as u32) as usize];
+            let made = run.any(ty, "event", true)?;
+            run.construct(*class, Some(made))
+        };
+        let object = |fields: Vec<(Sym, S)>| S::Obj(Arc::new(SObj { class: None, fields }));
+        let id = S::Str("\"\"".to_string());
+        Ok(Some(match items {
+            Items::Instance(of) => match self.other(*of, &[])? {
+                Some(instance) => {
+                    let mut fields = self.fields(&instance).ok_or_else(gave_up)?;
+                    let events = S::List(Arc::new(SList {
+                        items: Vec::new(),
+                        rests: vec![format!("{} events of another", names.text(*of))],
+                    }));
+                    fields.retain(|(name, _)| *name != names.met("events"));
+                    fields.push((names.met("events"), events));
+                    object(fields)
+                }
+                None => return Ok(None),
+            },
+            Items::Event(kinds) => any_event(self, kinds)?,
+            Items::Given(kinds) => {
+                let event = any_event(self, kinds)?;
+                object(vec![(model.program.id, id), (names.met("event"), event)])
+            }
+            Items::Row(view) => {
+                let state = model.views[*view].state.as_ref().ok_or_else(gave_up)?;
+                let state = self.any(state, "row", true)?;
+                object(vec![(model.program.id, id), (names.met("state"), state)])
+            }
+            Items::Of(ty) => self.any(ty, "item", true)?,
+            Items::Made(from, method, function) => {
+                let Some(item) = self.any_item(from)? else {
+                    return Ok(None);
+                };
+                if method == "filter" {
+                    return Ok(Some(item));
+                }
+                let made = self.call(function, vec![item], 0)?;
+                let (items, rests) = match (&made, method.as_str()) {
+                    (_, "map") => return Ok(Some(made)),
+                    (S::Arr(items), _) => (items.to_vec(), Vec::new()),
+                    (S::Val(Value::Arr(items)), _) => {
+                        (items.iter().cloned().map(S::Val).collect(), Vec::new())
+                    }
+                    (S::List(list), _) => (list.items.clone(), list.rests.clone()),
+                    _ => return Ok(Some(made)),
+                };
+                if items.is_empty() && rests.is_empty() {
+                    return Ok(None);
+                }
+                let at = self.choose((items.len() + rests.len()) as u32) as usize;
+                match items.get(at) {
+                    Some(item) => item.clone(),
+                    None => {
+                        let of = self.items_of(&rests[at - items.len()]).ok_or_else(gave_up)?;
+                        return self.any_item(&of);
+                    }
+                }
+            }
+        }))
+    }
+
+    /// Whether a part of a list is known to hold whole numbers and nothing else.
+    fn of_wholes(&self, rest: &str) -> bool {
+        self.wholes.iter().any(|name| name == rest)
+            || self
+                .typed
+                .iter()
+                .any(|(name, ty)| name == rest && matches!(ty, Type::Num { int: true, .. }))
+    }
+
+    /// What a part of a list is of, by the name it was given where it was made: see `world`.
+    fn items_of(&self, rest: &str) -> Option<Items> {
+        if let Some((_, ty)) = self.typed.iter().find(|(name, _)| name == rest) {
+            return Some(Items::Of(ty.clone()));
         }
+        if let Some((_, from, method, function)) = self.origins.iter().find(|(name, ..)| name == rest) {
+            let from = Box::new(self.items_of(from)?);
+            return Some(Items::Made(from, method.clone(), function.clone()));
+        }
+        // Of some of them, which `kept_each` tells apart by what is after the mark, or of all.
+        let rest = rest.split('#').next().unwrap_or(rest);
+        let (model, names) = (self.model, &self.program.names);
+        let is = |of: Sym, kind: &str| rest.strip_prefix(names.text(of)) == Some(kind);
+        for one in &model.aggregates {
+            if is(one.name, "") {
+                return Some(Items::Instance(one.name));
+            }
+            if is(one.name, " events") || is(one.name, " events of another") {
+                let kinds = one.events.iter().map(|(class, _, ty)| (*class, ty.clone()));
+                return Some(Items::Event(kinds.collect()));
+            }
+        }
+        if let Some(at) = model.views.iter().position(|one| is(one.name, " rows")) {
+            return Some(Items::Row(at));
+        }
+        let given = model
+            .projections
+            .iter()
+            .find(|one| one.plain && is(one.name, " rows"))?;
+        let from = model
+            .aggregates
+            .iter()
+            .filter(|one| given.from.contains(&one.name));
+        let kinds = from
+            .flat_map(|one| &one.events)
+            .filter(|(class, ..)| given.on.contains(class))
+            .map(|(class, _, ty)| (*class, ty.clone()));
+        Some(Items::Given(kinds.collect()))
+    }
+
+    /// What a function is, as part of the name of what it makes of a part that is not known.
+    /// Two are one where they are written the same and hold the same: `over(3)` and `over(5)`
+    /// are written in one place, and are two functions.
+    fn named(&self, function: &S) -> P<usize> {
+        let mut known = String::new();
+        match function {
+            S::Fn(inner, scope) => known_by(inner, scope, 0, &mut known)?,
+            S::Val(value @ (Value::Fn(_) | Value::Lib(_))) => known_by_value(value, 0, &mut known)?,
+            _ => return Err(gave_up()),
+        }
+        let mut all = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let all = all.get_or_insert_with(Default::default);
+        let next = all.len();
+        Ok(*all.entry(known).or_insert(next))
     }
 
     /// The solver's name for something taken of a part that is not known: one name for
@@ -6406,11 +6919,18 @@ impl Run<'_> {
         if let Some((_, name)) = self.unknown.iter().find(|(known, _)| *known == key) {
             return name.clone();
         }
-        let name = format!("rest!{}", self.unknown.len());
+        let name = match what {
+            "sum" => format!("{SUM}{}", self.unknown.len()),
+            _ => format!("rest!{}", self.unknown.len()),
+        };
         self.declared.push(format!("(declare-const {name} {sort})"));
         // However many there are of something, there are not fewer than none.
         if what == "count" && !self.loose {
             self.path.push(format!("(>= {name} 0)"));
+        }
+        // Nor more than a list can hold.
+        if what == "count" {
+            self.path.push(format!("(<= {name} 4294967295)"));
         }
         self.unknown.push((key, name.clone()));
         name
@@ -6453,7 +6973,12 @@ impl Run<'_> {
     }
 
     /// A method of a list only part of which is known.
-    fn listed(&mut self, list: &SList, name: Sym, mut args: Vec<S>, line: u32) -> P<S> {
+    ///
+    /// JavaScript gives a function called on each item the item, its place, and the list.
+    /// `whole` is the list where every item is in hand and in its place: the function is
+    /// given all three. Of any other list no place is known, and a function that takes more
+    /// than the item is not followed.
+    fn listed(&mut self, list: &SList, name: Sym, mut args: Vec<S>, whole: Option<&S>, line: u32) -> P<S> {
         let method = self.program.names.text(name).to_string();
         let function = if args.is_empty() {
             S::Val(Value::Undef)
@@ -6466,10 +6991,17 @@ impl Run<'_> {
             Ok(None) | Err(No::Unproved) => {}
             Err(stopped) => return Err(stopped),
         }
-        let takes_one = |function: &S| match function {
-            S::Fn(inner, _) => inner.params.len() <= 1,
-            S::Val(Value::Fn(closure)) => closure.function.params.len() <= 1,
-            _ => true,
+        let takes_one = |function: &S| takes(function, 1);
+        if whole.is_none()
+            && matches!(method.as_str(), "map" | "filter" | "flatMap" | "every" | "some")
+            && !takes_one(&function)
+        {
+            halt("a function that reads the place of an item of a list that is not known whole".to_string());
+            return Err(gave_up());
+        }
+        let given = |at: usize, item: &S| match whole {
+            Some(whole) => vec![item.clone(), S::Val(Value::Num(at as f64)), whole.clone()],
+            None => vec![item.clone()],
         };
         if matches!(method.as_str(), "every" | "some")
             && !list.rests.is_empty()
@@ -6534,7 +7066,27 @@ impl Run<'_> {
                                 }
                                 _ => None,
                             };
-                            made.push(format!("{}|{method}:{named}", same.as_deref().unwrap_or(rest)));
+                            let name = format!("{}|{method}:{named}", same.as_deref().unwrap_or(rest));
+                            // What is made of each may be a whole number whatever the item is,
+                            // and what is picked out of whole numbers is whole numbers.
+                            let whole = match method.as_str() {
+                                "filter" => self.wholes.contains(rest),
+                                "map" | "flatMap" => self.items_of(rest).is_some_and(|items| {
+                                    let flat = method == "flatMap";
+                                    makes_whole(self.model, &self.given, &name, &items, flat, &function)
+                                }),
+                                _ => false,
+                            };
+                            if whole && !self.wholes.contains(&name) {
+                                self.wholes.push(name.clone());
+                            }
+                            if !matches!(method.as_str(), "every" | "some")
+                                && !self.origins.iter().any(|(known, ..)| *known == name)
+                            {
+                                let from = (rest.clone(), method.clone(), function.clone());
+                                self.origins.push((name.clone(), from.0, from.1, from.2));
+                            }
+                            made.push(name);
                         }
                         made
                     }
@@ -6542,15 +7094,15 @@ impl Run<'_> {
                 match method.as_str() {
                     "map" => {
                         let mut items = Vec::with_capacity(list.items.len());
-                        for item in &list.items {
-                            items.push(self.call(&function, vec![item.clone()], line)?);
+                        for (at, item) in list.items.iter().enumerate() {
+                            items.push(self.call(&function, given(at, item), line)?);
                         }
                         Ok(S::List(Arc::new(SList { items, rests })))
                     }
                     "filter" => {
                         let mut items = Vec::new();
-                        for item in &list.items {
-                            let kept = self.call(&function, vec![item.clone()], line)?;
+                        for (at, item) in list.items.iter().enumerate() {
+                            let kept = self.call(&function, given(at, item), line)?;
                             if self.test(&kept) {
                                 items.push(item.clone());
                             }
@@ -6569,8 +7121,8 @@ impl Run<'_> {
                     "flatMap" => {
                         let mut items = Vec::new();
                         let mut rests = rests;
-                        for item in &list.items {
-                            match self.call(&function, vec![item.clone()], line)? {
+                        for (at, item) in list.items.iter().enumerate() {
+                            match self.call(&function, given(at, item), line)? {
                                 S::Arr(made) => items.extend(made.iter().cloned()),
                                 S::Val(Value::Arr(made)) => items.extend(made.iter().cloned().map(S::Val)),
                                 S::List(made) => {
@@ -6586,8 +7138,8 @@ impl Run<'_> {
                         let every = method == "every";
                         let mut terms = Vec::new();
                         let mut settled = None;
-                        for item in &list.items {
-                            let held = self.call(&function, vec![item.clone()], line)?;
+                        for (at, item) in list.items.iter().enumerate() {
+                            let held = self.call(&function, given(at, item), line)?;
                             match self.truth(&held) {
                                 Truth::Known(known) if known == every => {}
                                 // One that settles it: false of one is false of every, and
@@ -6683,9 +7235,14 @@ impl Run<'_> {
                 };
                 // Every item known, it is the function called on each in turn.
                 if list.rests.is_empty() && !added && !args.is_empty() {
+                    if whole.is_none() && !takes(&function, 2) {
+                        return Err(gave_up());
+                    }
                     let mut made = args.remove(0);
-                    for item in &list.items {
-                        made = self.call(&function, vec![made, item.clone()], line)?;
+                    for (at, item) in list.items.iter().enumerate() {
+                        let mut all = vec![made];
+                        all.extend(given(at, item));
+                        made = self.call(&function, all, line)?;
                     }
                     return Ok(made);
                 }
@@ -6696,7 +7253,7 @@ impl Run<'_> {
                     && let Some(each) = each_added(&function)
                 {
                     let map = self.program.names.met("map");
-                    let made = self.listed(list, map, vec![each], line)?;
+                    let made = self.listed(list, map, vec![each], None, line)?;
                     let S::List(made) = made else {
                         return Err(gave_up());
                     };
@@ -6708,7 +7265,7 @@ impl Run<'_> {
                         items: Vec::new(),
                         rests: made.rests.clone(),
                     };
-                    return self.added_up(&others, sum);
+                    return self.added_up(&others, sum, made.items.is_empty());
                 }
                 if !added || args.is_empty() {
                     return Err(gave_up());
@@ -6717,7 +7274,7 @@ impl Run<'_> {
                 for item in &list.items {
                     sum = self.binary(Binary::Add, sum, item.clone())?;
                 }
-                self.added_up(list, sum)
+                self.added_up(list, sum, list.items.is_empty())
             }
             "concat" => {
                 let mut items = list.items.clone();
@@ -7055,6 +7612,9 @@ impl Run<'_> {
         let ([Pattern::Name(item)], Body::Expr(body)) = (inner.params.as_slice(), &inner.body) else {
             return Ok(None);
         };
+        if inner.rest.is_some() {
+            return Ok(None);
+        }
         // The first of what is joined: `a && b && c` is `(a && b) && c`.
         let mut first = body;
         while let (Expr::And(left, _), false) | (Expr::Or(left, _), true) = (first, every) {
@@ -12628,7 +13188,10 @@ impl Run<'_> {
             &keys,
             |run, _, defined| {
                 let place = model.aggregates.iter().position(|one| one.name == defined.name);
-                let trusted = writer.is_some_and(|(provable, _)| place.is_some_and(|place| provable[place]));
+                // What every writer of an aggregate is shown to keep is so of a state found here
+                // too, whether or not this is asked as a writer.
+                let provable = writer.map_or(run.given.provable.as_slice(), |(provable, _)| provable);
+                let trusted = place.is_some_and(|place| provable.get(place).copied().unwrap_or(false));
                 let state = run.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
                 let state = run.found(defined.name, state);
                 let can = match writer {
@@ -12890,6 +13453,8 @@ fn every(
         scheduled: Vec::new(),
         unknown: Vec::new(),
         mapped: Vec::new(),
+        wholes: Vec::new(),
+        origins: Vec::new(),
         typed: Vec::new(),
         lists: Lists::default(),
         parts: Vec::new(),
@@ -12906,6 +13471,8 @@ fn every(
         run.contexts.clear();
         run.unknown.clear();
         run.mapped.clear();
+        run.wholes.clear();
+        run.origins.clear();
         run.typed.clear();
         run.lists.clear();
         run.parts.clear();
@@ -13794,9 +14361,14 @@ fn examples_asked(solver: &str, questions: &[&str]) -> Vec<Option<String>> {
 }
 
 /// What a decision declares of each change it makes, proved: each by its place among the model's.
-/// A decision's rule speaks of one step, so nothing is taken of the states it finds but
-/// what their kind is: no rule of theirs, and nothing a schema says of a number.
-fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> P<Vec<usize>> {
+/// A decision's rule speaks of one step, so no rule of the states it finds is taken: only
+/// what their schemas say, of the aggregates every writer is shown to keep to theirs.
+fn proved_by(
+    model: &Model,
+    decision: &crate::model::Decision,
+    solver: &str,
+    provable: &[bool],
+) -> P<Vec<usize>> {
     let asked: Vec<usize> = (0..model.checks.len())
         .filter(|at| model.checks[*at].of == decision.name)
         .collect();
@@ -13804,7 +14376,11 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
         return Ok(asked);
     }
     let mut queries = Vec::new();
-    let ran = ways(model, &Given::default(), &mut queries, |run, queries| {
+    let given = Given {
+        provable: provable.to_vec(),
+        ..Given::default()
+    };
+    let ran = ways(model, &given, &mut queries, |run, queries| {
         run.decided(decision, &asked, None, queries)
     });
     if ran.is_err() {
@@ -13926,6 +14502,13 @@ fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
         }
     }
     keep(&kept);
+    if queries
+        .iter()
+        .zip(&prints)
+        .any(|(query, print)| sums(&query.text) && known.get(print).copied().unwrap_or(false))
+    {
+        SUMMED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     // What followed, followed from the rules nobody declared that the solver named, and
     // from each one said where it is not asked to name it.
     for (query, print) in queries.iter().zip(&prints) {
@@ -14465,6 +15048,24 @@ fn small(value: &Value) -> bool {
     }
 }
 
+/// Whether every number in what broke a rule is within a stride of nothing.
+pub fn small_fault(fault: &crate::model::Fault) -> bool {
+    match fault {
+        crate::model::Fault::Step {
+            before,
+            after,
+            command,
+            events,
+            ..
+        } => [before, after]
+            .into_iter()
+            .chain(command)
+            .chain(events)
+            .all(small),
+        crate::model::Fault::Held(held) => held.iter().all(|(_, value)| small(value)),
+    }
+}
+
 /// Where a writer is not shown to leave whole numbers held exactly: the aggregate by its
 /// place, what was being run, and what the solver was asked. The first found for each.
 static INEXACT: std::sync::Mutex<Vec<(usize, Option<Sym>, String)>> = std::sync::Mutex::new(Vec::new());
@@ -14485,13 +15086,15 @@ fn loosed(model: &Model, aggregate: Sym) -> bool {
         .any(|(at, _, _)| model.aggregates[*at].name == aggregate)
 }
 
-/// Whether a step of some aggregate is not shown to leave its whole numbers exact, whatever
-/// is then taken for granted of them.
+/// Whether what was proved may lean on whole numbers being exact: some were worked out as if
+/// they are, or a step of some aggregate is not shown to leave its own so.
 pub fn any_leaning() -> bool {
-    !INEXACT
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .is_empty()
+    TAKEN_EXACT.load(std::sync::atomic::Ordering::Relaxed)
+        || SUMMED.load(std::sync::atomic::Ordering::Relaxed)
+        || !INEXACT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
 }
 
 /// The aggregates whose whole numbers are not shown to stay exact, by their place.
@@ -14502,6 +15105,18 @@ pub fn loose() -> Vec<usize> {
         .iter()
         .map(|(at, _, _)| *at)
         .collect()
+}
+
+/// Whether an aggregate's whole numbers stay exact only for as many events as the report
+/// says no instance records: some step is not shown to keep them so whatever it finds, and
+/// every step is shown to take none further than a stride.
+fn strided(model: &Model, aggregate: Sym) -> bool {
+    if LENIENT.load(std::sync::atomic::Ordering::Relaxed) || loosed(model, aggregate) {
+        return false;
+    }
+    let all = INEXACT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    all.iter()
+        .any(|(at, _, _)| model.aggregates[*at].name == aggregate)
 }
 
 /// Whether some aggregate's whole numbers are not shown to stay exact.
@@ -14578,6 +15193,9 @@ pub fn assumed(model: &Model, solver: &str, proved: &[bool], loose: Option<&[usi
         .collect();
     let texts: Vec<&str> = found.iter().map(|(_, _, text)| text.as_str()).collect();
     let models = examples(solver, &texts);
+    let sums = (loose.is_none() && SUMMED.load(std::sync::atomic::Ordering::Relaxed)).then(|| {
+        format!("what is added up over a list, or over every instance, never comes to more than {SAFE}, nor does it on the way: JavaScript rounds past that")
+    });
     found
         .iter()
         .zip(models)
@@ -14622,6 +15240,7 @@ pub fn assumed(model: &Model, solver: &str, proved: &[bool], loose: Option<&[usi
             }
             said
         })
+        .chain(sums)
         .collect()
 }
 
@@ -14717,6 +15336,8 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         scheduled: Vec::new(),
         unknown: Vec::new(),
         mapped: Vec::new(),
+        wholes: Vec::new(),
+        origins: Vec::new(),
         typed: Vec::new(),
         lists: Lists::default(),
         parts: Vec::new(),
@@ -15224,6 +15845,9 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     .zip(&answered)
                     .all(|(query, no)| query.check != at || *no)
             };
+            // Which aggregates' whole numbers stay exact only for so many events is known once
+            // asked. What was asked without it is asked again before any rule is given up.
+            let mut learned = false;
             for (query, no) in queries.iter().zip(&answered) {
                 if !*no {
                     note(&format!("not kept: {}\n{}", query.check, query.text));
@@ -15238,7 +15862,12 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         .checked_sub(usize::MAX / 8 + (STRIDES.len() - 1) * GROWN)
                         .filter(|at| *at < model.aggregates.len());
                     // A step that keeps them exact outright has nothing to answer for.
-                    let grown = grown.filter(|at| !kept(exact_of(model, model.aggregates[*at].name)));
+                    // One that was asked with how far it can have got taken for granted does: it
+                    // is taken only where every step keeps to the stride.
+                    let grown = grown.filter(|at| {
+                        let name = model.aggregates[*at].name;
+                        strided(model, name) || !kept(exact_of(model, name))
+                    });
                     if let (Some(at), true) = (grown, strict) {
                         let mut all = LOOSE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         if !all.iter().any(|(known, _, _)| *known == at) {
@@ -15251,9 +15880,14 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         let mut all = INEXACT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         if !all.iter().any(|(known, _, _)| *known == at) {
                             all.push((at, query.by, query.text.clone()));
+                            // Everything is asked again, with that taken of what a step finds.
+                            learned |= strict;
                         }
                     }
                 }
+            }
+            if learned {
+                continue;
             }
             for (at, aggregate) in model.aggregates.iter().enumerate() {
                 let stride = (0..STRIDES.len()).find(|tier| kept(grown_of(model, aggregate.name, *tier)));
@@ -15517,9 +16151,18 @@ fn kept_by_what_is_found(
                 written = false;
                 break;
             };
-            let held = unnamed(&step.path.join(" "));
+            let mut rounded = Rounded::default();
+            let (Some(before), Some(held), Some(after)) = (
+                rounded.of(&before),
+                rounded.of(&unnamed(&step.path.join(" "))),
+                rounded.of(&after),
+            ) else {
+                written = false;
+                break;
+            };
+            let (more, told) = rounded.said();
             clauses.push_str(&format!(
-                "(assert (forall ({all}) (=> (and (Reached {before}) {held}) (Reached {after}))))\n"
+                "(assert (forall ({all}{more}) (=> (and (Reached {before}) {held} {told}) (Reached {after}))))\n"
             ));
         }
         if !written {
@@ -15567,9 +16210,18 @@ fn kept_by_what_is_found(
                     written = false;
                     break;
                 };
+                let mut rounded = Rounded::default();
+                let (Some(state), Some(path), Some(broken)) = (
+                    rounded.of(&state),
+                    rounded.of(&unnamed(&path.join(" "))),
+                    rounded.of(&broken),
+                ) else {
+                    written = false;
+                    break;
+                };
+                let (more, told) = rounded.said();
                 script.push_str(&format!(
-                    "(assert (forall ({all}) (=> (and (Reached {state}) {} {broken}) false)))\n",
-                    unnamed(&path.join(" "))
+                    "(assert (forall ({all}{more}) (=> (and (Reached {state}) {path} {told} {broken}) false)))\n",
                 ));
             }
             if !written {
@@ -15665,7 +16317,7 @@ pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>
     }
     if tried("decisions") {
         for decision in &model.decisions {
-            if let Ok(held) = proved_by(model, decision, solver) {
+            if let Ok(held) = proved_by(model, decision, solver, &provable) {
                 for at in held {
                     proved[at] = true;
                 }

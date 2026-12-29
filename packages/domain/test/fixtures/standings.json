@@ -70,7 +70,8 @@
     "Basket.TheFirstIsAbove": "proved",
     "models reached": 43,
     "taken for granted": [
-      "no instance of Basket records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+      "no instance of Basket records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Board.Board": {
@@ -154,7 +155,8 @@
     "TicketAskedOfAStore": "proved, given exact-numbers",
     "models reached": 3205,
     "taken for granted": [
-      "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so"
+      "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Cubby.Cubbies": {
@@ -187,7 +189,10 @@
   "Echo.Echoes": {
     "CaughtNoMoreThanPoured": "proved",
     "EchoedIsWhatWasCalled": "broken",
-    "models reached": 257
+    "models reached": 257,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Emptied.Emptied": {
     "WhatIsKeptIsTheBalance": "checked (not-followed): the proof stops in DoubleDeposits: Emptied.model.ts:66: `.every(…)`",
@@ -260,7 +265,10 @@
     "DoneWasDrawn": "proved",
     "DoneIsWhatWasDrawn": "proved",
     "AFareIsFinished": "reached",
-    "models reached": 7754
+    "models reached": 7754,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Feedback.Wallets": {
     "Wallet.NeverOverdrawn": "proved, assuming HeldIsNotAboveBalance",
@@ -333,7 +341,8 @@
     "models reached": 568,
     "taken for granted": [
       "the whole numbers Crate holds stay ones JavaScript holds exactly, none past 9007199254740991: FillCrate is not shown to keep them so",
-      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so"
+      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Gate.Gates": {
@@ -412,7 +421,8 @@
     "PurseDrawsNoMoreThanFills": "proved, given exact-numbers",
     "models reached": 1,
     "taken for granted": [
-      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so"
+      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Label.Shelf": {
@@ -576,7 +586,8 @@
     "models reached": 402,
     "taken for granted": [
       "no instance of Bill records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
-      "the whole numbers Room holds stay ones JavaScript holds exactly, none past 9007199254740991: TakeSeat is not shown to keep them so"
+      "the whole numbers Room holds stay ones JavaScript holds exactly, none past 9007199254740991: TakeSeat is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Loops.Loops": {
@@ -587,7 +598,7 @@
   },
   "Mall.Mall": {
     "TakingsAreTheSales": "checked (not-followed): the proof stops in Sell: Mall.model.ts:109: `.reduce(…)`",
-    "AShopWithASaleHasTakings": "proved",
+    "AShopWithASaleHasTakings": "proved, given exact-numbers",
     "BestIsAtLeastNow": "checked (order-matters): what Best holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
     "EverySaleHasAReceipt": "proved",
     "TakingsNeverFall": "broken",
@@ -713,12 +724,13 @@
     "models reached": 1
   },
   "Pairs.Pouring": {
-    "HoldsWhatWasFilled": "proved",
+    "HoldsWhatWasFilled": "proved, given exact-numbers",
     "Jar.NeverNegative": "proved",
     "Pour.NoneIsLost": "proved",
     "models reached": 1,
     "taken for granted": [
-      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pairs.Overwriting": {
@@ -745,7 +757,8 @@
     "Pour.NoneIsLost": "proved",
     "models reached": 1217,
     "taken for granted": [
-      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pairs.Tipping": {
@@ -755,7 +768,8 @@
     "Pour.NoneIsLost": "proved",
     "models reached": 73,
     "taken for granted": [
-      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+      "no instance of Jar records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pairs.Writing": {
@@ -773,13 +787,17 @@
     "TheStockroomHoldsEveryTin": "proved, given exact-numbers",
     "models reached": 1,
     "taken for granted": [
-      "the whole numbers Tin holds stay ones JavaScript holds exactly, none past 9007199254740991: FillTin is not shown to keep them so"
+      "the whole numbers Tin holds stay ones JavaScript holds exactly, none past 9007199254740991: FillTin is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Pantry.Smudged": {
     "ALabelSaysWhatItsTinHolds": "broken",
     "TheStockroomHoldsEveryTin": "broken",
-    "models reached": 180
+    "models reached": 180,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Pantry.Noted": {
     "ASlipForEveryChange": "proved, given exact-numbers",
@@ -813,15 +831,18 @@
   },
   "Peal.Belfry": {
     "ChimedNoMoreThanRung": "broken",
-    "models reached": 713
+    "models reached": 713,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Piles.Piles": {
     "Pile.IsSumNotNegative": "proved",
-    "Pile.IsAtMostNineEach": "proved",
+    "Pile.IsAtMostNineEach": "proved, given exact-numbers",
     "Pile.IsLoopIsReduce": "proved",
     "Pile.IsLoopFindsWhatSomeDoes": "proved",
     "Pile.IsLoopReturns": "proved",
-    "Pile.IsSplitCounts": "proved",
+    "Pile.IsSplitCounts": "proved, given exact-numbers",
     "Pile.IsFindIsSome": "proved",
     "Pile.IsMapKeepsLength": "proved",
     "Pile.IsLastIsOne": "proved",
@@ -839,7 +860,10 @@
     "Pile.IsNotToggles": "broken",
     "Pile.IsNotLastSaid": "broken",
     "Pile.IsNotFirstIsLast": "broken",
-    "Pile.IsNotOneOfEach": "broken"
+    "Pile.IsNotOneOfEach": "broken",
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Recast.Tray": {
     "PouredIsAtLeastOneEach": "broken",
@@ -858,7 +882,8 @@
     "TicketAskedOfAStore": "proved, given exact-numbers",
     "models reached": 7118,
     "taken for granted": [
-      "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so"
+      "the whole numbers Vat holds stay ones JavaScript holds exactly, none past 9007199254740991: FillVat is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Relay.Solo": {
@@ -879,20 +904,30 @@
     "EveryRemittanceEnds": "proved",
     "models reached": 1,
     "taken for granted": [
-      "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so"
+      "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Remit.Bare": {
     "NothingIsLost": "broken",
-    "models reached": 94606
+    "models reached": 94606,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Remit.Leaky": {
     "NothingIsLost": "broken",
-    "models reached": 27986
+    "models reached": 27986,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Remit.Stuck": {
     "NothingIsLost": "broken",
-    "models reached": 41484
+    "models reached": 41484,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Remit.Reopened": {
     "NoRemittanceLeftMoving": "checked (not-inductive): AskRemittance is not shown to keep it"
@@ -918,7 +953,8 @@
     "NoRemittanceLeftMoving": "broken",
     "models reached": 269,
     "taken for granted": [
-      "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so"
+      "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Rewritten.Lowered": {
@@ -956,10 +992,16 @@
   },
   "Row.Row": {
     "TheLastIsGivenNoMoreThanTheFirst": "proved",
-    "models reached": 1
+    "models reached": 1,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Row.LongRow": {
-    "TheLastIsGivenNoMoreThanTheFirst": "checked (not-inductive): GiveLoft is not shown to keep it"
+    "TheLastIsGivenNoMoreThanTheFirst": "checked (not-inductive): GiveLoft is not shown to keep it",
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Rush.Rush": {
     "CrateNeverOverdrawn": "proved, given exact-numbers",
@@ -979,7 +1021,8 @@
     "models reached": 8518,
     "taken for granted": [
       "the whole numbers Crate holds stay ones JavaScript holds exactly, none past 9007199254740991: FillCrate is not shown to keep them so",
-      "the whole numbers Depot holds stay ones JavaScript holds exactly, none past 9007199254740991: FillDepot is not shown to keep them so"
+      "the whole numbers Depot holds stay ones JavaScript holds exactly, none past 9007199254740991: FillDepot is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Safe.Safe": {
@@ -1009,7 +1052,8 @@
     "Loading.TheRightPanIsLeftAlone": "broken",
     "models reached": 57,
     "taken for granted": [
-      "the whole numbers Pan2 holds stay ones JavaScript holds exactly, none past 9007199254740991: a step is not shown to keep them so"
+      "the whole numbers Pan2 holds stay ones JavaScript holds exactly, none past 9007199254740991: a step is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Shop.Shop": {
@@ -1029,12 +1073,16 @@
     "PurseDrawsNoMoreThanFills": "broken",
     "models reached": 192,
     "taken for granted": [
-      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: DrawPurse is not shown to keep them so"
+      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: DrawPurse is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Slips.Slips": {
     "PaidIsWhatWasDrawn": "broken",
-    "models reached": 41375
+    "models reached": 41375,
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
+    ]
   },
   "Split.Split": {
     "PurseNeverOverdrawn": "proved, given exact-numbers",
@@ -1074,7 +1122,8 @@
     "CrateFilledNoMoreThanPurseDrawn": "checked (not-inductive): FillCrate is not shown to keep it",
     "taken for granted": [
       "the whole numbers Crate holds stay ones JavaScript holds exactly, none past 9007199254740991: FillCrate is not shown to keep them so",
-      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so"
+      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPurse is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Stalls.Stalls": {
@@ -1185,7 +1234,8 @@
     "Move.MoneyIsConserved": "proved, given exact-numbers",
     "models reached": 1,
     "taken for granted": [
-      "the whole numbers Till holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so"
+      "the whole numbers Till holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Till.Leaky": {
@@ -1194,7 +1244,8 @@
     "Skim.MoneyIsConserved": "broken",
     "models reached": 199,
     "taken for granted": [
-      "the whole numbers Till holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so"
+      "the whole numbers Till holds stay ones JavaScript holds exactly, none past 9007199254740991: Stock is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Turns.Doored": {
@@ -1258,7 +1309,8 @@
     "Coffer.CountsItsDeposits": "proved, given exact-numbers",
     "models reached": 1,
     "taken for granted": [
-      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
+      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Vault.Forgetting": {
@@ -1268,7 +1320,8 @@
     "Coffer.CountsItsDeposits": "proved, given exact-numbers",
     "models reached": 1,
     "taken for granted": [
-      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
+      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Volume.Volumes": {
@@ -1295,6 +1348,9 @@
     "Ballot.AnUncastBallotWeighsNothing": "proved",
     "not run": [
       "ArrayFromHoldsAtMostTwo is a rule the engine does not run: Vote.model.ts:87: Array.from, which the engine has no model for"
+    ],
+    "taken for granted": [
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   },
   "Wary.Wary": {
@@ -1308,7 +1364,8 @@
     "Purse.NeverNegative": "proved, given exact-numbers",
     "models reached": 167,
     "taken for granted": [
-      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: Fund is not shown to keep them so"
+      "the whole numbers Purse holds stay ones JavaScript holds exactly, none past 9007199254740991: Fund is not shown to keep them so",
+      "what is added up over a list, or over every instance, never comes to more than 9007199254740991, nor does it on the way: JavaScript rounds past that"
     ]
   }
 }
