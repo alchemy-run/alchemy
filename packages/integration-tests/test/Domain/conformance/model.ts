@@ -4,8 +4,9 @@
  * that starts a saga, a saga that writes to another aggregate, a policy that
  * schedules and cancels a command, and a decision that commits across two
  * instances, plus a view that refuses every reader, a view behind a
- * middleware whose verdict runs out, a command that dies, and a policy that
- * relays a command from one aggregate instance to the next.
+ * middleware whose verdict runs out, a command that dies, a policy that
+ * relays a command from one aggregate instance to the next, and a policy that
+ * fails before it succeeds.
  * Between them the platform hosts every kind of object, runs its workflow
  * engine and its durable timers, and commits atomically across instances.
  */
@@ -675,8 +676,62 @@ const PassOnLive = PassOn.toLayer(
   }),
 );
 
+// ---------------------------------------------------------------- a policy that fails, then succeeds
+
+export class Tripped extends Domain.Event("Tripped") {}
+export class Attempted extends Domain.Event("Attempted", { at: Schema.Number }) {}
+
+export class Trip extends Domain.Command("Trip", {
+  input: { id: Schema.String },
+  events: [Tripped],
+}) {}
+export class Attempt extends Domain.Command("Attempt", {
+  input: { id: Schema.String, at: Schema.Number },
+  events: [Attempted],
+  reply: { attempts: Schema.Int },
+}) {}
+
+/** When {@link RetryTrip} ran for this instance, in epoch milliseconds. */
+export class Stumble extends Domain.Aggregate("Stumble", {
+  id: Schema.String,
+  state: Schema.Struct({ attempts: Schema.Array(Schema.Number) }),
+  initial: { attempts: [] },
+  commands: [Trip, Attempt],
+  keyOf: (command) => command.id,
+  decide: {
+    Trip: () => [new Tripped()],
+    Attempt: (_, { at }) => [new Attempted({ at })],
+  },
+  evolve: {
+    Tripped: (state) => state,
+    Attempted: (state, { at }) => ({ attempts: [...state.attempts, at] }),
+  },
+  reply: { Attempt: (state) => ({ attempts: state.attempts.length }) },
+}) {}
+
+/** The attempt {@link RetryTrip} succeeds on. */
+export const TRIP_ATTEMPTS = 4;
+
+/** Records when it runs, then dies, until attempt {@link TRIP_ATTEMPTS}. */
+export class RetryTrip extends Domain.Policy("RetryTrip", { from: Stumble, on: [Tripped] }) {}
+
+const RetryTripLive = RetryTrip.toLayer(
+  Effect.gen(function* () {
+    const stumbles = yield* Stumble;
+    return Effect.fn(function* ({ source }) {
+      const at = yield* Clock.currentTimeMillis;
+      // An id of its own: under the id a policy's command gets, a retry records nothing.
+      const commandId = yield* Effect.sync(() => crypto.randomUUID());
+      const { reply } = yield* stumbles
+        .send(new Attempt({ id: source.id, at }), { commandId })
+        .pipe(Effect.orDie);
+      if (reply.attempts < TRIP_ATTEMPTS) return yield* Effect.die(new Error("tripped"));
+    });
+  }),
+);
+
 export class Conformance extends Domain.Model("Conformance", {
-  aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
+  aggregates: [Counter, Echo, Hold, Hop, Memo, Stumble, ...latencyAggregates],
   decisions: [Giving, GivingOwn],
   views: [
     CounterTotal,
@@ -689,7 +744,7 @@ export class Conformance extends Domain.Model("Conformance", {
   ],
   projections: [TotalWriter, TallyWriter, BacklogWriter, ...latencyProjections],
   streams: [Recorded, Tallies, Drained, ...latencyStreams],
-  policies: [StartMirror, HoldDeadline, PassOn],
+  policies: [StartMirror, HoldDeadline, PassOn, RetryTrip],
   sagas: [MirrorFirst],
   rewrites: [Redact],
   compactions: [MemoForward],
@@ -701,7 +756,7 @@ export class Conformance extends Domain.Model("Conformance", {
  * entries, {@link OrderWriter}.
  */
 export class ConformanceV1 extends Domain.Model("Conformance", {
-  aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
+  aggregates: [Counter, Echo, Hold, Hop, Memo, Stumble, ...latencyAggregates],
   decisions: [Giving, GivingOwn],
   views: [
     CounterTotal,
@@ -715,7 +770,7 @@ export class ConformanceV1 extends Domain.Model("Conformance", {
   ],
   projections: [TotalWriter, TallyWriterV1, BacklogWriter, OrderWriter, ...latencyProjections],
   streams: [Recorded, Tallies, Drained, Ordered, ...latencyStreams],
-  policies: [StartMirror, HoldDeadline, PassOn],
+  policies: [StartMirror, HoldDeadline, PassOn, RetryTrip],
   sagas: [MirrorFirst],
   rewrites: [Redact],
   compactions: [MemoForward],
@@ -751,6 +806,7 @@ const handlers = Layer.mergeAll(
   MirrorFirstLive,
   HoldDeadlineLive,
   PassOnLive,
+  RetryTripLive,
   HiddenTotalLive,
   TicketedTotalLive,
   TotalWriterLive,
