@@ -1849,7 +1849,7 @@ relations: {
 
 Relations are proved together: each proof takes every relation to hold before the step. One that fails is taken out and the rest are proved again without it, so a proof never rests on a rule that isn't proved itself.
 
-Arithmetic on numbers that may not be whole isn't proved. A solver counts exactly and JavaScript rounds, so `0.1 + 0.2 === 0.3` is true to one and false to the other. Code that adds, subtracts or multiplies such numbers is reported as not supported. Keep money in whole cents, which is exact.
+Little is proved of arithmetic on numbers that may not be whole. A solver counts exactly and JavaScript rounds, so `0.1 + 0.2 === 0.3` is true to one and false to the other. A proof takes only the sign of such a sum, difference or product, and its exact value where that is a whole number. A rule that needs more stays **Checked**. Keep money in whole cents, which is exact.
 
 `eventually` is checked on the sequences that run their course. It is proved for all of them where the rule says one thing of each instance and one instance stands for every one. That is so where the model has no saga, decision or view and no policy sends or schedules a command for another instance than the one whose event it reacted to: one instance by itself is run until it has nothing new to do. It is also so where only an instance's own reactions write to it: one instance is run among any others, as an invariant is.
 

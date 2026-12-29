@@ -162,6 +162,10 @@ pub enum Type {
     Bool,
     Null,
     Undef,
+    /// A field that may not be there at all: said only of a field, in a union with what it is
+    /// where it is there. One that is there and holds `undefined` is `Undef`, and is not the
+    /// same to a spread, or to `Object.keys`.
+    Absent,
     Lit {
         value: serde_json::Value,
     },
