@@ -1,7 +1,10 @@
 import * as Domain from "@alchemy.run/domain";
+import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory, make as makeInMemory } from "@alchemy.run/domain/InMemory";
+import { Internals } from "@alchemy.run/domain/Model";
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +12,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { Activity } from "effect/workflow";
+import { simHost } from "./sim-host.ts";
 
 // A hold that expires an hour after it is placed, unless it is released first.
 class HoldPlaced extends Domain.Event("HoldPlaced") {}
@@ -433,5 +437,58 @@ describe("Domain schedule, armed again under the same id", { tags: ["unit", "loc
       Story.clock("2026-01-01T01:30:00Z"),
       Story.then(t1, new TicketStalled()),
     ),
+  );
+});
+
+/** {@link HoldDeadlineLive}, with a hold that expires at once. */
+const ShortDeadlineLive = HoldDeadline.toLayer(
+  Effect.gen(function* () {
+    const holds = yield* Hold;
+    return Effect.fn(function* ({ source, event }) {
+      if (event._tag !== "HoldPlaced") return;
+      yield* holds.schedule(new ExpireHold({ id: source.id }), {
+        after: "20 millis",
+        commandId: expiryOf(source.id),
+      });
+    });
+  }),
+);
+
+describe("Domain schedule, on Durable Objects", { tags: ["unit", "local"] }, () => {
+  it.live(
+    "a command still runs when its instance stops while a policy arms it",
+    () => {
+      let stopped = false;
+      const sim = simHost(
+        { rowsRead: 0 },
+        {
+          stopAfter: (_, data) => {
+            if (stopped || !data.has(`armed:${expiryOf("h-14")}`)) return false;
+            return (stopped = true);
+          },
+        },
+      );
+      return Effect.gen(function* () {
+        const holds = yield* Hold;
+        yield* holds.send(new PlaceHold({ id: "h-14" }));
+        yield* Effect.suspend(() => (stopped ? sim.evict : Effect.fail("still running"))).pipe(
+          Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 250 }),
+        );
+        // The policy never heard back: it runs again, and arms the same expiry again.
+        expect((yield* untilExpired(holds.get("h-14"))).status).toBe("expired");
+        const { aggregates } = yield* Internals;
+        const events = yield* aggregates.get("Hold")!.events!("h-14");
+        expect(events).toHaveLength(2);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Holds.layer(ShortDeadlineLive).pipe(
+            Layer.provideMerge(DurableObjects.makePlatform(sim.host)),
+            Layer.provideMerge(SecureRandom.layerWebCrypto),
+          ),
+        ),
+      );
+    },
+    { timeout: 60_000 },
   );
 });
