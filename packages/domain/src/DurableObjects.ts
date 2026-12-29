@@ -431,213 +431,134 @@ const AGED_PREFIXES: Readonly<Record<AgedKind, ReadonlyArray<string>>> = {
   cancelled: ["scheduled:"],
 };
 
-/** Rows of a kind one call deletes at most: pruning never makes a call slow. */
-const PRUNE_BATCH = 16;
-/** Rows of a kind one call stamps at most, on an instance from before stamps. */
-const SCAN_BATCH = 128;
+/** Rows of a prefix one commit looks at, at most: pruning never makes a commit slow. */
+const LOOK_ROWS = 16;
+
+/** What `scheduled:<name>` holds once that command is cancelled, and when: never a job token. */
+interface Cancelled {
+  readonly t: number;
+}
+
+/** Whether `scheduled:<name>` says its command was cancelled. */
+const isCancelled = (stored: unknown) => stored === CANCELLED || typeof stored === "object";
+
+/** What `seen:<source>` holds: the last seq the source delivered, and when. */
+interface Mark {
+  readonly s?: number;
+  readonly t: number;
+}
+
+/** When a dedupe row was written; `undefined` for a row that doesn't say. */
+const writtenAt = (row: unknown) =>
+  typeof row === "object" && row !== null && "t" in row && typeof row.t === "number"
+    ? row.t
+    : undefined;
+
+/** A row from before rows said when they were written, saying it now: its window starts then. */
+const dated = (kind: AgedKind, row: unknown, t: number): unknown => {
+  // A job's token: the row isn't one that is only for dedupe.
+  if (kind === "cancelled") return row === CANCELLED ? { t } : undefined;
+  if (typeof row === "object") return { ...row, t };
+  return typeof row === "number" ? { s: row, t } : { t };
+};
 
 /**
- * How far an instance has stamped the rows it kept before stamps: the
- * prefix it is on and the last key it stamped, or `"done"`.
- */
-type AgedScan = { readonly prefix: number; readonly after?: string } | "done";
-
-/**
- * What each object keeps of when its dedupe rows were written, and the
- * pruning of those past their window. Every such row has an index row,
- * `aged:<kind>:<when>:<key>`, written with it, so a call lists only the
- * oldest few. A cancelled name can be armed and cancelled again, so its
- * latest stamp is also kept under `aged-at:<key>`, and an older index row
- * leaves the name alone.
+ * The deletion of an object's dedupe rows past their window. Each says when
+ * it was written, and one past its window counts for nothing, still there or
+ * not. So no row is kept in order by age: a commit looks at the next few of
+ * them, round and round, and once a round is done none looks again until the
+ * oldest row it left can be past its window.
  *
- * Rows written before stamps (an older instance) are stamped, in key
- * order, by the first prunes after the upgrade: their window starts then.
+ * Earlier releases kept an index row by age beside each (`aged:`): those go
+ * a batch at a time, and a row that doesn't say when it was written says it
+ * from the first look on.
  */
 interface Aging {
-  /** Index a row written now. Call in the transaction that writes it. */
-  readonly stamp: (kind: AgedKind, key: string) => Effect.Effect<void, never, ObjectState>;
-  /**
-   * The index rows {@link Aging.stamp} writes for a row of a kind that isn't
-   * stamped again (`receipts`), for the caller to write with it.
-   */
-  readonly rows: (
-    kind: "receipts",
-    key: string,
-  ) => Effect.Effect<ReadonlyArray<readonly [string, unknown]>, never, ObjectState>;
-  /** Delete a few rows of these kinds that are past their window. */
+  /** Whether a stored row still counts. */
+  readonly counts: (kind: AgedKind, row: unknown) => Effect.Effect<boolean>;
+  /** Look at a few of these kinds' rows, when any can be past its window. Call in the commit's transaction. */
   readonly prune: (kinds: ReadonlyArray<AgedKind>) => Effect.Effect<void, never, ObjectState>;
 }
 
-const agedStamp = (at: number) => at.toString().padStart(16, "0");
-const agedIndex = (kind: AgedKind, at: number, key: string) =>
-  `aged:${kind}:${agedStamp(at)}:${key}`;
-const agedScanKey = (kind: AgedKind) => `aged-scan:${kind}`;
-const agedAtKey = (key: string) => `aged-at:${key}`;
-
-/**
- * Kinds whose rows are stamped again while they live (a cancelled name, a
- * source's delivery mark): their latest stamp is kept under `aged-at:<key>`.
- */
-const restamped = (kind: AgedKind) => kind === "cancelled" || kind === "deliveries";
-
-/** Whether the scan of an older instance's rows has yet to reach `key`. */
-const scanAhead = (kind: AgedKind, scan: AgedScan | undefined, key: string) => {
-  if (scan === "done") return false;
-  if (scan === undefined) return true;
-  const prefix = AGED_PREFIXES[kind].findIndex((p) => key.startsWith(p));
-  return prefix > scan.prefix || (prefix === scan.prefix && (scan.after ?? "") < key);
-};
+/** How far a round of looks at a prefix's rows has got. */
+interface Round {
+  /** The last row it looked at; `undefined` between rounds. */
+  after: string | undefined;
+  /** When the oldest row it has left was written, or when it began if that is earlier. */
+  oldest: number;
+  /** No row can be past its window before this. */
+  quietUntil: number;
+}
 
 const makeAging = (retention: Retention | false): Aging => {
   if (retention === false) {
-    return { stamp: () => Effect.void, rows: () => Effect.succeed([]), prune: () => Effect.void };
+    return { counts: () => Effect.succeed(true), prune: () => Effect.void };
   }
   const windows = retentionWindows(retention);
   /**
-   * What each object's storage has shown it, kept in memory to spare reads:
-   * the kinds whose scan read as done (never undone), and, per kind, a time
-   * before which nothing can expire. Every row is stamped when it's written,
-   * so a row written later expires later than the oldest one listed.
-   *
-   * Keyed by the object's storage, which an instance has one of for its
-   * life: this is built once for a class of objects, so the map keeps each
-   * instance's hints apart, and drops them with the instance. They are
-   * hints only, of what a read saw: an instance that dies reads again.
+   * Each object's rounds. Keyed by the object's storage, which an instance
+   * has one of for its life: this is built once for a class of objects. They
+   * are hints of what a read saw: the next instance starts over, from the
+   * first row.
    */
-  const hints = new WeakMap<
-    object,
-    { readonly done: Set<AgedKind>; readonly quietUntil: Map<AgedKind, number> }
-  >();
-  const hintsOf = (storage: object) => {
-    let found = hints.get(storage);
-    if (found === undefined) {
-      found = { done: new Set(), quietUntil: new Map() };
-      hints.set(storage, found);
-    }
+  const looks = new WeakMap<object, { readonly rounds: Map<string, Round>; indexGone: boolean }>();
+  const looksOf = (storage: object) => {
+    let found = looks.get(storage);
+    if (found === undefined) looks.set(storage, (found = { rounds: new Map(), indexGone: false }));
     return found;
   };
-  /** The scan's progress through an older instance's rows; `"done"` once read is remembered. */
-  const scanState = Effect.fn(function* (kind: AgedKind) {
-    const state = yield* ObjectState;
-    const hint = hintsOf(state.storage);
-    if (hint.done.has(kind)) return "done" as const;
-    const stored = yield* state.storage.get<AgedScan>(agedScanKey(kind));
-    if (stored === "done") hint.done.add(kind);
-    return stored;
-  });
-  const stampRows = (kind: AgedKind, at: number, key: string): Array<[string, unknown]> =>
-    restamped(kind)
-      ? [
-          [agedIndex(kind, at, key), true],
-          [agedAtKey(key), at],
-        ]
-      : [[agedIndex(kind, at, key), true]];
-  const stamp = Effect.fn(function* (kind: AgedKind, key: string) {
-    const state = yield* ObjectState;
-    // A row the scan has yet to reach gets its stamp from the scan.
-    if (scanAhead(kind, yield* scanState(kind), key)) return;
-    const at = yield* Clock.currentTimeMillis;
-    // A row stamped again: its window starts again, and its last index row goes.
-    if (kind === "deliveries") {
-      const last = yield* state.storage.get<number>(agedAtKey(key));
-      if (last !== undefined && last !== at)
-        yield* state.storage.delete(agedIndex(kind, last, key));
+  const look = Effect.fn(function* (kind: AgedKind, prefix: string, window: number, now: number) {
+    const { storage } = yield* ObjectState;
+    const { rounds } = looksOf(storage);
+    const round = rounds.get(prefix) ?? { after: undefined, oldest: now, quietUntil: 0 };
+    rounds.set(prefix, round);
+    if (now < round.quietUntil) return;
+    if (round.after === undefined) round.oldest = now;
+    const rows = yield* storage.list<unknown>({
+      prefix,
+      ...(round.after === undefined ? {} : { startAfter: round.after }),
+      limit: LOOK_ROWS,
+    });
+    const gone: Array<string> = [];
+    const dates: Array<readonly [string, unknown]> = [];
+    for (const [key, row] of rows) {
+      round.after = key;
+      const at = writtenAt(row);
+      if (at === undefined) {
+        const since = dated(kind, row, now);
+        if (since !== undefined) dates.push([key, since]);
+      } else if (at + window < now) gone.push(key);
+      else round.oldest = Math.min(round.oldest, at);
     }
-    yield* state.storage.put(Object.fromEntries(stampRows(kind, at, key)));
-  });
-  /** Stamp a batch of the rows an older instance kept before stamps. */
-  const scan = Effect.fn(function* (kind: AgedKind) {
-    const state = yield* ObjectState;
-    const stored = yield* scanState(kind);
-    if (stored === "done") return;
-    const prefixes = AGED_PREFIXES[kind];
-    let prefix = stored?.prefix ?? 0;
-    let after = stored?.after;
-    let budget = SCAN_BATCH;
-    const at = yield* Clock.currentTimeMillis;
-    while (budget > 0 && prefix < prefixes.length) {
-      const rows = yield* state.storage.list({
-        prefix: prefixes[prefix]!,
-        ...(after === undefined ? {} : { startAfter: after }),
-        limit: budget,
-      });
-      const stamps: Array<[string, unknown]> = [];
-      for (const [key, value] of rows) {
-        if (kind !== "cancelled" || value === CANCELLED) stamps.push(...stampRows(kind, at, key));
-        after = key;
-      }
-      yield* putRows(state.storage, stamps);
-      if (rows.size < budget) {
-        prefix += 1;
-        after = undefined;
-      }
-      budget -= rows.size;
+    if (rows.size < LOOK_ROWS) {
+      round.after = undefined;
+      round.quietUntil = round.oldest + window;
     }
-    yield* state.storage.put<AgedScan>(
-      agedScanKey(kind),
-      prefix >= prefixes.length ? "done" : { prefix, ...(after === undefined ? {} : { after }) },
-    );
-  });
-  const expire = Effect.fn(function* (kind: AgedKind) {
-    const window = windows[kind];
-    if (window === undefined) return;
-    const state = yield* ObjectState;
-    const now = yield* Clock.currentTimeMillis;
-    const hint = hintsOf(state.storage);
-    if (now < (hint.quietUntil.get(kind) ?? 0)) return;
-    const prefix = `aged:${kind}:`;
-    // The oldest few, past their window or not: the first one not past it
-    // says when the next can be.
-    const end = `${prefix}${agedStamp(now - window)}`;
-    const oldest = yield* state.storage.list({ prefix, limit: PRUNE_BATCH });
-    const rows = [...oldest.keys()].filter((index) => index < end);
-    if (rows.length === 0) {
-      const first = oldest.keys().next().value;
-      const stamped =
-        first === undefined ? now : Number(first.slice(prefix.length, prefix.length + 16));
-      hint.quietUntil.set(kind, stamped + window);
-      return;
-    }
-    const deletes: Array<string> = [];
-    for (const index of rows) {
-      deletes.push(index);
-      const stamped = index.slice(prefix.length);
-      const key = stamped.slice(17);
-      if (!restamped(kind)) {
-        deletes.push(key);
-        continue;
-      }
-      // Stamped again since: the later stamp decides. A delivery mark from
-      // before marks were stamped again has no latest stamp of its own.
-      const at = Number(stamped.slice(0, 16));
-      const latest = yield* state.storage.get<number>(agedAtKey(key));
-      if (kind === "deliveries" && latest === undefined) {
-        deletes.push(key);
-        continue;
-      }
-      if (latest !== at) continue;
-      deletes.push(agedAtKey(key));
-      if (kind === "deliveries") {
-        deletes.push(key);
-        continue;
-      }
-      // Armed again since: the name has a job now.
-      if ((yield* state.storage.get(key)) === CANCELLED) deletes.push(key);
-    }
-    yield* state.storage.delete(deletes);
-  });
-  const rows = Effect.fn(function* (kind: "receipts", key: string) {
-    // A row the scan has yet to reach gets its stamp from the scan.
-    if (scanAhead(kind, yield* scanState(kind), key)) return [];
-    return stampRows(kind, yield* Clock.currentTimeMillis, key);
+    if (gone.length > 0) yield* storage.delete(gone);
+    if (dates.length > 0) yield* putRows(storage, dates);
   });
   return {
-    stamp,
-    rows,
-    prune: (kinds) =>
-      Effect.forEach(kinds, (kind) => Effect.andThen(scan(kind), expire(kind)), {
-        discard: true,
-      }),
+    counts: (kind, row) => {
+      const at = writtenAt(row);
+      const window = windows[kind];
+      return at === undefined || window === undefined
+        ? Effect.succeed(true)
+        : Effect.map(Clock.currentTimeMillis, (now) => at + window >= now);
+    },
+    prune: Effect.fn(function* (kinds) {
+      const { storage } = yield* ObjectState;
+      const now = yield* Clock.currentTimeMillis;
+      for (const kind of kinds) {
+        const window = windows[kind];
+        if (window === undefined) continue;
+        for (const prefix of AGED_PREFIXES[kind]) yield* look(kind, prefix, window, now);
+      }
+      const state = looksOf(storage);
+      if (state.indexGone) return;
+      const index = yield* storage.list({ prefix: "aged", limit: STORAGE_KEYS });
+      if (index.size === 0) state.indexGone = true;
+      else yield* storage.delete([...index.keys()]);
+    }),
   };
 };
 
@@ -1705,13 +1626,18 @@ const aggregateObject = Effect.fn(function* (
 ) {
   const state = withRows(yield* ObjectState, EVENT_ROWS);
   const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
-  /** Index a receipt, and delete a few receipts and cancelled names past their window. */
-  const receiptKept = (key: string) =>
-    Effect.andThen(aging.stamp("receipts", key), aging.prune(["receipts", "cancelled"]));
-  /** A receipt's row and its index rows, to write with the commit (see `persist`). */
-  const receiptRows = Effect.fn(function* (key: string, row: StoredResultRow) {
+  /**
+   * A receipt's row, to write with the commit (see `persist`): it says when,
+   * and a few receipts and cancelled names past their window go.
+   */
+  const receiptRows = Effect.fn(function* (key: string, row: object) {
     yield* aging.prune(["receipts", "cancelled"]);
-    return [[key, row] as const, ...(yield* aging.rows("receipts", key))];
+    return [[key, { ...row, t: yield* Clock.currentTimeMillis }] as const];
+  });
+  /** A dedupe row, while it counts. */
+  const counted = Effect.fn(function* <A>(key: string) {
+    const row = yield* state.storage.get<A>(key);
+    return row !== undefined && (yield* aging.counts("receipts", row)) ? row : undefined;
   });
   // `held` marks an instance a decision's intent holds, so a command learns
   // it from the row it reads anyway.
@@ -1797,9 +1723,7 @@ const aggregateObject = Effect.fn(function* (
     );
   /** The result stored under a command id, whichever form it was written in. */
   const receiptOf = (commandId: string) =>
-    state.storage
-      .get<StoredResultRow>(`receipt:${commandId}`)
-      .pipe(Effect.map((row) => row && resultOfRow(row)));
+    Effect.map(counted<StoredResultRow>(`receipt:${commandId}`), (row) => row && resultOfRow(row));
   const commitOnce = Effect.fn(function* (id: string, command: Json, meta: Aggregate.SendMeta) {
     const duplicate = yield* receiptOf(meta.commandId);
     if (duplicate && reusedBy(duplicate, meta)) {
@@ -1954,7 +1878,14 @@ const aggregateObject = Effect.fn(function* (
     );
     // The events, the state after them, the routing and the deliveries, in one put.
     yield* outbox.stage(live.send, [
-      ...result.events.map((event) => [`event:${pad(event.envelope.seq)}`, event] as const),
+      // Packed here: the outbox writes them to the storage underneath.
+      ...result.events.map(
+        (event) =>
+          [
+            `event:${pad(event.envelope.seq)}`,
+            packRow(event, eventBase(event.envelope.seq)),
+          ] as const,
+      ),
       ["meta", { state: result.state, version: result.version }],
       ["routed", live.routed],
       ...also,
@@ -2058,14 +1989,7 @@ const aggregateObject = Effect.fn(function* (
             for (const name of (yield* state.storage.list({ prefix: "armed:" })).keys()) {
               yield* timers.cancel(name.slice("armed:".length)).pipe(Effect.ignore);
             }
-            yield* clearPrefixes([
-              "receipt:",
-              "decided:",
-              "armed:",
-              "scheduled:",
-              "aged:",
-              "aged-at:",
-            ]);
+            yield* clearPrefixes(["receipt:", "decided:", "armed:", "scheduled:", "aged"]);
             yield* state.storage.delete("reached");
           } else {
             // A decision's receipt stored with a copy of its events keeps none of them.
@@ -2082,16 +2006,17 @@ const aggregateObject = Effect.fn(function* (
               if (!("_tag" in stored) || stored._tag !== "Accepted" || !("receipt" in stored)) {
                 continue;
               }
-              yield* state.storage.put<StoredResultRow>(
-                key,
-                resultRow(
+              const at = writtenAt(stored);
+              yield* state.storage.put<StoredResultRow>(key, {
+                ...resultRow(
                   storedResult(
                     stored.receipt.version,
                     stored.receipt.events.length,
                     stored.receipt.reply,
                   ),
                 ),
-              );
+                ...(at === undefined ? {} : { t: at }),
+              });
             }
           }
           yield* finish(
@@ -2334,7 +2259,14 @@ const aggregateObject = Effect.fn(function* (
   const intentOf = state.storage.get<Intent>("intent");
   const outcomeKey = (txId: string) => `tx:${txId}`;
   const decidedOf = (commandId: string) =>
-    state.storage.get<TwoPhase.Plan["receipt"]>(`decided:${commandId}`);
+    Effect.map(
+      counted<TwoPhase.Plan["receipt"] & { readonly t?: number }>(`decided:${commandId}`),
+      (row): TwoPhase.Plan["receipt"] | undefined => {
+        if (row === undefined) return undefined;
+        const { t: _, ...receipt } = row;
+        return receipt;
+      },
+    );
   /** Let go of the intent: the instance takes commands again. Call inside a transaction. */
   const release = Effect.gen(function* () {
     yield* state.storage.delete("intent");
@@ -2379,11 +2311,13 @@ const aggregateObject = Effect.fn(function* (
         }
         yield* release;
         if (isPlan(intent)) {
-          yield* state.storage.put(
-            `decided:${intent.commandId}`,
-            storedDecisionReceipt(intent.receipt),
+          yield* putRows<unknown>(
+            state.storage,
+            yield* receiptRows(
+              `decided:${intent.commandId}`,
+              storedDecisionReceipt(intent.receipt),
+            ),
           );
-          yield* receiptKept(`decided:${intent.commandId}`);
           if (intent.others.length > 0) {
             yield* state.storage.put<Recorded>(outcomeKey(txId), {
               outcome: "Committed",
@@ -2661,9 +2595,7 @@ const aggregateObject = Effect.fn(function* (
     return sent;
   });
   const executed = (commandId: string) =>
-    state.storage
-      .get<StoredResult>(`receipt:${commandId}`)
-      .pipe(Effect.map((receipt) => receipt !== undefined));
+    Effect.map(counted(`receipt:${commandId}`), (receipt) => receipt !== undefined);
   // Scheduled commands: one durable callback job per name, run here when
   // due. `scheduled:<name>` holds the token of the job that may run, or
   // `CANCELLED` once it is cancelled, so a job cancelled or replaced after
@@ -2750,15 +2682,16 @@ const aggregateObject = Effect.fn(function* (
           return "AlreadyExecuted" as const;
         }
         const key = `scheduled:${name}`;
-        const token = yield* state.storage.get<string>(key);
-        if (token === CANCELLED) return "AlreadyCancelled" as const;
+        const stored = yield* state.storage.get<string | Cancelled>(key);
+        const token =
+          stored !== undefined && (yield* aging.counts("cancelled", stored)) ? stored : undefined;
+        if (token !== undefined && isCancelled(token)) return "AlreadyCancelled" as const;
         // A job scheduled before tokens existed has a job but no token.
         if (token === undefined && (yield* timers.getStatus(name)) === undefined)
           return "NotScheduled" as const;
         yield* state.storage.transaction(
           Effect.gen(function* () {
-            yield* state.storage.put(key, CANCELLED);
-            yield* aging.stamp("cancelled", key);
+            yield* state.storage.put<Cancelled>(key, { t: yield* Clock.currentTimeMillis });
             yield* aging.prune(["receipts", "cancelled"]);
           }),
         );
@@ -3422,13 +3355,22 @@ const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Bac
                 for (const delivery of deliveries) {
                   // One mark per source: the last seq it delivered, as a source delivers in order.
                   const mark = `seen:${delivery.source}`;
-                  const last = yield* state.storage.get<unknown>(mark);
-                  if (typeof last === "number" && delivery.seq <= last) continue;
+                  const seen = yield* state.storage.get<number | Mark>(mark);
+                  const last = typeof seen === "object" ? seen.s : seen;
+                  if (
+                    last !== undefined &&
+                    delivery.seq <= last &&
+                    (yield* aging.counts("deliveries", seen))
+                  )
+                    continue;
                   // Marked before marks were one per source.
                   const id = `${delivery.source}:${delivery.seq}`;
-                  if ((yield* state.storage.get<unknown>(`seen:${id}`)) === true) continue;
-                  yield* state.storage.put(mark, delivery.seq);
-                  yield* aging.stamp("deliveries", mark);
+                  const once = yield* state.storage.get<unknown>(`seen:${id}`);
+                  if (once !== undefined && (yield* aging.counts("deliveries", once))) continue;
+                  yield* state.storage.put<Mark>(mark, {
+                    s: delivery.seq,
+                    t: yield* Clock.currentTimeMillis,
+                  });
                   fresh.push(delivery);
                 }
                 yield* inbox.stage(fresh);

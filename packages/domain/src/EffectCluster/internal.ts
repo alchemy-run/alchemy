@@ -67,7 +67,7 @@ export const sweptRows = (retention: Retention = {}) => {
   );
 };
 
-/** The value of `scheduled:<name>` once that command is cancelled, as stored. */
+/** What `scheduled:<name>` held once that command was cancelled, before it said when. */
 const CANCELLED = encode("cancelled");
 
 /**
@@ -84,7 +84,8 @@ export const sweep = Effect.fn(function* (
   const objects = `${entity}/`;
   const table = sql(TABLE);
   for (const { prefix, afterMillis: kept } of sweptRows(retention)) {
-    const only = prefix === "scheduled:" ? sql`AND value = ${CANCELLED}` : sql``;
+    const only =
+      prefix === "scheduled:" ? sql`AND (value = ${CANCELLED} OR starts_with(value, '{'))` : sql``;
     // Rows written before the host kept times start their window now.
     yield* sql`UPDATE ${table} SET at = ${now}
         WHERE at IS NULL AND starts_with(object, ${objects}) AND starts_with(key, ${prefix}) ${only}`;
