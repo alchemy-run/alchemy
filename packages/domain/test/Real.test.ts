@@ -17,6 +17,7 @@ import {
 import { LaterVisits, LaterVisitsApi, Visits, VisitsApi } from "./fixtures/Guestbook.model.ts";
 import { Kiosk, KioskApi } from "./fixtures/Kiosk.model.ts";
 import { AwardLive, BonusLive, Tally, TallyApi } from "./fixtures/Tally.model.ts";
+import { SwitchLive, Switched, SwitchedApi } from "./fixtures/Turns.model.ts";
 import { Purse, PurseApi } from "./fixtures/Wallet.decimal.ts";
 
 // What the engine finds is held against the code: with `real`, each sequence it reports is
@@ -40,16 +41,26 @@ it.effect(
       expect(Verify.render(report)).toContain(
         "      the real model does the same when it is sent this",
       );
-      // A sequence with a step a run in memory is not driven to is not sent, and says which:
-      // here a policy that is handed its event a second time.
+      // An event need not come twice: the shortest sequence is one a run in memory takes.
       const stalled = yield* Verify.report(Stalled, {
         source: fixture("Errands.model.ts"),
         apis: [StalledApi],
         real: { layer: ShirkerLive },
       });
       expect(stalled.rules.find((one) => one.name === "Stalled.NoErrandLeftAsked")?.real).toEqual({
+        outcome: "confirmed",
+      });
+      // A sequence with a step a run in memory is not driven to is not sent, and says which:
+      // here a policy that is handed its event a second time.
+      const again = yield* Verify.report(Switched, {
+        source: fixture("Turns.model.ts"),
+        apis: [SwitchedApi],
+        depth: 1,
+        real: { layer: SwitchLive },
+      });
+      expect(again.rules.find((one) => one.name === "Switched.NoRoomIsDark")?.real).toEqual({
         outcome: "not sent",
-        why: "a step that is no command: ↳ Shirker, handling its event again",
+        why: "a step that is no command: ↳ Switch reads Lamp, handling its event again",
       });
       // Without `real`, nothing is sent, and nothing is said of it.
       const plain = yield* Verify.report(Idle, {

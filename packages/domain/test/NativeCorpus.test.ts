@@ -40,8 +40,14 @@ const notConfirmed: ReadonlyArray<string> = [
   // event first, every time. With both patrons counted before either is seen to, both are
   // turned away: it does not follow that one. The other way, where each attendant reads a
   // count that is behind and two are seated, it does, and that is confirmed.
-  'Foyer.Foyer AHallThatHadPatronsSeatedOne: the engine says broken and the real model Held by ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-1"} ; ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-2"} ; ⟳ Turnstile catches up ; ↳ Attendant ; ↳ Attendant',
-  'Usher.Theatre AHallThatHadGuestsSeatedOne: the engine says broken and the real model Held by Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-1"} ; Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-2"} ; ⟳ Doors catches up ; ↳ Usher ; ↳ Usher',
+  'Foyer.Foyer AHallThatHadPatronsSeatedOne: the engine says broken and the real model Held by ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-1"} ; ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-2"} ; ⟳ Turnstile catches up ; ↳ Attendant reads Turnstile ; ↳ Attendant ; ↳ Attendant reads Turnstile ; ↳ Attendant',
+  'Usher.Theatre AHallThatHadGuestsSeatedOne: the engine says broken and the real model Held by Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-1"} ; Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-2"} ; ⟳ Doors catches up ; ↳ Usher reads Doors ; ↳ Usher ; ↳ Usher reads Doors ; ↳ Usher',
+  // Two reactions to two callers, each looking before either acts. The platform in memory
+  // ends the first before it begins the second.
+  'Turns.Gapped ARoomIsTakenOnce: the engine says broken and the real model Held by Ask {"_tag":"Ask","id":"visitor-1","room":"room-1"} ; ↳ Gap reads Room ; Ask {"_tag":"Ask","id":"visitor-2","room":"room-1"} ; ↳ Gap reads Room ; ↳ Gap ; ↳ Gap ; ↳ Gap ; ↳ Gap',
+  // Two cards of one dealer, each under a key of its own: the second is shown first. The
+  // platform in memory gives a policy what one instance recorded in order, whatever its keys.
+  'Turns.OutOfOrder NoCardComesBack: the engine says broken and the real model Held by Deal {"_tag":"Deal","card":1,"id":"table-1"} ; Deal {"_tag":"Deal","card":1,"id":"table-1"} ; ↳ Scattered ; ↳ Scattered',
 ];
 
 /** The kinds of reason a rule left checked gives: `Native.Why["reason"]`, less what a search says. */
@@ -50,6 +56,7 @@ const REASONS: ReadonlyArray<string> = [
   "schema-not-kept",
   "starts-false",
   "not-followed",
+  "order-matters",
   "unbounded-whole-number",
   "solver-gave-up",
 ];

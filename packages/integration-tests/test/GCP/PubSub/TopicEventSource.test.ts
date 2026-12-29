@@ -54,6 +54,7 @@ const publishAndAwaitMarker = (topic: string, bucket: string, data: string) =>
       data: string;
       attributes: Record<string, string>;
       subscription: string;
+      consumer: string;
     };
   });
 
@@ -90,6 +91,7 @@ test.provider(
         data: "push",
         attributes: { kind: "test" },
         subscription: subscriptions[0]!,
+        consumer: "push",
       });
 
       yield* stack.destroy();
@@ -126,6 +128,7 @@ test.provider(
         data: "pull",
         attributes: { kind: "test" },
         subscription: subscriptions[0]!,
+        consumer: "pull",
       });
 
       yield* stack.destroy();

@@ -1,3 +1,4 @@
+import * as TimingSafeEqualNode from "@distilled.cloud/core/timing-safe-equal-node";
 import { Webhooks } from "@distilled.cloud/polar";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Namespace from "alchemy/Namespace";
@@ -91,6 +92,7 @@ export const ConsumeEventsLive = Layer.effect(
               ["PolarWebhookSignatureError", "PolarWebhookPayloadParseError"],
               () => Effect.undefined,
             ),
+            Effect.provide(TimingSafeEqualNode.layer),
           );
           if (event === undefined) {
             return new Response("invalid signature", { status: 401 });

@@ -59,6 +59,47 @@ export const environmentPatchCommit = Query.fn(
 );
 
 /**
+ * Create an empty canvas group and return its id. Railway refuses an
+ * {@link environmentPatchCommit} whose `groups` holds a group that doesn't
+ * exist yet; its own CLI creates groups with a change set, as this does.
+ */
+export const createGroup = Query.fn(
+  (input: {
+    environmentId: string;
+    commitMessage: string;
+    group: { name: string; color?: string; icon?: string; isCollapsed: boolean };
+  }) => {
+    const address = `group.${input.group.name}`;
+    const result = Railway.environmentApplyChangeSet({
+      environmentId: input.environmentId,
+      commitMessage: input.commitMessage,
+      waitForCompletion: true,
+      input: {
+        version: 1,
+        changes: [
+          {
+            kind: "resource.create",
+            address,
+            path: `resources.${address}`,
+            summary: input.commitMessage,
+            severity: "safe",
+            deployEffect: "none",
+            resource: { address, type: "group", ...input.group },
+          },
+        ],
+        diagnostics: [],
+        declared: [address],
+      },
+    });
+    return {
+      status: result.status,
+      diagnostics: result.diagnostics,
+      outputs: result.changes.outputs,
+    };
+  },
+);
+
+/**
  * Add an existing service's instance to an environment. Railway doesn't fan an
  * existing service out to other environments, so a database another
  * environment created can have no instance here; this adds one, as Railway's

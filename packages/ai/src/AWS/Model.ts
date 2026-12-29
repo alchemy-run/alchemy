@@ -6,7 +6,10 @@
 import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+import { claudeSettings, withClaudeTools } from "../internal/claude.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
+import { providing, type RoundSettings, withRoundSettings } from "../RoundSettings.ts";
 
 /** Which of Bedrock's models answers, and with what parameters. */
 export interface ModelOptions extends HarnessOptions {
@@ -16,9 +19,47 @@ export interface ModelOptions extends HarnessOptions {
    * full Bedrock ARN. Most newer models answer only to an inference profile.
    */
   readonly model: string;
-  /** Inference parameters every call is made with. */
+  /**
+   * Inference parameters every call is made with. What you set here wins
+   * over what the harness asks for.
+   */
   readonly parameters?: Bedrock.LanguageModelParameters;
 }
+
+const isClaude = (modelId: string) => modelId.includes("anthropic.claude-");
+
+/** What a harness asks of a round, less what `parameters` already says, as Converse takes it. */
+const parametersOf = (
+  modelId: string,
+  settings: RoundSettings,
+  parameters: Bedrock.LanguageModelParameters = {},
+): Bedrock.LanguageModelCallParameters => {
+  const given = parameters.additionalModelRequestFields;
+  const fields = Predicate.isObject(given) ? given : {};
+  if (!isClaude(modelId)) {
+    const { maxTokens, temperature, topP } = settings;
+    return {
+      ...(parameters.maxTokens === undefined && maxTokens !== undefined ? { maxTokens } : {}),
+      ...(parameters.temperature === undefined && temperature !== undefined ? { temperature } : {}),
+      ...(parameters.topP === undefined && topP !== undefined ? { topP } : {}),
+    };
+  }
+  const { thinking, effort, ...inference } = claudeSettings(modelId, settings, {
+    maxTokens: parameters.maxTokens,
+    samples:
+      parameters.temperature !== undefined || parameters.topP !== undefined || "top_k" in fields,
+    thinks: "thinking" in fields || "reasoning_config" in fields || "output_config" in fields,
+  });
+  if (thinking === undefined && effort === undefined) return inference;
+  return {
+    ...inference,
+    additionalModelRequestFields: {
+      ...fields,
+      ...(thinking !== undefined ? { thinking } : {}),
+      ...(effort !== undefined ? { output_config: { effort } } : {}),
+    },
+  };
+};
 
 /**
  * Back a model with one Amazon Bedrock hosts. There is no key: the host's
@@ -27,6 +68,10 @@ export interface ModelOptions extends HarnessOptions {
  *
  * The model must be enabled for the account in the Bedrock console (Model
  * access), or its calls fail with `AccessDeniedException`.
+ *
+ * It calls Bedrock's Converse API, which every conversational model on
+ * Bedrock answers. For Claude with the parameters of Anthropic's own API, use
+ * `AIAWS.AnthropicModel`.
  *
  * **Example:** Claude on Bedrock
  * ```typescript
@@ -66,6 +111,11 @@ export const Model = <Self>(
   Layer.unwrap(
     Effect.gen(function* () {
       const languageModel = yield* Bedrock.LanguageModel(modelId, { parameters });
-      return model.layer(languageModel, { contextWindow, maxTokens, images, id: modelId });
+      const settled = withRoundSettings(
+        isClaude(modelId) ? withClaudeTools(languageModel) : languageModel,
+        (settings) =>
+          providing(Bedrock.CurrentModelParameters, parametersOf(modelId, settings, parameters)),
+      );
+      return model.layer(settled, { contextWindow, maxTokens, images, id: modelId });
     }),
   ).pipe(Layer.provide(Bedrock.LanguageModelHttp));

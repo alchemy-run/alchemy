@@ -52,9 +52,8 @@ it.effect(
         "Basket.TotalIsTheSum": "proved",
         "Basket.NoItemIsThree": "broken",
         "Basket.HoldsAtMostOne": "broken",
-        // One rule a proof does not follow no longer stops the rest.
-        "Basket.TheFirstIsAbove":
-          "checked: the proof is not followed through the rule: line 43, a value read by its place, `list[i]` is something only a search runs",
+        // The first of a list is one of its items, whichever that is.
+        "Basket.TheFirstIsAbove": "proved",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
   // A basket holds a list with no most to it: a search of one never runs out, and stops at its limit.
@@ -77,9 +76,7 @@ it.effect(
         "Face.LeftIsWithinFive": "proved",
         "Face.LeftIsNotBelowNothing": "broken",
         "Face.LabelSaysDial": "proved",
-        // How long a text is counts halves of sixteen bits, which the solver does not.
-        "Face.LabelIsShort":
-          "checked: the proof is not followed through the rule: line 36, `.length` is something only a search runs",
+        "Face.LabelIsShort": "proved",
         "Face.LabelIsOnlyTheWord": "broken",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -172,7 +169,7 @@ it.effect(
         "Meter.FeesAreNoMoreThanSixACharge": "broken",
         // The tally's loop ends on what a command says: no proof follows it, and it says so.
         "Tally.NeverBelowNothing":
-          "checked: the proof is not followed through Count: a loop that ends on a value that is not known is something only a search runs",
+          "checked: the proof stops in Count: Loops.model.ts:85: a loop that ends on a value that is not known",
       });
       // The real code charges what the search says it does.
       const real = (

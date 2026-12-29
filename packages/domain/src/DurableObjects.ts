@@ -2466,6 +2466,27 @@ const aggregateObject = Effect.fn(function* (
     if ((yield* intentOf)?.txId === txId) return "Pending" as const;
     return (yield* state.storage.get<Recorded>(outcomeKey(txId)))?.outcome ?? "Aborted";
   });
+  /** Ask the primary what became of the attempt an intent belongs to. */
+  const askPrimary = (intent: Intent) => {
+    const primary = peer(intent.primary);
+    return primary === undefined
+      ? Effect.fail(new TwoPhase.Unreachable({ cause: `${intent.primary.aggregate} isn't hosted` }))
+      : callOnce<TwoPhase.Outcome | "Pending">(
+          primary.txOutcome(intent.primary.id, intent.txId),
+        ).pipe(Effect.catchCause((cause) => Effect.fail(new TwoPhase.Unreachable({ cause }))));
+  };
+  /** Act on the primary's answer: `true` when the instance is free. */
+  const conclude = Effect.fn(function* (
+    id: string,
+    intent: Intent,
+    outcome: TwoPhase.Outcome | "Pending",
+  ) {
+    if (outcome === "Pending") return false;
+    yield* exclusively(
+      outcome === "Aborted" ? dropIntent(intent.txId) : applyIntent(id, intent.txId),
+    );
+    return true;
+  });
   /**
    * Settle the intent this instance holds, if it can be. The primary
    * carries its plan on, once its driver has had its time. Any other
@@ -2487,18 +2508,28 @@ const aggregateObject = Effect.fn(function* (
       yield* TwoPhase.finish(yield* driveOf(id), intent);
       return true;
     }
-    const primary = peer(intent.primary);
-    if (primary === undefined) return false;
-    const outcome = yield* callOnce<TwoPhase.Outcome | "Pending">(
-      primary.txOutcome(intent.primary.id, intent.txId),
-    ).pipe(Effect.catchCause(() => Effect.succeed("Pending" as const)));
-    if (outcome === "Pending") return false;
-    if (outcome === "Aborted") {
-      yield* exclusively(dropIntent(intent.txId));
-      return true;
-    }
-    yield* exclusively(applyIntent(id, intent.txId));
-    return true;
+    const outcome = yield* askPrimary(intent).pipe(
+      Effect.catchTag("Unreachable", () => Effect.succeed("Pending" as const)),
+    );
+    return yield* conclude(id, intent, outcome);
+  });
+  /**
+   * Take in a decision that committed before this instance was told, so
+   * nobody who saw it on another instance reads this one as it was before.
+   * One that hasn't committed is not waited for: what is here still stands.
+   * Calls the primary, so it runs outside `exclusively`.
+   */
+  const caughtUp = Effect.fn(function* (id: string) {
+    if (!(yield* storedMeta).held) return;
+    const intent = yield* intentOf;
+    // The primary itself commits in one step: until then it has nothing to take in.
+    if (intent === undefined || isPlan(intent)) return;
+    const outcome = yield* askPrimary(intent).pipe(
+      Effect.retry(PEER_RETRY),
+      // Whether it committed can't be known: as for a command, that is not guessed at.
+      Effect.catchTag("Unreachable", () => Effect.die(new InstanceHeld())),
+    );
+    yield* conclude(id, intent, outcome);
   });
   /**
    * Run `effect` exclusively once no decision holds the instance: one whose
@@ -2660,13 +2691,21 @@ const aggregateObject = Effect.fn(function* (
     ),
     importEvents: (id: string, events: ReadonlyArray<Json>, meta: ImportMeta) =>
       whenFree(id, importEvents(id, events, meta)).pipe(reportDefects),
-    state: () => reportDefects(currentMeta),
+    // Code of an earlier deploy asks without the id: it is answered with what is stored.
+    state: (id?: string) =>
+      (id === undefined ? currentMeta : Effect.andThen(caughtUp(id), currentMeta)).pipe(
+        reportDefects,
+      ),
     receipt: (id: string, lookup: ReceiptLookup) =>
       receiptOf(lookup.commandId).pipe(
         Effect.flatMap((stored) => receiptResult(stored, lookup, (found) => resent(id, found))),
         reportDefects,
       ),
-    after: (after: number) => reportDefects(eventsAfter(after)),
+    after: (after: number, id?: string) =>
+      (id === undefined
+        ? eventsAfter(after)
+        : Effect.andThen(caughtUp(id), eventsAfter(after))
+      ).pipe(reportDefects),
     eventsAt: (seqs: ReadonlyArray<number>) => reportDefects(eventsAt(seqs)),
     rewrite: (id: string, input: RewriteInput) => reportDefects(rewrite(id, input)),
     rewriteStatus: (rewriteId: string) => reportDefects(rewriteStatus(rewriteId)),
@@ -4600,12 +4639,12 @@ export const makePlatform = <R>(
                     announce.pipe(
                       Effect.andThen(
                         unwrapDefects<{ state: Json; version: number }>(
-                          namespace.getByName(id).state(),
+                          namespace.getByName(id).state(id),
                         ),
                       ),
                     ),
                   events: (id) =>
-                    unwrapDefects<ReadonlyArray<StoredEvent>>(namespace.getByName(id).after(0)),
+                    unwrapDefects<ReadonlyArray<StoredEvent>>(namespace.getByName(id).after(0, id)),
                   rewrite: (id, input) =>
                     announce.pipe(
                       Effect.andThen(
@@ -4625,7 +4664,7 @@ export const makePlatform = <R>(
                   changes: (id) =>
                     Stream.fromEffectSchedule(
                       unwrapDefects<{ state: Json; version: number }>(
-                        namespace.getByName(id).state(),
+                        namespace.getByName(id).state(id),
                       ),
                       POLL,
                     ).pipe(Stream.changesWith((a, b) => a.version === b.version)),
@@ -4634,7 +4673,7 @@ export const makePlatform = <R>(
                       from,
                       (cursor) =>
                         unwrapDefects<ReadonlyArray<StoredEvent>>(
-                          namespace.getByName(id).after(cursor),
+                          namespace.getByName(id).after(cursor, id),
                         ),
                       (event) => event.envelope.seq,
                     ),

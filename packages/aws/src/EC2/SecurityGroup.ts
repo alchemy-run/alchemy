@@ -18,6 +18,7 @@ import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import { nameTagFilter, single } from "../internal/Lookup.ts";
 import { tagListRecord } from "../internal/Observe.ts";
+import { replaceSecurityGroupRules } from "../internal/SecurityGroupRules.ts";
 import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
@@ -354,6 +355,11 @@ export type SecurityGroupLookup =
  * Adding or removing a rule leaves unrelated rule IDs unchanged. Redeploying
  * unchanged code repairs missing rules and removes undeclared rules.
  *
+ * Replacing a rule authorizes the new one before revoking the old one, so
+ * traffic both rules allow is never blocked, and a rule EC2 rejects leaves the
+ * old one in place. Only when the old and new rules together exceed the group's
+ * quota (60 per direction by default) are the old rules revoked first.
+ *
  * **Example:** Change a description without replacing the rule
  * ```diff lang="typescript"
  * const sg = yield* AWS.EC2.SecurityGroup("AppSg", {
@@ -615,34 +621,6 @@ export const SecurityGroupProvider = () =>
         } satisfies SecurityGroup["Attributes"];
       });
 
-      const toIpPermission = (rule: SecurityGroupRuleData): ec2.IpPermission => ({
-        IpProtocol: rule.ipProtocol,
-        FromPort: rule.fromPort,
-        ToPort: rule.toPort,
-        IpRanges: rule.cidrIpv4
-          ? [{ CidrIp: rule.cidrIpv4, Description: rule.description }]
-          : undefined,
-        Ipv6Ranges: rule.cidrIpv6
-          ? [{ CidrIpv6: rule.cidrIpv6, Description: rule.description }]
-          : undefined,
-        UserIdGroupPairs: rule.referencedGroupId
-          ? [
-              {
-                GroupId: rule.referencedGroupId as string,
-                Description: rule.description,
-              },
-            ]
-          : undefined,
-        PrefixListIds: rule.prefixListId
-          ? [
-              {
-                PrefixListId: rule.prefixListId as string,
-                Description: rule.description,
-              },
-            ]
-          : undefined,
-      });
-
       const syncRules = Effect.fn(function* (
         groupId: SecurityGroupId,
         isEgress: boolean,
@@ -692,31 +670,6 @@ export const SecurityGroupProvider = () =>
           }
           current.push({ key, id: rule.SecurityGroupRuleId, rule });
         }
-        const removed = current.filter(({ key }) => !desiredByKey.has(key));
-        if (removed.length > 0) {
-          const request = {
-            GroupId: groupId,
-            SecurityGroupRuleIds: removed.map(({ id }) => id),
-            DryRun: false,
-          };
-          yield* isEgress
-            ? ec2
-                .revokeSecurityGroupEgress(request)
-                .pipe(
-                  Effect.catchTag(
-                    ["InvalidPermission.NotFound", "InvalidSecurityGroupRuleId.NotFound"],
-                    () => Effect.void,
-                  ),
-                )
-            : ec2
-                .revokeSecurityGroupIngress(request)
-                .pipe(
-                  Effect.catchTag(
-                    ["InvalidPermission.NotFound", "InvalidSecurityGroupRuleId.NotFound"],
-                    () => Effect.void,
-                  ),
-                );
-        }
         const descriptions = current.flatMap(({ key, id, rule }) => {
           const desired = desiredByKey.get(key);
           return desired === undefined || (desired.description ?? "") === (rule.Description ?? "")
@@ -743,19 +696,14 @@ export const SecurityGroupProvider = () =>
             SecurityGroupRules: descriptions,
           });
         }
-        const added = [...desiredByKey]
-          .filter(([key]) => !current.some((rule) => rule.key === key))
-          .map(([, rule]) => rule);
-        if (added.length > 0) {
-          const authorize = isEgress
-            ? ec2.authorizeSecurityGroupEgress
-            : ec2.authorizeSecurityGroupIngress;
-          yield* authorize({
-            GroupId: groupId,
-            IpPermissions: added.map(toIpPermission),
-            DryRun: false,
-          });
-        }
+        yield* replaceSecurityGroupRules({
+          groupId,
+          isEgress,
+          added: [...desiredByKey]
+            .filter(([key]) => !current.some((rule) => rule.key === key))
+            .map(([, rule]) => rule),
+          removed: current.filter(({ key }) => !desiredByKey.has(key)).map(({ rule }) => rule),
+        });
         yield* session.note(`Reconciled ${isEgress ? "egress" : "ingress"} rules`);
       });
 
