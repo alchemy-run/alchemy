@@ -163,7 +163,7 @@ it.effect(
       });
       expect(report.undone).toEqual([]);
       expect(Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]))).toEqual({
-        TwoAreIssued: "reached",
+        "Coupons.TwoAreIssued": "reached",
         "Coupon.IsWorthDozens": "checked",
         "Coupon.UsedOnce": "broken",
       });
