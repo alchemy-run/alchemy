@@ -104,20 +104,25 @@ const DEFAULT_TIMEOUT = 120_000;
  * Effect-aware tests stay first-class.
  */
 export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
-  // See `Test/Bun.ts` for the rationale: the dev sidecar must outlive a
-  // single `runPromise` boundary, so all hooks share one scope that's only
-  // closed after `destroy(...)` runs.
+  // File-level scope shared across `beforeAll`, `beforeEach`, `afterEach`,
+  // `afterAll`, and `deploy(...)`. Scoped resources deployed in `beforeAll`
+  // or a test via `deploy(Stack)` must outlive a single `runPromise` boundary
+  // until `destroy(...)` / `afterAll` runs. Individual `test(...)` and
+  // `test.provider(...)` bodies run in their own per-test scope (`scope =
+  // undefined` -> `Effect.scoped`), so per-test resources (`Effect.acquireRelease`,
+  // `Effect.addFinalizer`, `captureResourceLog`) are released as soon as that
+  // test ends rather than accumulating until `afterAll`.
   const sharedScope = Scope.makeUnsafe("sequential");
   // In dev mode, run local providers behind one file-scoped RPC sidecar
   // (the `alchemy dev` topology). Lives in its own scope — NOT sharedScope,
   // which `destroy(Stack)` closes mid-file in self-contained tests — and is
   // closed by the fallback afterAll below.
   const sidecar = Core.makeSidecarHandle(options);
-  const wrap = <A>(eff: TestEffect<A>) => Core.toEffect(eff, options, sharedScope, sidecar);
+  const wrapTest = <A>(eff: TestEffect<A>) => Core.toEffect(eff, options, undefined, sidecar);
   const runEff = <A>(eff: TestEffect<A>) => Core.run(eff, options, sharedScope, sidecar);
 
   const test = ((name, eff, opts) => {
-    it.live(name, () => wrap(eff), timeoutOf(opts));
+    it.live(name, () => wrapTest(eff), timeoutOf(opts));
   }) as TestFn;
 
   test.skip = (name, _eff, opts) => {
@@ -127,11 +132,11 @@ export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
     if (condition) {
       it.skip(name, () => {}, timeoutOf(opts));
     } else {
-      it.live(name, () => wrap(eff), timeoutOf(opts));
+      it.live(name, () => wrapTest(eff), timeoutOf(opts));
     }
   };
   test.only = (name, eff, opts) => {
-    it.live.only(name, () => wrap(eff), timeoutOf(opts));
+    it.live.only(name, () => wrapTest(eff), timeoutOf(opts));
   };
   test.todo = (name, _eff, _opts) => {
     it.todo(name);
@@ -151,10 +156,12 @@ export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
     // idempotent (empty-plan apply against the shared scratch state) — a no-op
     // when the body already destroyed, and it reclaims the orphans otherwise.
     // `Effect.ensuring` runs the finalizer on success, failure, AND interruption.
-    const body = Core.withProviders(fn(scratch), options, scratch.name).pipe(
-      Effect.ensuring(scratch.destroy().pipe(Effect.ignore)),
+    const body = Core.withProviders(
+      fn(scratch).pipe(Effect.ensuring(scratch.destroy().pipe(Effect.ignore)), Effect.scoped),
+      options,
+      scratch.name,
     );
-    return Core.toEffect(body, { ...options, state: scratch.state }, sharedScope, sidecar);
+    return Core.toEffect(body, { ...options, state: scratch.state }, undefined, sidecar);
   };
 
   const provider = ((name, fn, opts) => {

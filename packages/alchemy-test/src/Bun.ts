@@ -126,13 +126,14 @@ const withDeadline = <A, E, R>(
  * ```
  */
 export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
-  // Single scope shared across `beforeAll`, every `test`, and `afterAll`.
-  // Scoped resources in dev mode (the Cloudflare sidecar process and its
-  // workerd children) must outlive a single `Effect.runPromise` boundary,
-  // otherwise the proxy is killed the moment `beforeAll(deploy(Stack))`
-  // resolves and every later `HttpClient.get(workerUrl)` hits a dead port.
-  // The scope is closed by `destroy(...)` (or never — the next test run
-  // reclaims any leaked sidecar via the lock file).
+  // File-level scope shared across `beforeAll`, `beforeEach`, `afterEach`,
+  // `afterAll`, and `deploy(...)`. Scoped resources deployed in `beforeAll`
+  // or a test via `deploy(Stack)` must outlive a single `Effect.runPromise`
+  // boundary until `destroy(...)` / `afterAll` runs. Individual `test(...)`
+  // and `test.provider(...)` bodies run in their own per-test scope (`scope =
+  // undefined` -> `Effect.scoped`), so per-test resources (`Effect.acquireRelease`,
+  // `Effect.addFinalizer`, `captureResourceLog`) are released as soon as that
+  // test ends rather than accumulating until `afterAll`.
   const sharedScope = Scope.makeUnsafe("sequential");
   // In dev mode, run local providers behind one file-scoped RPC sidecar
   // (the `alchemy dev` topology). Lives in its own scope — NOT sharedScope,
@@ -141,22 +142,24 @@ export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
   const sidecar = Core.makeSidecarHandle(options);
   const runEff = <A>(eff: TestEffect<A>, timeout?: number) =>
     Core.run(withDeadline(eff, timeout), options, sharedScope, sidecar);
+  const runTest = <A>(eff: TestEffect<A>, timeout?: number) =>
+    Core.run(withDeadline(eff, timeout), options, undefined, sidecar);
 
   const test = ((name, eff, opts) => {
-    bun.test(name, () => runEff(eff, timeoutOf(opts)), opts);
+    bun.test(name, () => runTest(eff, timeoutOf(opts)), opts);
   }) as TestFn;
 
   test.skip = (name, eff, opts) => {
-    bun.test.skip(name, () => runEff(eff, timeoutOf(opts)), opts);
+    bun.test.skip(name, () => runTest(eff, timeoutOf(opts)), opts);
   };
   test.skipIf = (condition) => (name, eff, opts) => {
-    bun.test.skipIf(condition)(name, () => runEff(eff, timeoutOf(opts)), opts);
+    bun.test.skipIf(condition)(name, () => runTest(eff, timeoutOf(opts)), opts);
   };
   test.only = (name, eff, opts) => {
-    bun.test.only(name, () => runEff(eff, timeoutOf(opts)), opts);
+    bun.test.only(name, () => runTest(eff, timeoutOf(opts)), opts);
   };
   test.todo = (name, eff, opts) => {
-    bun.test.todo(name, () => runEff(eff, timeoutOf(opts)), opts);
+    bun.test.todo(name, () => runTest(eff, timeoutOf(opts)), opts);
   };
 
   const runProvider = (
@@ -166,9 +169,9 @@ export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
   ) => {
     const scratch = Core.scratchStack(options, name);
     return Core.run(
-      withDeadline(Core.withProviders(fn(scratch), options, scratch.name), timeout),
+      withDeadline(Core.withProviders(Effect.scoped(fn(scratch)), options, scratch.name), timeout),
       { ...options, state: scratch.state },
-      sharedScope,
+      undefined,
       sidecar,
     );
   };

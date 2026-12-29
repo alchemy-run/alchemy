@@ -131,12 +131,15 @@ const DEFAULT_TIMEOUT = 120_000;
  * ```
  */
 export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
-  // Single scope shared across `beforeAll`, every `test`, and `afterAll`.
-  // Scoped resources in dev mode (the Cloudflare dev proxy and its workerd
-  // children) must outlive a single test boundary, otherwise the proxy is
-  // killed the moment `beforeAll(deploy(Stack))` resolves and every later
-  // `HttpClient.get(workerUrl)` hits a dead port. The scope is closed by
-  // `destroy(...)` (or by file cleanup below).
+  // File-level scope shared across `beforeAll`, `beforeEach`, `afterEach`,
+  // `afterAll`, and `deploy(...)`. Scoped resources deployed in `beforeAll`
+  // or a test via `deploy(Stack)` must outlive a single test boundary until
+  // `destroy(...)` (or file cleanup below) closes the scope. Individual
+  // `test(...)` and `test.provider(...)` bodies run in their own per-test
+  // scope (`scope = undefined` -> `Effect.scoped`), so per-test resources
+  // (`Effect.acquireRelease`, `Effect.addFinalizer`, `captureResourceLog`)
+  // are released as soon as that test ends rather than accumulating until
+  // file cleanup.
   let sharedScope: Scope.Closeable | undefined = Scope.makeUnsafe("sequential");
   // Session ownership outlives a mid-file destroy, but not file cleanup.
   let sidecar = Core.makeSidecarHandle(options);
@@ -148,6 +151,10 @@ export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
     sharedScope === undefined
       ? Effect.die("Test runtime is closed")
       : Core.toEffect(eff, options, sharedScope, sidecar);
+  const wrapTest = <A>(eff: TestEffect<A>) =>
+    sharedScope === undefined
+      ? Effect.die("Test runtime is closed")
+      : Core.toEffect(eff, options, undefined, sidecar);
 
   const addTest = (
     name: string,
@@ -163,7 +170,7 @@ export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
       timeout: timeoutOf(opts),
       tags: tagsOf(opts),
       optInTags: optInTagsOf(opts),
-      body: mode === "skip" || mode === "todo" ? undefined : () => wrap(eff),
+      body: mode === "skip" || mode === "todo" ? undefined : () => wrapTest(eff),
     });
 
   const test = ((name, eff, opts) => {
@@ -217,11 +224,12 @@ export const make = <ROut = any>(options: MakeOptions<ROut>): TestApi => {
     // `scratch.destroy()` is idempotent — a no-op when the body already
     // destroyed, and it reclaims the orphans otherwise. `Effect.ensuring`
     // runs the finalizer on success, failure, AND interruption.
-    const body = Core.withProviders(fn(scratch), options, scratch.name).pipe(
-      Effect.ensuring(scratch.destroy().pipe(Effect.ignore)),
-      scratchLock(scratch.name).withPermits(1),
-    );
-    return Core.toEffect(body, { ...options, state: scratch.state }, sharedScope, sidecar);
+    const body = Core.withProviders(
+      fn(scratch).pipe(Effect.ensuring(scratch.destroy().pipe(Effect.ignore)), Effect.scoped),
+      options,
+      scratch.name,
+    ).pipe(scratchLock(scratch.name).withPermits(1));
+    return Core.toEffect(body, { ...options, state: scratch.state }, undefined, sidecar);
   };
 
   const addProvider = (
