@@ -112,7 +112,7 @@ export type NodeGroup = Resource<
     /** Server-assigned numeric id. */
     nodeGroupId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Resource kind. */
@@ -300,7 +300,7 @@ const toAttrs = (group: compute.NodeGroup, project: string): NodeGroup["Attribut
     status: group.status,
     fingerprint: group.fingerprint,
     nodeGroupId: group.id,
-    selfLink: group.selfLink,
+    selfLink: group.selfLink ?? "",
     creationTimestamp: group.creationTimestamp,
     kind: group.kind,
   };

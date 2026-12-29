@@ -95,7 +95,7 @@ export type RegionUrlMap = Resource<
     /** UrlMap tests. */
     tests: compute.UrlMapTest[];
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     urlMapId: string | undefined;
     /** Optimistic-locking fingerprint. */
@@ -299,7 +299,7 @@ const toAttrs = (urlMap: compute.UrlMap, project: string) => {
     pathMatchers: urlMap.pathMatchers ?? [],
     headerAction: urlMap.headerAction,
     tests: urlMap.tests ?? [],
-    selfLink: urlMap.selfLink,
+    selfLink: urlMap.selfLink ?? "",
     urlMapId: urlMap.id,
     fingerprint: urlMap.fingerprint,
     creationTimestamp: urlMap.creationTimestamp,

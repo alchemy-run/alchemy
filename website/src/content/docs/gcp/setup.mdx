@@ -83,7 +83,28 @@ environment is the only source:
 
 - `GOOGLE_PROJECT_ID` — project id (`GOOGLE_CLOUD_PROJECT` is accepted
   as an alias).
-- `GOOGLE_APPLICATION_CREDENTIALS` — path to the key file.
+- `GOOGLE_APPLICATION_CREDENTIALS` — path to a credentials file: a
+  service-account key, or a workload identity federation
+  (`external_account`) file.
+
+In CI, prefer workload identity federation to a key. GitHub Actions'
+`google-github-actions/auth` writes an `external_account` file and sets
+`GOOGLE_APPLICATION_CREDENTIALS` to it; Alchemy exchanges the job's OIDC
+token for a Google access token and exchanges it again before it expires,
+so a deploy can run longer than an hour:
+
+```yaml
+permissions:
+  id-token: write
+steps:
+  - uses: google-github-actions/auth@v2
+    with:
+      workload_identity_provider: projects/123456789/locations/global/workloadIdentityPools/github/providers/my-repo
+      service_account: deployer@my-project.iam.gserviceaccount.com
+  - run: bun alchemy deploy --stage prod
+    env:
+      GOOGLE_PROJECT_ID: my-project
+```
 
 Or `GOOGLE_ACCESS_TOKEN` plus `GOOGLE_PROJECT_ID` for a short-lived
 token. On GKE with Workload Identity, neither is needed — the metadata

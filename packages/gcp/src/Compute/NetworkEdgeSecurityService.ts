@@ -63,7 +63,7 @@ export type NetworkEdgeSecurityService = Resource<
     /** Server-assigned numeric id. */
     networkEdgeSecurityServiceId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Self-link including the numeric id. */
     selfLinkWithId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -237,7 +237,7 @@ const toAttrs = (
     securityPolicy: service.securityPolicy,
     fingerprint: service.fingerprint,
     networkEdgeSecurityServiceId: service.id,
-    selfLink: service.selfLink,
+    selfLink: service.selfLink ?? "",
     selfLinkWithId: service.selfLinkWithId,
     creationTimestamp: service.creationTimestamp,
     kind: service.kind,

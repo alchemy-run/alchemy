@@ -96,7 +96,7 @@ export type GlobalNetworkEndpointGroup = Resource<
     /** Server-assigned numeric id. */
     networkEndpointGroupId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Resource kind. */
@@ -231,7 +231,7 @@ const toAttrs = (
     annotations: annotationsOf(group.annotations),
     size: group.size,
     networkEndpointGroupId: group.id,
-    selfLink: group.selfLink,
+    selfLink: group.selfLink ?? "",
     creationTimestamp: group.creationTimestamp,
     kind: group.kind,
   };

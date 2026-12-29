@@ -79,7 +79,7 @@ export type InterconnectAttachmentGroup = Resource<
     /** Server-assigned numeric id. */
     interconnectAttachmentGroupId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Resource kind. */
@@ -257,7 +257,7 @@ const toAttrs = (
     logicalStructure: group.logicalStructure,
     etag: group.etag,
     interconnectAttachmentGroupId: group.id,
-    selfLink: group.selfLink,
+    selfLink: group.selfLink ?? "",
     creationTimestamp: group.creationTimestamp,
     kind: group.kind,
   };

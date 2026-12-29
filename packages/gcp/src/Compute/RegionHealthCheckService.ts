@@ -93,7 +93,7 @@ export type RegionHealthCheckService = Resource<
     /** Optimistic-locking fingerprint. */
     fingerprint: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     serviceId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -200,7 +200,7 @@ const toAttrs = (
     notificationEndpoints: service.notificationEndpoints ?? [],
     healthStatusAggregationPolicy: aggregationOf(service.healthStatusAggregationPolicy),
     fingerprint: service.fingerprint,
-    selfLink: service.selfLink,
+    selfLink: service.selfLink ?? "",
     serviceId: service.id,
     creationTimestamp: service.creationTimestamp,
     kind: service.kind,

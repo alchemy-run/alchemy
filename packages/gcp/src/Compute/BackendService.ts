@@ -197,7 +197,7 @@ export type BackendService = Resource<
     /** Server-assigned numeric id. */
     backendServiceId: string | undefined;
     /** Compute self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Optimistic-locking fingerprint. */
@@ -459,7 +459,7 @@ const toAttrs = (service: compute.BackendService, project: string) => {
     name: service.name ?? "",
     project,
     backendServiceId: service.id,
-    selfLink: service.selfLink,
+    selfLink: service.selfLink ?? "",
     creationTimestamp: service.creationTimestamp,
     fingerprint: service.fingerprint,
     description: decoded.description,

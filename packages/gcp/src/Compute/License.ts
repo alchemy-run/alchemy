@@ -127,7 +127,7 @@ export type License = Resource<
     /** Server-assigned numeric id. */
     licenseId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Self-link including the numeric id. */
     selfLinkWithId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -307,7 +307,7 @@ const toAttrs = (license: compute.License, project: string): License["Attributes
     requiredCoattachedLicenses: license.requiredCoattachedLicenses ?? [],
     resourceRequirements: license.resourceRequirements,
     licenseId: license.id,
-    selfLink: license.selfLink,
+    selfLink: license.selfLink ?? "",
     selfLinkWithId: license.selfLinkWithId,
     creationTimestamp: license.creationTimestamp,
     updateTimestamp: license.updateTimestamp,

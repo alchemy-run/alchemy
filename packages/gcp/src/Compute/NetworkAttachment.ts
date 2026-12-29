@@ -98,7 +98,7 @@ export type NetworkAttachment = Resource<
     /** Server-assigned numeric id. */
     networkAttachmentId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Self-link including the numeric id. */
     selfLinkWithId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -292,7 +292,7 @@ const toAttrs = (
       ? attachment.selfLink
       : networkAttachmentName.length > 0
         ? `https://www.googleapis.com/compute/v1/projects/${project}/regions/${region}/networkAttachments/${networkAttachmentName}`
-        : undefined;
+        : "";
   return {
     networkAttachmentName,
     project,

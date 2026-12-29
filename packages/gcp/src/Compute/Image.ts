@@ -129,7 +129,7 @@ export type Image = Resource<
     /** Storage locations. */
     storageLocations: string[];
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Archive size in bytes, if reported. */
@@ -274,7 +274,7 @@ const toAttrs = (image: compute.Image, project: string) => ({
   diskSizeGb: image.diskSizeGb,
   architecture: image.architecture,
   storageLocations: image.storageLocations ?? [],
-  selfLink: image.selfLink,
+  selfLink: image.selfLink ?? "",
   creationTimestamp: image.creationTimestamp,
   archiveSizeBytes: image.archiveSizeBytes,
 });

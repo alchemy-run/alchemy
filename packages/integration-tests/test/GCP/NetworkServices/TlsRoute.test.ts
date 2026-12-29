@@ -74,7 +74,7 @@ test.provider(
                 action: {
                   destinations: [
                     {
-                      serviceName: backend.selfLink ?? backend.name,
+                      serviceName: backend.selfLink,
                       weight: 1,
                     },
                   ],
@@ -142,7 +142,7 @@ test.provider(
                 action: {
                   destinations: [
                     {
-                      serviceName: backend.selfLink ?? backend.name,
+                      serviceName: backend.selfLink,
                       weight: 1,
                     },
                   ],

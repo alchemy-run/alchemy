@@ -56,12 +56,28 @@ export interface PutObjectContent {
   metadata?: Record<string, string>;
   /** `Cache-Control` served with the object. */
   cacheControl?: string;
+  /**
+   * `Content-Disposition` served with the object, e.g.
+   * `attachment; filename="report.pdf"` to have a browser download it under
+   * that name.
+   */
+  contentDisposition?: string;
   /** Only write when the live generation matches (`0` = only if absent). */
   ifGenerationMatch?: string;
 }
 
 const isRetryable = (error: ObjectNotFound | ObjectRequestFailed) =>
   error._tag === "GCP.Storage.ObjectRequestFailed" && (error.status === 429 || error.status >= 500);
+
+/**
+ * A transport failure (status 0: a reset socket, DNS, a body cut short) never
+ * got the server's answer. A read, or a write with no precondition, is safe
+ * to send again. A conditional write may have landed before the connection
+ * dropped, so retrying it would answer 412 and read as a lost race: it keeps
+ * failing at once.
+ */
+const isTransportRetryable = (error: ObjectNotFound | ObjectRequestFailed) =>
+  isRetryable(error) || (error._tag === "GCP.Storage.ObjectRequestFailed" && error.status === 0);
 
 const failureOf = (
   bucket: string,
@@ -147,7 +163,7 @@ export const makeObjectMedia = Effect.gen(function* () {
       } satisfies ObjectContent;
     }).pipe(
       Effect.retry({
-        while: isRetryable,
+        while: isTransportRetryable,
         times: 4,
         schedule: Schedule.exponential("200 millis"),
       }),
@@ -168,6 +184,7 @@ export const makeObjectMedia = Effect.gen(function* () {
         contentType,
         metadata: options.metadata,
         cacheControl: options.cacheControl,
+        contentDisposition: options.contentDisposition,
       });
       const encoder = new TextEncoder();
       const head = encoder.encode(
@@ -207,7 +224,7 @@ export const makeObjectMedia = Effect.gen(function* () {
       return json as storage.Storage_Object;
     }).pipe(
       Effect.retry({
-        while: isRetryable,
+        while: options.ifGenerationMatch === undefined ? isTransportRetryable : isRetryable,
         times: 4,
         schedule: Schedule.exponential("200 millis"),
       }),

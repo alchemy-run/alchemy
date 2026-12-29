@@ -87,7 +87,7 @@ export type RegionNetworkFirewallPolicy = Resource<
     /** Optimistic-locking fingerprint for metadata patches. */
     fingerprint: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL including the numeric id. */
     selfLinkWithId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -356,7 +356,7 @@ const toAttrs = (
     rules: policy.rules ?? [],
     associations: policy.associations ?? [],
     fingerprint: policy.fingerprint,
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     selfLinkWithId: policy.selfLinkWithId,
     creationTimestamp: policy.creationTimestamp,
     ruleTupleCount: policy.ruleTupleCount,

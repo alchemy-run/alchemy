@@ -1,4 +1,5 @@
 import * as NodeOs from "node:os";
+import { Credentials, fromApplicationDefault } from "@distilled.cloud/gcp/Credentials";
 import {
   AuthError,
   AuthProviderLayer,
@@ -10,13 +11,18 @@ import {
   type ProviderDetails,
 } from "alchemy/Auth/AuthProvider";
 import { CredentialsStore, displayRedacted } from "alchemy/Auth/Credentials";
+import { CREDENTIAL_REFRESH_WINDOW } from "alchemy/Auth/CredentialsCache";
 import { getEnv, getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env";
 import * as Interaction from "alchemy/Interaction";
 import { exec } from "alchemy/Util/exec";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Path from "effect/Path";
 import { ChildProcess } from "effect/process";
@@ -24,6 +30,7 @@ import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { mintAccessToken, parseServiceAccountKey, type ServiceAccountKey } from "./Token.ts";
 
@@ -172,17 +179,6 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner;
-    const readKeyFile = (path: string): Effect.Effect<ServiceAccountKey, AuthError> =>
-      fs.readFileString(path).pipe(
-        Effect.flatMap(parseServiceAccountKey),
-        Effect.mapError((e) =>
-          AuthError.make({
-            message: `Failed to read service-account key at ${path}`,
-            cause: e,
-          }),
-        ),
-      );
-
     // Minted tokens are cached by the `Credentials` layer until shortly
     // before `expiresAt` (see `lazyCredentials`), not here.
     const mint = (
@@ -674,6 +670,90 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
       );
     };
 
+    // Application Default Credentials, built once: the layer caches its token
+    // and mints a new one five minutes before it expires, so resolving again
+    // is cheap. It reads the file GOOGLE_APPLICATION_CREDENTIALS names.
+    const adcScope = yield* Scope.make();
+    const applicationDefault = yield* Effect.cached(
+      Layer.buildWithScope(fromApplicationDefault(), adcScope).pipe(
+        Effect.map((context) => Context.get(context, Credentials)),
+      ),
+    );
+
+    /**
+     * A credentials file of a kind other than a service-account key:
+     * workload identity federation (`external_account`, as CI writes it),
+     * user credentials or an impersonated service account. Distilled's
+     * Application Default Credentials read and refresh each of them.
+     */
+    const resolveFromApplicationDefault = (
+      path: string,
+      type: string,
+      explicitProject: string | undefined,
+      source: "env" | "serviceAccount",
+    ): Effect.Effect<Omit<GcpResolvedCredentials, "region">, AuthError> =>
+      Effect.gen(function* () {
+        const envPath = yield* getEnv(GOOGLE_APPLICATION_CREDENTIALS_ENV);
+        if (envPath !== path) {
+          return yield* AuthError.make({
+            message: `${path} holds ${type} credentials, which are read only from ${GOOGLE_APPLICATION_CREDENTIALS_ENV}. Point ${GOOGLE_APPLICATION_CREDENTIALS_ENV} at it.`,
+          });
+        }
+        const config = yield* (yield* applicationDefault).pipe(
+          Effect.mapError((cause) =>
+            AuthError.make({
+              message: `Failed to resolve ${type} credentials from ${path}`,
+              cause,
+            }),
+          ),
+        );
+        const project = explicitProject ?? config.project;
+        if (!project) {
+          return yield* AuthError.make({
+            message: `Set ${GOOGLE_PROJECT_ID_ENV}: ${path} names no project`,
+          });
+        }
+        // The layer hands out a token with at least five minutes left and
+        // refreshes it itself, so ask it again a minute later.
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          type: "token" as const,
+          accessToken: config.accessToken,
+          project,
+          expiresAt: now + Duration.toMillis(CREDENTIAL_REFRESH_WINDOW) + 60_000,
+          source: { type: source, details: type },
+        };
+      });
+
+    const resolveFromCredentialsFile = (
+      path: string,
+      project: string | undefined,
+      source: "env" | "serviceAccount",
+    ): Effect.Effect<Omit<GcpResolvedCredentials, "region">, AuthError> =>
+      Effect.gen(function* () {
+        const raw = yield* fs
+          .readFileString(path)
+          .pipe(
+            Effect.mapError((cause) =>
+              AuthError.make({ message: `Failed to read GCP credentials file ${path}`, cause }),
+            ),
+          );
+        const type = yield* Effect.try({
+          try: () => (JSON.parse(raw) as { type?: unknown }).type,
+          catch: (cause) =>
+            AuthError.make({ message: `GCP credentials file ${path} is not JSON`, cause }),
+        });
+        if (typeof type === "string" && type !== "service_account") {
+          return yield* resolveFromApplicationDefault(path, type, project, source);
+        }
+        const sa = yield* parseServiceAccountKey(raw).pipe(
+          Effect.mapError((e) =>
+            AuthError.make({ message: `Failed to read service-account key at ${path}`, cause: e }),
+          ),
+        );
+        return yield* resolveFromServiceAccount(sa, project);
+      });
+
     const resolveFromEnv = (): Effect.Effect<Omit<GcpResolvedCredentials, "region">, AuthError> =>
       Effect.gen(function* () {
         const project =
@@ -698,8 +778,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
             message: `GCP env credentials not found. Set ${GOOGLE_ACCESS_TOKEN_ENV}+${GOOGLE_PROJECT_ID_ENV} or ${GOOGLE_APPLICATION_CREDENTIALS_ENV}.`,
           });
         }
-        const sa = yield* readKeyFile(keyPath);
-        return yield* resolveFromServiceAccount(sa, project);
+        return yield* resolveFromCredentialsFile(keyPath, project, "env");
       });
 
     const resolveFromServiceAccountFile = (
@@ -713,10 +792,9 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
             message: `GCP service-account key not found. Set ${GOOGLE_APPLICATION_CREDENTIALS_ENV}.`,
           });
         }
-        const sa = yield* readKeyFile(path);
         const project =
           (yield* getEnv(GOOGLE_PROJECT_ID_ENV)) ?? (yield* getEnv(GOOGLE_CLOUD_PROJECT_ENV));
-        return yield* resolveFromServiceAccount(sa, project);
+        return yield* resolveFromCredentialsFile(path, project, "serviceAccount");
       });
 
     const resolveFromStored = (
@@ -880,7 +958,7 @@ export const GcpAuth = AuthProviderLayer<GcpAuthConfig, GcpResolvedCredentials>(
           required: true,
           secret: true,
           alternatives: [GOOGLE_APPLICATION_CREDENTIALS_ENV],
-          description: `Bearer access token, or ${GOOGLE_APPLICATION_CREDENTIALS_ENV}: path to a service-account JSON key.`,
+          description: `Bearer access token, or ${GOOGLE_APPLICATION_CREDENTIALS_ENV}: path to a service-account key or an external_account (workload identity federation) file.`,
         },
         {
           name: GOOGLE_PROJECT_ID_ENV,

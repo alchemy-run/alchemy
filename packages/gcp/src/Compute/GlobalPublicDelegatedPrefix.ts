@@ -81,7 +81,7 @@ export type GlobalPublicDelegatedPrefix = Resource<
     /** Server-assigned numeric id. */
     prefixId: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -232,7 +232,7 @@ const toAttrs = (
     status: prefix.status,
     ipv6AccessType: prefix.ipv6AccessType,
     prefixId: prefix.id,
-    selfLink: prefix.selfLink,
+    selfLink: prefix.selfLink ?? "",
     creationTimestamp: prefix.creationTimestamp,
   };
 };

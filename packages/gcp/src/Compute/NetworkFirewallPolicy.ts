@@ -86,7 +86,7 @@ export type NetworkFirewallPolicy = Resource<
     /** Server-assigned numeric id. */
     networkFirewallPolicyId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Self-link including the numeric id. */
     selfLinkWithId: string | undefined;
     /** Total count of rule tuples. */
@@ -367,7 +367,7 @@ const toAttrs = (
     associations: policy.associations ?? [],
     fingerprint: policy.fingerprint,
     networkFirewallPolicyId: policy.id,
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     selfLinkWithId: policy.selfLinkWithId,
     ruleTupleCount: policy.ruleTupleCount,
     creationTimestamp: policy.creationTimestamp,

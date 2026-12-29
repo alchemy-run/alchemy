@@ -113,7 +113,7 @@ export type NetworkEndpointGroup = Resource<
     /** Number of member endpoints. */
     size: number;
     /** Server-generated resource URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-generated numeric id. */
     id: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -346,7 +346,7 @@ const toAttrs = (
     networkEndpointType: asType(group.networkEndpointType),
     defaultPort: group.defaultPort,
     size: group.size ?? 0,
-    selfLink: group.selfLink,
+    selfLink: group.selfLink ?? "",
     id: group.id,
     creationTimestamp: group.creationTimestamp,
     kind: group.kind,

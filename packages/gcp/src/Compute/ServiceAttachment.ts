@@ -154,7 +154,7 @@ export type ServiceAttachment = Resource<
     /** Server-assigned numeric id. */
     serviceAttachmentId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** User description with the Alchemy ownership prefix stripped. */
     description: string | undefined;
     /** Producer forwarding rule / target service URL. */
@@ -424,7 +424,7 @@ const toAttrs = (
     project,
     region: lastSegment(attachment.region).toLowerCase(),
     serviceAttachmentId: attachment.id,
-    selfLink: attachment.selfLink,
+    selfLink: attachment.selfLink ?? "",
     description: decoded.user,
     targetService: attachment.targetService,
     producerForwardingRule: attachment.producerForwardingRule,

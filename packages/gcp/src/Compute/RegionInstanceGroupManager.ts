@@ -144,7 +144,7 @@ export type RegionInstanceGroupManager = Resource<
     /** Server-assigned numeric id. */
     managerId: string | undefined;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Whether the group reports as stable. */
@@ -431,7 +431,7 @@ const toAttrs = (manager: compute.InstanceGroupManager, project: string) => {
     versions: fromApiVersions(manager.versions),
     instanceGroup: manager.instanceGroup,
     managerId: manager.id,
-    selfLink: manager.selfLink,
+    selfLink: manager.selfLink ?? "",
     creationTimestamp: manager.creationTimestamp,
     isStable: manager.status?.isStable,
     distributionPolicyZones: zonesOf(manager.distributionPolicy),

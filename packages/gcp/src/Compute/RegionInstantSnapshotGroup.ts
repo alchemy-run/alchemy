@@ -63,7 +63,7 @@ export type RegionInstantSnapshotGroup = Resource<
     /** Server-reported status (`READY`, `CREATING`, …). */
     status: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL including the resource id. */
     selfLinkWithId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -247,7 +247,7 @@ const toAttrs = (group: compute.InstantSnapshotGroup, project: string) => {
     sourceConsistencyGroup: group.sourceConsistencyGroup,
     description: parsed.description,
     status: group.status,
-    selfLink: group.selfLink,
+    selfLink: group.selfLink ?? "",
     selfLinkWithId: group.selfLinkWithId,
     creationTimestamp: group.creationTimestamp,
     kind: group.kind,

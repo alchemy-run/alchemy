@@ -123,7 +123,7 @@ export type InstanceGroupManager = Resource<
     /** Whether the group is currently stable. */
     isStable: boolean | undefined;
     /** Server-generated resource URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-generated numeric id. */
     id: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -395,7 +395,7 @@ const toAttrs = (manager: compute.InstanceGroupManager, project: string) => {
     namedPorts: fromApiPorts(manager.namedPorts),
     instanceGroup: manager.instanceGroup,
     isStable: manager.status?.isStable,
-    selfLink: manager.selfLink,
+    selfLink: manager.selfLink ?? "",
     id: manager.id,
     creationTimestamp: manager.creationTimestamp,
   };

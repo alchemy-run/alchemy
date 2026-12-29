@@ -135,3 +135,52 @@ test.provider(
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 120_000 },
 );
+
+test.provider(
+  "replacing its reserved address moves the rule to the new IP",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // The address's description is immutable, so changing it replaces the
+      // address and reserves a new IP in the same deploy as the rule's diff.
+      const program = (addressDescription: string) =>
+        Effect.gen(function* () {
+          const ip = yield* GCP.Compute.GlobalAddress("Ip", {
+            description: addressDescription,
+          });
+          const map = yield* GCP.Compute.UrlMap("Web", {
+            description: "https redirect",
+            defaultUrlRedirect: httpsRedirect("example.com"),
+          });
+          const proxy = yield* GCP.Compute.TargetHttpProxy("Proxy", {
+            description: "http frontend",
+            urlMap: map.urlMapName,
+          });
+          const rule = yield* GCP.Compute.GlobalForwardingRule("Http", {
+            target: proxy.selfLink.as<string>(),
+            ipAddress: ip.address,
+            portRange: "80",
+            loadBalancingScheme: "EXTERNAL",
+          });
+          return { ip, rule };
+        });
+
+      const first = yield* stack.deploy(program("first ip"));
+      expect(first.rule.ipAddress).toEqual(first.ip.address);
+
+      const second = yield* stack.deploy(program("second ip"));
+      expect(second.ip.address).not.toEqual(first.ip.address);
+      expect(second.rule.ipAddress).toEqual(second.ip.address);
+
+      const live = yield* compute.getGlobalForwardingRules({
+        project: second.rule.project,
+        forwardingRule: second.rule.forwardingRuleName,
+      });
+      expect(live.IPAddress).toEqual(second.ip.address);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(second.rule.forwardingRuleName)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 180_000 },
+);

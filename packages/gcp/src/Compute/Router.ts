@@ -214,7 +214,7 @@ export type Router = Resource<
     /** NCC Gateway spoke URI, if any. */
     nccGateway: string | undefined;
     /** Server-defined resource URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     routerId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -651,7 +651,7 @@ const toAttrs = (router: compute.Router, project: string): Router["Attributes"] 
     nats: toNats(router.nats),
     encryptedInterconnectRouter: router.encryptedInterconnectRouter === true,
     nccGateway: router.nccGateway,
-    selfLink: router.selfLink,
+    selfLink: router.selfLink ?? "",
     routerId: router.id,
     creationTimestamp: router.creationTimestamp,
   };

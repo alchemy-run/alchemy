@@ -115,11 +115,11 @@ export type Address = Resource<
     /** Region short name (`us-central1`). */
     region: string;
     /** Reserved IP address or start of the range. */
-    address: string | undefined;
+    address: string;
     /** Server-assigned numeric id. */
     addressId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** `EXTERNAL` or `INTERNAL`. */
     addressType: string | undefined;
     /** `IPV4` or `IPV6`. */
@@ -276,9 +276,9 @@ const toAttrs = (address: compute.Address, project: string) => ({
   addressName: address.name ?? "",
   project,
   region: lastSegment(address.region ?? "").toLowerCase(),
-  address: address.address,
+  address: address.address ?? "",
   addressId: address.id,
-  selfLink: address.selfLink,
+  selfLink: address.selfLink ?? "",
   // `status` and `users` are left out on purpose: both change when something
   // attaches to the address, which would read as drift on an untouched address.
   addressType: address.addressType,

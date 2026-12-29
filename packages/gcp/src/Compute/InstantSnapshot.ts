@@ -80,7 +80,7 @@ export type InstantSnapshot = Resource<
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Architecture (`X86_64` or `ARM64`). */
@@ -256,7 +256,7 @@ const toAttrs = (
   status: snapshot.status,
   diskSizeGb: snapshot.diskSizeGb,
   labels: userLabels(snapshot.labels),
-  selfLink: snapshot.selfLink,
+  selfLink: snapshot.selfLink ?? "",
   creationTimestamp: snapshot.creationTimestamp,
   architecture: snapshot.architecture,
 });

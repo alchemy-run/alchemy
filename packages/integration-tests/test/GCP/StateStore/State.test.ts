@@ -9,6 +9,8 @@ import * as storage from "@distilled.cloud/gcp/storage_v1";
 import { StateStoreError, type ResourceState, type StateService } from "alchemy/State";
 import { ReadOnlyStateAccess } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { expectFound } from "../lookup.ts";
@@ -206,6 +208,85 @@ test.provider(
           yield* held.deleteStack({ stack: STACK, stage });
         }),
       );
+      yield* stack.destroy();
+    }),
+  { tags, timeout: 120_000 },
+);
+
+// A plan reads every state object in parallel, so one reset socket used to
+// fail it with `Transport error (GET https://storage.googleapis.com/…)`. The
+// real client is wrapped so its first request of each kind drops before
+// reaching Cloud Storage, as a reset connection does.
+test.provider(
+  "state reads and unconditional writes survive a dropped connection",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const bucket = yield* stack.deploy(GCP.Storage.Bucket("StateBucket", { forceDestroy: true }));
+      const key = "transport/retry.json";
+      const dropped: string[] = [];
+      const real = yield* HttpClient.HttpClient;
+      const dropsFirst = (method: string) =>
+        real.pipe(
+          HttpClient.transform((response, request) =>
+            request.method === method && !dropped.includes(method)
+              ? Effect.suspend(() => {
+                  dropped.push(method);
+                  return Effect.fail(
+                    new HttpClientError.HttpClientError({
+                      reason: new HttpClientError.TransportError({
+                        request,
+                        description: "socket hang up",
+                      }),
+                    }),
+                  );
+                })
+              : response,
+          ),
+        );
+
+      const writer = yield* makeObjectMedia.pipe(
+        Effect.provideService(HttpClient.HttpClient, dropsFirst("POST")),
+      );
+      yield* writer.upload(bucket.bucketName, {
+        name: key,
+        body: JSON.stringify({ ok: true }),
+        contentType: "application/json",
+      });
+
+      const reader = yield* makeObjectMedia.pipe(
+        Effect.provideService(HttpClient.HttpClient, dropsFirst("GET")),
+      );
+      const { body } = yield* reader.download({ bucket: bucket.bucketName, object: key });
+      expect(JSON.parse(new TextDecoder().decode(body))).toEqual({ ok: true });
+      expect(dropped).toEqual(["POST", "GET"]);
+
+      // A conditional write may have landed before the connection dropped,
+      // so it is not sent again: a retry would answer 412.
+      let conditionalAttempts = 0;
+      const conditional = yield* makeObjectMedia.pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          real.pipe(
+            HttpClient.transform((_response, request) =>
+              Effect.suspend(() => {
+                conditionalAttempts++;
+                return Effect.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({ request }),
+                  }),
+                );
+              }),
+            ),
+          ),
+        ),
+      );
+      const refused = yield* conditional
+        .upload(bucket.bucketName, { name: key, body: "{}", ifGenerationMatch: "0" })
+        .pipe(Effect.flip);
+      expect(refused._tag).toEqual("GCP.Storage.ObjectRequestFailed");
+      expect(conditionalAttempts).toEqual(1);
+
       yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },

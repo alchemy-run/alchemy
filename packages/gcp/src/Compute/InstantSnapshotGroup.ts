@@ -63,7 +63,7 @@ export type InstantSnapshotGroup = Resource<
     /** Server-assigned numeric id. */
     instantSnapshotGroupId: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -238,7 +238,7 @@ const toAttrs = (
     description: parsed.description,
     status: group.status,
     instantSnapshotGroupId: group.id,
-    selfLink: group.selfLink,
+    selfLink: group.selfLink ?? "",
     creationTimestamp: group.creationTimestamp,
   };
 };

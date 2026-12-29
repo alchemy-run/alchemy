@@ -116,7 +116,7 @@ export type NodeTemplate = Resource<
     /** Server-assigned numeric id. */
     nodeTemplateId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Resource kind. */
@@ -293,7 +293,7 @@ const toAttrs = (template: compute.NodeTemplate, project: string): NodeTemplate[
     status: template.status,
     statusMessage: template.statusMessage,
     nodeTemplateId: template.id,
-    selfLink: template.selfLink,
+    selfLink: template.selfLink ?? "",
     creationTimestamp: template.creationTimestamp,
     kind: template.kind,
   };

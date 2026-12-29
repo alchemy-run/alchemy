@@ -85,7 +85,7 @@ export type RegionInstanceGroupManagerResizeRequest = Resource<
     /** Current request state. */
     state: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL including the numeric id. */
     selfLinkWithId: string | undefined;
     /** Server-assigned numeric id. */
@@ -166,7 +166,7 @@ const toAttrs = (
     description: parsed.description,
     requestedRunDuration: request.requestedRunDuration,
     state: request.state,
-    selfLink: request.selfLink,
+    selfLink: request.selfLink ?? "",
     selfLinkWithId: request.selfLinkWithId,
     requestId: request.id,
     creationTimestamp: request.creationTimestamp,

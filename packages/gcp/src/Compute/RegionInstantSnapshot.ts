@@ -82,7 +82,7 @@ export type RegionInstantSnapshot = Resource<
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL including the resource id. */
     selfLinkWithId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -234,7 +234,7 @@ const toAttrs = (snapshot: compute.InstantSnapshot, project: string) => ({
   architecture: snapshot.architecture,
   sourceInstantSnapshotGroup: snapshot.sourceInstantSnapshotGroup,
   labels: userLabels(snapshot.labels),
-  selfLink: snapshot.selfLink,
+  selfLink: snapshot.selfLink ?? "",
   selfLinkWithId: snapshot.selfLinkWithId,
   creationTimestamp: snapshot.creationTimestamp,
   kind: snapshot.kind,

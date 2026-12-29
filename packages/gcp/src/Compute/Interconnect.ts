@@ -173,7 +173,7 @@ export type Interconnect = Resource<
     /** Server-assigned numeric id. */
     interconnectId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Label fingerprint for `setLabels`. */
     labelFingerprint: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -348,7 +348,7 @@ const toAttrs = (
   interconnectAttachments: interconnect.interconnectAttachments ?? [],
   interconnectGroups: interconnect.interconnectGroups ?? [],
   interconnectId: interconnect.id,
-  selfLink: interconnect.selfLink,
+  selfLink: interconnect.selfLink ?? "",
   labelFingerprint: interconnect.labelFingerprint,
   creationTimestamp: interconnect.creationTimestamp,
   kind: interconnect.kind,

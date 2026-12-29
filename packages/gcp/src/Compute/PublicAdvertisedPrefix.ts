@@ -91,7 +91,7 @@ export type PublicAdvertisedPrefix = Resource<
     /** Optimistic-locking fingerprint. */
     fingerprint: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     prefixId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -193,7 +193,7 @@ const toAttrs = (
     publicDelegatedPrefixs: prefix.publicDelegatedPrefixs ?? [],
     byoipApiVersion: prefix.byoipApiVersion,
     fingerprint: prefix.fingerprint,
-    selfLink: prefix.selfLink,
+    selfLink: prefix.selfLink ?? "",
     prefixId: prefix.id,
     creationTimestamp: prefix.creationTimestamp,
     kind: prefix.kind,

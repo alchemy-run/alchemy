@@ -199,7 +199,7 @@ export type InterconnectAttachment = Resource<
     /** Server-assigned numeric id. */
     interconnectAttachmentId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Label fingerprint for `setLabels`. */
     labelFingerprint: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -386,7 +386,7 @@ const toAttrs = (
   l2Forwarding: attachment.l2Forwarding,
   attachmentGroup: attachment.attachmentGroup,
   interconnectAttachmentId: attachment.id,
-  selfLink: attachment.selfLink,
+  selfLink: attachment.selfLink ?? "",
   labelFingerprint: attachment.labelFingerprint,
   creationTimestamp: attachment.creationTimestamp,
   kind: attachment.kind,

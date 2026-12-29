@@ -74,7 +74,7 @@ export type RegionCompositeHealthCheck = Resource<
     /** Optimistic-locking fingerprint. */
     fingerprint: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL including the numeric id. */
     selfLinkWithId: string | undefined;
     /** Server-assigned numeric id. */
@@ -179,7 +179,7 @@ const toAttrs = (
     healthDestination: check.healthDestination,
     healthSources: check.healthSources ?? [],
     fingerprint: check.fingerprint,
-    selfLink: check.selfLink,
+    selfLink: check.selfLink ?? "",
     selfLinkWithId: check.selfLinkWithId,
     healthCheckId: check.id,
     creationTimestamp: check.creationTimestamp,

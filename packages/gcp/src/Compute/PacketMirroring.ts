@@ -155,7 +155,7 @@ export type PacketMirroring = Resource<
         }
       | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     packetMirroringId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -457,7 +457,7 @@ const toAttrs = (policy: compute.PacketMirroring, project: string) => {
     enable: enableFlag(policy.enable),
     priority: policy.priority ?? DEFAULT_PRIORITY,
     filter: fromApiFilter(policy.filter),
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     packetMirroringId: policy.id,
     creationTimestamp: policy.creationTimestamp,
     kind: policy.kind,

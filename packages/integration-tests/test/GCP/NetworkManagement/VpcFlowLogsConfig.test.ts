@@ -61,7 +61,7 @@ test.provider.skipIf(!runLifecycle)(
             autoCreateSubnetworks: false,
           });
           const logs = yield* GCP.NetworkManagement.VpcFlowLogsConfig("VpcLogs", {
-            network: network.selfLink ?? network.networkName,
+            network: network.selfLink,
             description: "flow logs a",
             labels: { env: "test" },
             aggregationInterval: "INTERVAL_5_SEC",
@@ -105,7 +105,7 @@ test.provider.skipIf(!runLifecycle)(
           });
           const logs = yield* GCP.NetworkManagement.VpcFlowLogsConfig("VpcLogs", {
             vpcFlowLogsConfigId: created.logs.vpcFlowLogsConfigId,
-            network: network.selfLink ?? network.networkName,
+            network: network.selfLink,
             description: "flow logs b",
             labels: { env: "prod", role: "logs" },
             aggregationInterval: "INTERVAL_1_MIN",

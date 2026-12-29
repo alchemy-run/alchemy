@@ -135,7 +135,7 @@ export type RegionHealthCheck = Resource<
     /** Logging configuration. */
     logConfig: HealthCheckLogConfig | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     healthCheckId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -481,7 +481,7 @@ const toAttrs = (check: compute.HealthCheck, project: string): RegionHealthCheck
     grpcHealthCheck: toGrpcProbe(check.grpcHealthCheck),
     grpcTlsHealthCheck: toGrpcProbe(check.grpcTlsHealthCheck),
     logConfig: check.logConfig === undefined ? undefined : { enable: check.logConfig.enable },
-    selfLink: check.selfLink,
+    selfLink: check.selfLink ?? "",
     healthCheckId: check.id,
     creationTimestamp: check.creationTimestamp,
     kind: check.kind,

@@ -58,7 +58,7 @@ export type TargetGrpcProxy = Resource<
     /** Whether proxyless gRPC clients are allowed. */
     validateForProxyless: boolean;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL that includes the numeric id. */
     selfLinkWithId: string | undefined;
     /** Server-assigned numeric id. */
@@ -212,7 +212,7 @@ const toAttrs = (proxy: compute.TargetGrpcProxy, project: string) => {
     description: parsed.description,
     urlMap: proxy.urlMap ?? "",
     validateForProxyless: proxy.validateForProxyless === true,
-    selfLink: proxy.selfLink,
+    selfLink: proxy.selfLink ?? "",
     selfLinkWithId: proxy.selfLinkWithId,
     targetGrpcProxyId: proxy.id,
     fingerprint: proxy.fingerprint,

@@ -77,7 +77,7 @@ export type WireGroup = Resource<
     /** Whether the group still has pending wire changes. */
     reconciling: boolean;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -254,7 +254,7 @@ const toAttrs = (
     wireProperties: group.wireProperties,
     endpoints: group.endpoints,
     reconciling: group.reconciling === true,
-    selfLink: group.selfLink,
+    selfLink: group.selfLink ?? "",
     creationTimestamp: group.creationTimestamp,
   };
 };

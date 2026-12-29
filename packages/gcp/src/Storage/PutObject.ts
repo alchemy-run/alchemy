@@ -33,6 +33,16 @@ export type PutObjectRequest = PutObjectContent;
  * });
  * ```
  *
+ * **Example:** Write a file browsers download under a given name
+ * ```typescript
+ * yield* putObject({
+ *   name: "exports/7f3a.csv",
+ *   body: csv,
+ *   contentType: "text/csv",
+ *   contentDisposition: 'attachment; filename="trial-export.csv"',
+ * });
+ * ```
+ *
  * @binding
  * @category Storage
  */

@@ -742,3 +742,58 @@ describe.sequential("managed Fly HTTP shutdown", { tags: ["local"] }, () => {
     );
   }
 });
+
+// Cloud Run stops an instance with SIGTERM and kills it 10 seconds later. The
+// Cloud Run service bootstrap (Bun) closes its scopes in between, so instance
+// finalizers run: a telemetry exporter's last flush, a pool's close.
+describe.sequential("Cloud Run service shutdown", { tags: ["local", "provider:gcp"] }, () => {
+  it.live(
+    "SIGTERM closes the instance scope and exits 0",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fixture = yield* path.fromFileUrl(
+          new URL("./fixtures/cloud-run-service.ts", import.meta.url),
+        );
+        const port = yield* findAvailablePort();
+        const handle = yield* ChildProcess.make("bun", [fixture], {
+          env: {
+            ALCHEMY_STACK_NAME: "cloud-run-shutdown",
+            ALCHEMY_STAGE: "test",
+            PORT: String(port),
+          },
+          extendEnv: true,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+          killSignal: "SIGKILL",
+        });
+        const output: string[] = [];
+        const ready = yield* Deferred.make<void>();
+        yield* Stream.merge(handle.stdout, handle.stderr).pipe(
+          Stream.decodeText,
+          Stream.runForEach((chunk) =>
+            Effect.sync(() => {
+              output.push(chunk);
+              if (output.join("").includes("http ready")) Deferred.doneUnsafe(ready, Effect.void);
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(ready).pipe(
+          Effect.timeout("15 seconds"),
+          Effect.tapError(() => Effect.logError(output.join(""))),
+        );
+        const client = yield* HttpClient.HttpClient;
+        const ok = yield* client
+          .get(`http://127.0.0.1:${port}/`)
+          .pipe(Effect.flatMap((response) => response.text));
+        expect(ok).toBe("ok");
+
+        yield* Effect.sync(() => process.kill(handle.pid, "SIGTERM"));
+        expect(yield* handle.exitCode.pipe(Effect.timeout("10 seconds"))).toBe(0);
+        yield* waitForOutput({ output: () => output.join("") }, "instance finalized");
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    { timeout: 30_000 },
+  );
+});

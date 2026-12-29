@@ -219,7 +219,7 @@ export type Instance = Resource<
       mode: string | undefined;
     }[];
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** CPU platform reported by Compute Engine. */
@@ -527,7 +527,7 @@ const toAttrs = (instance: compute.Instance, project: string) => {
       deviceName: disk.deviceName,
       mode: disk.mode,
     })),
-    selfLink: instance.selfLink,
+    selfLink: instance.selfLink ?? "",
     creationTimestamp: instance.creationTimestamp,
     cpuPlatform: instance.cpuPlatform,
   };
