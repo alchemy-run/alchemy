@@ -121,6 +121,10 @@ export class DeleteTimedOut extends Data.TaggedError("Azure.DeleteTimedOut")<{
 
 const TERMINAL_FAILURES = new Set(["Failed", "Canceled", "Cancelled"]);
 
+/** Whether provisioning ended without succeeding, so only a new write can fix it. */
+export const provisioningFailed = (state: string | undefined) =>
+  state !== undefined && TERMINAL_FAILURES.has(state);
+
 export interface WaitBudget {
   /** Poll interval. @default 3 seconds */
   readonly interval?: `${number} seconds`;
@@ -154,7 +158,7 @@ export const waitForProvisioned = <A, E, R>(
         if (state === undefined || state === "Succeeded") {
           return Effect.succeed(value);
         }
-        if (TERMINAL_FAILURES.has(state)) {
+        if (provisioningFailed(state)) {
           return Effect.fail(
             new ProvisioningFailed({
               resource,

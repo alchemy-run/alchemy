@@ -11,6 +11,7 @@ import {
   ignoreNotFound,
   isOwned,
   orUndefinedIfNotFound,
+  provisioningFailed,
   tagsDiffer,
   userTags,
   waitForProvisioned,
@@ -431,7 +432,8 @@ export const DeploymentProvider = () =>
       let observed = yield* get;
 
       // Ensure + sync model settings: the PUT is a full upsert (LRO), sent
-      // when the deployment is missing or a model setting differs.
+      // when the deployment is missing, its last one failed, or a model
+      // setting differs.
       const props = observed?.properties;
       // When Azure doesn't return the provider data, compare what was last sent.
       const providerData =
@@ -439,6 +441,7 @@ export const DeploymentProvider = () =>
         (olds === undefined ? news.modelProviderData : olds.modelProviderData);
       if (
         observed === undefined ||
+        provisioningFailed(props?.provisioningState) ||
         (news.model.version !== undefined && props?.model?.version !== news.model.version) ||
         (news.raiPolicyName !== undefined && props?.raiPolicyName !== news.raiPolicyName) ||
         (news.versionUpgradeOption !== undefined &&
