@@ -302,6 +302,8 @@ const observabilityCovered = (desired: unknown, observed: unknown): boolean => {
 const toPreviewWireKey = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
 const toPreviewWire = (value: unknown): unknown => {
+  // A secret goes to the SDK as is, which reveals it only in the request.
+  if (Redacted.isRedacted(value)) return value;
   if (Array.isArray(value)) return value.map(toPreviewWire);
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
@@ -2711,7 +2713,11 @@ export const LiveWorkerProvider = () =>
             if (metadataBindings.some((b) => b.name === key)) continue;
             const secretText = secretTextFromEnvValue(value);
             if (secretText !== undefined) {
-              metadataBindings.push({ type: "secret_text", name: key, text: secretText });
+              metadataBindings.push({
+                type: "secret_text",
+                name: key,
+                text: Redacted.make(secretText),
+              });
             } else if (typeof value === "string") {
               metadataBindings.push({ type: "plain_text", name: key, text: value });
             } else {

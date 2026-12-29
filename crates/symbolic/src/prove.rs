@@ -12,8 +12,9 @@
 
 use crate::eval::{Program, binary};
 use crate::ir::*;
+use crate::lists::{self, Base, Lists, What};
 use crate::lower::Kind;
-use crate::model::{Aggregate, Model, Type};
+use crate::model::{Aggregate, Model, Telling, Type};
 use std::io::Write;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
@@ -122,8 +123,12 @@ enum Keyed {
 
 /// A view a proof follows: one that keeps a state, folds aggregates only, and sends each
 /// event to one key.
+///
+/// A step folds what it records into a view after all that was recorded before it. A platform
+/// gives a view what two instances recorded in any order, so a view is followed only where
+/// that comes to the same.
 fn followed(model: &Model, view: &crate::model::View) -> Option<Keyed> {
-    if !view.stateful || view.state.is_none() {
+    if !view.stateful || view.state.is_none() || model.unordered.contains(&view.name) {
         return None;
     }
     if view
@@ -177,6 +182,97 @@ fn followed(model: &Model, view: &crate::model::View) -> Option<Keyed> {
         }
     }
     Some(Keyed::Each)
+}
+
+/// Whether a key of a view can hear from more than one instance: what one recorded comes in
+/// the order it did, and what two did in any.
+fn hears_several(model: &Model, view: &crate::model::View) -> bool {
+    let [from] = view.from.as_slice() else { return true };
+    let routed = view
+        .key_of
+        .fields
+        .iter()
+        .any(|(_, to)| !matches!(to, Value::Undef));
+    routed
+        || !view.own.contains(from)
+        || model
+            .views
+            .iter()
+            .any(|one| one.name == *from && hears_several(model, one))
+}
+
+/// The views that can hold something else where they are given what two instances recorded
+/// the other way round: each that hears from several, but for the ones that make the same
+/// of any two events whichever comes first, from anything they can hold.
+pub fn unordered(model: &Model, solver: &str) -> Vec<Sym> {
+    model
+        .views
+        .iter()
+        .filter(|view| view.stateful && hears_several(model, view))
+        .filter(|view| followed(model, view).is_none() || !commutes(model, view, Alike::Held, solver))
+        .map(|view| view.name)
+        .collect()
+}
+
+/// What a view that hears of two events in either order has to make the same of.
+#[derive(Clone, Copy, PartialEq)]
+enum Alike {
+    /// What it holds once it has heard of both.
+    Held,
+    /// What it emits of each.
+    Told,
+    /// What it holds as it emits of each: what hears of it is given that too.
+    Shown,
+}
+
+/// The views a projection hears of that come to the same whichever of two instances' events
+/// they are given first, and tell of them otherwise on the way. What such a view holds is
+/// followed, and what it tells is not.
+pub fn telling(model: &Model, solver: &str) -> Vec<(Sym, Telling)> {
+    model
+        .views
+        .iter()
+        .filter(|view| {
+            model
+                .projections
+                .iter()
+                .any(|one| !one.plain && one.from.contains(&view.name))
+        })
+        .filter(|view| hears_several(model, view) && followed(model, view).is_some())
+        .filter_map(|view| {
+            if !commutes(model, view, Alike::Told, solver) {
+                return Some((view.name, Telling::Otherwise));
+            }
+            (!commutes(model, view, Alike::Shown, solver)).then_some((view.name, Telling::Holding))
+        })
+        .collect()
+}
+
+/// Whether a view that folds aggregates makes the same of any two events of two instances
+/// that go to one key, whichever comes first.
+fn commutes(model: &Model, view: &crate::model::View, alike: Alike, solver: &str) -> bool {
+    let kinds: Vec<(Sym, &(Sym, Sym, Type))> = model
+        .aggregates
+        .iter()
+        .filter(|one| view.from.contains(&one.name))
+        .flat_map(|one| one.events.iter().map(|event| (one.name, event)))
+        .filter(|(of, (_, tag, _))| {
+            let folds = view.evolve.get(*tag).or_else(|| view.evolve.get(*of));
+            folds.is_some_and(|evolve| !matches!(evolve, Value::Undef))
+        })
+        .collect();
+    let mut queries = Vec::new();
+    for (at, one) in kinds.iter().enumerate() {
+        for two in &kinds[at..] {
+            let ran = ways(model, &Given::default(), &mut queries, |run, queries| {
+                run.either_way(view, *one, *two, alike, queries)
+            });
+            if ran.is_err() {
+                return false;
+            }
+        }
+    }
+    answers(solver, &queries).is_some_and(|answered| answered.iter().all(|no| *no))
 }
 
 /// One thing a reaction did: a command sent, taken or refused with the rejection at this
@@ -234,6 +330,18 @@ enum SOp {
 struct SList {
     items: Vec<S>,
     rests: Vec<String>,
+}
+
+/// A part of a list of which only what its schema says of each item is known: any item it
+/// holds is `item`, whose fields are slots, wherever `kept` is so of it.
+#[derive(Clone)]
+struct Part {
+    /// The list the items are of. Nothing, where it is the one item, there where `kept` is so.
+    base: Option<usize>,
+    /// What binds the slots.
+    own: usize,
+    kept: String,
+    item: S,
 }
 
 /// A time the solver knows as a number, as the moment the library makes of it: what a
@@ -338,6 +446,9 @@ enum Flow {
 /// The most ways through one rule that are put together as one value.
 const RULE_WAYS: usize = 256;
 
+/// The most kinds the items of a list are taken apart into.
+const KINDS: usize = 8;
+
 /// The most turns of a loop a proof follows: one that goes round more is left to a search.
 const TURNS: usize = 64;
 
@@ -352,6 +463,38 @@ struct Query {
     /// The rules nobody declared it leans on in a way the solver is not asked to name: one
     /// said inside something else that is asserted.
     leans: Vec<usize>,
+    /// What it asks of lists, until what is so of them is said in it: see `said_of_lists`.
+    lists: Option<Box<Untold>>,
+}
+
+/// A question about lists that does not say yet what is so of them.
+struct Untold {
+    lists: Lists,
+    path: Vec<String>,
+    goal: String,
+    /// Where in the question it is said: after what is declared, before what is asserted.
+    at: usize,
+}
+
+/// Say what is so of the lists each question asks about. It is as much work as all the rest
+/// of a question, and is no use to one that is not asked in the end: it is done once they
+/// all are there, each beside the others.
+fn said_of_lists(queries: &mut [Query]) {
+    use rayon::prelude::*;
+    queries.par_iter_mut().for_each(|query| {
+        let Some(untold) = query.lists.take() else { return };
+        let path: Vec<&str> = untold.path.iter().map(String::as_str).collect();
+        let (declared, held) = untold.lists.facts(&path, &untold.goal);
+        let mut said = String::new();
+        for line in declared {
+            said.push_str(&line);
+            said.push('\n');
+        }
+        for fact in held {
+            said.push_str(&format!("(assert {fact})\n"));
+        }
+        query.text.insert_str(untold.at, &said);
+    });
 }
 
 /// The most a whole number is and is still held exactly: `Number.MAX_SAFE_INTEGER`.
@@ -426,6 +569,15 @@ struct Run<'m> {
     /// among things that are no condition and its opposite: see `held`.
     forks: usize,
     chosen: usize,
+    /// The way just followed stopped because the code itself does there: it read a field of
+    /// nothing.
+    threw: bool,
+    /// An item that stands for any is in hand: nothing is done for it, since it would be
+    /// done once, and not once for each.
+    still: bool,
+    /// The rules found to have more ways through them than are put together as one value:
+    /// each is followed way by way from then on, whatever it is asked of.
+    wide: Vec<usize>,
     /// The rules asked are an aggregate's own, of one state: the ways through one are put
     /// together as one value.
     fold: bool,
@@ -468,6 +620,10 @@ struct Run<'m> {
     mapped: Vec<(String, Sym, S)>,
     /// What each thing in a part of a list is, by the name of the part, where a schema says.
     typed: Vec<(String, Type)>,
+    /// What is asked of the lists whose items a schema says enough of, and the parts of lists
+    /// that are of those, by name.
+    lists: Lists,
+    parts: Vec<(String, Part)>,
     /// Where a step is being written out for `kept_by_what_is_found`: each way through a
     /// command that records, as what the instance held and what it was left holding.
     steps: Option<Vec<Stepped>>,
@@ -641,6 +797,48 @@ fn real(term: &str, whole: bool) -> String {
     }
 }
 
+/// Two numbers held against each other, each a term and whether it is whole: the solver has
+/// whole numbers and real ones, and holds none of the one against any of the other.
+fn against(operator: &str, a: (&str, bool), b: (&str, bool)) -> String {
+    if a.1 == b.1 {
+        format!("({operator} {} {})", a.0, b.0)
+    } else {
+        format!("({operator} {} {})", real(a.0, a.1), real(b.0, b.1))
+    }
+}
+
+/// A number a state holds where its schema says a whole one is: to be one held exactly.
+#[derive(Clone, PartialEq)]
+enum Exact {
+    /// Its term, and whether the solver has it as a whole number.
+    One(String, bool),
+    /// One in each item of a list, as what is to be so of the list.
+    Each(String),
+}
+
+impl Exact {
+    fn goal(&self) -> String {
+        match self {
+            Exact::One(term, whole) => {
+                let term = (term.as_str(), *whole);
+                let least = format!("(- {SAFE})");
+                format!(
+                    "(and {} {})",
+                    against("<=", (&least, true), term),
+                    against("<=", term, (SAFE, true))
+                )
+            }
+            Exact::Each(goal) => goal.clone(),
+        }
+    }
+}
+
+/// The same, against a number that is known. Nothing, where that is no number to the solver.
+fn bounded(operator: &str, term: (&str, bool), known: f64) -> Option<String> {
+    let (written, whole) = number(known)?;
+    Some(against(operator, term, (&written, whole)))
+}
+
 impl<'m> Run<'m> {
     fn choose(&mut self, of: u32) -> u32 {
         if self.quiet {
@@ -667,8 +865,16 @@ impl<'m> Run<'m> {
             self.forked = true;
             return true;
         }
+        // Taken already on this way: it is what it was then.
+        if self.path.contains(&term) {
+            return true;
+        }
+        let not = format!("(not {term})");
+        if self.path.contains(&not) {
+            return false;
+        }
         let taken = self.pick(2) == 0;
-        self.path.push(if taken { term } else { format!("(not {term})") });
+        self.path.push(if taken { term } else { not });
         self.forks += 1;
         taken
     }
@@ -707,7 +913,8 @@ impl<'m> Run<'m> {
     fn quietly(&mut self, expr: &Expr, scope: &Scope) -> Option<S> {
         let (was_quiet, was_forked) = (self.quiet, self.forked);
         let (declared, path) = (self.declared.len(), self.path.len());
-        let generic = self.generic.len();
+        let (generic, unknown) = (self.generic.len(), self.unknown.len());
+        let threw = self.threw;
         self.quiet = true;
         self.forked = false;
         let made = self.expr(expr, scope);
@@ -722,6 +929,8 @@ impl<'m> Run<'m> {
                 // Any other instance met on the way is forgotten with what was said of
                 // it: kept, it would be read again by names nothing declares any more.
                 self.generic.truncate(generic);
+                self.unknown.truncate(unknown);
+                self.threw = threw;
                 None
             }
         }
@@ -741,6 +950,34 @@ impl<'m> Run<'m> {
             S::Val(Value::Str(known)) => Some(text(known)),
             _ => None,
         };
+        // Two objects with the same fields are one, each field a choice of its own.
+        if let (S::Obj(a), S::Obj(b)) = (then, otherwise)
+            && a.class == b.class
+            && a.fields.len() == b.fields.len()
+        {
+            let mut fields = Vec::with_capacity(a.fields.len());
+            for (key, one) in &a.fields {
+                let other = b.get(*key)?;
+                let same = match (one, other) {
+                    (S::Bool(a), S::Bool(b)) | (S::Str(a), S::Str(b)) | (S::Big(a), S::Big(b)) => a == b,
+                    (S::Num(a, x), S::Num(b, y)) => a == b && x == y,
+                    (S::Val(a), S::Val(b)) => a == b,
+                    _ => false,
+                };
+                fields.push((
+                    *key,
+                    if same {
+                        one.clone()
+                    } else {
+                        self.either(test, one, other)?
+                    },
+                ));
+            }
+            return Some(S::Obj(Arc::new(SObj {
+                class: a.class,
+                fields,
+            })));
+        }
         if let (Some(a), Some(b)) = (truth(then), truth(otherwise)) {
             return Some(S::Bool(format!("(ite {test} {a} {b})")));
         }
@@ -849,8 +1086,8 @@ impl<'m> Run<'m> {
                 ));
                 if checked {
                     for (bound, operator) in [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")] {
-                        if let Some((written, _)) = bound.and_then(number) {
-                            self.path.push(format!("({operator} {name} {written})"));
+                        if let Some(held) = bound.and_then(|bound| bounded(operator, (&name, whole), bound)) {
+                            self.path.push(held);
                         }
                     }
                     // A whole number a schema lets through is one held exactly.
@@ -906,9 +1143,20 @@ impl<'m> Run<'m> {
                 if checked {
                     self.typed.push((name.clone(), (**of).clone()));
                 }
+                // Items of several kinds are a part for each: every item is in one of them.
+                let mut rests = vec![name.clone()];
+                for (at, part) in self.kinds_of(of, checked).into_iter().enumerate() {
+                    if at > 0 {
+                        rests.push(format!("{name}'{at}"));
+                        if checked {
+                            self.typed.push((rests[at].clone(), (**of).clone()));
+                        }
+                    }
+                    self.parts.push((rests[at].clone(), part));
+                }
                 S::List(Arc::new(SList {
                     items: Vec::new(),
-                    rests: vec![name],
+                    rests,
                 }))
             }
             Type::Any => return Err(gave_up()),
@@ -945,7 +1193,10 @@ impl<'m> Run<'m> {
         match value {
             S::Val(value) => Truth::Known(value.truthy()),
             S::Bool(term) => Truth::Term(term.clone()),
-            S::Num(term, _) | S::Big(term) => Truth::Term(format!("(not (= {term} 0))")),
+            S::Num(term, whole) => {
+                Truth::Term(format!("(not {})", against("=", (term, *whole), ("0", true))))
+            }
+            S::Big(term) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
             S::Obj(_)
             | S::Dec(..)
@@ -1126,6 +1377,7 @@ impl<'m> Run<'m> {
                 S::Obj(_)
                 | S::Dec(..)
                 | S::Arr(_)
+                | S::List(_)
                 | S::Fn(..)
                 | S::Effect(..)
                 | S::Modify(..)
@@ -1160,6 +1412,7 @@ impl<'m> Run<'m> {
                 S::Obj(_)
                 | S::Dec(..)
                 | S::Arr(_)
+                | S::List(_)
                 | S::Fn(..)
                 | S::Effect(..)
                 | S::Modify(..)
@@ -1624,6 +1877,24 @@ impl<'m> Run<'m> {
                             };
                             Ok(S::Eff(Arc::new(SEff::Handle(*saga, key))))
                         }
+                        // `Aggregate.ref(id)`: the instance it addresses.
+                        Lib::Method(Value::Lib(of), name)
+                            if self.program.names.text(*name) == "ref"
+                                && matches!(&**of, Lib::Class(of) if self.program.kind(*of) == Kind::Aggregate) =>
+                        {
+                            let Lib::Class(aggregate) = &**of else {
+                                return Err(gave_up());
+                            };
+                            let id = args.into_iter().next().ok_or_else(gave_up)?;
+                            let names = &self.program.names;
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: vec![
+                                    (names.met("aggregate"), S::Val(Value::str(names.text(*aggregate)))),
+                                    (self.program.id, id),
+                                ],
+                            })))
+                        }
                         // `client.schedule(command, when)`: sent some time from now.
                         Lib::Method(Value::Lib(of), name)
                             if self.program.names.text(*name) == "schedule"
@@ -1979,6 +2250,9 @@ impl<'m> Run<'m> {
     /// Run an effect: what `yield*` gives. A rejection yielded, or an effect that fails,
     /// ends the handler with nothing recorded.
     fn perform(&mut self, effect: S) -> P<S> {
+        if self.still {
+            return Err(gave_up());
+        }
         let program = self.program;
         let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
         match effect {
@@ -2229,6 +2503,10 @@ impl<'m> Run<'m> {
     /// of every one.
     fn held(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
         let made = self.held_folded(rule, args)?;
+        self.named_helper(rule, made)
+    }
+
+    fn named_helper(&mut self, rule: &Value, made: S) -> P<S> {
         // A rule nobody declared is said under a name: where the solver is asked whether
         // something follows, it says which names it used, and a report says which such
         // rules a proof leans on without proving anything a second time.
@@ -2254,11 +2532,93 @@ impl<'m> Run<'m> {
         })
     }
 
+    /// Every way through a rule that reads a list whose order is not known, where that is all
+    /// that keeps the ways from being one value: which item is first is one of several.
+    fn held_ways(&mut self, rule: &Value, args: &[S]) -> Option<Vec<(Vec<String>, Truth)>> {
+        if self.quiet || !self.fold || self.parts.is_empty() || self.wide.contains(&place_of(rule)) {
+            return None;
+        }
+        let named = self.named;
+        let said = STOPPED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let ways = self.folds(true, |run| run.held_once(rule, args.to_vec()));
+        self.named = named;
+        match ways {
+            Ok(ways) => Some(
+                ways.into_iter()
+                    .map(|(taken, held)| {
+                        let held = self.truth(&held);
+                        (taken, held)
+                    })
+                    .collect(),
+            ),
+            // Run again the way any other is, it says itself what stops it.
+            Err(_) => {
+                *STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = said;
+                None
+            }
+        }
+    }
+
+    /// A rule taken to hold: on some way through it, it does.
+    fn held_before(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
+        let Some(ways) = self.held_ways(rule, &args) else {
+            return self.held(rule, args);
+        };
+        let mut terms = Vec::new();
+        for (mut taken, held) in ways {
+            match held {
+                Truth::Known(false) => continue,
+                Truth::Known(true) => {}
+                Truth::Term(term) => taken.push(term),
+            }
+            terms.push(lists::all(&taken));
+        }
+        let held = match lists::some(&terms).as_str() {
+            "true" => S::Val(Value::Bool(true)),
+            "false" => S::Val(Value::Bool(false)),
+            term => S::Bool(term.to_string()),
+        };
+        self.named_helper(rule, held)
+    }
+
+    /// Ask whether a rule holds: on every way through it, and none of them is followed on.
+    fn ask_held(&mut self, at: usize, rule: &Value, args: Vec<S>, queries: &mut Vec<Query>) -> P<()> {
+        let Some(ways) = self.held_ways(rule, &args) else {
+            let held = self.held(rule, args)?;
+            let held = self.truth(&held);
+            self.ask(at, held, queries);
+            return Ok(());
+        };
+        // Ways taken on conditions alone are one question. So are several, where every one is
+        // a way it could go: it holds on each that is taken.
+        let mut goals = Vec::new();
+        for (taken, held) in ways {
+            let held = match held {
+                Truth::Known(true) => continue,
+                Truth::Known(false) => "false".to_string(),
+                Truth::Term(term) => term,
+            };
+            goals.push(if taken.is_empty() {
+                held
+            } else {
+                format!("(=> {} {held})", lists::all(&taken))
+            });
+        }
+        if goals.is_empty() {
+            return Ok(());
+        }
+        self.ask(at, Truth::Term(lists::all(&goals)), queries);
+        Ok(())
+    }
+
     fn held_folded(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
         // Already being put together as one value: it is run as it is. So is a rule of the
         // model, which is run for more than what it comes to: what it counts and adds up
         // is noted way by way, and each way is one of the step's.
-        if self.quiet || !self.fold {
+        if self.quiet || !self.fold || self.wide.contains(&place_of(rule)) {
             return self.held_once(rule, args);
         }
         let outer = std::mem::take(&mut self.decisions);
@@ -2266,6 +2626,7 @@ impl<'m> Run<'m> {
         let base = self.path.len();
         let (declared, unknown) = (self.declared.len(), self.unknown.len());
         let (typed, mapped, began) = (self.typed.len(), self.mapped.len(), self.fresh);
+        let parts = self.parts.len();
         let noted = self.noted.as_ref().map(Vec::len);
         let generic = self.generic.len();
         let mut inner: Vec<(u32, u32)> = Vec::new();
@@ -2299,6 +2660,7 @@ impl<'m> Run<'m> {
                 None => break Ok(()),
             }
             if ways.len() >= RULE_WAYS {
+                self.wide.push(place_of(rule));
                 plain = false;
                 break Ok(());
             }
@@ -2313,6 +2675,7 @@ impl<'m> Run<'m> {
             self.unknown.truncate(unknown);
             self.typed.truncate(typed);
             self.mapped.truncate(mapped);
+            self.parts.truncate(parts);
             // And any other instance they met, which is named by what is taken back.
             self.generic.truncate(generic);
             self.fresh = began;
@@ -2349,7 +2712,21 @@ impl<'m> Run<'m> {
     }
 
     fn held_once(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
-        match self.call(&S::Val(rule.clone()), args, 0)? {
+        self.threw = false;
+        let made = self.call(&S::Val(rule.clone()), args, 0);
+        // A rule that throws does not hold: what is asked is whether anything gets there.
+        // Where a rule is written out for a search, a search says what comes of it.
+        if matches!(made, Err(No::Unproved))
+            && std::mem::take(&mut self.threw)
+            && !self.given.solver.is_empty()
+        {
+            STOPPED
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            return Ok(S::Val(Value::Bool(false)));
+        }
+        match made? {
             effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
                 Err(No::Rejected) => Err(gave_up()),
                 made => made,
@@ -2414,6 +2791,15 @@ impl<'m> Run<'m> {
                 self.scheduled.push((*aggregate, command.clone()));
                 self.trail.push(Trailed::Later(*aggregate, command.clone()));
                 Ok(S::Val(Value::Undef))
+            }
+            // What a decision a reaction sends does is not followed: it lands on several
+            // instances at once.
+            SEff::Send(to, _) if self.model.decisions.iter().any(|one| one.name == *to) => {
+                halt(format!(
+                    "a reaction sends the command of the decision {}, and that",
+                    program.names.text(*to)
+                ));
+                Err(gave_up())
             }
             SEff::Send(aggregate, command) if self.chain.is_some() => {
                 self.chained(*aggregate, command.clone())
@@ -2665,6 +3051,12 @@ impl<'m> Run<'m> {
                     let items: Vec<S> = match self.expr(list, scope)? {
                         S::Arr(items) => items.to_vec(),
                         S::Val(Value::Arr(items)) => items.iter().cloned().map(S::Val).collect(),
+                        S::List(list) if self.in_parts(&list).is_some() => {
+                            match self.each_of(pattern, &list, body, scope)? {
+                                Flow::Next => continue,
+                                flow => return Ok(flow),
+                            }
+                        }
                         _ => {
                             halt("a loop over a list that is not known whole".to_string());
                             return Err(gave_up());
@@ -2893,7 +3285,9 @@ impl<'m> Run<'m> {
                     }
                     return Err(gave_up());
                 }
-                self.member(&object, *key)
+                let made = self.member(&object, *key);
+                self.threw |= made.is_err() && matches!(object, S::Val(Value::Undef | Value::Null));
+                made
             }
             Expr::Object(fields) => {
                 let mut out: Vec<(Sym, S)> = Vec::with_capacity(fields.len());
@@ -2967,7 +3361,11 @@ impl<'m> Run<'m> {
                         self.argument(arg, scope, &mut values)?;
                     }
                     if let S::List(list) = &object {
-                        return self.listed(&list.clone(), *name, values, *line);
+                        let made = self.listed(&list.clone(), *name, values, *line);
+                        // What throws of an item throws only where the list has such a one,
+                        // and nothing before it settled what was asked.
+                        self.threw = false;
+                        return made;
                     }
                     // A list written out of names for values is a list all of which is known:
                     // how many there are, and each by its place.
@@ -2992,12 +3390,34 @@ impl<'m> Run<'m> {
                                 items: items.to_vec(),
                                 rests: Vec::new(),
                             };
-                            return Ok(match self.listed(&list, *name, values, *line)? {
+                            // Which of them are kept is not known, and nothing may go one
+                            // way or the other: each is there where it is.
+                            if self.quiet
+                                && !self.loose
+                                && self.noted.is_none()
+                                && method == "filter"
+                                && let [function] = values.as_slice()
+                            {
+                                return self.kept_where(&list, &function.clone(), *line);
+                            }
+                            let made = self.listed(&list, *name, values, *line);
+                            self.threw = false;
+                            return Ok(match made? {
                                 S::List(made) if made.rests.is_empty() => {
                                     S::Arr(Arc::new(made.items.clone()))
                                 }
                                 made => made,
                             });
+                        }
+                        // `find(so)`: each in turn, until one is.
+                        if let ("find", [function]) = (method, values.as_slice()) {
+                            for item in items.iter() {
+                                let so = self.call(function, vec![item.clone()], *line)?;
+                                if self.test(&so) {
+                                    return Ok(item.clone());
+                                }
+                            }
+                            return Ok(S::Val(Value::Undef));
                         }
                         // `includes(value)`: it is one of them.
                         if let ("includes", [wanted]) = (method, values.as_slice()) {
@@ -3190,6 +3610,7 @@ impl<'m> Run<'m> {
                             _ => Err(gave_up()),
                         };
                     }
+                    S::List(list) => return self.placed(&list.clone(), &index),
                     _ => return Err(gave_up()),
                 };
                 match index {
@@ -3275,6 +3696,14 @@ impl<'m> Run<'m> {
             text.push_str(line);
             text.push('\n');
         }
+        let lists = (!self.parts.is_empty()).then(|| {
+            Box::new(Untold {
+                lists: self.lists.clone(),
+                path: self.path.clone(),
+                goal: goal.clone(),
+                at: text.len(),
+            })
+        });
         // A rule nobody declared that is asserted by itself is asserted under a name, one
         // to a question: the solver says which it used. One said inside something else is
         // said plainly, and the question is taken to lean on it.
@@ -3301,6 +3730,7 @@ impl<'m> Run<'m> {
             by: None,
             way: None,
             leans,
+            lists,
         });
     }
 
@@ -3312,7 +3742,7 @@ impl<'m> Run<'m> {
     /// further than a stride past the largest the instance held before, for each of
     /// `STRIDES`: an instance that starts small is then exact for as many events as go
     /// with the stride, and the report says no instance records that many.
-    fn exact(&self, aggregate: Sym, before: &S, state: &S, ty: &Type, queries: &mut Vec<Query>) {
+    fn exact(&mut self, aggregate: Sym, before: &S, state: &S, ty: &Type, queries: &mut Vec<Query>) {
         // It was asked, and they are not: what is proved of it is proved without them.
         if loosed(self.model, aggregate) {
             return;
@@ -3322,12 +3752,15 @@ impl<'m> Run<'m> {
         if goals.is_empty() {
             return;
         }
-        let held = Truth::Term(format!("(and true {})", goals.join(" ")));
+        let each: Vec<String> = goals.iter().map(Exact::goal).collect();
+        let held = Truth::Term(format!("(and true {})", each.join(" ")));
         self.ask(exact_of(self.model, aggregate), held, queries);
-        let (mut was, mut is) = (Vec::new(), Vec::new());
+        let mut was = Vec::new();
         whole_numbers(before, &mut was);
-        self.exactly(state, ty, &mut is);
-        let size = |term: &str| format!("(ite (>= {term} 0) {term} (- {term}))");
+        let size = |term: (&str, bool)| {
+            let above = against(">=", term, ("0", true));
+            format!("(ite {above} {0} (- {0}))", term.0)
+        };
         let starts_small = self
             .model
             .aggregates
@@ -3335,19 +3768,23 @@ impl<'m> Run<'m> {
             .find(|one| one.name == aggregate)
             .is_some_and(|one| small(&one.initial));
         for (tier, (stride, _)) in STRIDES.iter().enumerate() {
-            let grown = if starts_small {
-                let each: Vec<String> = is
+            // Of a number each item of a list holds, only that it is exact is asked.
+            let plain = goals.iter().all(|goal| matches!(goal, Exact::One(..)));
+            let grown = if starts_small && plain {
+                let each: Vec<String> = goals
                     .iter()
-                    // Each was written `(<= (- SAFE) term SAFE)`: the term is what is asked of.
-                    .filter_map(|goal| {
-                        goal.strip_prefix(&format!("(<= (- {SAFE}) "))?
-                            .strip_suffix(&format!(" {SAFE})"))
+                    .filter_map(|goal| match goal {
+                        Exact::One(term, whole) if !was.contains(term) => {
+                            Some((size((term, *whole)), *whole))
+                        }
+                        _ => None,
                     })
-                    .filter(|term| !was.iter().any(|one| one == term))
-                    .map(|term| {
-                        let mut ways = vec![format!("(<= {} {stride})", size(term))];
+                    .map(|(is, whole)| {
+                        let is = (is.as_str(), whole);
+                        let mut ways = vec![against("<=", is, (stride, true))];
                         for one in &was {
-                            ways.push(format!("(<= {} (+ {} {stride}))", size(term), size(one)));
+                            let most = format!("(+ {} {stride})", size((one, true)));
+                            ways.push(against("<=", is, (&most, true)));
                         }
                         format!("(or {})", ways.join(" "))
                     })
@@ -3405,19 +3842,31 @@ impl<'m> Run<'m> {
             S::Arr(items) => S::Arr(Arc::new(
                 items.iter().map(|item| self.any_whole(item, kept)).collect(),
             )),
+            S::List(list) if list.rests.iter().any(|rest| self.part_of(rest).is_some()) => {
+                let items = list
+                    .items
+                    .iter()
+                    .map(|item| self.any_whole_made(item, kept))
+                    .collect();
+                let mut rests = Vec::with_capacity(list.rests.len());
+                for rest in &list.rests {
+                    rests.push(self.any_whole_part(rest));
+                }
+                S::List(Arc::new(SList { items, rests }))
+            }
             other => other.clone(),
         }
     }
 
-    fn exactly(&self, value: &S, ty: &Type, goals: &mut Vec<String>) {
-        let mut held = |term: &String| {
-            let goal = format!("(<= (- {SAFE}) {term} {SAFE})");
+    fn exactly(&mut self, value: &S, ty: &Type, goals: &mut Vec<Exact>) {
+        let mut held = |term: &String, whole: bool| {
+            let goal = Exact::One(term.clone(), whole);
             if !goals.contains(&goal) {
                 goals.push(goal);
             }
         };
         match (ty, value) {
-            (Type::Num { int: true, .. }, S::Num(term, _)) => held(term),
+            (Type::Num { int: true, .. }, S::Num(term, whole)) => held(term, *whole),
             (Type::Struct { fields, .. }, _) => {
                 for (key, inner) in fields {
                     if let Ok(field) = self.member(value, self.program.names.met(key)) {
@@ -3428,7 +3877,7 @@ impl<'m> Run<'m> {
             // A state of several kinds, or a list: which schema a part is held to is not
             // looked for. Every whole number the value itself holds is asked of.
             _ => match value {
-                S::Num(term, true) => held(term),
+                S::Num(term, true) => held(term, true),
                 S::Obj(obj) => {
                     for (_, inner) in &obj.fields {
                         self.exactly(inner, &Type::Any, goals);
@@ -3443,6 +3892,18 @@ impl<'m> Run<'m> {
                     for item in &list.items {
                         self.exactly(item, &Type::Any, goals);
                     }
+                    for rest in &list.rests {
+                        // One that is as its schema let it through is exact already.
+                        if self.typed.iter().any(|(name, _)| name == rest) {
+                            continue;
+                        }
+                        let Some(part) = self.part_of(rest) else { continue };
+                        let mut each = Vec::new();
+                        self.exactly(&part.item, &Type::Any, &mut each);
+                        for goal in each {
+                            goals.push(Exact::Each(self.of_each(&part, goal.goal())));
+                        }
+                    }
                 }
                 _ => {}
             },
@@ -3451,7 +3912,7 @@ impl<'m> Run<'m> {
 
     /// Whether a value is one a type allows: what the solver must agree to for it to be, or
     /// `None` where it is not, whatever the solver says.
-    fn fits(&self, value: &S, ty: &Type) -> P<Option<Vec<String>>> {
+    fn fits(&mut self, value: &S, ty: &Type) -> P<Option<Vec<String>>> {
         let no = Ok(None);
         let yes = Ok(Some(Vec::new()));
         match ty {
@@ -3468,13 +3929,22 @@ impl<'m> Run<'m> {
                 if matches!(**of, Type::Any) {
                     return yes;
                 }
-                if !rests
-                    .iter()
-                    .all(|rest| self.typed.iter().any(|(name, ty)| name == rest && *ty == **of))
-                {
-                    return no;
-                }
                 let mut goals = Vec::new();
+                for rest in rests {
+                    if self.typed.iter().any(|(name, ty)| name == rest && *ty == **of) {
+                        continue;
+                    }
+                    // One whose items were made some other way: any of them is what the schema says.
+                    let Some(part) = self.part_of(rest) else { return no };
+                    match self.fits(&part.item, of)? {
+                        Some(each) => {
+                            for goal in each {
+                                goals.push(self.of_each(&part, goal));
+                            }
+                        }
+                        None => return no,
+                    }
+                }
                 for item in &items {
                     match self.fits(item, of)? {
                         Some(more) => goals.extend(more),
@@ -3651,7 +4121,7 @@ impl<'m> Run<'m> {
         let before = self.found(aggregate.name, before);
         for at in assumed {
             let check = &self.model.checks[*at];
-            let held = self.held(&check.rule, vec![before.clone()])?;
+            let held = self.held_before(&check.rule, vec![before.clone()])?;
             match self.truth(&held) {
                 Truth::Known(true) => {}
                 Truth::Known(false) => return Ok(()),
@@ -3730,6 +4200,10 @@ impl<'m> Run<'m> {
             let (Some(from), Some(to)) = (words(&before), words(&after)) else {
                 return Err(gave_up());
             };
+            // What is asked of a list is not something a step written out says.
+            if self.path.iter().any(|term| lists::asks(term)) {
+                return Err(gave_up());
+            }
             let step = Stepped {
                 declared: self.declared.clone(),
                 path: self.path.clone(),
@@ -3770,9 +4244,7 @@ impl<'m> Run<'m> {
             } else {
                 after.clone()
             };
-            let held = self.held(&check.rule, vec![given])?;
-            let held = self.truth(&held);
-            self.ask(at, held, queries);
+            self.ask_held(at, &check.rule, vec![given], queries)?;
         }
         if !recorded.is_empty() {
             for query in &mut queries[first..] {
@@ -4002,6 +4474,100 @@ impl<'m> Run<'m> {
     }
 }
 
+/// `(sum, item) => sum + f(item)`, however it is written: what it adds for each item, as a
+/// function of the item alone. It is the function itself, of nothing so far. Nothing where
+/// what it gives is not what it was given with something added.
+///
+/// One written in the model's files is one function each time it is asked for: what it makes
+/// of a part that is not known goes by which function it is.
+fn each_added(function: &S) -> Option<S> {
+    type Made = (Arc<Function>, Option<Arc<Function>>);
+    static MADE: std::sync::Mutex<Vec<Made>> = std::sync::Mutex::new(Vec::new());
+    let inner = match function {
+        S::Fn(inner, _) => inner,
+        S::Val(Value::Fn(closure)) => &closure.function,
+        _ => return None,
+    };
+    if inner.written == 0 {
+        return None;
+    }
+    let made = {
+        let mut known = MADE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match known.iter().find(|(of, _)| Arc::ptr_eq(of, inner)) {
+            Some((_, made)) => made.clone(),
+            None => {
+                let made = adding(inner).map(Arc::new);
+                known.push((inner.clone(), made.clone()));
+                made
+            }
+        }
+    }?;
+    Some(match function {
+        S::Fn(_, scope) => S::Fn(made, scope.clone()),
+        S::Val(Value::Fn(closure)) => S::Val(Value::Fn(Arc::new(crate::ir::Closure {
+            function: made,
+            env: closure.env.clone(),
+        }))),
+        _ => return None,
+    })
+}
+
+/// The function of the item alone: see `each_added`.
+fn adding(function: &Function) -> Option<Function> {
+    /// An expression that is the sum with something added, with nothing for the sum.
+    fn expr(of: &Expr, sum: Sym) -> Option<Expr> {
+        match of {
+            Expr::Var(name, _) if *name == sum => Some(Expr::Lit(Value::Num(0.0))),
+            Expr::Binary(Binary::Add, left, right) if !mentions(right, sum) => Some(Expr::Binary(
+                Binary::Add,
+                Box::new(expr(left, sum)?),
+                right.clone(),
+            )),
+            Expr::Binary(Binary::Add, left, right) if !mentions(left, sum) => Some(Expr::Binary(
+                Binary::Add,
+                left.clone(),
+                Box::new(expr(right, sum)?),
+            )),
+            Expr::Binary(Binary::Sub, left, right) if !mentions(right, sum) => Some(Expr::Binary(
+                Binary::Sub,
+                Box::new(expr(left, sum)?),
+                right.clone(),
+            )),
+            Expr::Cond(test, yes, no) if !mentions(test, sum) => Some(Expr::Cond(
+                test.clone(),
+                Box::new(expr(yes, sum)?),
+                Box::new(expr(no, sum)?),
+            )),
+            _ => None,
+        }
+    }
+    fn block(of: &[Stmt], sum: Sym) -> Option<Vec<Stmt>> {
+        of.iter()
+            .map(|one| match one {
+                Stmt::Return(Some(given)) => Some(Stmt::Return(Some(expr(given, sum)?))),
+                Stmt::If(test, yes, no) if !mentions(test, sum) => {
+                    Some(Stmt::If(test.clone(), block(yes, sum)?, block(no, sum)?))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    let ([Pattern::Name(sum), item], None) = (function.params.as_slice(), &function.rest) else {
+        return None;
+    };
+    Some(Function {
+        params: vec![item.clone()],
+        rest: None,
+        body: match &function.body {
+            Body::Expr(given) => Body::Expr(expr(given, *sum)?),
+            Body::Block(given) => Body::Block(block(given, *sum)?),
+        },
+        generator: function.generator,
+        // Two written the same add the same, and neither is the function it was made of.
+        written: (function.written ^ 0x9e37_79b9_7f4a_7c15).max(1),
+    })
+}
+
 /// Whether a function makes the same of each event a rewrite changes as of the event it
 /// was: asked once of each function and rewrite, of any event and any input.
 fn unmoved(model: &Model, given: &Given, by: usize, method: &str, named: usize, function: &S) -> bool {
@@ -4092,8 +4658,9 @@ fn none_below(model: &Model, given: &Given, named: &str, aggregate: Sym, functio
         ));
         let instance = S::Obj(Arc::new(SObj { class: None, fields }));
         let made = run.call(function, vec![instance], 0)?;
-        let (term, _) = run.numeric(&made).ok_or_else(gave_up)?;
-        run.ask(0, Truth::Term(format!("(>= {term} 0)")), queries);
+        let (term, whole) = run.numeric(&made).ok_or_else(gave_up)?;
+        let held = against(">=", (&term, whole), ("0", true));
+        run.ask(0, Truth::Term(held), queries);
         Ok(())
     });
     let settled =
@@ -4279,6 +4846,1075 @@ fn free(function: &Function) -> Vec<Sym> {
     walk.found
 }
 
+/// What tells a rule from any other: where it is held.
+fn place_of(rule: &Value) -> usize {
+    match rule {
+        Value::Fn(closure) => Arc::as_ptr(closure) as usize,
+        _ => 0,
+    }
+}
+
+/// Every name a block gives another value.
+fn assigned(statements: &[Stmt], out: &mut Vec<Sym>) {
+    for statement in statements {
+        match statement {
+            Stmt::Assign(name, _) if !out.contains(name) => out.push(*name),
+            Stmt::If(_, then, otherwise) => {
+                assigned(then, out);
+                assigned(otherwise, out);
+            }
+            Stmt::Switch(_, cases) => cases.iter().for_each(|(_, body)| assigned(body, out)),
+            Stmt::Each(_, _, body) => assigned(body, out),
+            Stmt::Loop(_, body, step, _) => {
+                assigned(body, out);
+                assigned(step, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether all a block does with a list by this name is put single things after it.
+fn appends(statements: &[Stmt], name: Sym) -> bool {
+    statements.iter().all(|statement| match statement {
+        Stmt::Assign(to, value) if *to == name => match value {
+            Expr::Array(items) => matches!(items.as_slice(), [Item::Spread(Expr::Var(of, _)), rest @ ..]
+                if *of == name && rest.iter().all(|item| matches!(item, Item::One(_)))),
+            _ => false,
+        },
+        Stmt::If(_, then, otherwise) => appends(then, name) && appends(otherwise, name),
+        Stmt::Switch(_, cases) => cases.iter().all(|(_, body)| appends(body, name)),
+        Stmt::Each(_, _, body) => appends(body, name),
+        Stmt::Loop(_, body, step, _) => appends(body, name) && appends(step, name),
+        _ => true,
+    })
+}
+
+/// Every term in a value.
+fn terms_of(value: &S, out: &mut Vec<String>) {
+    match value {
+        S::Bool(term) | S::Num(term, _) | S::Big(term) | S::Str(term) => out.push(term.clone()),
+        S::Obj(obj) => obj.fields.iter().for_each(|(_, inner)| terms_of(inner, out)),
+        _ => {}
+    }
+}
+
+/// Lists whose items are known by what their schema says: see `lists`.
+impl Run<'_> {
+    /// The parts a whole list of these is, where an item is something the solver can be given
+    /// each field of: texts, truths, whole numbers, and structs of those. One part, or where a
+    /// field is of one kind or another, as `string | null` is, one for each.
+    fn kinds_of(&mut self, of: &Type, checked: bool) -> Vec<Part> {
+        /// What an item can be: each way, with what the schema says of it.
+        type Ways = Vec<(S, Vec<String>)>;
+        /// The fields of one so far, each way.
+        type Fields = Vec<(Vec<(Sym, S)>, Vec<String>)>;
+        struct Made<'a> {
+            run: &'a Run<'a>,
+            checked: bool,
+            /// Each slot, by the field it is of: two kinds with a field alike share it.
+            slots: Vec<(String, &'static str)>,
+        }
+        impl Made<'_> {
+            fn slot(&mut self, at: &str, sort: &'static str) -> String {
+                let known = self.slots.iter().position(|(of, one)| of == at && *one == sort);
+                let place = known.unwrap_or_else(|| {
+                    self.slots.push((at.to_string(), sort));
+                    self.slots.len() - 1
+                });
+                lists::slot(0, place)
+            }
+            fn ways(&mut self, ty: &Type, at: &str) -> Option<Ways> {
+                let one = |value: S| Some(vec![(value, Vec::new())]);
+                match ty {
+                    Type::String => one(S::Str(self.slot(at, "String"))),
+                    Type::Bool => one(S::Bool(self.slot(at, "Bool"))),
+                    Type::Null => one(S::Val(Value::Null)),
+                    Type::Undef => one(S::Val(Value::Undef)),
+                    Type::Lit { value } => one(S::Val(match value {
+                        serde_json::Value::String(text) => Value::str(text),
+                        serde_json::Value::Bool(known) => Value::Bool(*known),
+                        serde_json::Value::Number(known) => Value::Num(known.as_f64()?),
+                        serde_json::Value::Null => Value::Null,
+                        _ => return None,
+                    })),
+                    Type::Num {
+                        int: true,
+                        min,
+                        max,
+                        xmin,
+                        xmax,
+                        ..
+                    } if self.checked => {
+                        let name = self.slot(at, "Int");
+                        let mut facts = Vec::new();
+                        for (bound, operator) in [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")] {
+                            facts.extend(bound.and_then(|bound| bounded(operator, (&name, true), bound)));
+                        }
+                        facts.push(format!("(<= (- {SAFE}) {name} {SAFE})"));
+                        Some(vec![(S::Num(name, true), facts)])
+                    }
+                    Type::Union { of } => {
+                        // One of some texts is a text that is one of them.
+                        let texts: Option<Vec<String>> = of
+                            .iter()
+                            .map(|one| match one {
+                                Type::Lit {
+                                    value: serde_json::Value::String(known),
+                                } => Some(text(known)),
+                                _ => None,
+                            })
+                            .collect();
+                        if let Some(texts) = texts {
+                            let name = self.slot(at, "String");
+                            let each: Vec<String> =
+                                texts.iter().map(|known| format!("(= {name} {known})")).collect();
+                            return Some(vec![(S::Str(name), vec![lists::some(&each)])]);
+                        }
+                        let mut all = Vec::new();
+                        for kind in of {
+                            all.extend(self.ways(kind, at)?);
+                        }
+                        Some(all)
+                    }
+                    Type::Struct { fields, .. } => {
+                        let mut all: Fields = vec![Default::default()];
+                        for (key, inner) in fields {
+                            let ways = self.ways(inner, &format!("{at}.{key}"))?;
+                            let name = self.run.program.names.met(key);
+                            all = all
+                                .iter()
+                                .flat_map(|(made, facts)| {
+                                    ways.iter().map(move |(value, more)| {
+                                        let mut made = made.clone();
+                                        made.push((name, value.clone()));
+                                        (made, facts.iter().chain(more).cloned().collect())
+                                    })
+                                })
+                                .collect();
+                            if all.len() > KINDS {
+                                return None;
+                            }
+                        }
+                        Some(
+                            all.into_iter()
+                                .map(|(fields, facts)| {
+                                    (S::Obj(Arc::new(SObj { class: None, fields })), facts)
+                                })
+                                .collect(),
+                        )
+                    }
+                    _ => None,
+                }
+            }
+        }
+        let mut made = Made {
+            run: self,
+            checked,
+            slots: Vec::new(),
+        };
+        let Some(ways) = made.ways(of, "").filter(|ways| (1..=KINDS).contains(&ways.len())) else {
+            return Vec::new();
+        };
+        let mut slots: Vec<&'static str> = made.slots.iter().map(|(_, sort)| *sort).collect();
+        if let [(item, facts)] = ways.as_slice() {
+            let (item, facts) = (item.clone(), facts.clone());
+            return vec![Part {
+                base: Some(self.lists.list(Base {
+                    slots,
+                    facts,
+                    kind: None,
+                })),
+                own: 0,
+                kept: "true".to_string(),
+                item,
+            }];
+        }
+        // Which kind each is, is one slot more.
+        let kind = lists::slot(0, slots.len());
+        slots.push("Int");
+        let last = Some(slots.len() - 1);
+        let is = |at: usize| format!("(= {kind} {at})");
+        let mut facts = vec![format!("(<= 0 {kind} {})", ways.len() - 1)];
+        for (at, (_, of)) in ways.iter().enumerate() {
+            for fact in of {
+                facts.push(format!("(=> {} {fact})", is(at)));
+            }
+        }
+        let base = Some(self.lists.list(Base {
+            slots,
+            facts,
+            kind: last,
+        }));
+        ways.into_iter()
+            .enumerate()
+            .map(|(at, (item, _))| Part {
+                base,
+                own: 0,
+                kept: is(at),
+                item,
+            })
+            .collect()
+    }
+
+    fn part_of(&self, name: &str) -> Option<Part> {
+        self.parts
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, part)| part.clone())
+    }
+
+    /// A value with the item bound by `from` made another. Nothing, where it holds more than
+    /// can be read of one.
+    fn given_item(&mut self, value: &S, from: usize, to: &dyn Fn(usize) -> String) -> Option<S> {
+        Some(match value {
+            S::Val(_) => value.clone(),
+            S::Bool(term) => S::Bool(self.lists.given(term, from, to)),
+            S::Num(term, whole) => S::Num(self.lists.given(term, from, to), *whole),
+            S::Big(term) => S::Big(self.lists.given(term, from, to)),
+            S::Str(term) => S::Str(self.lists.given(term, from, to)),
+            S::Obj(obj) => {
+                let mut fields = Vec::with_capacity(obj.fields.len());
+                for (key, inner) in &obj.fields {
+                    fields.push((*key, self.given_item(inner, from, to)?));
+                }
+                S::Obj(Arc::new(SObj {
+                    class: obj.class,
+                    fields,
+                }))
+            }
+            _ => return None,
+        })
+    }
+
+    /// A part under slots of its own: one list asked about while it is asked about already
+    /// has two items in hand, and they are not the same.
+    fn afresh(&mut self, part: &Part) -> Option<Part> {
+        if part.base.is_none() {
+            return Some(part.clone());
+        }
+        let own = self.lists.bind();
+        let to = |at: usize| lists::slot(own, at);
+        Some(Part {
+            base: part.base,
+            own,
+            kept: self.lists.given(&part.kept, part.own, &to),
+            item: self.given_item(&part.item, part.own, &to)?,
+        })
+    }
+
+    /// Every part of a list, each under slots of its own: nothing, where it has none, or one
+    /// is of some other kind.
+    fn in_parts(&mut self, list: &SList) -> Option<Vec<Part>> {
+        if list.rests.is_empty() || self.loose || self.noted.is_some() {
+            return None;
+        }
+        let mut parts = Vec::with_capacity(list.rests.len());
+        for rest in &list.rests {
+            let part = self.part_of(rest)?;
+            parts.push(self.afresh(&part)?);
+        }
+        Some(parts)
+    }
+
+    fn put(&mut self, part: Part) -> String {
+        // By how many there are: what is tried and taken back takes back no part, so no two
+        // are ever of one name.
+        let name = format!("part!{}", self.parts.len());
+        self.parts.push((name.clone(), part));
+        name
+    }
+
+    /// What is asked of the items of a part.
+    fn asked(&mut self, what: What, part: &Part, body: String) -> String {
+        let kept = part.kept.clone();
+        match (what, part.base) {
+            (What::Sum, Some(base)) => {
+                let body = if kept == "true" || body == "0" {
+                    body
+                } else {
+                    format!("(ite {kept} {body} 0)")
+                };
+                self.lists.ask(what, base, part.own, body)
+            }
+            (_, Some(base)) => self.lists.ask(what, base, part.own, lists::all(&[kept, body])),
+            (What::Any, None) => lists::all(&[kept, body]),
+            (What::Count, None) => format!("(ite {} 1 0)", lists::all(&[kept, body])),
+            (What::Sum, None) => format!("(ite {kept} {body} 0)"),
+        }
+    }
+
+    /// The same of several parts at once: the parts of one list are asked about as one, and
+    /// what is asked of it is then one question.
+    fn asked_of_all(&mut self, what: What, each: Vec<(Part, String)>) -> Vec<String> {
+        let mut terms = Vec::new();
+        // For each list, what binds its items, and what is asked where: what is kept, and of it.
+        type Of = (usize, usize, Vec<(String, String)>);
+        let mut lists: Vec<Of> = Vec::new();
+        for (part, body) in each {
+            let Some(base) = part.base else {
+                terms.push(self.asked(what, &part, body));
+                continue;
+            };
+            let known = lists.iter().position(|(of, ..)| *of == base);
+            let place = known.unwrap_or_else(|| {
+                lists.push((base, part.own, Vec::new()));
+                lists.len() - 1
+            });
+            let own = lists[place].1;
+            let to = |at: usize| lists::slot(own, at);
+            let (kept, body) = if own == part.own {
+                (part.kept, body)
+            } else {
+                (
+                    self.lists.given(&part.kept, part.own, &to),
+                    self.lists.given(&body, part.own, &to),
+                )
+            };
+            lists[place].2.push((kept, body));
+        }
+        for (base, own, asked) in lists {
+            match what {
+                What::Any => {
+                    let so: Vec<String> = asked
+                        .into_iter()
+                        .map(|(kept, body)| lists::all(&[kept, body]))
+                        .filter(|so| so != "false")
+                        .collect();
+                    terms.push(self.lists.ask(what, base, own, lists::some(&so)));
+                }
+                What::Count => {
+                    let so: Vec<String> = asked
+                        .into_iter()
+                        .map(|(kept, body)| lists::all(&[kept, body]))
+                        .collect();
+                    // An item in two of them counts for two.
+                    let apart = (0..so.len())
+                        .all(|one| (0..one).all(|other| lists::never_both(&so[one], &so[other])));
+                    if apart {
+                        terms.push(self.lists.ask(what, base, own, lists::some(&so)));
+                    } else {
+                        for one in so {
+                            terms.push(self.lists.ask(what, base, own, one));
+                        }
+                    }
+                }
+                What::Sum => {
+                    let mut adds: Vec<String> = asked
+                        .into_iter()
+                        .filter(|(_, body)| body != "0")
+                        .map(|(kept, body)| {
+                            if kept == "true" {
+                                body
+                            } else {
+                                format!("(ite {kept} {body} 0)")
+                            }
+                        })
+                        .collect();
+                    let body = match adds.len() {
+                        0 => "0".to_string(),
+                        1 => adds.remove(0),
+                        _ => format!("(+ {})", adds.join(" ")),
+                    };
+                    terms.push(self.lists.ask(what, base, own, body));
+                }
+            }
+        }
+        terms
+    }
+
+    /// Something that is to be so of an item, as what is so where it is so of each.
+    fn of_each(&mut self, part: &Part, goal: String) -> String {
+        format!("(not {})", self.asked(What::Any, part, format!("(not {goal})")))
+    }
+
+    /// Call a function with an item that stands for any. Nothing may go one way or the other
+    /// on it, since another item would go another way.
+    fn of_any(&mut self, function: &S, args: Vec<S>, line: u32) -> P<S> {
+        let (was_quiet, was_forked) = (self.quiet, self.forked);
+        let (declared, path) = (self.declared.len(), self.path.len());
+        let (unknown, generic, threw) = (self.unknown.len(), self.generic.len(), self.threw);
+        self.quiet = true;
+        self.forked = false;
+        let was_still = std::mem::replace(&mut self.still, true);
+        let made = self.call(function, args, line);
+        self.still = was_still;
+        let forked = self.forked;
+        self.quiet = was_quiet;
+        self.forked = was_forked;
+        // Something named on the way would be one thing for every item.
+        let named = self.declared[declared..]
+            .iter()
+            .any(|line| !line.starts_with("(declare-fun "));
+        let said = self.path.len() != path;
+        if made.is_err() || forked || named || said {
+            // What was said of an item is said of nothing any more.
+            self.declared.truncate(declared);
+            self.path.truncate(path);
+            self.unknown.truncate(unknown);
+            self.generic.truncate(generic);
+            self.threw = threw;
+        }
+        if forked || named || said {
+            return Err(gave_up());
+        }
+        made
+    }
+
+    /// The same, where it may go one way or the other on it: each way, with what it takes of
+    /// an item to go it, and what it makes of one that does.
+    fn ways_of_any(&mut self, function: &S, args: Vec<S>, line: u32) -> P<Vec<(String, S)>> {
+        if let Ok(made) = self.of_any(function, args.clone(), line) {
+            return Ok(vec![("true".to_string(), made)]);
+        }
+        let was_still = std::mem::replace(&mut self.still, true);
+        let ways = self.folds(false, |run| run.call(function, args.clone(), line));
+        self.still = was_still;
+        Ok(ways?
+            .into_iter()
+            .map(|(taken, made)| (lists::all(&taken), made))
+            .collect())
+    }
+
+    /// The same, for whether something is so of it.
+    fn so_of_any(&mut self, function: &S, item: &S, line: u32) -> P<String> {
+        let mut so = Vec::new();
+        for (taken, made) in self.ways_of_any(function, vec![item.clone()], line)? {
+            match self.truth(&made) {
+                Truth::Known(true) => so.push(taken),
+                Truth::Known(false) => {}
+                Truth::Term(term) => so.push(lists::all(&[taken, term])),
+            }
+        }
+        Ok(lists::some(&so))
+    }
+
+    /// Every item of a list a function is so of, each there where it is.
+    fn kept_where(&mut self, list: &SList, function: &S, line: u32) -> P<S> {
+        let mut items = Vec::new();
+        let mut rests = Vec::new();
+        for item in &list.items {
+            match self.so_of_any(function, item, line)?.as_str() {
+                "true" => items.push(item.clone()),
+                "false" => {}
+                kept => rests.push(self.put(Part {
+                    base: None,
+                    own: 0,
+                    kept: kept.to_string(),
+                    item: item.clone(),
+                })),
+            }
+        }
+        Ok(if rests.is_empty() {
+            S::Arr(Arc::new(items))
+        } else {
+            S::List(Arc::new(SList { items, rests }))
+        })
+    }
+
+    /// Where a list holds something that is so, one that is: any of them, where which comes
+    /// first is not known. Each candidate is what it takes to be it, and what it is.
+    fn one_of(&mut self, mut candidates: Vec<(String, S)>) -> P<S> {
+        candidates.retain(|(so, _)| so != "false");
+        if candidates.iter().any(|(so, _)| so == "true") {
+            let picked = self.choose(candidates.len() as u32) as usize;
+            let (so, made) = candidates.swap_remove(picked);
+            if so != "true" {
+                self.path.push(so);
+            }
+            return Ok(made);
+        }
+        if candidates.is_empty() {
+            return Ok(S::Val(Value::Undef));
+        }
+        if let [(so, made)] = candidates.as_slice() {
+            let made = made.clone();
+            return Ok(if self.branch(so.clone()) {
+                made
+            } else {
+                S::Val(Value::Undef)
+            });
+        }
+        let picked = self.choose(candidates.len() as u32 + 1) as usize;
+        if self.quiet {
+            return Ok(S::Val(Value::Undef));
+        }
+        if picked == candidates.len() {
+            for (so, _) in candidates {
+                self.path.push(format!("(not {so})"));
+            }
+            return Ok(S::Val(Value::Undef));
+        }
+        let (so, made) = candidates.swap_remove(picked);
+        self.path.push(so);
+        Ok(made)
+    }
+
+    /// The first item of a part that something is so of, where there is one, and what says
+    /// there is. Nothing where the part is of an item that stands for any.
+    fn first_of(&mut self, part: &Part, so: String) -> P<(String, S)> {
+        let name = self.asked(What::Any, part, so);
+        if name == "false" || part.base.is_none() {
+            return Ok((name, part.item.clone()));
+        }
+        let first = self.lists.first(&name).ok_or_else(gave_up)?;
+        let item = self
+            .given_item(&part.item, part.own, &first)
+            .ok_or_else(gave_up)?;
+        Ok((name, item))
+    }
+
+    /// `list[at]`, and `list.at(at)`: some item of it, where it has one there. The same place
+    /// of the same part is the same item.
+    fn placed(&mut self, list: &SList, at: &S) -> P<S> {
+        let parts = self.in_parts(list).ok_or_else(gave_up)?;
+        let Some((at, true)) = self.numeric(at) else {
+            return Err(gave_up());
+        };
+        if self.lists.open(&at) {
+            return Err(gave_up());
+        }
+        let length = self.length(list)?;
+        let (length, _) = self.numeric(&length).ok_or_else(gave_up)?;
+        let within = format!("(and (<= 0 {at}) (< {at} {length}))");
+        // The same place of a list that is one part whole is the same item.
+        if let ([], [part]) = (list.items.as_slice(), parts.as_slice()) {
+            let (so, made) = self.first_of(part, format!("(= {at} {at})"))?;
+            return Ok(if so != "false" && self.branch(lists::all(&[within, so])) {
+                made
+            } else {
+                S::Val(Value::Undef)
+            });
+        }
+        if !self.branch(within) {
+            return Ok(S::Val(Value::Undef));
+        }
+        let mut candidates: Vec<(String, S)> = list
+            .items
+            .iter()
+            .map(|item| ("true".to_string(), item.clone()))
+            .collect();
+        // Of one put together, which items come before is not known, and each time it is
+        // asked is its own.
+        let own = self.lists.bind();
+        for part in &parts {
+            candidates.push(self.first_of(part, format!("(= {own} {own})"))?);
+        }
+        if candidates.is_empty() {
+            return Err(gave_up());
+        }
+        let picked = self.choose(candidates.len() as u32) as usize;
+        let (so, made) = candidates.swap_remove(picked);
+        self.path.push(so);
+        Ok(made)
+    }
+
+    /// A method of a list whose parts are all of these. Nothing where it is not one followed.
+    fn listed_in_parts(
+        &mut self,
+        list: &SList,
+        method: &str,
+        function: &S,
+        args: &[S],
+        line: u32,
+    ) -> P<Option<S>> {
+        let Some(parts) = self.in_parts(list) else {
+            return Ok(None);
+        };
+        // Its second argument is the place of the item, which is not known.
+        let params = match function {
+            S::Fn(inner, _) => inner.params.len(),
+            S::Val(Value::Fn(closure)) => closure.function.params.len(),
+            _ => 1,
+        };
+        if params > if method == "reduce" { 2 } else { 1 } {
+            return Ok(None);
+        }
+        let told = |term: String| match term.as_str() {
+            "true" => S::Val(Value::Bool(true)),
+            "false" => S::Val(Value::Bool(false)),
+            _ => S::Bool(term),
+        };
+        Ok(Some(match method {
+            "map" => {
+                let mut items = Vec::with_capacity(list.items.len());
+                for item in &list.items {
+                    items.push(self.call(function, vec![item.clone()], line)?);
+                }
+                let mut rests = Vec::with_capacity(parts.len());
+                for part in parts {
+                    for (taken, item) in self.ways_of_any(function, vec![part.item.clone()], line)? {
+                        // A thing read again has to be one that can be read of another item.
+                        if self
+                            .given_item(&item, part.own, &|at| lists::slot(part.own, at))
+                            .is_none()
+                        {
+                            return Err(gave_up());
+                        }
+                        let kept = lists::all(&[part.kept.clone(), taken]);
+                        rests.push(self.put(Part {
+                            item,
+                            kept,
+                            ..part.clone()
+                        }));
+                    }
+                }
+                S::List(Arc::new(SList { items, rests }))
+            }
+            "filter" => {
+                let mut items = Vec::new();
+                let mut rests = Vec::new();
+                for item in &list.items {
+                    let kept = self.so_of_any(function, item, line)?;
+                    match kept.as_str() {
+                        "true" => items.push(item.clone()),
+                        "false" => {}
+                        _ => rests.push(self.put(Part {
+                            base: None,
+                            own: 0,
+                            kept,
+                            item: item.clone(),
+                        })),
+                    }
+                }
+                for (from, part) in list.rests.iter().zip(parts) {
+                    let kept = self.so_of_any(function, &part.item, line)?;
+                    let kept = lists::all(&[part.kept.clone(), kept]);
+                    let name = self.put(Part { kept, ..part });
+                    // What is left of a part is of the things the part was of.
+                    if let Some((_, ty)) = self.typed.iter().find(|(known, _)| known == from).cloned() {
+                        self.typed.push((name.clone(), ty));
+                    }
+                    rests.push(name);
+                }
+                S::List(Arc::new(SList { items, rests }))
+            }
+            "every" | "some" | "includes" => {
+                let every = method == "every";
+                let mut terms = Vec::new();
+                let so = |run: &mut Self, item: &S| -> P<String> {
+                    if method == "includes" {
+                        let same = run.binary(Binary::Eq, item.clone(), function.clone())?;
+                        return Ok(match run.truth(&same) {
+                            Truth::Known(known) => known.to_string(),
+                            Truth::Term(term) => term,
+                        });
+                    }
+                    let held = run.so_of_any(function, item, line)?;
+                    Ok(match (every, held.as_str()) {
+                        (false, _) => held,
+                        (true, "true") => "false".to_string(),
+                        (true, "false") => "true".to_string(),
+                        _ => format!("(not {held})"),
+                    })
+                };
+                for item in &list.items {
+                    terms.push(so(self, item)?);
+                }
+                let mut each = Vec::with_capacity(parts.len());
+                for part in parts {
+                    let body = so(self, &part.item)?;
+                    each.push((part, body));
+                }
+                terms.extend(self.asked_of_all(What::Any, each));
+                terms.retain(|term| term != "false");
+                match (lists::some(&terms), every) {
+                    (any, false) => told(any),
+                    (any, true) if any == "false" => S::Val(Value::Bool(true)),
+                    (any, true) if any == "true" => S::Val(Value::Bool(false)),
+                    (any, true) => S::Bool(format!("(not {any})")),
+                }
+            }
+            "find" => {
+                let mut candidates = Vec::new();
+                for item in &list.items {
+                    candidates.push((self.so_of_any(function, item, line)?, item.clone()));
+                }
+                for part in &parts {
+                    let so = self.so_of_any(function, &part.item, line)?;
+                    candidates.push(self.first_of(part, so)?);
+                }
+                self.one_of(candidates)?
+            }
+            // From the end, where it is below nothing.
+            "at" => {
+                let Some((at, true)) = self.numeric(function) else {
+                    return Ok(None);
+                };
+                let length = self.length(list)?;
+                let Some((length, _)) = self.numeric(&length) else {
+                    return Ok(None);
+                };
+                let at = match function {
+                    S::Val(Value::Num(known)) if *known >= 0.0 => at,
+                    S::Val(_) => format!("(+ {length} {at})"),
+                    _ => format!("(ite (< {at} 0) (+ {length} {at}) {at})"),
+                };
+                self.placed(list, &S::Num(at, true))?
+            }
+            // `reduce((sum, item) => sum + …, start)`: what each item adds to it.
+            "reduce" => {
+                let [start] = args else { return Ok(None) };
+                let mut sum = start.clone();
+                for item in &list.items {
+                    sum = self.call(function, vec![sum, item.clone()], line)?;
+                }
+                let mut each = Vec::with_capacity(parts.len());
+                for part in &parts {
+                    // One name for each: a sum inside a sum has another so far.
+                    let so_far = format!("acc~{}", self.lists.bind());
+                    let given = vec![S::Num(so_far.clone(), true), part.item.clone()];
+                    let mut adds = "0".to_string();
+                    for (taken, made) in self.ways_of_any(function, given, line)? {
+                        let Some((made, true)) = self.numeric(&made) else {
+                            return Ok(None);
+                        };
+                        let Some(more) = lists::added(&made, &so_far) else {
+                            return Ok(None);
+                        };
+                        adds = match (taken.as_str(), more.as_str()) {
+                            ("true", _) => more,
+                            (_, "0") if adds == "0" => adds,
+                            _ => format!("(ite {taken} {more} {adds})"),
+                        };
+                    }
+                    if self.lists.speaks_of(&adds, &so_far) {
+                        return Ok(None);
+                    }
+                    each.push((part.clone(), adds));
+                }
+                for more in self.asked_of_all(What::Sum, each) {
+                    sum = self.binary(Binary::Add, sum, S::Num(more, true))?;
+                }
+                sum
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    /// Every way through something, each on what it was taken on and none of them followed on
+    /// from here: what each came to. Nothing may be named on the way, or chosen.
+    /// Where `picks` is said, one may be chosen where which one it is is not known.
+    fn folds<T>(&mut self, picks: bool, mut run: impl FnMut(&mut Self) -> P<T>) -> P<Vec<(Vec<String>, T)>> {
+        let outer = std::mem::take(&mut self.decisions);
+        let (outer_at, forks, chosen) = (self.at, self.forks, self.chosen);
+        let (was_quiet, was_forked) = (self.quiet, self.forked);
+        let (base, declared, writes) = (self.path.len(), self.declared.len(), self.writes.len());
+        let (unknown, generic) = (self.unknown.len(), self.generic.len());
+        self.quiet = false;
+        let mut inner: Vec<(u32, u32)> = Vec::new();
+        let mut ways = Vec::new();
+        let made = loop {
+            self.decisions = std::mem::take(&mut inner);
+            self.at = 0;
+            self.forks = 0;
+            let made = run(self);
+            let taken = self.path.split_off(base);
+            self.writes.truncate(writes);
+            inner = std::mem::take(&mut self.decisions);
+            let plain = (picks || (self.chosen == chosen && taken.len() == self.forks))
+                && self.declared.len() == declared
+                && self.unknown.len() == unknown
+                && self.generic.len() == generic
+                && ways.len() < RULE_WAYS;
+            match made {
+                Ok(made) if plain => ways.push((taken, made)),
+                Ok(_) => break Err(gave_up()),
+                Err(stopped) => break Err(stopped),
+            }
+            while inner.last().is_some_and(|(taken, of)| taken + 1 == *of) {
+                inner.pop();
+            }
+            match inner.last_mut() {
+                Some(last) => last.0 += 1,
+                None => break Ok(()),
+            }
+        };
+        // What was named on a way that is not kept is named by nothing any more.
+        self.declared.truncate(declared);
+        self.unknown.truncate(unknown);
+        self.generic.truncate(generic);
+        self.decisions = outer;
+        self.at = outer_at;
+        self.forks = forks;
+        self.chosen = chosen;
+        self.quiet = was_quiet;
+        self.forked = was_forked;
+        made.map(|()| ways)
+    }
+
+    /// A loop over a list whose items are not known, where what each turn does to a name
+    /// from outside it does not go by what another did: it adds to a number, puts something
+    /// more in a list, or says one thing of a truth. A turn that returns gives one thing
+    /// whichever turn it is.
+    fn each_of(&mut self, pattern: &Pattern, list: &SList, body: &[Stmt], scope: &mut Scope) -> P<Flow> {
+        let stops = || {
+            halt("a loop over a list that is not known whole".to_string());
+            gave_up()
+        };
+        let mut names: Vec<Sym> = Vec::new();
+        assigned(body, &mut names);
+        names.retain(|name| !binds(pattern, *name) && !declares(body, *name));
+        // Each name as it is before a turn: a name for whatever it was.
+        let mut outer: Vec<(Sym, S, S)> = Vec::new();
+        for name in names {
+            // Declared in a block inside, it is no name of this one.
+            let Some(held) = scope.get(name) else { continue };
+            let own = format!("acc~{}", self.lists.bind());
+            let before = match &held {
+                S::Num(_, true) => S::Num(own, true),
+                S::Val(Value::Num(known)) if known.fract() == 0.0 => S::Num(own, true),
+                S::Bool(_) | S::Val(Value::Bool(_)) => S::Bool(own),
+                // Only what is put after the rest keeps the order the turns came in.
+                S::Arr(_) | S::List(_) | S::Val(Value::Arr(_)) if appends(body, name) => {
+                    S::List(Arc::new(SList {
+                        items: Vec::new(),
+                        rests: vec![own],
+                    }))
+                }
+                _ => return Err(stops()),
+            };
+            outer.push((name, held, before));
+        }
+        let mut start = scope.clone();
+        for (name, _, before) in &outer {
+            start = start.with(*name, before.clone());
+        }
+        // One turn: what it returned, if it did, and each name after it.
+        type Turn = (Option<S>, Vec<S>);
+        let turn = |run: &mut Self, item: S| -> P<Turn> {
+            let mut after = start.clone();
+            let mut inner = run.bind(pattern, item, start.clone())?;
+            let given = match run.inner(body, &mut inner, &mut after, pattern)? {
+                Flow::Next | Flow::Continue => None,
+                Flow::Return(value) => Some(value),
+                Flow::Break => return Err(gave_up()),
+            };
+            let made = outer
+                .iter()
+                .map(|(name, ..)| after.get(*name).ok_or_else(gave_up))
+                .collect::<P<Vec<S>>>()?;
+            Ok((given, made))
+        };
+        // Every turn, known or not, as what it is a turn of and the ways through it.
+        type Turns = Vec<(Vec<String>, Turn)>;
+        let mut turns: Vec<(Part, Turns)> = Vec::new();
+        let mut parts = self.in_parts(list).ok_or_else(stops)?;
+        parts.extend(list.items.iter().map(|item| Part {
+            base: None,
+            own: 0,
+            kept: "true".to_string(),
+            item: item.clone(),
+        }));
+        for part in parts {
+            let was_still = std::mem::replace(&mut self.still, true);
+            let ways = self.folds(false, |run| turn(run, part.item.clone()));
+            self.still = was_still;
+            self.threw = false;
+            let ways = ways.map_err(|stopped| match stopped {
+                No::Unproved => stops(),
+                other => other,
+            })?;
+            turns.push((part, ways));
+        }
+        let mut gives: Option<Value> = None;
+        let mut returns: Vec<(Part, String)> = Vec::new();
+        for (part, ways) in &turns {
+            let mut so = Vec::new();
+            for (taken, (given, _)) in ways {
+                let Some(given) = given else { continue };
+                // Which turn comes first is not known: each that returns gives the same.
+                let S::Val(given) = given else { return Err(stops()) };
+                if gives.as_ref().is_some_and(|known| known != given) {
+                    return Err(stops());
+                }
+                gives = Some(given.clone());
+                so.push(lists::all(taken));
+            }
+            if !so.is_empty() {
+                let so = lists::some(&so);
+                self.by_itself(&so, &outer).ok_or_else(stops)?;
+                returns.push((part.clone(), so));
+            }
+        }
+        let returns = self.asked_of_all(What::Any, returns);
+        if let Some(given) = gives {
+            let any = lists::some(&returns);
+            if any == "true" || (any != "false" && self.branch(any)) {
+                return Ok(Flow::Return(S::Val(given)));
+            }
+        }
+        for (at, (name, held, before)) in outer.iter().enumerate() {
+            let mut after = held.clone();
+            match before {
+                S::Num(own, _) => {
+                    let mut each = Vec::with_capacity(turns.len());
+                    for (part, ways) in &turns {
+                        let mut body = "0".to_string();
+                        for (taken, (given, made)) in ways {
+                            if given.is_some() {
+                                continue;
+                            }
+                            let (made, _) = self
+                                .numeric(&made[at])
+                                .filter(|(_, whole)| *whole)
+                                .ok_or_else(stops)?;
+                            let adds = lists::added(&made, own).ok_or_else(stops)?;
+                            if adds == "0" {
+                                continue;
+                            }
+                            let so = lists::all(taken);
+                            body = if so == "true" {
+                                adds
+                            } else {
+                                format!("(ite {so} {adds} {body})")
+                            };
+                        }
+                        self.by_itself(&body, &outer).ok_or_else(stops)?;
+                        each.push((part.clone(), body));
+                    }
+                    for more in self.asked_of_all(What::Sum, each) {
+                        if more != "0" {
+                            after = self.binary(Binary::Add, after, S::Num(more, true))?;
+                        }
+                    }
+                }
+                // Said one thing by any turn that says anything of it: that, where one did.
+                S::Bool(own) => {
+                    let mut says: Option<bool> = None;
+                    let mut where_so = Vec::new();
+                    for (part, ways) in &turns {
+                        let mut so = Vec::new();
+                        for (taken, (given, made)) in ways {
+                            match &made[at] {
+                                _ if given.is_some() => {}
+                                S::Bool(same) if same == own => {}
+                                S::Val(Value::Bool(known)) if says.is_none_or(|said| said == *known) => {
+                                    says = Some(*known);
+                                    so.push(lists::all(taken));
+                                }
+                                _ => return Err(stops()),
+                            }
+                        }
+                        if !so.is_empty() {
+                            let so = lists::some(&so);
+                            self.by_itself(&so, &outer).ok_or_else(stops)?;
+                            where_so.push((part.clone(), so));
+                        }
+                    }
+                    if let Some(says) = says {
+                        let was = match self.truth(held) {
+                            Truth::Known(known) => known.to_string(),
+                            Truth::Term(term) => term,
+                        };
+                        let any = self.asked_of_all(What::Any, where_so);
+                        after = S::Bool(format!("(ite {} {says} {was})", lists::some(&any)));
+                    }
+                }
+                S::List(own) => {
+                    let (mut items, mut rests) = match held {
+                        S::List(list) => (list.items.clone(), list.rests.clone()),
+                        S::Arr(items) => (items.to_vec(), Vec::new()),
+                        S::Val(Value::Arr(items)) => {
+                            (items.iter().cloned().map(S::Val).collect(), Vec::new())
+                        }
+                        _ => return Err(stops()),
+                    };
+                    for (part, ways) in &turns {
+                        for (taken, (given, made)) in ways {
+                            if given.is_some() {
+                                continue;
+                            }
+                            let S::List(made) = &made[at] else {
+                                return Err(stops());
+                            };
+                            if made.rests != own.rests {
+                                return Err(stops());
+                            }
+                            for item in &made.items {
+                                let slots = |at: usize| lists::slot(part.own, at);
+                                if self.given_item(item, part.own, &slots).is_none() {
+                                    return Err(stops());
+                                }
+                                let kept = lists::all(&[part.kept.clone(), lists::all(taken)]);
+                                self.by_itself(&kept, &outer).ok_or_else(stops)?;
+                                let mut inside = Vec::new();
+                                terms_of(item, &mut inside);
+                                for term in &inside {
+                                    self.by_itself(term, &outer).ok_or_else(stops)?;
+                                }
+                                if part.base.is_none() && kept == "true" {
+                                    items.push(item.clone());
+                                    continue;
+                                }
+                                rests.push(self.put(Part {
+                                    kept,
+                                    item: item.clone(),
+                                    ..part.clone()
+                                }));
+                            }
+                        }
+                    }
+                    after = S::List(Arc::new(SList { items, rests }));
+                }
+                _ => return Err(stops()),
+            }
+            *scope = scope.with(*name, after.clone());
+            self.writes.push((*name, after));
+        }
+        Ok(Flow::Next)
+    }
+
+    /// Whether a term goes by nothing an earlier turn of a loop did.
+    fn by_itself(&self, term: &str, outer: &[(Sym, S, S)]) -> Option<()> {
+        outer
+            .iter()
+            .all(|(_, _, before)| match before {
+                S::Num(own, _) | S::Bool(own) => !self.lists.speaks_of(term, own),
+                _ => true,
+            })
+            .then_some(())
+    }
+
+    /// A part of a list where whole numbers are any at all: what its schema says of a number,
+    /// and that it is exact, is no longer known of any item.
+    fn any_whole_part(&mut self, rest: &str) -> String {
+        let Some(part) = self.part_of(rest) else {
+            return rest.to_string();
+        };
+        // One with a number made anew holds that number rounded: nothing is taken of it.
+        let mut made = Vec::new();
+        whole_numbers(&part.item, &mut made);
+        if made.iter().any(|term| term.starts_with('(')) {
+            return self.name("rounded");
+        }
+        // One a step only took things out of holds what it held.
+        let Some(base) = part.base.filter(|_| part.own == 0) else {
+            return rest.to_string();
+        };
+        let Some(base) = self.lists.unbounded(base) else {
+            return rest.to_string();
+        };
+        let name = self.put(Part {
+            base: Some(base),
+            ..part
+        });
+        if let Some((_, ty)) = self.typed.iter().find(|(known, _)| known == rest).cloned() {
+            self.typed.push((name.clone(), ty));
+        }
+        name
+    }
+
+    /// An item of a list where whole numbers are any at all: each it made anew is rounded.
+    fn any_whole_made(&mut self, value: &S, kept: &[String]) -> S {
+        let mut numbers = Vec::new();
+        whole_numbers(value, &mut numbers);
+        let mut kept = kept.to_vec();
+        kept.extend(numbers.into_iter().filter(|term| !term.starts_with('(')));
+        self.any_whole(value, &kept)
+    }
+}
+
 impl Run<'_> {
     /// Whether a function makes the same of the same thing wherever it is called: it reads
     /// nothing but what it is given, what the model's file declares, and what is known whole.
@@ -4302,6 +5938,46 @@ impl Run<'_> {
             }),
             _ => false,
         }
+    }
+
+    /// A sum so far, and what each part of a list that is not known adds up to. The items that
+    /// are known are in the sum.
+    fn added_up(&mut self, list: &SList, mut sum: S) -> P<S> {
+        if self.noted.is_some() && !list.rests.is_empty() {
+            let mut known = S::Val(Value::Num(0.0));
+            for item in &list.items {
+                known = self.binary(Binary::Add, known, item.clone())?;
+            }
+            for rest in &list.rests {
+                if let Some(noted) = self.noted.as_mut() {
+                    noted.push((format!("sum {rest}"), known.clone()));
+                }
+            }
+        }
+        for rest in &list.rests {
+            let fresh = !self
+                .unknown
+                .iter()
+                .any(|(known, _)| *known == format!("sum {rest}"));
+            // Whole numbers add up to a whole number.
+            let whole = self
+                .typed
+                .iter()
+                .any(|(name, ty)| name == rest && matches!(ty, Type::Num { int: true, .. }));
+            let name = self.taken("sum", rest, if whole { "Int" } else { "Real" });
+            // Numbers none of which is below nothing come to no less than nothing.
+            if fresh {
+                let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
+                if let Some((_, of, function)) = made
+                    && !self.loose
+                    && none_below(self.model, &self.given, rest, of, &function)
+                {
+                    self.path.push(against(">=", (&name, whole), ("0", true)));
+                }
+            }
+            sum = self.binary(Binary::Add, sum, S::Num(name, whole))?;
+        }
+        Ok(sum)
     }
 
     /// What a function is, as part of the name of what it makes of a part that is not known.
@@ -4352,6 +6028,12 @@ impl Run<'_> {
     }
 
     fn length(&mut self, list: &SList) -> P<S> {
+        if let Some(parts) = self.in_parts(list) {
+            let mut terms = vec![format!("{}", list.items.len())];
+            let each = parts.into_iter().map(|part| (part, "true".to_string())).collect();
+            terms.extend(self.asked_of_all(What::Count, each));
+            return Ok(S::Num(format!("(+ {})", terms.join(" ")), true));
+        }
         let mut terms = vec![format!("{}", list.items.len())];
         for rest in &list.rests {
             if let Some(noted) = self.noted.as_mut() {
@@ -4389,6 +6071,12 @@ impl Run<'_> {
         } else {
             args.remove(0)
         };
+        // One a function goes one way or the other on is asked about the way any other is.
+        match self.listed_in_parts(list, &method, &function, &args, line) {
+            Ok(Some(made)) => return Ok(made),
+            Ok(None) | Err(No::Unproved) => {}
+            Err(stopped) => return Err(stopped),
+        }
         let takes_one = |function: &S| match function {
             S::Fn(inner, _) => inner.params.len() <= 1,
             S::Val(Value::Fn(closure)) => closure.function.params.len() <= 1,
@@ -4612,6 +6300,27 @@ impl Run<'_> {
                     }
                     return Ok(made);
                 }
+                // One that adds something made of each item: what it makes of each, added up.
+                if !added
+                    && let [start] = args.as_slice()
+                    && self.numeric(start).is_some()
+                    && let Some(each) = each_added(&function)
+                {
+                    let map = self.program.names.met("map");
+                    let made = self.listed(list, map, vec![each], line)?;
+                    let S::List(made) = made else {
+                        return Err(gave_up());
+                    };
+                    let mut sum = args.remove(0);
+                    for item in &made.items {
+                        sum = self.binary(Binary::Add, sum, item.clone())?;
+                    }
+                    let others = SList {
+                        items: Vec::new(),
+                        rests: made.rests.clone(),
+                    };
+                    return self.added_up(&others, sum);
+                }
                 if !added || args.is_empty() {
                     return Err(gave_up());
                 }
@@ -4619,41 +6328,7 @@ impl Run<'_> {
                 for item in &list.items {
                     sum = self.binary(Binary::Add, sum, item.clone())?;
                 }
-                if self.noted.is_some() && !list.rests.is_empty() {
-                    let mut known = S::Val(Value::Num(0.0));
-                    for item in &list.items {
-                        known = self.binary(Binary::Add, known, item.clone())?;
-                    }
-                    for rest in &list.rests {
-                        if let Some(noted) = self.noted.as_mut() {
-                            noted.push((format!("sum {rest}"), known.clone()));
-                        }
-                    }
-                }
-                for rest in &list.rests {
-                    let fresh = !self
-                        .unknown
-                        .iter()
-                        .any(|(known, _)| *known == format!("sum {rest}"));
-                    // Whole numbers add up to a whole number.
-                    let whole = self
-                        .typed
-                        .iter()
-                        .any(|(name, ty)| name == rest && matches!(ty, Type::Num { int: true, .. }));
-                    let name = self.taken("sum", rest, if whole { "Int" } else { "Real" });
-                    // Numbers none of which is below nothing come to no less than nothing.
-                    if fresh {
-                        let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
-                        if let Some((_, of, function)) = made
-                            && !self.loose
-                            && none_below(self.model, &self.given, rest, of, &function)
-                        {
-                            self.path.push(format!("(>= {name} 0)"));
-                        }
-                    }
-                    sum = self.binary(Binary::Add, sum, S::Num(name, whole))?;
-                }
-                Ok(sum)
+                self.added_up(list, sum)
             }
             "concat" => {
                 let mut items = list.items.clone();
@@ -5052,6 +6727,197 @@ impl Run<'_> {
         }))
     }
 
+    /// What a view makes of two events two instances recorded, folded one way and the other:
+    /// whether it comes to the same.
+    fn either_way(
+        &mut self,
+        view: &crate::model::View,
+        one: (Sym, &(Sym, Sym, Type)),
+        two: (Sym, &(Sym, Sym, Type)),
+        alike: Alike,
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let program = self.program;
+        let names = &program.names;
+        let record = |fields: Vec<(Sym, S)>| S::Obj(Arc::new(SObj { class: None, fields }));
+        let instance = |of: Sym, id: S| {
+            record(vec![
+                (names.met("aggregate"), S::Val(Value::str(names.text(of)))),
+                (program.id, id),
+            ])
+        };
+        let mut ids = Vec::new();
+        let mut keys = Vec::new();
+        let mut given = Vec::new();
+        for (of, (class, tag, ty)) in [one, two] {
+            let id = self.name("source.id");
+            self.declared.push(format!("(declare-const {id} String)"));
+            let event = self.any(ty, "event", true)?;
+            let event = self.construct(*class, Some(event))?;
+            let at = self.name("at");
+            self.declared.push(format!("(declare-const {at} Int)"));
+            let at = moment(program, at);
+            let id = S::Str(id);
+            let source = instance(of, id.clone());
+            let envelope = record(vec![(program.id, id.clone()), (names.met("at"), at.clone())]);
+            let pick = |handlers: &Obj| {
+                handlers
+                    .get(*tag)
+                    .or_else(|| handlers.get(of))
+                    .filter(|handler| !matches!(handler, Value::Undef))
+                    .cloned()
+            };
+            let key = match pick(&view.key_of) {
+                Some(to) => {
+                    let routing = record(vec![
+                        (names.met("event"), event.clone()),
+                        (names.met("source"), source.clone()),
+                        (names.met("state"), S::Val(Value::Undef)),
+                        (names.met("envelope"), envelope.clone()),
+                    ]);
+                    match self.call(&S::Val(to), vec![routing], 0)? {
+                        made @ (S::Str(_) | S::Val(Value::Str(_))) => made,
+                        made @ (S::Obj(_) | S::Val(Value::Obj(_))) => self.member(&made, program.id)?,
+                        _ => return Err(gave_up()),
+                    }
+                }
+                None if view.own.contains(&of) => id.clone(),
+                // It goes to no key.
+                None => return Ok(()),
+            };
+            let evolve = pick(&view.evolve).ok_or_else(gave_up)?;
+            let keyed = match view.key {
+                Some(of) => instance(of, key.clone()),
+                None => key.clone(),
+            };
+            let around = vec![
+                (names.met("key"), keyed),
+                (names.met("source"), source),
+                (names.met("state"), S::Val(Value::Undef)),
+                (names.met("envelope"), envelope),
+                (names.met("at"), at),
+            ];
+            ids.push(id);
+            keys.push(key);
+            given.push((*tag, evolve, pick(&view.emit), event, around));
+        }
+        // The two go to one key, and are from two instances.
+        match self.same(&keys[0], &keys[1])? {
+            Truth::Known(true) => {}
+            Truth::Known(false) => return Ok(()),
+            Truth::Term(term) => self.path.push(term),
+        }
+        if one.0 == two.0 {
+            match self.same(&ids[0], &ids[1])? {
+                Truth::Known(true) => return Ok(()),
+                Truth::Known(false) => {}
+                Truth::Term(term) => self.path.push(format!("(not {term})")),
+            }
+        }
+        let held = self.any(view.state.as_ref().ok_or_else(gave_up)?, "row", true)?;
+        let mut left = Vec::with_capacity(2);
+        // What it told of each event, and held then, one way and the other.
+        let mut told: [Vec<(Vec<S>, S)>; 2] = [Vec::new(), Vec::new()];
+        for order in [[0, 1], [1, 0]] {
+            let mut state = held.clone();
+            for at in order {
+                let (tag, evolve, emit, event, around) = &given[at];
+                let before = state.clone();
+                state = self.call(
+                    &S::Val(evolve.clone()),
+                    vec![state, event.clone(), record(around.clone())],
+                    0,
+                )?;
+                // A key given nothing back is no longer held: that is not followed.
+                if matches!(state, S::Val(Value::Null | Value::Undef)) {
+                    return Err(gave_up());
+                }
+                if alike != Alike::Held {
+                    let out = self
+                        .sends(
+                            view,
+                            *tag,
+                            emit.as_ref(),
+                            event,
+                            around.clone(),
+                            before,
+                            state.clone(),
+                        )?
+                        .ok_or_else(gave_up)?;
+                    told[at].push((out, state.clone()));
+                }
+            }
+            left.push(state);
+        }
+        if alike == Alike::Held {
+            let same = self.same(&left[0], &left[1])?;
+            self.ask(0, same, queries);
+            return Ok(());
+        }
+        for ways in &told {
+            let [(one, held), (two, holding)] = ways.as_slice() else {
+                return Err(gave_up());
+            };
+            if one.len() != two.len() {
+                self.ask(0, Truth::Known(false), queries);
+                continue;
+            }
+            if alike == Alike::Shown {
+                if !one.is_empty() {
+                    let same = self.same(held, holding)?;
+                    self.ask(0, same, queries);
+                }
+                continue;
+            }
+            for (one, two) in one.iter().zip(two) {
+                let same = self.same(one, two)?;
+                self.ask(0, same, queries);
+            }
+        }
+        Ok(())
+    }
+
+    /// What a view emits of an event it folds, given what the key held before and holds now:
+    /// the event itself, where it declares none of its own. Nothing where that is not followed.
+    #[allow(clippy::too_many_arguments)]
+    fn sends(
+        &mut self,
+        view: &crate::model::View,
+        tag: Sym,
+        emit: Option<&Value>,
+        event: &S,
+        around: Vec<(Sym, S)>,
+        before: S,
+        now: S,
+    ) -> P<Option<Vec<S>>> {
+        let names = &self.program.names;
+        let out: Vec<S> = match (&view.declared, emit) {
+            (None, _) => vec![event.clone()],
+            (Some(_), Some(emit)) => {
+                let mut fields = around;
+                fields.push((names.met("before"), before));
+                fields.push((names.met("after"), now));
+                let given = S::Obj(Arc::new(SObj { class: None, fields }));
+                match self.call(&S::Val(emit.clone()), vec![event.clone(), given], 0)? {
+                    S::Arr(several) => several.to_vec(),
+                    S::Val(Value::Arr(several)) => several.iter().cloned().map(S::Val).collect(),
+                    one => vec![one],
+                }
+            }
+            (Some(tags), None) if tags.contains(&tag) => vec![event.clone()],
+            (Some(_), None) => Vec::new(),
+        };
+        let mut sent = Vec::with_capacity(out.len());
+        for out in out {
+            match out {
+                S::Val(Value::Undef) => {}
+                out @ (S::Obj(_) | S::Val(Value::Obj(_))) => sent.push(out),
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(sent))
+    }
+
     /// The rows of each view a step is on: what each key held before, and holds once every
     /// event the step recorded is folded in. A view keyed by its source has a row for each
     /// instance in hand, which holds anything before the step where the instance had
@@ -5213,35 +7079,28 @@ impl Run<'_> {
                         made => (made.clone(), made),
                     };
                     mine[row].after = after;
-                    // What it emits: each event it folds, where it declares none of its own.
-                    let out: Vec<S> = match (&view.declared, pick(&view.emit)) {
-                        (None, _) => vec![event.clone()],
-                        (Some(_), Some(emit)) => {
-                            let mut fields = around;
-                            fields.push((names.met("before"), held));
-                            fields.push((names.met("after"), now.clone()));
-                            let given = S::Obj(Arc::new(SObj { class: None, fields }));
-                            match self.call(&S::Val(emit), vec![event.clone(), given], 0)? {
-                                S::Arr(several) => several.to_vec(),
-                                S::Val(Value::Arr(several)) => several.iter().cloned().map(S::Val).collect(),
-                                one => vec![one],
-                            }
-                        }
-                        (Some(tags), None) if tags.contains(&tag) => vec![event.clone()],
-                        (Some(_), None) => Vec::new(),
+                    let Some(out) = self.sends(
+                        view,
+                        tag,
+                        pick(&view.emit).as_ref(),
+                        event,
+                        around,
+                        held,
+                        now.clone(),
+                    )?
+                    else {
+                        lost = true;
+                        break 'hand;
                     };
-                    for out in out {
-                        match out {
-                            S::Val(Value::Undef) => {}
-                            out @ (S::Obj(_) | S::Val(Value::Obj(_))) => {
-                                sent.push((place, key.clone(), out, now.clone()));
-                            }
-                            _ => {
-                                lost = true;
-                                break 'hand;
-                            }
-                        }
-                    }
+                    // What is told with it turns on what was heard first: it can be anything.
+                    let shown = match model.telling.iter().find(|(of, _)| *of == view.name) {
+                        Some(_) if !out.is_empty() => self.any(state_type, "shown", true)?,
+                        _ => now,
+                    };
+                    sent.extend(
+                        out.into_iter()
+                            .map(|out| (place, key.clone(), out, shown.clone())),
+                    );
                 }
             }
             if lost {
@@ -5271,7 +7130,13 @@ impl Run<'_> {
                 .fields
                 .iter()
                 .any(|(_, to)| matches!(to, Value::Obj(_)));
-            if reads_left || routes || spared.is_some_and(|of| projection.from.contains(&of)) {
+            // Told otherwise where the events come the other way round: one step's order says
+            // nothing of what a platform gives it.
+            let turned = model
+                .telling
+                .iter()
+                .any(|(of, how)| *how == Telling::Otherwise && projection.from.contains(of));
+            if reads_left || turned || routes || spared.is_some_and(|of| projection.from.contains(&of)) {
                 lost.push(place);
                 continue;
             }
@@ -5592,65 +7457,40 @@ impl Run<'_> {
         let given = self.outside(input, "command")?;
         let sent = self.construct(decision.command.class, Some(given))?;
         let keys = self.call(&S::Val(decision.key_of.clone()), vec![sent.clone()], 0)?;
-        let mut aggregates: Vec<&Aggregate> = Vec::new();
-        let mut before: Vec<S> = Vec::new();
-        let mut ids: Vec<S> = Vec::new();
-        let mut read: Vec<(Sym, S)> = Vec::new();
-        for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
-            let place = model
-                .aggregates
-                .iter()
-                .position(|one| one.name == *aggregate)
-                .ok_or_else(gave_up)?;
-            let defined = &model.aggregates[place];
-            // Two names of one aggregate could be one instance: that is not followed.
-            if aggregates.iter().any(|one| one.name == defined.name) {
-                halt(format!(
-                    "it reads two instances of {}, which could be one and the same, and that",
-                    names.text(defined.name)
-                ));
-                return Err(gave_up());
-            }
-            let state = if existed & (1 << slot) != 0 {
-                let trusted = self.given.provable.get(place).copied().unwrap_or(false);
-                let state = self.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
-                let state = self.found(defined.name, state);
-                if trusted {
-                    for at in self.given.assumed.clone() {
-                        if model.checks[at].of != defined.name {
-                            continue;
-                        }
-                        let held = self.held(&model.checks[at].rule, vec![state.clone()])?;
-                        match self.truth(&held) {
-                            Truth::Known(true) => {}
-                            Truth::Known(false) => return Ok(()),
-                            Truth::Term(term) => self.path.push(term),
-                        }
-                    }
+        let assumed = self.given.assumed.clone();
+        let held = self.holding(
+            decision,
+            &keys,
+            |run, slot, defined| {
+                if existed & (1 << slot) == 0 {
+                    return Ok(Some(S::Val(defined.initial.clone())));
                 }
-                state
-            } else {
-                S::Val(defined.initial.clone())
-            };
-            let id = self.member(&keys, *name)?;
-            read.push((
-                *name,
-                S::Obj(Arc::new(SObj {
-                    class: None,
-                    fields: vec![
-                        (program.id, id.clone()),
-                        (names.met("state"), state.clone()),
-                        (
-                            names.met("record"),
-                            S::Val(Value::Lib(Arc::new(Lib::Slot(slot as u32)))),
-                        ),
-                    ],
-                })),
-            ));
-            ids.push(id);
-            before.push(state);
-            aggregates.push(defined);
-        }
+                let place = model
+                    .aggregates
+                    .iter()
+                    .position(|one| one.name == defined.name)
+                    .ok_or_else(gave_up)?;
+                let trusted = run.given.provable.get(place).copied().unwrap_or(false);
+                let state = run.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
+                let state = run.found(defined.name, state);
+                let can = !trusted || run.assumed_of(defined.name, &state, &assumed)?;
+                Ok(can.then_some(state))
+            },
+            // One instance had recorded something or had not, under both its names.
+            |first, slot| (existed >> first) & 1 == (existed >> slot) & 1,
+        )?;
+        let Some(Held { each, of, read }) = held else {
+            return Ok(());
+        };
+        // Whether each had recorded anything, by the first name that stands for it.
+        let had: Vec<bool> = (0..each.len())
+            .map(|place| {
+                of.iter()
+                    .position(|one| *one == place)
+                    .is_some_and(|slot| existed & (1 << slot) != 0)
+            })
+            .collect();
+        let before: Vec<S> = each.iter().map(|(_, _, state)| state.clone()).collect();
         let now = self.name("now");
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
@@ -5659,13 +7499,9 @@ impl Run<'_> {
                 fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
-        let reads = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: read,
-        }));
         let made = self.call(
             &S::Val(decision.decide.clone()),
-            vec![reads, sent, clock("now")],
+            vec![read, sent, clock("now")],
             0,
         )?;
         let made = match made {
@@ -5698,7 +7534,7 @@ impl Run<'_> {
                 return Err(gave_up());
             };
             let slot = *slot as usize;
-            let defined = aggregates.get(slot).ok_or_else(gave_up)?;
+            let defined = each.get(slot).ok_or_else(gave_up)?.0;
             let tag = match self.member(event, program.tag)? {
                 S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
                 _ => return Err(gave_up()),
@@ -5715,12 +7551,12 @@ impl Run<'_> {
         // is there if it had, or the step recorded on it.
         let mut was = Vec::new();
         let mut is = Vec::new();
-        for slot in 0..aggregates.len() {
-            let had = existed & (1 << slot) != 0;
-            let name = aggregates[slot].name;
+        for (slot, (defined, id, _)) in each.iter().enumerate() {
+            let had = had[slot];
+            let name = defined.name;
             was.push((
                 name,
-                ids[slot].clone(),
+                id.clone(),
                 had.then(|| before[slot].clone()),
                 had,
                 Vec::new(),
@@ -5728,7 +7564,7 @@ impl Run<'_> {
             let there = had || !added[slot].is_empty();
             is.push((
                 name,
-                ids[slot].clone(),
+                id.clone(),
                 there.then(|| after[slot].clone()),
                 had,
                 added[slot].clone(),
@@ -5754,9 +7590,7 @@ impl Run<'_> {
             let held = self.truth(&held);
             self.ask(whole_of(*at), held, queries);
         }
-        if self.rows.take().is_some() {
-            self.grounded(rules, queries)?;
-        }
+        self.rows = None;
         Ok(())
     }
 
@@ -5894,7 +7728,7 @@ impl Run<'_> {
             let held = self.truth(&held);
             self.ask(whole_of(*at), held, queries);
         }
-        self.grounded(rules, queries)
+        Ok(())
     }
 }
 
@@ -5905,8 +7739,9 @@ const CHAINED: usize = usize::MAX / 8 + 7;
 /// to them, or a saga only such policies start.
 fn owned(model: &Model, name: Sym, aggregate: Sym) -> bool {
     let module = &model.program.module;
+    // One with several sources is there once for each: it reacts to more than this one.
     if let Some(policy) = model.policies.iter().find(|policy| policy.name == name) {
-        return policy.from == aggregate;
+        return policy.from == aggregate && !policy.split;
     }
     let mut starters = module
         .layers
@@ -5916,7 +7751,7 @@ fn owned(model: &Model, name: Sym, aggregate: Sym) -> bool {
     let mut any = false;
     let all = starters.all(|policy| {
         any = true;
-        policy.is_some_and(|policy| policy.from == aggregate)
+        policy.is_some_and(|policy| policy.from == aggregate && !policy.split)
     });
     any && all
 }
@@ -6313,9 +8148,7 @@ impl Run<'_> {
     /// Each policy that reacts to what a command of a step recorded on another instance, run
     /// where the command landed.
     fn react(&mut self, aggregate: &Aggregate, id: &S, events: &[S], nested: u32) -> P<()> {
-        let program = self.program;
         let model = self.model;
-        let names = &program.names;
         for event in events {
             let class = match event {
                 S::Obj(obj) => obj.class,
@@ -6329,24 +8162,7 @@ impl Run<'_> {
                 if matches!(policy.handler, Value::Undef) {
                     return Err(gave_up());
                 }
-                let source = S::Obj(Arc::new(SObj {
-                    class: None,
-                    fields: vec![
-                        (
-                            names.met("aggregate"),
-                            S::Val(Value::str(names.text(aggregate.name))),
-                        ),
-                        (program.id, id.clone()),
-                    ],
-                }));
-                let trigger = S::Obj(Arc::new(SObj {
-                    class: None,
-                    fields: vec![
-                        (names.met("source"), source.clone()),
-                        (names.met("key"), source),
-                        (names.met("event"), event.clone()),
-                    ],
-                }));
+                let trigger = self.trigger(policy, &id.clone(), event.clone())?;
                 if let Some(chain) = self.chain.as_mut() {
                     chain.nested = nested + 1;
                 }
@@ -6448,24 +8264,7 @@ impl Run<'_> {
             if matches!(policy.handler, Value::Undef) {
                 return Err(gave_up());
             }
-            let source = S::Obj(Arc::new(SObj {
-                class: None,
-                fields: vec![
-                    (
-                        names.met("aggregate"),
-                        S::Val(Value::str(names.text(aggregate.name))),
-                    ),
-                    (program.id, id.clone()),
-                ],
-            }));
-            let trigger = S::Obj(Arc::new(SObj {
-                class: None,
-                fields: vec![
-                    (names.met("source"), source.clone()),
-                    (names.met("key"), source),
-                    (names.met("event"), event),
-                ],
-            }));
+            let trigger = self.trigger(policy, &id.clone(), event)?;
             self.sends = Some(Vec::new());
             self.started.clear();
             let ended = match self.call(&S::Val(policy.handler.clone()), vec![trigger], 0) {
@@ -6589,6 +8388,71 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// What a policy's handler is given of an event an instance recorded.
+    fn trigger(&mut self, policy: &crate::model::Reaction, id: &S, event: S) -> P<S> {
+        let program = self.program;
+        let names = &program.names;
+        let record = |fields: Vec<(Sym, S)>| S::Obj(Arc::new(SObj { class: None, fields }));
+        let instance = |of: Sym, id: S| {
+            record(vec![
+                (names.met("aggregate"), S::Val(Value::str(names.text(of)))),
+                (program.id, id),
+            ])
+        };
+        let source = instance(policy.from, id.clone());
+        let routed = if policy.keyed {
+            let tag = match self.member(&event, program.tag)? {
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
+            };
+            match policy.key_of.get(tag).or_else(|| policy.key_of.get(policy.from)) {
+                None | Some(Value::Undef) if policy.own => None,
+                // Sent to several keys, it is run once for each: that is not followed.
+                None | Some(Value::Undef | Value::Obj(_)) => return Err(gave_up()),
+                Some(to) => Some(to.clone()),
+            }
+        } else {
+            None
+        };
+        let key = match routed {
+            None => source.clone(),
+            Some(to) => {
+                let at = self.name("at");
+                self.declared.push(format!("(declare-const {at} Int)"));
+                let routing = record(vec![
+                    (names.met("event"), event.clone()),
+                    (names.met("source"), source.clone()),
+                    (names.met("state"), S::Val(Value::Undef)),
+                    (
+                        names.met("envelope"),
+                        record(vec![
+                            (program.id, id.clone()),
+                            (names.met("at"), moment(program, at)),
+                        ]),
+                    ),
+                ]);
+                let key = match self.call(&S::Val(to), vec![routing], 0)? {
+                    made @ (S::Str(_) | S::Val(Value::Str(_))) => made,
+                    made @ (S::Obj(_) | S::Val(Value::Obj(_))) => self.member(&made, program.id)?,
+                    _ => return Err(gave_up()),
+                };
+                match policy.key {
+                    Some(of) => instance(of, key),
+                    None => key,
+                }
+            }
+        };
+        let mut fields = vec![
+            (names.met("source"), source),
+            (names.met("key"), key),
+            (names.met("event"), event),
+        ];
+        if policy.keyed {
+            fields.push((names.met("route"), S::Val(Value::Undef)));
+        }
+        Ok(record(fields))
+    }
+
     /// What one policy does about one event, with the saga it starts, as one step: every
     /// command lands on an instance in any state, and each rule is asked of what they add.
     /// A saga that waits has done what it did by then, and that is asked too.
@@ -6607,27 +8471,10 @@ impl Run<'_> {
         self.loose = true;
         let id = self.name("source.id");
         self.declared.push(format!("(declare-const {id} String)"));
-        let source = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: vec![
-                (
-                    names.met("aggregate"),
-                    S::Val(Value::str(names.text(aggregate.name))),
-                ),
-                (program.id, S::Str(id.clone())),
-            ],
-        }));
         let recorded = self.any(event, "event", true)?;
         let recorded = self.construct(class, Some(recorded))?;
         self.cause = Some((aggregate.name, S::Str(id.clone()), recorded.clone()));
-        let trigger = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: vec![
-                (names.met("source"), source.clone()),
-                (names.met("key"), source),
-                (names.met("event"), recorded),
-            ],
-        }));
+        let trigger = self.trigger(policy, &S::Str(id.clone()), recorded)?;
         self.chain = Some(Chain {
             hand: Vec::new(),
             broke: false,
@@ -7076,7 +8923,8 @@ fn kept_earned(
                 let ran = commands.iter().try_for_each(|(aggregate, command)| {
                     [true, false].into_iter().try_for_each(|existed| {
                         ways(model, &given(Vec::new()), &mut queries, |run, queries| {
-                            run.stepped(aggregate, command, existed, &[*fact], queries)
+                            run.stepped(aggregate, command, existed, &[*fact], queries)?;
+                            run.grounded(&[*fact], queries)
                         })
                     })
                 });
@@ -7131,7 +8979,8 @@ fn kept_earned(
             };
             [true, false].into_iter().try_for_each(|existed| {
                 ways(model, &given(granted.clone()), &mut queries, |run, queries| {
-                    run.stepped(aggregate, command, existed, &[at], queries)
+                    run.stepped(aggregate, command, existed, &[at], queries)?;
+                    run.grounded(&[at], queries)
                 })
             })
         });
@@ -7583,7 +9432,13 @@ fn kept_tally(
     }
     // A saga only such policies start is run with them. Any other Layer could send each
     // command it names at any time, and so could whatever is no Layer at all.
-    let unit = |name: Sym| units.iter().any(|(policy, _)| policy.name == name);
+    let unit = |name: Sym| {
+        let of = |policy: &crate::model::Reaction| policy.name == name;
+        // One with several sources is one step for each, or is not run as one.
+        units.iter().filter(|(policy, _)| of(policy)).count()
+            == model.policies.iter().filter(|one| of(one)).count()
+            && units.iter().any(|(policy, _)| of(policy))
+    };
     let with_unit = |saga: &crate::model::Saga| {
         saga.starts.is_empty()
             && !program
@@ -7774,7 +9629,8 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
             continue;
         }
         for policy in &model.policies {
-            if policy.from != check.of || matches!(policy.handler, Value::Undef) {
+            // One with several sources has its say of more than this aggregate.
+            if policy.from != check.of || policy.split || matches!(policy.handler, Value::Undef) {
                 continue;
             }
             let mut queries = Vec::new();
@@ -8065,24 +9921,7 @@ impl Run<'_> {
         let program = self.program;
         let model = self.model;
         let names = &program.names;
-        let source = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: vec![
-                (
-                    names.met("aggregate"),
-                    S::Val(Value::str(names.text(aggregate.name))),
-                ),
-                (program.id, id.clone()),
-            ],
-        }));
-        let trigger = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: vec![
-                (names.met("source"), source.clone()),
-                (names.met("key"), source),
-                (names.met("event"), event),
-            ],
-        }));
+        let trigger = self.trigger(policy, &id.clone(), event)?;
         self.sends = Some(Vec::new());
         self.started.clear();
         self.signals.clear();
@@ -8253,26 +10092,9 @@ impl Run<'_> {
         let id = self.name("source.id");
         self.declared.push(format!("(declare-const {id} String)"));
         let id = S::Str(id);
-        let source = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: vec![
-                (
-                    names.met("aggregate"),
-                    S::Val(Value::str(names.text(aggregate.name))),
-                ),
-                (program.id, id.clone()),
-            ],
-        }));
         let recorded = self.any(event, "event", true)?;
         let recorded = self.construct(class, Some(recorded))?;
-        let trigger = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: vec![
-                (names.met("source"), source.clone()),
-                (names.met("key"), source),
-                (names.met("event"), recorded),
-            ],
-        }));
+        let trigger = self.trigger(policy, &id.clone(), recorded)?;
         self.sends = Some(Vec::new());
         self.started.clear();
         let made = self.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
@@ -8434,7 +10256,8 @@ fn settled_by_kind(
             if left.is_empty() {
                 break;
             }
-            if policy.from != check.of || matches!(policy.handler, Value::Undef) {
+            // One with several sources has its say of more than this aggregate.
+            if policy.from != check.of || policy.split || matches!(policy.handler, Value::Undef) {
                 continue;
             }
             let mut queries: Vec<Query> = Vec::new();
@@ -8761,26 +10584,9 @@ impl Run<'_> {
         let names = &program.names;
         let id = self.name("source.id");
         self.declared.push(format!("(declare-const {id} String)"));
-        let source = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: vec![
-                (
-                    names.met("aggregate"),
-                    S::Val(Value::str(names.text(aggregate.name))),
-                ),
-                (program.id, S::Str(id.clone())),
-            ],
-        }));
         let recorded = self.any(event, "event", true)?;
         let recorded = self.construct(class, Some(recorded))?;
-        let trigger = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: vec![
-                (names.met("source"), source.clone()),
-                (names.met("key"), source),
-                (names.met("event"), recorded),
-            ],
-        }));
+        let trigger = self.trigger(policy, &S::Str(id.clone()), recorded)?;
         self.sends = Some(Vec::new());
         self.started.clear();
         let made = self.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
@@ -9342,6 +11148,50 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         solver: solver.to_string(),
         ..Given::default()
     };
+    // A rule that reads a view that what comes first makes a difference to is not proved of the
+    // one order a step folds in.
+    rules.retain(|at| {
+        let read = lists_read(&model.rules[*at].1).unwrap_or_default();
+        let Some(view) = model.unordered.iter().find(|view| read.contains(view)) else {
+            // Nor is one that reads what such a view tells a projection.
+            let told = model
+                .projections
+                .iter()
+                .filter(|one| !one.plain && read.contains(&one.name))
+                .find_map(|one| {
+                    let view = model.telling.iter().find(|(view, how)| {
+                        *how == Telling::Otherwise && one.from.contains(view)
+                    })?;
+                    Some((view.0, one.name))
+                });
+            let Some((view, projection)) = told else {
+                return true;
+            };
+            why(
+                Whom::Rule(*at),
+                Reason::Said(
+                    Code::NotFollowed,
+                    format!(
+                        "what {} tells {} is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+                        program.names.text(view),
+                        program.names.text(projection)
+                    ),
+                ),
+            );
+            return false;
+        };
+        why(
+            Whom::Rule(*at),
+            Reason::Said(
+                Code::NotFollowed,
+                format!(
+                    "what {} holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
+                    program.names.text(*view)
+                ),
+            ),
+        );
+        false
+    });
     // A rule the engine does not run is no rule to take as holding: each is tried alone
     // first, and one that stops the run is left out.
     rules.retain(|at| {
@@ -9384,6 +11234,39 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
             })
         })
     });
+    // A key of a view is there before anything it is given is folded in: a step finds it as it
+    // starts, or as steps left it. Each rule has to hold of one as it starts, asked by itself:
+    // rules that cannot hold together leave no way through a step, and nothing asked there.
+    let mut queries = Vec::new();
+    rules.retain(|at| {
+        ways(model, &given, &mut queries, |run, queries| {
+            run.grounded(&[*at], queries)
+        })
+        .is_ok()
+    });
+    let Some(answered) = answers(solver, &queries) else {
+        return none(&rules, "the solver gave no answer: is z3 installed?".to_string());
+    };
+    for (query, held) in queries.iter().zip(&answered) {
+        if *held {
+            continue;
+        }
+        rules.retain(|at| {
+            let of = query.check == whole_of(*at);
+            if of {
+                why(
+                    Whom::Rule(*at),
+                    Reason::Open {
+                        by: query.by,
+                        way: query.way.clone(),
+                        text: query.text.clone(),
+                        schema: false,
+                    },
+                );
+            }
+            !of
+        });
+    }
     loop {
         if rules.is_empty() {
             return rules;
@@ -9989,6 +11872,120 @@ fn changed(
     }
 }
 
+/// The instances a decision is on: each once, however many of the names it reads by stand
+/// for it.
+struct Held<'m> {
+    /// Each instance: its aggregate, its id, and the state it is in.
+    each: Vec<(&'m Aggregate, S, S)>,
+    /// Which of them each name stands for.
+    of: Vec<usize>,
+    /// What `decide` is given of each name.
+    read: S,
+}
+
+impl<'m> Run<'m> {
+    /// The instances a decision reads. Two names of one aggregate stand for two instances, or
+    /// for one and the same where they are given one id: both are followed, each a way of its
+    /// own. As the kernel does, one instance is read once, and is in one state under both.
+    /// `state` gives the state each instance is in: nothing where there is no such way.
+    fn holding(
+        &mut self,
+        decision: &crate::model::Decision,
+        keys: &S,
+        mut state: impl FnMut(&mut Self, usize, &'m Aggregate) -> P<Option<S>>,
+        mut again: impl FnMut(usize, usize) -> bool,
+    ) -> P<Option<Held<'m>>> {
+        let (program, model) = (self.program, self.model);
+        let names = &program.names;
+        let mut each: Vec<(&'m Aggregate, S, S)> = Vec::new();
+        let mut firsts: Vec<usize> = Vec::new();
+        let mut of = Vec::new();
+        let mut read: Vec<(Sym, S)> = Vec::new();
+        for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
+            let defined = model
+                .aggregates
+                .iter()
+                .find(|one| one.name == *aggregate)
+                .ok_or_else(gave_up)?;
+            let id = self.member(keys, *name)?;
+            if !matches!(id, S::Str(_) | S::Val(Value::Str(_))) {
+                halt(format!(
+                    "it reads several instances of {} by one name, and that",
+                    names.text(defined.name)
+                ));
+                return Err(gave_up());
+            }
+            let mut place = None;
+            for (at, known) in each.iter().enumerate() {
+                if known.0.name != defined.name {
+                    continue;
+                }
+                let one = match self.same(&known.1, &id)? {
+                    Truth::Known(one) => one,
+                    Truth::Term(term) => self.branch(term),
+                };
+                if one {
+                    place = Some(at);
+                    break;
+                }
+            }
+            let place = match place {
+                Some(place) => {
+                    if !again(firsts[place], slot) {
+                        return Ok(None);
+                    }
+                    place
+                }
+                None => {
+                    let Some(state) = state(self, slot, defined)? else {
+                        return Ok(None);
+                    };
+                    each.push((defined, id, state));
+                    firsts.push(slot);
+                    each.len() - 1
+                }
+            };
+            read.push((
+                *name,
+                S::Obj(Arc::new(SObj {
+                    class: None,
+                    fields: vec![
+                        (program.id, each[place].1.clone()),
+                        (names.met("state"), each[place].2.clone()),
+                        (
+                            names.met("record"),
+                            S::Val(Value::Lib(Arc::new(Lib::Slot(place as u32)))),
+                        ),
+                    ],
+                })),
+            ));
+            of.push(place);
+        }
+        Ok(Some(Held {
+            each,
+            of,
+            read: S::Obj(Arc::new(SObj {
+                class: None,
+                fields: read,
+            })),
+        }))
+    }
+
+    /// Take of a state each of these rules its aggregate declares, as holding: whether it can.
+    fn assumed_of(&mut self, of: Sym, state: &S, rules: &[usize]) -> P<bool> {
+        let model = self.model;
+        for at in rules.iter().filter(|at| model.checks[**at].of == of) {
+            let held = self.held(&model.checks[*at].rule, vec![state.clone()])?;
+            match self.truth(&held) {
+                Truth::Known(true) => {}
+                Truth::Known(false) => return Ok(false),
+                Truth::Term(term) => self.path.push(term),
+            }
+        }
+        Ok(true)
+    }
+}
+
 impl Run<'_> {
     /// One way through a decision: what the solver is asked of each rule it declares.
     fn decided(
@@ -10007,55 +12004,26 @@ impl Run<'_> {
         let given = self.outside(input, "command")?;
         let sent = self.construct(decision.command.class, Some(given))?;
         let keys = self.call(&S::Val(decision.key_of.clone()), vec![sent.clone()], 0)?;
-        let mut aggregates: Vec<&Aggregate> = Vec::new();
-        let mut before: Vec<(Sym, S)> = Vec::new();
-        let mut read: Vec<(Sym, S)> = Vec::new();
-        for (slot, (name, aggregate)) in decision.reads.iter().enumerate() {
-            let defined = model
-                .aggregates
-                .iter()
-                .find(|one| one.name == *aggregate)
-                .ok_or_else(gave_up)?;
-            // Two names of one aggregate could be one instance: that is not followed.
-            if aggregates.iter().any(|one| one.name == defined.name) {
-                halt(format!(
-                    "it reads two instances of {}, which could be one and the same, and that",
-                    names.text(defined.name)
-                ));
-                return Err(gave_up());
-            }
-            let place = model.aggregates.iter().position(|one| one.name == defined.name);
-            let trusted = writer.is_some_and(|(provable, _)| place.is_some_and(|place| provable[place]));
-            let state = self.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
-            let state = self.found(defined.name, state);
-            if let (true, Some((_, assumed))) = (trusted, writer) {
-                for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
-                    let held = self.held(&model.checks[*at].rule, vec![state.clone()])?;
-                    match self.truth(&held) {
-                        Truth::Known(true) => {}
-                        Truth::Known(false) => return Ok(()),
-                        Truth::Term(term) => self.path.push(term),
-                    }
-                }
-            }
-            let id = self.member(&keys, *name)?;
-            read.push((
-                *name,
-                S::Obj(Arc::new(SObj {
-                    class: None,
-                    fields: vec![
-                        (program.id, id),
-                        (names.met("state"), state.clone()),
-                        (
-                            names.met("record"),
-                            S::Val(Value::Lib(Arc::new(Lib::Slot(slot as u32)))),
-                        ),
-                    ],
-                })),
-            ));
-            before.push((*name, state));
-            aggregates.push(defined);
-        }
+        let held = self.holding(
+            decision,
+            &keys,
+            |run, _, defined| {
+                let place = model.aggregates.iter().position(|one| one.name == defined.name);
+                let trusted = writer.is_some_and(|(provable, _)| place.is_some_and(|place| provable[place]));
+                let state = run.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
+                let state = run.found(defined.name, state);
+                let can = match writer {
+                    Some((_, assumed)) if trusted => run.assumed_of(defined.name, &state, assumed)?,
+                    _ => true,
+                };
+                Ok(can.then_some(state))
+            },
+            |_, _| true,
+        )?;
+        let Some(Held { each, of, read }) = held else {
+            return Ok(());
+        };
+        let before: Vec<S> = each.iter().map(|(_, _, state)| state.clone()).collect();
         let now = self.name("now");
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = |key: &str| {
@@ -10064,13 +12032,9 @@ impl Run<'_> {
                 fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
-        let reads = S::Obj(Arc::new(SObj {
-            class: None,
-            fields: read,
-        }));
         let made = self.call(
             &S::Val(decision.decide.clone()),
-            vec![reads, sent.clone(), clock("now")],
+            vec![read, sent.clone(), clock("now")],
             0,
         )?;
         let made = match made {
@@ -10113,20 +12077,20 @@ impl Run<'_> {
                 known.push(event.clone());
             }
             all.push(event.clone());
-            let defined = aggregates.get(slot).ok_or_else(gave_up)?;
+            let defined = each.get(slot).ok_or_else(gave_up)?.0;
             let tag = match self.member(event, program.tag)? {
                 S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
                 _ => return Err(gave_up()),
             };
             if let Some(evolve) = defined.evolve.get(tag) {
-                let held = after[slot].1.clone();
-                after[slot].1 = self
+                let held = after[slot].clone();
+                after[slot] = self
                     .call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)
                     .map(|after| kept(defined.state.as_ref(), after, program))?;
             }
         }
         if let Some((provable, assumed)) = writer {
-            for (slot, defined) in aggregates.iter().enumerate() {
+            for (slot, (defined, ..)) in each.iter().enumerate() {
                 let place = model
                     .aggregates
                     .iter()
@@ -10136,9 +12100,9 @@ impl Run<'_> {
                     continue;
                 }
                 let state_type = defined.state.as_ref().ok_or_else(gave_up)?;
-                after[slot].1 = self.left(defined.name, &before[slot].1, after[slot].1.clone());
+                after[slot] = self.left(defined.name, &before[slot], after[slot].clone());
                 self.lax = loosed(model, defined.name);
-                let fitted = self.fits(&after[slot].1, state_type);
+                let fitted = self.fits(&after[slot], state_type);
                 self.lax = false;
                 let fitted = match fitted? {
                     Some(goals) if goals.is_empty() => Truth::Known(true),
@@ -10146,9 +12110,9 @@ impl Run<'_> {
                     None => Truth::Known(false),
                 };
                 self.ask(schema_of(model, defined.name), fitted, queries);
-                self.exact(defined.name, &before[slot].1, &after[slot].1, state_type, queries);
+                self.exact(defined.name, &before[slot], &after[slot], state_type, queries);
                 for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
-                    let held = self.held(&model.checks[*at].rule, vec![after[slot].1.clone()])?;
+                    let held = self.held(&model.checks[*at].rule, vec![after[slot].clone()])?;
                     let held = self.truth(&held);
                     self.ask(*at, held, queries);
                 }
@@ -10163,8 +12127,8 @@ impl Run<'_> {
                     let given = S::Obj(Arc::new(SObj {
                         class: None,
                         fields: vec![
-                            (names.met("before"), before[slot].1.clone()),
-                            (names.met("after"), after[slot].1.clone()),
+                            (names.met("before"), before[slot].clone()),
+                            (names.met("after"), after[slot].clone()),
                             (names.met("command"), sent.clone()),
                             (names.met("events"), S::Arr(Arc::new(on[slot].clone()))),
                         ],
@@ -10177,18 +12141,28 @@ impl Run<'_> {
         }
         if writer.is_some() && !self.given.related.is_empty() {
             let mut written = Vec::new();
-            for (slot, defined) in aggregates.iter().enumerate() {
+            for (slot, (defined, id, _)) in each.iter().enumerate() {
                 if wrote[slot] {
-                    let id = self.member(&keys, decision.reads[slot].0)?;
-                    written.push((defined.name, id, before[slot].1.clone(), after[slot].1.clone()));
+                    written.push((
+                        defined.name,
+                        id.clone(),
+                        before[slot].clone(),
+                        after[slot].clone(),
+                    ));
                 }
             }
             self.relate(&written, queries)?;
         }
-        let record = |fields: &[(Sym, S)]| {
+        // Each name with what the instance it stands for holds.
+        let record = |states: &[S]| {
             S::Obj(Arc::new(SObj {
                 class: None,
-                fields: fields.to_vec(),
+                fields: decision
+                    .reads
+                    .iter()
+                    .zip(&of)
+                    .map(|((name, _), place)| (*name, states[*place].clone()))
+                    .collect(),
             }))
         };
         for at in asked {
@@ -10221,6 +12195,7 @@ fn ways(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take();
     // Once for each pair of instances a relation is asked of: the first time asks the rest too.
+    let had = queries.len();
     let mut focus = 0;
     loop {
         let given = Given {
@@ -10228,6 +12203,7 @@ fn ways(
             ..given.clone()
         };
         if !every(model, &given, queries, &mut way)? {
+            said_of_lists(&mut queries[had..]);
             return Ok(());
         }
         focus += 1;
@@ -10273,6 +12249,9 @@ fn every(
         forks: 0,
         chosen: 0,
         fold: false,
+        threw: false,
+        still: false,
+        wide: Vec::new(),
         rejected: None,
         noted: None,
         reading: None,
@@ -10290,6 +12269,8 @@ fn every(
         unknown: Vec::new(),
         mapped: Vec::new(),
         typed: Vec::new(),
+        lists: Lists::default(),
+        parts: Vec::new(),
         steps: None,
         named: 0,
     };
@@ -10304,6 +12285,8 @@ fn every(
         run.unknown.clear();
         run.mapped.clear();
         run.typed.clear();
+        run.lists.clear();
+        run.parts.clear();
         run.sends = None;
         run.started.clear();
         run.rewritten = None;
@@ -11532,7 +13515,20 @@ fn asked_of_one(solver: &str, queries: &[&Query], named: bool) -> Option<Vec<Ans
 /// The solver is the one built into this program where it was built with one (`linked`),
 /// unless the request names a program. Otherwise it is that program, started once for the
 /// script and given it to read.
-fn solved(solver: &str, script: String) -> Option<String> {
+pub(crate) fn solved(solver: &str, script: String) -> Option<String> {
+    // Nothing is taken for a number of another kind, or for a number at all where it is a
+    // truth: some solvers do that unasked and some do not, and what a question that mixes them
+    // says is not what was meant. Every one of them says then that it cannot read it.
+    //
+    // It is said after the options the script starts with: a solver that has begun takes no
+    // more of some of those, and this one has it begin.
+    let options: usize = script
+        .split_inclusive('\n')
+        .take_while(|line| line.starts_with("(set-option "))
+        .map(str::len)
+        .sum();
+    let (options, asked) = script.split_at(options);
+    let script = format!("{options}(set-option :int-real-coercions false)\n{asked}");
     let said = read_by(solver, script)?;
     for line in said.lines() {
         // No model of a question that cannot hold is asked for as a matter of course.
@@ -11966,7 +13962,7 @@ fn unread(ty: &Type) -> Option<String> {
 fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>, Vec<usize>) {
     let strict = !LENIENT.load(std::sync::atomic::Ordering::Relaxed);
     let program = &model.program;
-    let blank = Run {
+    let mut blank = Run {
         model,
         program,
         decisions: Vec::new(),
@@ -11998,6 +13994,9 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         forks: 0,
         chosen: 0,
         fold: false,
+        threw: false,
+        still: false,
+        wide: Vec::new(),
         rejected: None,
         noted: None,
         reading: None,
@@ -12015,6 +14014,8 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         unknown: Vec::new(),
         mapped: Vec::new(),
         typed: Vec::new(),
+        lists: Lists::default(),
+        parts: Vec::new(),
         steps: None,
         named: 0,
     };
@@ -12778,7 +14779,9 @@ fn kept_by_what_is_found(
             }
             // Asked as clauses, and not under a logic of them: a logic of clauses has no texts.
             // What it found is asked for too: a report says it, as a rule to declare.
-            script.push_str("(check-sat-using horn)\n(get-model)\n");
+            // All of it is read by now, and how it goes about finding what holds takes whole
+            // numbers for real ones: see `solved`.
+            script.push_str("(set-option :int-real-coercions true)\n(check-sat-using horn)\n(get-model)\n");
             // `sat` is the solver's word for having found what holds at the start, is kept
             // by every step, and leaves no state the rule is false of.
             if let Some(said) = solved(solver, script)
@@ -13762,33 +15765,22 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
                     after => (Some(after.clone()), after),
                 };
                 held[at].1 = after;
-                // What it emits goes on to the views that fold it: each event it folds,
-                // where it declares none of its own.
-                let out: Vec<S> = match (&view.declared, pick(&view.emit)) {
-                    (None, _) => vec![event.clone()],
-                    (Some(_), Some(emit)) => {
-                        let mut fields = around;
-                        fields.push((names.met("before"), before));
-                        fields.push((names.met("after"), now.clone()));
-                        let given = S::Obj(Arc::new(SObj { class: None, fields }));
-                        match run.call(&S::Val(emit), vec![event.clone(), given], 0)? {
-                            S::Arr(several) => several.to_vec(),
-                            S::Val(Value::Arr(several)) => several.iter().cloned().map(S::Val).collect(),
-                            one => vec![one],
-                        }
-                    }
-                    (Some(tags), None) if tags.contains(&tag) => vec![event.clone()],
-                    (Some(_), None) => Vec::new(),
-                };
-                for out in out {
-                    match out {
-                        S::Val(Value::Undef) => {}
-                        out @ (S::Obj(_) | S::Val(Value::Obj(_))) => {
-                            queue.push_back((view.name, about.clone(), out, now.clone()));
-                        }
-                        _ => return Err(gave_up()),
-                    }
-                }
+                // What it emits goes on to the views that fold it.
+                let out = run
+                    .sends(
+                        view,
+                        tag,
+                        pick(&view.emit).as_ref(),
+                        &event,
+                        around,
+                        before,
+                        now.clone(),
+                    )?
+                    .ok_or_else(gave_up)?;
+                queue.extend(
+                    out.into_iter()
+                        .map(|out| (view.name, about.clone(), out, now.clone())),
+                );
             }
         }
         guard.extend(run.path.iter().cloned());

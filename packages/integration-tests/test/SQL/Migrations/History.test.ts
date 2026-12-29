@@ -1,5 +1,9 @@
-import { classifyMigrationHistory, rewrittenMigrationHistory } from "@alchemy.run/sql/Migrations";
-import { hashMigrations } from "@alchemy.run/sql/SqlFile";
+import {
+  classifyMigrationHistory,
+  readMigrationRecords,
+  rewrittenMigrationHistory,
+} from "@alchemy.run/sql/Migrations";
+import { hashMigrations, listSqlFiles } from "@alchemy.run/sql/SqlFile";
 import { expect, layer } from "@alchemy.run/test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -216,6 +220,98 @@ describe("classifyMigrationHistory, layout", (it) => {
         expect((yield* classify(fixture("flat"))).kind).toBe("pending");
         expect((yield* classify(fixture("drizzle-v1"))).kind).toBe("pending");
         expect((yield* classify({ dir: fixture("prisma") })).kind).toBe("pending");
+      }),
+    { tags: ["unit", "local"] },
+  );
+});
+
+// One `<timestamp>_<name>/migration.sql` selects the directory layout, which
+// runs nothing else: https://github.com/alchemy-run/alchemy/issues/4846
+describe("mixed layouts", (it) => {
+  const init = { "20260101000000_init/migration.sql": "CREATE TABLE users (id int);" };
+  const mixed = {
+    ...init,
+    "0003_fix.sql": "CREATE TABLE fix (id int);",
+    "0004_flag/migration.sql": "CREATE TABLE flag (id int);",
+    "20260103000000_flat.sql": "CREATE TABLE flat (id int);",
+    "20260104000000_up/up.sql": "CREATE TABLE up (id int);",
+  };
+  const writeTree = Effect.fn(function* (files: Record<string, string>) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-mixed-layout-" });
+    for (const [name, sql] of Object.entries(files)) {
+      const file = path.join(dir, name);
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fs.writeFileString(file, sql);
+    }
+    return dir;
+  });
+  const classify = (dir: string, migrationsHashes: Record<string, string>) =>
+    classifyMigrationHistory({
+      news: { migrations: dir },
+      output: { migrationsTable: "__alchemy_migrations", migrationsHashes },
+    });
+  /** The hashes a deploy recorded for `files` before mixed layouts were refused. */
+  const recordedBefore = Effect.fn(function* (files: Record<string, string>) {
+    const listed = yield* listSqlFiles(yield* writeTree(files));
+    return Object.fromEntries(listed.map((file) => [file.id, file.hash]));
+  });
+
+  it.effect(
+    "refuses files the directory layout would skip, naming each",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* writeTree(mixed);
+        const recorded = yield* recordedBefore(mixed);
+        for (const attempt of [
+          Effect.asVoid(classify(dir, {})),
+          Effect.asVoid(classify(dir, recorded)),
+          Effect.asVoid(readMigrationRecords(dir)),
+        ]) {
+          const error = yield* Effect.flip(attempt);
+          expect(error._tag).toBe("MigrationError");
+          expect(error.message).toContain(
+            "0003_fix.sql, 0004_flag/migration.sql, 20260103000000_flat.sql, 20260104000000_up/up.sql.",
+          );
+        }
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "a skipped file in prior state can be moved into the layout or removed",
+    () =>
+      Effect.gen(function* () {
+        const recorded = yield* recordedBefore(mixed);
+        const moved = yield* writeTree({
+          ...init,
+          "20260105000000_fix/migration.sql": mixed["0003_fix.sql"],
+        });
+        expect(yield* classify(moved, recorded)).toEqual({ kind: "pending" });
+        expect(yield* classify(yield* writeTree(init), recorded)).toEqual({ kind: "none" });
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
+    "a file beside migration.sql is neither run nor recorded",
+    () =>
+      Effect.gen(function* () {
+        const files = { ...init, "20260101000000_init/down.sql": "DROP TABLE users;" };
+        const dir = yield* writeTree(files);
+        expect((yield* readMigrationRecords(dir)).map((r) => r.name)).toEqual([
+          "20260101000000_init",
+        ]);
+        expect(Object.keys(yield* hashMigrations(dir))).toEqual([
+          "20260101000000_init/migration.sql",
+        ]);
+        // State that did record it still plans no change, even once edited.
+        const recorded = yield* recordedBefore({
+          ...files,
+          "20260101000000_init/down.sql": "DROP TABLE IF EXISTS users;",
+        });
+        expect(yield* classify(dir, recorded)).toEqual({ kind: "none" });
       }),
     { tags: ["unit", "local"] },
   );

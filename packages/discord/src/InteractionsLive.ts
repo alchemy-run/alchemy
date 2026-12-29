@@ -38,9 +38,9 @@ export const InteractionsLive = Layer.effect(
     const makeKey = yield* PublicKey;
     const makeEndpoint = yield* InteractionsEndpoint;
 
-    return Effect.fn(function* (
+    return Effect.fn(function* <Req>(
       props: InteractionsProps,
-      handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, never>,
+      handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req>,
     ) {
       const path = interactionsPath(props);
       const key = yield* Namespace.push(host.LogicalId, makeKey("DiscordPublicKey", {}));

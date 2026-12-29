@@ -70,3 +70,4 @@ export {
   type ScannedStatement,
   type ScriptDialect,
 } from "./Script.ts";
+export { hashesOfRunFiles } from "./Utils.ts";

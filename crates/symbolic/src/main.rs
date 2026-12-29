@@ -9,6 +9,7 @@ mod feedback;
 mod ir;
 #[cfg(feature = "linked")]
 mod linked;
+mod lists;
 mod lower;
 mod model;
 mod native;
@@ -120,6 +121,9 @@ fn run() {
         .iter()
         .filter(|check| check.lifted.is_none() && !check.helper)
         .count();
+    // Which views what comes first makes a difference to: a proof and a search both ask.
+    model.unordered = prove::unordered(&model, &solver_of_request(&request));
+    model.telling = prove::telling(&model, &solver_of_request(&request));
     // What a proof settles is settled for every model, not only the ones reached: it is
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];
@@ -258,16 +262,24 @@ fn run() {
             let mut whole = engine.check(&model);
             (whole.millis, whole.states, whole.settled, whole.transitions) = (0, 0, 0, 0);
             let mut left = open.clone();
+            // What each rule was searched for with, and whether that ended: where nothing more
+            // could come to it, searching again would go through the same models.
+            let mut had: Vec<(usize, Option<Vec<Sym>>, bool)> = Vec::new();
             for tight in [true, false] {
                 let mut groups: Vec<(Option<Vec<Sym>>, Vec<usize>)> = Vec::new();
+                let mut complete = true;
                 for at in &left {
                     let reached = model.reaching(leads, &[*at], tight);
+                    if let Some((_, _, ended)) = had.iter().find(|(of, with, _)| of == at && *with == reached)
+                    {
+                        complete &= *ended;
+                        continue;
+                    }
                     match groups.iter_mut().find(|(known, _)| *known == reached) {
                         Some((_, rules)) => rules.push(*at),
                         None => groups.push((reached, vec![*at])),
                     }
                 }
-                let mut complete = true;
                 for (relevant, rules) in groups {
                     if std::env::var_os("SYMBOLIC_SCOPE").is_some() {
                         eprintln!(
@@ -278,9 +290,10 @@ fn run() {
                                 .collect::<Vec<_>>())
                         );
                     }
-                    model.relevant = relevant;
+                    model.relevant = relevant.clone();
                     model.settled = (0..settled.len()).map(|at| !rules.contains(&at)).collect();
                     let found = engine.check(&model);
+                    had.extend(rules.iter().map(|at| (*at, relevant.clone(), found.complete)));
                     lap("searched");
                     for at in rules {
                         if let (Some(into), Some(from)) = (whole.rules.get_mut(at), found.rules.get(at))
@@ -358,7 +371,7 @@ fn run() {
                 model.settled = (0..settled.len()).map(|other| other != at).collect();
                 // What an operator does is one more thing sent, and is shown as a step.
                 let reacts = |step: &str| {
-                    ["  ↳", "  ⏲", "  ⟳", "  ⏱"]
+                    ["  ↳", "  ⏲", "  ⟳", "  ⏱", "  ⇄"]
                         .iter()
                         .any(|one| step.starts_with(one))
                 };
@@ -601,6 +614,7 @@ fn run() {
     if request.engine.as_deref() == Some("tla") {
         assumed.extend(prove::read_as_caught_up(&model));
     }
+    assumed.extend(engine::explicit::taken_in_order(&model));
     report.assumed = assumed;
     if request.proofs {
         report.questions = Some(model::Questions {

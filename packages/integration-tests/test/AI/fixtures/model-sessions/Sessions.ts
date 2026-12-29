@@ -1,6 +1,6 @@
 /**
- * A session on Pi and on OpenCode whose model is Claude, wherever `Claude` is
- * provided from: each cloud's Worker beside this file serves the same ones.
+ * A session on Pi and on OpenCode on whichever model `Answering` is backed
+ * with: each cloud's Worker beside this file serves the same ones.
  *
  * `POST /<harness>/<model>/<key>` gives a session two messages, each of which
  * it has to answer with a tool, and reads its answers and what each round of
@@ -21,7 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { AddLive, Add } from "../Processes.ts";
 
-export class Claude extends AI.Model<Claude>()("claude") {}
+export class Answering extends AI.Model<Answering>()("answering") {}
 
 /** Input tokens of a round on the model: all of them, and those read from the cache. */
 export interface Round {
@@ -45,12 +45,12 @@ const counting = <Method>(method: Method): Method =>
       ),
     )) as Method;
 
-/** The same Claude, with what each round used written down. */
+/** The same model, with what each round used written down. */
 class Counted extends AI.Model<Counted>()("counted") {}
 
 const CountedLive = Layer.unwrap(
   Effect.gen(function* () {
-    const { languageModel } = yield* Claude;
+    const { languageModel } = yield* Answering;
     const counted = Layer.effect(
       LanguageModel.LanguageModel,
       Effect.map(LanguageModel.LanguageModel, (service) => ({
@@ -62,7 +62,7 @@ const CountedLive = Layer.unwrap(
   }),
 );
 
-/** Longer than the 512 tokens Claude Haiku 5.5 needs to cache anything. */
+/** Longer than Claude Haiku 5.5's 512 tokens and GPT's 1,024, which either needs to cache anything. */
 const HANDBOOK = Array.from(
   { length: 100 },
   (_, rule) => `Rule ${rule}: reply with only the number, and nothing else.`,

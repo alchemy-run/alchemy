@@ -34,6 +34,10 @@ jobs:
         working-directory: crates
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      # What the engine says to the solver of a list is held to real lists by asking it.
+      - name: Install z3
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
+
       - name: Test
         working-directory: crates
         run: cargo test --locked

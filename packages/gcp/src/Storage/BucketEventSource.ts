@@ -1,5 +1,6 @@
 import type * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { TopicEventSourceProps, TopicMessage } from "../PubSub/TopicEventSource.ts";
@@ -53,7 +54,7 @@ export type BucketEventSourceService = <Req = never>(
   bucket: Bucket,
   props: BucketEventSourceProps,
   process: BucketEventsHandler<Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source streaming a Cloud Storage {@link Bucket}'s object changes
@@ -125,17 +126,17 @@ export const BucketEventSource = Binding.Service<BucketEventSource>(
 export function consumeBucketEvents<Req = never, ResourceReq = never>(
   bucket: Bucket | Effect.Effect<Bucket, never, ResourceReq>,
   process: BucketEventsHandler<Req>,
-): Effect.Effect<void, never, BucketEventSource | ResourceReq>;
+): Effect.Effect<void, never, BucketEventSource | ResourceReq | HandlerRequirements<Req>>;
 export function consumeBucketEvents<Req = never, ResourceReq = never>(
   bucket: Bucket | Effect.Effect<Bucket, never, ResourceReq>,
   props: BucketEventSourceProps,
   process: BucketEventsHandler<Req>,
-): Effect.Effect<void, never, BucketEventSource | ResourceReq>;
+): Effect.Effect<void, never, BucketEventSource | ResourceReq | HandlerRequirements<Req>>;
 export function consumeBucketEvents<Req = never, ResourceReq = never>(
   bucket: Bucket | Effect.Effect<Bucket, never, ResourceReq>,
   propsOrProcess: BucketEventSourceProps | BucketEventsHandler<Req>,
   maybeProcess?: BucketEventsHandler<Req>,
-): Effect.Effect<void, never, BucketEventSource | ResourceReq> {
+): Effect.Effect<void, never, BucketEventSource | ResourceReq | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as BucketEventSourceProps, propsOrProcess]

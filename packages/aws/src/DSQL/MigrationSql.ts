@@ -1,5 +1,6 @@
 import {
   MigrationError,
+  hashesOfRunFiles,
   readMigrationRecords,
   scanSqlScript,
   type NormalizedMigrationsInput,
@@ -114,7 +115,7 @@ export const validateDsqlMigrations = (
           }),
       ),
     );
-    for (const [name, expected] of Object.entries(appliedHashes)) {
+    for (const [name, expected] of Object.entries(hashesOfRunFiles(appliedHashes))) {
       if (hashes[name] !== expected) {
         return yield* new MigrationError({
           message: `Migration ${name} has changed since the last successful deploy. Expected SHA256: ${expected}; actual SHA256: ${hashes[name] ?? "file missing"}. Restore it and create a new migration instead.`,

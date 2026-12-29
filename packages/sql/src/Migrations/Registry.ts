@@ -11,6 +11,7 @@ import {
   type SqlExecutor,
 } from "./Format.ts";
 import { readMigrationRecords } from "./Records.ts";
+import { hashesOfRunFiles } from "./Utils.ts";
 
 /**
  * The migrations input surface shared by every SQL database resource.
@@ -182,13 +183,15 @@ export const runMigrations = <E, R>(options: {
  * Prior migration files whose contents changed or that disappeared from
  * the directory, relative to the hashes persisted on the last deploy.
  * Additive files (new names) are not rewritten history, and neither is a
- * file renamed with its contents unchanged.
+ * file renamed with its contents unchanged. Files the last deploy recorded
+ * but never ran are not history (see {@link hashesOfRunFiles}).
  */
 export const rewrittenMigrationHistory = (
-  previous: Record<string, string> | undefined,
+  recorded: Record<string, string> | undefined,
   next: Record<string, string>,
 ): { changed: string[]; removed: string[] } | undefined => {
-  if (previous === undefined) return undefined;
+  if (recorded === undefined) return undefined;
+  const previous = hashesOfRunFiles(recorded);
   const changed: string[] = [];
   const removed: string[] = [];
   const added = Object.keys(next).filter((name) => previous[name] === undefined);
@@ -248,7 +251,7 @@ export const classifyMigrationHistory = (options: {
     if (rewritten) {
       return { kind: "rewritten", ...rewritten } as const;
     }
-    if (!recordsEqual(newHashes, options.output?.migrationsHashes ?? {})) {
+    if (!recordsEqual(newHashes, hashesOfRunFiles(options.output?.migrationsHashes ?? {}))) {
       return { kind: "pending" } as const;
     }
     const resolved = resolveMigrations({

@@ -20,9 +20,35 @@ The account is billed per call and costs nothing while idle. Claude is only in [
 
 ## Deploy a Claude model
 
-Deploy your stack, then deploy the model on the account in the [Foundry portal](https://ai.azure.com). The portal asks for your organization's industry and has you accept Anthropic's Marketplace terms, which `Azure.CognitiveServices.Deployment` cannot do for you yet.
+Anthropic asks who is using its models, so a Claude deployment also names your organization:
 
-Keep the name the portal suggests, which is the model's id. Your subscription also needs [quota for the model](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/claude-models-quotas-limits), and some subscription types start with none.
+```typescript
+// src/resources.ts
+import * as Effect from "effect/Effect";
+
+export const Claude = Effect.gen(function* () {
+  const account = yield* Foundry;
+  return yield* Azure.CognitiveServices.Deployment("Claude", {
+    account: account.accountName,
+    name: "claude-opus-5-5",
+    model: { format: "Anthropic", name: "claude-opus-5-5" },
+    sku: { name: "GlobalStandard", capacity: 25 },
+    modelProviderData: {
+      organizationName: "Contoso Ltd",
+      countryCode: "US",
+      industry: "retail",
+    },
+  });
+});
+```
+
+:::caution[Deploying Claude accepts Anthropic's terms]
+Azure accepts Anthropic's Marketplace offer for the organization you name, with no further prompt. Read the [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) first, and give your organization's real details.
+:::
+
+`yield* Claude` in your stack to deploy it, which can take up to 20 minutes. `capacity: 25` is 25K tokens per minute. Callers address the deployment by its `name`, so keep the model's id.
+
+Your subscription needs [quota for the model](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/claude-models-quotas-limits), and some subscription types start with none.
 
 ## Back an AI model with it
 

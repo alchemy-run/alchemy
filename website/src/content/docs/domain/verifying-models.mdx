@@ -448,7 +448,7 @@ A proof starts from any state the proved rules allow, and most of those never ha
 ```text
   ✓ Clock.NeverSeven: checked, not proved: one step does not keep it
       ▸ fails from  count = 5, by Tick with id = "", where it records Ticked
-        that state is not reached: the search reached every model its values make (249), and it is none of them
+        that state is not reached: the search reached every model its values make (128), and it is none of them
         in the search, count was 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20
         no inferred rule rules it out: these hold, and allow it: (clock) => clock.count >= 0
         to prove it: declare a rule of Clock that rules that state out
@@ -510,7 +510,7 @@ It did not run
 
 ```text
   – Bells.ABellIsRungFiveHundredTimes: not reached
-      the search reached every model its values make (18), and none makes it
+      the search reached every model its values make (9), and none makes it
       tried Ring with id = "bell-1" | "bell-2", times = 1 | 1000
         to reach it: name the values that make it with `values`, or a schema's `examples`: or the model can never get there, and the rule is wrong
 ```
@@ -721,7 +721,6 @@ This shop holds an order the risk service calls risky, and a rule says no order 
   ✗ Shop.NoOrderIsHeld: broken by
       Place {"_tag":"Place","id":"order-1","total":100}
         ↳ Review
-        ↳ Review, handling its event again
 ```
 
 The policy holds an order whose score is past 1. That number is in the handler and in no schema, and the search found it by running the handler. If the vendor only answers between 0 and 1, say so in the schema, and no answer past it is tried.
@@ -730,9 +729,9 @@ The policy holds an order whose score is past 1. That number is in the handler a
 
 A model that is right when every event is handled once, in the order you wrote the policies, can be wrong on a real platform. A search runs what a platform can do.
 
-A caller's command lands between any two things a reaction does. Reactions that wait at the same time run in every order.
+A caller's command lands between any two things a reaction does.
 
-An event is delivered to a policy a second time, where that can come to something else. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is an external system's answer, and a command that was refused the first time and is decided again.
+An event can be delivered to a policy a second time, where that can come to something else. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is what the policy reads, an external system's answer, and a command that was refused the first time and is decided again.
 
 A saga can stop after a step ran and before what it gave was kept. It then runs the step again. A step's commands get ids from the step, so they are safe, and what an external system answers the second time is not:
 
@@ -755,6 +754,73 @@ Verify.model(Bank, {
   faults: { redeliver: false, rerun: false },
 });
 ```
+
+## Two things happen at once
+
+A policy handles the events of one key one at a time, and two keys at once. This one takes a room for whoever asks, if the room is free. It has no `key`, so each visitor is a key of its own:
+
+```typescript title="Admission.policy.ts"
+export class Admission extends Domain.Policy("Admission", {
+  from: Visitor,
+  on: [Asked],
+}) {}
+
+export const AdmissionLive = Admission.toLayer(
+  Effect.gen(function* () {
+    const rooms = yield* Room;
+    return Effect.fn(function* ({ event }) {
+      const room = yield* rooms.get(event.room);
+      if (room.taken === 0) yield* rooms.send(new Take({ id: event.room }));
+    });
+  }),
+);
+```
+
+Reading and sending are two moments, and anything can land between them. Two visitors who ask for one room both read that it's free:
+
+```text
+  ✗ Hotel.ARoomIsTakenOnce: broken by
+      Ask {"_tag":"Ask","id":"visitor-1","room":"room-1"}
+        ↳ Admission reads Room
+      Ask {"_tag":"Ask","id":"visitor-2","room":"room-1"}
+        ↳ Admission reads Room
+        ↳ Admission
+        ↳ Admission
+```
+
+Key the policy by the room, and the second visitor waits until the first has been dealt with:
+
+```diff lang="typescript" title="Admission.policy.ts"
+ export class Admission extends Domain.Policy("Admission", {
+   from: Visitor,
++  key: Schema.String,
++  keyOf: { Asked: ({ event }) => event.room },
+   on: [Asked],
+ }) {}
+```
+
+A key orders one policy. Two policies with the same key still run at the same time, and so do two sagas. When a rule must hold whoever sends the command, keep it in the aggregate: `Room` can refuse a second `Take`.
+
+## Events arrive in another order
+
+A view gets each instance's events in the order they were recorded. It can get two instances' events in either order. Here one decision closes a shop and raises its alarm, and a sign shows the last thing it heard:
+
+```text
+  ✗ Evacuation.ClosedIsWhatTheSignSays: broken by
+      EvacuateShop {"_tag":"EvacuateShop","id":"shop-1"}
+        ⇄ Sign hears of Closed before Raised
+```
+
+Give each source its own field, so the order makes no difference, and rules that read the view can be proved:
+
+```typescript title="Board.view.ts"
+evolve: {
+  Closed: (board) => ({ ...board, open: false }),
+  Raised: (board) => ({ ...board, raised: true }),
+},
+```
+
+A search tries every order of the last three events. It doesn't in a model where a policy or a saga reads a view or reacts to one: the report says so under **Assumed**.
 
 ## What an operator runs
 
@@ -1310,6 +1376,60 @@ evolve: {
 },
 ```
 
+### Lists in a state
+
+Look an item up by its key, take it out, change it, count it or add it up. The rule is proved for a list of any length:
+
+```typescript title="src/Bill.aggregate.ts"
+decide: {
+  ChargeTo: (bill, cmd) =>
+    bill.charges.some((charge) => charge.key === cmd.key)
+      ? new BillRefused()
+      : [new Charged({ key: cmd.key, amount: cmd.amount })],
+  Waive: (bill, cmd) => {
+    const found = bill.charges.find((charge) => charge.key === cmd.key);
+    return found ? [new Waived({ key: found.key, amount: found.amount })] : new BillRefused();
+  },
+},
+evolve: {
+  Charged: (bill, e) => ({
+    charges: [...bill.charges, { key: e.key, amount: e.amount }],
+    total: bill.total + e.amount,
+  }),
+  Waived: (bill, e) => ({
+    charges: bill.charges.filter((charge) => charge.key !== e.key),
+    total: bill.total - e.amount,
+  }),
+},
+```
+
+A total the state keeps is proved to be the sum of its list once you also say no key is there twice. Without that rule, waiving one charge could take out two:
+
+```typescript title="src/Bill.aggregate.ts"
+invariants: {
+  NoKeyTwice: (bill) =>
+    bill.charges.every((one) => bill.charges.filter((other) => other.key === one.key).length === 1),
+  TheTotalIsTheSum: (bill) =>
+    bill.total === bill.charges.reduce((sum, charge) => sum + charge.amount, 0),
+},
+```
+
+A loop is proved too, where each turn adds to a number, sets a flag, pushes to a list, or returns:
+
+```typescript title="src/Room.aggregate.ts"
+SetOutSeats: (room, cmd) => {
+  if (room.open || cmd.rows.length === 0) return new RoomRefused();
+  const seats: Array<{ row: string; by: string | null; price: number }> = [];
+  for (const { row, price } of cmd.rows) {
+    if (cmd.rows.filter((other) => other.row === row).length > 1) return new RoomRefused();
+    seats.push({ row, by: null, price });
+  }
+  return [new SeatsSetOut({ seats })];
+},
+```
+
+Each item can hold texts, booleans, whole numbers, `null` and structs of those. A list inside an item, or a turn that depends on the one before it, is left to the search.
+
 ### Effect's library
 
 `Option`, `Result`, `Number.clamp` and `Predicate.isTagged` are read in a proof:
@@ -1491,7 +1611,7 @@ state.vans[van.id] === true; // a record read by a key
 journal.Log.some((entry) => entry.id === note.id); // a join, on a rewrite's step
 Number.between(a, { minimum: 0, maximum: 9 }); // a library function a proof does not read
 `${t.ratio}`; // a number with a fraction written into text
-for (const line of state.lines) total += line.price; // a loop over a list from the state
+for (const line of state.lines) if ((total += line.price) > 100) return false; // a turn that reads what earlier turns added
 ```
 
 And these aren't run at all, so the rule isn't verified:

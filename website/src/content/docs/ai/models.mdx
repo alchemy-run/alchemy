@@ -291,6 +291,84 @@ export const FastLive = AIOpenAI.Model(Fast, {
 });
 ```
 
+## Use OpenAI on Amazon Bedrock
+
+`AIAWS.OpenAIModel` backs a model with one of OpenAI's that Amazon Bedrock hosts. Bedrock answers OpenAI's own API, so it takes the same `parameters` as `AIOpenAI.Model`. It needs `@effect/ai-openai` too:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+
+export class Fast extends AI.Model<Fast>()("fast") {}
+
+export const FastLive = AIAWS.OpenAIModel(Fast, {
+  model: "us.openai.gpt-6-luna",
+  parameters: { reasoning: { effort: "low" } },
+});
+```
+
+There is no key: requests are signed with an IAM role that may call this model alone. See [Models on Bedrock](/aws/bedrock/models#use-openais-api-for-gpt).
+
+## Use OpenAI through Cloudflare AI Gateway
+
+`AICloudflare.OpenAIModel` sends each request to OpenAI through an [AI Gateway](/cloudflare/ai/ai-gateway). It takes the same `parameters` as `AIOpenAI.Model`, and needs `@effect/ai-openai` too:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export const Gateway = Cloudflare.AI.Gateway("Gateway", { collectLogs: true });
+
+export class Fast extends AI.Model<Fast>()("fast") {}
+
+export const FastLive = AICloudflare.OpenAIModel(Fast, {
+  model: "gpt-6-luna",
+  gateway: Gateway,
+});
+```
+
+As written, your account's Unified Billing credits pay OpenAI. To use a key of your own, [send it from your Worker](#send-the-key-from-your-worker) with `apiKey: Config.Redacted("OPENAI_API_KEY")`, or [keep it on the gateway](#keep-the-key-on-the-gateway) in a `ProviderKey` whose `providerSlug` is `"openai"`.
+
+## Use OpenAI on Google Cloud
+
+`AIGCP.OpenAIModel` backs a model with one of OpenAI's that Vertex AI hosts, with the same `parameters` as `AIOpenAI.Model`. It needs `@effect/ai-openai` too:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIGCP from "@alchemy.run/ai/GCP";
+
+export class Fast extends AI.Model<Fast>()("fast") {}
+
+export const FastLive = AIGCP.OpenAIModel(Fast, {
+  model: "gpt-6-luna",
+  location: "us", // stay in the United States; "global" when left out
+});
+```
+
+There is no key: the host's service account is granted `roles/aiplatform.user`. Google gives access to these models on application. See [OpenAI on Vertex AI](/gcp/ai/vertex-ai#call-openais-models).
+
+## Use OpenAI on Azure
+
+`AIAzure.OpenAIModel` backs a model with one of OpenAI's deployed on an Azure AI services account, with the same `parameters` as `AIOpenAI.Model`. It needs `@effect/ai-openai` too:
+
+```typescript title="src/models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAzure from "@alchemy.run/ai/Azure";
+import * as Azure from "@alchemy.run/azure";
+
+export const OpenAI = Azure.CognitiveServices.Account("OpenAI");
+
+export class Fast extends AI.Model<Fast>()("fast") {}
+
+export const FastLive = AIAzure.OpenAIModel(Fast, {
+  model: "gpt-6-luna",
+  account: OpenAI,
+});
+```
+
+There is no key: the host's identity is granted a role that can only create responses, on that account alone. Pass `deployment` when the deployment has a name other than the model's. See [Azure OpenAI](/azure/ai/openai#back-an-ai-model-with-it) for how to deploy the model.
+
 ## Say what the LLM can take
 
 A harness plans a conversation around the LLM's limits: how much context it accepts, how long one answer may be, and whether it reads images. Say them on the Layer, beside the LLM they describe:
@@ -318,7 +396,7 @@ A harness may also say how to answer. Pi keeps a thinking level for each convers
 yield* harness.createConversation({ name: "review", thinkingLevel: "high" });
 ```
 
-`AIAnthropic.Model`, each cloud's `AnthropicModel`, `AIAWS.Model` and `AIOpenAI.Model` say it the way their LLM takes it: an effort on newer Claude and OpenAI models, a thinking budget on older Claude ones. What you set in `parameters` wins over the harness.
+`AIAnthropic.Model`, `AIOpenAI.Model`, each cloud's `AnthropicModel` and `OpenAIModel`, and `AIAWS.Model` say it the way their LLM takes it: an effort on newer Claude and OpenAI models, a thinking budget on older Claude ones. What you set in `parameters` wins over the harness.
 
 ## Use another provider
 
