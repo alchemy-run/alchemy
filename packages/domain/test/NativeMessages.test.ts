@@ -123,6 +123,15 @@ it.effect(
             const block = blocks[rule.name] ?? "";
             if (!/ to (fix|prove|reach|run) it: \S| the same code stops it as \S/.test(block))
               say(rule.name, `the text says nothing to do:\n${block}`);
+            // What is said to do is read on its own, so it names the rule it is of.
+            for (const line of block.split("\n"))
+              if (/^ +(to \w+ it|or): .*\bthe rule\b/.test(line))
+                say(rule.name, `it does not name the rule: ${line}`);
+            if (
+              why.fixes.some((fix) => fix.fix === "relax") &&
+              !block.includes(`if the business allows this, ${rule.name} says too much`)
+            )
+              say(rule.name, `it does not name the rule to change:\n${block}`);
             placed(rule.name, why.at);
             placed(rule.name, why.rule);
             for (const fix of why.fixes) if ("at" in fix) placed(rule.name, fix.at);

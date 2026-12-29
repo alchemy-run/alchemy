@@ -158,7 +158,7 @@ pub fn followed(code: &str) -> String {
                 .any(|word| if word.len() < 3 { code == *word } else { code.contains(word) })
         })
         .map_or(
-            "work it out where the event is recorded, keep it in a field of the state, and have the rule read the field",
+            "work it out where the event is recorded, keep it in a field of the state, and read that field here",
             |(_, instead)| instead,
         )
         .to_string()

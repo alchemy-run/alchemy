@@ -1820,11 +1820,11 @@ const placeText = (at: Native.At | undefined): string =>
  * What to change where the last thing to happen is not a command a caller sent, by what the
  * engine marks its step with: a reaction, a view catching up, an order, or time passing.
  */
-const reactText = (step: string): string => {
-  if (step === "") return "start the model where the rule holds, or say it only of what has begun";
+const reactText = (step: string, rule: string): string => {
+  if (step === "") return `start the model where ${rule} holds, or say it only of what has begun`;
   // What an operator runs is written as a command is, with nothing before it.
   if (!/^[↳⇄⟳⏲⏱]/.test(step))
-    return `have ${step.split(" ")[0]} leave what the rule reads as it is, or put right what it changes`;
+    return `have ${step.split(" ")[0]} leave what ${rule} reads as it is, or put right what it changes`;
   const named = step.replace(/^\S+\s*/, "").replace(/( reads |, | hears of | catches up).*$/, "");
   if (step.includes("handling its event again"))
     return `${named} can be given one event twice: have what it sends the second time be refused, or come to the same`;
@@ -1835,7 +1835,7 @@ const reactText = (step: string): string => {
   if (step.startsWith("⟳") || step.includes(" reads "))
     return `what ${named} says can be out of date when it is read: decide from the aggregate's own state, in \`decide\``;
   if (step.startsWith("⏲"))
-    return "it is false once time passes: record what ends it, or have the rule read when";
+    return `${rule} is false once time passes: record what ends it, or have it read when`;
   if (step.startsWith("⏱"))
     return `${named} was scheduled, and lands after other commands: have \`decide\` refuse it where it no longer applies`;
   return `see what each step above did, ${named} last: have the aggregate a reaction sends to refuse in \`decide\` what would leave that`;
@@ -1845,7 +1845,7 @@ const reactText = (step: string): string => {
 const GIVEN = 6;
 
 /** What a rule was false of, and the last step that left it so. */
-const brokenLines = (why: Why): ReadonlyArray<string> => {
+const brokenLines = (why: Why, rule: string): ReadonlyArray<string> => {
   const out: Array<string> = [];
   const after = Object.entries(why.after ?? {});
   if (why.by !== undefined || why.state !== undefined) {
@@ -1861,15 +1861,15 @@ const brokenLines = (why: Why): ReadonlyArray<string> => {
   }
   if (why.rule !== undefined)
     out.push(
-      `        the rule is false of that${placeText(why.rule)}${
+      `        ${rule} is false of that${placeText(why.rule)}${
         why.rule.code === undefined || why.rule.code === "" ? "" : `: ${why.rule.code}`
       }`,
     );
   return out;
 };
 
-/** One thing to do about a rule, as a line. */
-const fixText = (fix: Fix, why: Why): string => {
+/** One thing to do about a rule, as a line that names it: it is read on its own. */
+const fixText = (fix: Fix, why: Why, rule: string): string => {
   switch (fix.fix) {
     case "declare":
       return fix.rule !== undefined
@@ -1880,7 +1880,7 @@ const fixText = (fix: Fix, why: Why): string => {
     case "rewrite":
       return (
         fix.instead ??
-        "work it out where the event is recorded, and keep it in a field of the state the rule reads"
+        `work it out where the event is recorded, and keep it in a field of the state ${rule} reads`
       );
     case "search":
       return fix.option === "depth"
@@ -1891,21 +1891,21 @@ const fixText = (fix: Fix, why: Why): string => {
             : "search further to see whether it breaks: raise `depth` or `limit`, or leave `depth` out"
         : fix.option === "limit"
           ? "search further: raise `limit`"
-          : "name the values that make it with `values`, or a schema's `examples`: or the model can never get there, and the rule is wrong";
+          : `name the values that make it with \`values\`, or a schema's \`examples\`: or the model can never get there, and ${rule} is wrong`;
     case "initial":
-      return `start an instance of ${fix.aggregate} in a state the rule holds of, or say the rule only of the states it is meant for`;
+      return `start an instance of ${fix.aggregate} in a state ${rule} holds of, or say it only of the states it is meant for`;
     case "solver":
-      return "install z3, or say the rule more simply: or accept that it stays checked";
+      return `install z3, or say ${rule} more simply: or accept that it stays checked`;
     case "refuse":
       return `have ${fix.by} refuse ${fix.command} in \`decide\` where it would leave that${placeText(fix.at)}, or have what it records leave another state`;
     case "react":
-      return reactText(fix.step);
+      return reactText(fix.step, rule);
     case "relax":
-      return `if the business allows this, the rule says too much: change the rule${placeText(fix.at)}`;
+      return `if the business allows this, ${rule} says too much: change it${placeText(fix.at)}`;
     case "settle":
       return "nothing is left to react or to land: have a policy or a saga do what is missing, or schedule it";
     case "try":
-      return `send ${fix.command}${fix.input === undefined ? "" : ` with ${fieldsText(fix.input)}`} from that state in a test: it breaks the rule, or the code does something there that the proof does not follow`;
+      return `send ${fix.command}${fix.input === undefined ? "" : ` with ${fieldsText(fix.input)}`} from that state in a test: it breaks ${rule}, or the code does something there that the proof does not follow`;
   }
 };
 
@@ -1921,9 +1921,9 @@ const seenText = (seen: NonNullable<Why["seen"]>): string =>
     .join("; ");
 
 /** Why a rule is not proved or not reached, and what would change that. */
-const whyLines = (why: Why, unproved: string | undefined): ReadonlyArray<string> => {
+const whyLines = (rule: string, why: Why, unproved: string | undefined): ReadonlyArray<string> => {
   const out: Array<string> = [];
-  if (why.reason === "broken") out.push(...brokenLines(why));
+  if (why.reason === "broken") out.push(...brokenLines(why, rule));
   else if (why.reason === "not-inductive" || why.reason === "schema-not-kept") {
     const from = [
       fieldsText(why.state),
@@ -2001,7 +2001,7 @@ const whyLines = (why: Why, unproved: string | undefined): ReadonlyArray<string>
     // With every model reached and the state among none of them, there is nothing further to search.
     // And one that is reached is a thing to try, not to search further for.
     .filter((fix) => !(fix.fix === "search" && fix.option === "depth" && why.reached !== undefined))
-    .map((fix) => fixText(fix, why));
+    .map((fix) => fixText(fix, why, rule));
   if (fixes.length > 0)
     out.push(
       `        ${
@@ -2072,7 +2072,7 @@ const renderModel = (report: Report): string => {
             : `      not sent to the real model: ${rule.real.why}`,
       );
     if (rule.standing === "broken" && rule.why !== undefined)
-      out.push(...whyLines(rule.why, undefined));
+      out.push(...whyLines(rule.name, rule.why, undefined));
     // A rule proved with rules nobody declared names them, as source to declare.
     if (rule.standing === "proved") out.push(...inferredLines(inferred));
     // A rule searched for and not broken says why no proof was had of it, and one the
@@ -2088,7 +2088,7 @@ const renderModel = (report: Report): string => {
       if (stop !== undefined && first === undefined) stops.set(stop, rule.name);
       if (first !== undefined)
         out.push(`      the same code stops it as ${first}: change that first${placeText(at)}`);
-      else if (rule.why !== undefined) out.push(...whyLines(rule.why, rule.unproved));
+      else if (rule.why !== undefined) out.push(...whyLines(rule.name, rule.why, rule.unproved));
       else if (rule.unproved !== undefined)
         out.push(...rule.unproved.split("\n").map((line) => `      ${line}`));
     }

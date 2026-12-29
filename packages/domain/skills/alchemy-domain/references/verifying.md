@@ -77,9 +77,9 @@ More: [Verifying a model: Refine the model from its report](https://alchemy.run/
           Seat seat-1: {"booked":true}
           Ticket ticket-1: {"seat":"seat-1"}
           Ticket ticket-2: {"seat":"seat-1"}
-        the rule is false of that (Tickets.model.ts:77)
+        Tickets.OneTicketPerSeat is false of that (Tickets.model.ts:77)
         to fix it: Issue can be given one event twice: have what it sends the second time be refused, or come to the same
-        or: if the business allows this, the rule says too much: change the rule (Tickets.model.ts:77)
+        or: if the business allows this, Tickets.OneTicketPerSeat says too much: change it (Tickets.model.ts:77)
 ```
 
 `rule.trace` is the shortest sequence that breaks it, with what reacted (`↳`). `rule.why` says the rest: `after` is what was left, `state` what the last command found, `by` which command it was, `rule` where the rule is written, and `fixes` where to change it. Start at `why.fixes[0]`: `refuse` names the `decide` to change, `react` the reaction, and `settle` says a step is missing. `relax` is the other choice, and only the business can make it.
