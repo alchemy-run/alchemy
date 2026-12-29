@@ -35,12 +35,12 @@ export class NameTag extends Domain.Command("NameTag", {
   rejects: [],
 }) {}
 
-/** A tag whose handler writes a text out of another: a search runs it, and a proof does not. */
+/** A tag whose rule divides, which rounds: a search runs it, and a proof does not. */
 export class Tag extends Domain.Aggregate("Tag", {
   id: Schema.String,
   state: Schema.Struct({ name: Schema.String }),
   initial: { name: "" },
-  invariants: { NeverLong: (tag) => tag.name.length < 40 },
+  invariants: { NeverLong: (tag) => tag.name.length / 2 < 20 },
   commands: [NameTag],
   keyOf: (cmd) => cmd.id,
   decide: { NameTag: (_tag, cmd) => [Named.make({ name: `${cmd.name}.` })] },

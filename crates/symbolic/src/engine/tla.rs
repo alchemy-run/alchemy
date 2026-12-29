@@ -648,7 +648,7 @@ enum Shape {
 
 fn shape_of(ty: &Type) -> Option<Shape> {
     Some(match ty {
-        Type::String => Shape::Text,
+        Type::String { .. } => Shape::Text,
         Type::Bool => Shape::Truth,
         Type::Num { .. } => Shape::Number,
         Type::Lit { value } => match value {
@@ -794,13 +794,13 @@ fn term(text: &str) -> Option<String> {
                     match chars.next()? {
                         '"' if chars.peek() == Some(&'"') => {
                             chars.next();
-                            inner.push('"');
+                            inner.push_str("\"\"");
                         }
                         '"' => break,
                         other => inner.push(other),
                     }
                 }
-                tokens.push(quoted(&inner));
+                tokens.push(quoted(&crate::prove::untext(&inner)));
             }
             other => {
                 let mut atom = other.to_string();
@@ -1029,6 +1029,7 @@ impl Engine for Tla {
             not_run: Vec::new(),
             assumed: Vec::new(),
             refuted: Vec::new(),
+            alone: Default::default(),
             watched: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
