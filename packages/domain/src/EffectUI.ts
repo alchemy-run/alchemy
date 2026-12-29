@@ -71,14 +71,41 @@ export type Success<C extends DomainCommand.Any> = Readonly<{
  * command made with `consistency: "strong"`, means the command committed at `receipt` and a view
  * did not apply it in time.
  */
-export type Failure<C extends DomainCommand.Any, Strong extends boolean = false> =
-  | Readonly<{ _tag: "Rejected"; commandId: string; rejection: Rejection<C> }>
-  | Readonly<{ _tag: "Denied"; commandId: string; error: Denial<C> }>
-  | Readonly<{ _tag: "Reused"; commandId: string }>
-  | Readonly<{ _tag: "Unknown"; commandId: string }>
-  | (Strong extends true
-      ? Readonly<{ _tag: "TimedOut"; commandId: string; receipt: Receipt }>
-      : never);
+export type Failure<C extends DomainCommand.Any, Strong extends boolean = false> = FailureSchema<
+  C,
+  Strong
+>["Type"];
+
+type FailureCases<C extends DomainCommand.Any> = readonly [
+  Schema.TaggedStruct<
+    "Rejected",
+    { readonly commandId: Schema.String; readonly rejection: Schema.Codec<Rejection<C>, unknown> }
+  >,
+  Schema.TaggedStruct<
+    "Denied",
+    { readonly commandId: Schema.String; readonly error: Schema.Codec<Denial<C>, unknown> }
+  >,
+  Schema.TaggedStruct<"Reused", { readonly commandId: Schema.String }>,
+  Schema.TaggedStruct<"Unknown", { readonly commandId: Schema.String }>,
+];
+
+type TimedOutCase = Schema.TaggedStruct<
+  "TimedOut",
+  { readonly commandId: Schema.String; readonly receipt: Schema.Codec<Receipt, unknown> }
+>;
+
+/**
+ * The Schema of a command's {@link Failure}, as its Command service's `error`: a tagged union,
+ * so a test or a view builds a failure with `error.cases.Rejected.make(...)`, and tells them
+ * apart with `error.guards` or `error.match`.
+ */
+export type FailureSchema<
+  C extends DomainCommand.Any,
+  Strong extends boolean = false,
+> = Schema.toTaggedUnion<
+  "_tag",
+  Strong extends true ? readonly [...FailureCases<C>, TimedOutCase] : FailureCases<C>
+>;
 
 type QueryRejection<Q extends DomainQuery.Any> = Aggregate.InstanceOf<
   NonNullable<Q["definition"]["rejects"]>[number]
@@ -139,7 +166,7 @@ export type CommandOf<
   CommandArgs<C>,
   Schema.Codec<Success<C>, unknown>,
   false,
-  Schema.Codec<Failure<C, Strong>, unknown>
+  FailureSchema<C, Strong>
 >;
 
 type IsPaged<Q extends DomainQuery.Any> =
@@ -541,7 +568,7 @@ const commandService = (
       ...(strong
         ? [Schema.TaggedStruct("TimedOut", { commandId: Schema.String, receipt: Receipt })]
         : []),
-    ]),
+    ]).pipe(Schema.toTaggedUnion("_tag")),
     invalidates: (args: any) =>
       invalidates === undefined ? defaults() : invalidates(args, queries()),
     ...(optimistic === undefined ? {} : { optimistic: (args: any) => optimistic(args, queries()) }),

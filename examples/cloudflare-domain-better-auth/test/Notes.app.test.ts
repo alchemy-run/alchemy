@@ -61,7 +61,13 @@ describe("Notebook", () => {
       s.loaded("notes", notes())
         .type(note, "not mine")
         .click(HtmlLocator.role("button", { name: "Save" }))
-        .fail(NotesUI.WriteNote, { _tag: "Rejected", commandId: "c-1", rejection: new NotYours() })
+        .fail(
+          NotesUI.WriteNote,
+          NotesUI.WriteNote.error.cases.Rejected.make({
+            commandId: "c-1",
+            rejection: new NotYours(),
+          }),
+        )
         .expect(HtmlLocator.role("alert"))
         .toHaveText("Rejected");
     }),
