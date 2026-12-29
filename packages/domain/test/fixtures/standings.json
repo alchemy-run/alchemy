@@ -60,6 +60,20 @@
       "Sign is given no event after 3 that were recorded later: a search tries every order of the last 3, and a platform keeps the order of each instance alone"
     ]
   },
+  "Awning.Awnings": {
+    "EveryAwningHasAShade": "broken",
+    "EveryAwningHasWear": "proved",
+    "AnAwningMeansAStreet": "broken",
+    "AShadeIsAsFarOut": "proved",
+    "NoShadeIsPastIn": "proved",
+    "NoWearIsBelowNothing": "proved",
+    "NeverSixTooMany": "broken",
+    "Awning.NeverPastIn": "proved",
+    "models reached": 209,
+    "taken for granted": [
+      "no instance of Awning records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Basket.Baskets": {
     "Basket.CountIsNotBelowNothing": "proved",
     "Basket.EveryItemIsAbove": "proved",
