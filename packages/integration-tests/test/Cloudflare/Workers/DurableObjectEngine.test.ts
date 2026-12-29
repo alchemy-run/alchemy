@@ -139,6 +139,14 @@ const makeExecution = Effect.fn(function* (
       Effect.flatMap(WorkflowEngine.WorkflowEngine, (engine) =>
         engine.interruptUnsafe(Once, executionId),
       ).pipe(Effect.provide(context)),
+    /** The engine's tables the object has. */
+    tables: () =>
+      fixture.db
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'workflow_%' ORDER BY name",
+        )
+        .all()
+        .map(({ name }) => name),
     /** The pending run job, if any: with none pending there is no table of jobs either. */
     pendingRun: Effect.sync(() =>
       fixture.db
@@ -162,6 +170,16 @@ const makeExecution = Effect.fn(function* (
   };
 });
 
+/** The tables engines before the journal was dropped created in every object. */
+const EARLIER_TABLES = `
+CREATE TABLE workflow_execution (id INTEGER PRIMARY KEY CHECK (id = 1), execution_id TEXT NOT NULL, payload TEXT NOT NULL, parent TEXT, interrupted INTEGER NOT NULL DEFAULT 0, result TEXT);
+CREATE TABLE workflow_activity (key TEXT PRIMARY KEY, exit TEXT NOT NULL);
+CREATE TABLE workflow_deferred (name TEXT PRIMARY KEY, exit TEXT NOT NULL);
+CREATE TABLE workflow_clock (name TEXT PRIMARY KEY, deferred TEXT NOT NULL, due INTEGER NOT NULL);
+CREATE TABLE workflow_progress (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL);
+CREATE TABLE workflow_ran (id INTEGER PRIMARY KEY CHECK (id = 1));
+`;
+
 describe(
   "Durable Object workflow engine",
   { tags: ["unit", "local", "provider:cloudflare", "provider:cloudflare:worker"] },
@@ -181,7 +199,7 @@ describe(
         expect(Exit.isFailure(failed)).toBe(true);
         db.exec("DROP TRIGGER fail_first_wake");
         // The failed start committed nothing.
-        expect(db.query("SELECT * FROM workflow_execution").all()).toEqual([]);
+        expect(execution.tables()).toEqual([]);
 
         yield* execution.restart;
         const executionId = yield* execution.start("a");
@@ -200,6 +218,8 @@ describe(
         // What an engine that committed the execution before scheduling its
         // first run left behind when that schedule failed.
         const executionId = yield* Once.executionId({ id: "b", wait: false });
+        execution.fixture.db.exec(EARLIER_TABLES);
+        yield* execution.restart;
         execution.fixture.db
           .query("INSERT INTO workflow_execution (id, execution_id, payload) VALUES (1, ?, ?)")
           .run(executionId, JSON.stringify({ id: "b", wait: false }));
@@ -211,6 +231,50 @@ describe(
           Option.some(new Workflow.Complete({ exit: Exit.succeed("hello b") })),
         );
         expect(execution.activities).toEqual(["b"]);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("an execution keeps its journal while it runs, and only its result after", () =>
+      Effect.gen(function* () {
+        const execution = yield* makeExecution();
+        const id = yield* Once.executionId({ id: "k", wait: true });
+        // Asking about an execution that never started stores nothing.
+        yield* execution.poll(id);
+        yield* execution.interruptUnsafe(id);
+        expect(execution.tables()).toEqual([]);
+
+        yield* execution.start("k", true);
+        yield* execution.drain;
+        expect(execution.tables()).toContain("workflow_activity");
+        yield* execution.interruptUnsafe(id);
+        yield* execution.restart;
+        expect(execution.tables()).toEqual(["workflow_execution"]);
+
+        const finishes = yield* makeExecution();
+        const finished = yield* finishes.start("l");
+        yield* finishes.drain;
+        expect(finishes.tables()).toEqual(["workflow_execution"]);
+        expect(yield* finishes.poll(finished)).toEqual(
+          Option.some(new Workflow.Complete({ exit: Exit.succeed("hello l") })),
+        );
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
+    it.effect("an execution an earlier engine finished gives up its journal", () =>
+      Effect.gen(function* () {
+        const earlier = yield* makeExecution();
+        const id = yield* earlier.start("m");
+        yield* earlier.drain;
+        earlier.fixture.db.exec(
+          EARLIER_TABLES.replaceAll("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"),
+        );
+        yield* earlier.restart;
+        expect(earlier.tables()).toEqual(["workflow_execution"]);
+        yield* earlier.start("m");
+        expect(earlier.activities).toEqual(["m"]);
+        expect(yield* earlier.poll(id)).toEqual(
+          Option.some(new Workflow.Complete({ exit: Exit.succeed("hello m") })),
+        );
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );
 

@@ -319,7 +319,8 @@ const currentExecution = (operation: string) =>
     ),
   );
 
-const SCHEMA = `
+/** The one row an execution keeps for good: its payload, and its result once it has one. */
+const EXECUTION = `
 CREATE TABLE IF NOT EXISTS workflow_execution (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   execution_id TEXT NOT NULL,
@@ -328,19 +329,34 @@ CREATE TABLE IF NOT EXISTS workflow_execution (
   interrupted INTEGER NOT NULL DEFAULT 0,
   result TEXT
 );
-CREATE TABLE IF NOT EXISTS workflow_activity (key TEXT PRIMARY KEY, exit TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS workflow_deferred (name TEXT PRIMARY KEY, exit TEXT NOT NULL);
+`;
+
+/**
+ * What a run replays from. Only an execution under way has it: SQLite gives
+ * each table a page of its own, 4 KB even when it is empty.
+ */
+const JOURNAL = `
+CREATE TABLE IF NOT EXISTS workflow_activity (key TEXT PRIMARY KEY, exit TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS workflow_deferred (name TEXT PRIMARY KEY, exit TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS workflow_clock (
   name TEXT PRIMARY KEY,
   deferred TEXT NOT NULL,
   due INTEGER NOT NULL
-);
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS workflow_progress (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   seq INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workflow_ran (id INTEGER PRIMARY KEY CHECK (id = 1));
 `;
+
+const JOURNAL_TABLES = [
+  "workflow_activity",
+  "workflow_deferred",
+  "workflow_progress",
+  "workflow_ran",
+  "workflow_clock",
+] as const;
 
 interface ExecutionRow {
   readonly execution_id: string;
@@ -374,12 +390,37 @@ const executionObject = <State>(
           Effect.flatMap((cursor) => cursor.toArray()),
           Effect.provide(context),
         );
-      yield* query(SCHEMA);
-
-      const readExecution = Effect.map(
-        query<ExecutionRow>("SELECT * FROM workflow_execution"),
-        (rows) => rows[0],
+      const hasTables = Effect.map(
+        query(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workflow_execution'",
+        ),
+        (rows) => rows.length > 0,
       );
+      /**
+       * Whether the tables are there: an object only asked about has none.
+       * Read again when a transaction, which may have created them, fails.
+       */
+      let opened = yield* hasTables;
+      /** Create what an execution under way needs. Call in the transaction that writes to it. */
+      const open = Effect.suspend(() => {
+        opened = true;
+        return query(`${EXECUTION}${JOURNAL}`);
+      });
+
+      const readExecution = Effect.suspend(() =>
+        opened
+          ? Effect.map(
+              query<ExecutionRow>("SELECT * FROM workflow_execution"),
+              (rows): ExecutionRow | undefined => rows[0],
+            )
+          : Effect.undefined,
+      );
+      /** Drop the journal of an execution that has its result: nothing replays it again. */
+      const dropJournal = query(
+        JOURNAL_TABLES.map((table) => `DROP TABLE IF EXISTS ${table};`).join("\n"),
+      );
+      // One stopped while it ran, or that finished on an earlier release.
+      if ((yield* readExecution)?.result != null) yield* dropJournal;
 
       // A wake-up scheduled from inside a callback inherits that callback's
       // retry budget unless it reports progress. Each new journal entry that
@@ -393,7 +434,15 @@ const executionObject = <State>(
         (rows) => rows[0]!.seq,
       );
       const transaction = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
-        state.storage.transaction(effect).pipe(Effect.orDie, Effect.provide(context));
+        state.storage.transaction(effect).pipe(
+          Effect.onError(() =>
+            Effect.map(hasTables, (has) => {
+              opened = has;
+            }),
+          ),
+          Effect.orDie,
+          Effect.provide(context),
+        );
 
       // Every wake-up (a start, a completed deferred, a fired clock, an
       // interrupt) records what changed and schedules this one job. Jobs run
@@ -407,6 +456,9 @@ const executionObject = <State>(
       const complete = (deferredName: string, exit: string) =>
         transaction(
           Effect.gen(function* () {
+            // It has its result: nothing waits for this any more.
+            if ((yield* readExecution)?.result != null) return;
+            yield* open;
             const inserted = yield* query(
               "INSERT OR IGNORE INTO workflow_deferred (name, exit) VALUES (?, ?) RETURNING name",
               deferredName,
@@ -515,6 +567,7 @@ const executionObject = <State>(
         if (result._tag === "Suspended") return;
         yield* storeResult(yield* encodeResult(workflow, result.exit));
         if (row.parent !== null) yield* resumeParent(registration, JSON.parse(row.parent));
+        yield* dropJournal;
       });
 
       const result = Effect.map(readExecution, (row) => row?.result ?? null);
@@ -530,6 +583,7 @@ const executionObject = <State>(
                 Effect.gen(function* () {
                   const existing = yield* readExecution;
                   if (existing === undefined) {
+                    yield* open;
                     yield* query(
                       "INSERT INTO workflow_execution (id, execution_id, payload, parent) VALUES (1, ?, ?, ?)",
                       executionId,
@@ -566,15 +620,17 @@ const executionObject = <State>(
         // The next run replays with the instance marked interrupted, which
         // fails the workflow and runs its compensations.
         interrupt: () =>
-          query("UPDATE workflow_execution SET interrupted = 1").pipe(
-            Effect.andThen(wake()),
-            transaction,
-            reportDefects,
-          ),
+          Effect.gen(function* () {
+            // Never started: there is nothing to interrupt.
+            if ((yield* readExecution) === undefined) return;
+            yield* query("UPDATE workflow_execution SET interrupted = 1");
+            yield* wake();
+          }).pipe(transaction, reportDefects),
         // Stop without running compensations.
         interruptUnsafe: () =>
           reportDefects(
             Effect.gen(function* () {
+              if ((yield* readExecution) === undefined) return;
               yield* runs.cancel(RUN).pipe(Effect.orDie, Effect.provide(context));
               yield* query("UPDATE workflow_execution SET interrupted = 1 WHERE result IS NULL");
               yield* storeResult(yield* encodeResult(registration.workflow, Exit.interrupt()));
