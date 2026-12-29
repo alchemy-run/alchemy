@@ -415,7 +415,8 @@ export const decisionRow = Effect.fn(function* (
       fits = worse(fits, short);
       accepted ||= undefined;
     }
-    if (taken._tag === "Stopped") {
+    // A path no input takes says nothing of the code, as for a command's.
+    if (taken._tag === "Stopped" && (yield* Solve.solve(solver, run, "false"))._tag !== "Unsat") {
       const unread = notRead(taken.error);
       all(unread);
       fits = worse(fits, unread);

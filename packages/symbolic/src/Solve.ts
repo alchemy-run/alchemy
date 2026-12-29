@@ -205,9 +205,20 @@ export const solve = Effect.fn(function* (
     }),
   ];
 
+  // The solver knows nothing of a check it is not told of, a pattern for one: values the real
+  // code takes are asked for, where there are any that will do.
+  const allowed = [...run.allowed].flatMap(([term, values]) =>
+    values.length === 0
+      ? []
+      : [`(or false ${values.map((value) => `(= ${term} ${value})`).join(" ")})`],
+  );
   for (let round = 0; round < 8; round++) {
     const answer = yield* ask([]);
     if (answer._tag !== "Sat") return answer;
+    if (allowed.length > 0 && round === 0) {
+      const taken = yield* ask(allowed);
+      if (taken._tag === "Sat" && real(taken.model).every((p) => p.agrees)) return taken;
+    }
     const points = real(answer.model);
     if (points.every((p) => p.agrees)) return answer;
     // Same arguments, with the functions' real values: often still a counterexample.

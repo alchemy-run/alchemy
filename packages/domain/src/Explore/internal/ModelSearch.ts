@@ -651,10 +651,28 @@ interface Call {
   readonly call: string;
   readonly op: unknown;
   readonly answer: V;
+  /** The schema the answer was picked from. */
+  readonly schema: unknown;
   readonly failed: boolean;
   readonly again: boolean;
   readonly step: string | undefined;
 }
+
+/**
+ * What an external system answers with, of the fields the solver picked: an instance, where its
+ * schema is a class, such as a rejection. The real system is held to answering with one.
+ */
+const answered = (schema: unknown, value: unknown): unknown => {
+  const made = schema as { readonly fields?: unknown; new (fields: unknown): unknown };
+  // A class's own type says nothing of its fields: a struct's is the fields.
+  if (made.fields === undefined || Symbolic.typeOf(schema)?._tag !== "Declaration") return value;
+  const { _tag: _, ...fields } = value as Readonly<Record<string, unknown>>;
+  // One a check that is not read refuses is given as it is, for the stub's own check to refuse.
+  return Result.getOrElse(
+    Result.try(() => new made(fields)),
+    () => value,
+  );
+};
 
 /** A saga's run to go on with: one just started, or one whose signal came. */
 interface Resume {
@@ -741,7 +759,11 @@ const wholes = new WeakMap<Story, Story>();
 export const whole = (story: Story): Story => wholes.get(story) ?? story;
 
 /** The real code does something else than the explorer read. */
-class Disagreement extends Data.TaggedError("Disagreement")<{ readonly reason: string }> {}
+class Disagreement extends Data.TaggedError("Disagreement")<{
+  readonly reason: string;
+  /** The code was never run: a check that is not read refuses what the solver picked. */
+  readonly refused?: boolean;
+}> {}
 
 /** A policy's handler has code the explorer cannot read: the search starts over without it. */
 class PolicyUnread extends Data.TaggedError("PolicyUnread")<{
@@ -2339,6 +2361,7 @@ const searchWith = Effect.fn(function* (
         call,
         op: (cls as unknown as Readonly<Record<string, unknown>>)[op],
         answer: value,
+        schema,
         failed: picked !== 0,
         again: scopeOf()?.again === true,
         step: scopeOf()?.step,
@@ -3575,7 +3598,10 @@ const searchWith = Effect.fn(function* (
           by: call.by,
           call: call.call,
           op: call.op,
-          answer: "value" in built ? built.value : "an answer the explorer cannot show",
+          answer:
+            "value" in built
+              ? answered(call.schema, built.value)
+              : "an answer the explorer cannot show",
           failed: call.failed,
           again: call.again,
           step: call.step,
@@ -3595,6 +3621,9 @@ const searchWith = Effect.fn(function* (
           catch: (cause) =>
             new Disagreement({
               reason: `${tag} refuses the solver's input ${Symbolic.show(fields)}: ${String(cause)}`,
+              refused: Object.entries((cls as unknown as { readonly fields: object }).fields).some(
+                ([name, schema]) => Symbolic.unread(schema, name).length > 0,
+              ),
             }),
         });
         let context = Context.empty() as Context.Context<unknown>;
@@ -4026,7 +4055,7 @@ const searchWith = Effect.fn(function* (
       }).pipe(
         Effect.catchTag("Disagreement", (error) =>
           Effect.sync(() => {
-            disagreements.add(error.reason);
+            if (error.refused !== true) disagreements.add(error.reason);
             return undefined;
           }),
         ),

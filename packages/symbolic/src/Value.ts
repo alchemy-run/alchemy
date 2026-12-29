@@ -465,6 +465,11 @@ export class Run {
   readonly settled = new WeakMap<object, V>();
   /** The lists tried only up to a length, by name: longer ones were not looked at. */
   readonly bounds = new Map<string, number>();
+  /**
+   * Values the schema of a constant allows, by the constant, where it holds the constant to a
+   * check the solver is not told of: ones the real code takes.
+   */
+  readonly allowed = new Map<string, ReadonlyArray<string>>();
   /** The constants that are a `bigint`: they have no largest value. */
   readonly bigs = new Set<string>();
   /**
@@ -519,6 +524,7 @@ export class Run {
     for (const [name, list] of this.lists) next.lists.set(name, list);
     for (const [name, bound] of this.bounds) next.bounds.set(name, bound);
     for (const name of this.bigs) next.bigs.add(name);
+    for (const [name, values] of this.allowed) next.allowed.set(name, values);
     next.orders.push(...this.orders);
     for (const [key, test] of this.tests) next.tests.set(key, test);
     for (const [condition, taken] of this.decided) next.decided.set(condition, taken);

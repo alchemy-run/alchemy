@@ -1959,7 +1959,10 @@ export const makeUnsafe = (
           return {
             _tag: "Native",
             name: `${value.name}.make`,
-            call: ([made = Value.undef]) => Effect.as(refuses([[made, ast]]), made),
+            call: ([given = Value.undef], at: Site) =>
+              filled(given, ast, at).pipe(
+                Effect.flatMap((made) => Effect.as(refuses([[made, ast]]), made)),
+              ),
           };
         }
         return (
@@ -2674,6 +2677,85 @@ export const makeUnsafe = (
       errorNames.set(error, "Error");
       return yield* new Value.Rejected({ rejection: error, defect: true });
     });
+
+  /** Whether a schema's `make` fills in something, in any part of a value of it that is read. */
+  const fills = (ast: SchemaAST.AST, seen: Set<SchemaAST.AST> = new Set()): boolean => {
+    if (seen.has(ast)) return false;
+    seen.add(ast);
+    switch (ast._tag) {
+      case "Objects":
+        return ast.propertySignatures.some(
+          ({ type }) => type.context?.constructorDefault !== undefined || fills(type, seen),
+        );
+      case "Arrays":
+        return [...ast.elements, ...ast.rest].some((item) => fills(item, seen));
+      case "Union":
+        return ast.types.some((member) => fills(member, seen));
+      default:
+        return false;
+    }
+  };
+
+  /** What a schema gives a field that is left out: `Schema.withConstructorDefault`, or its tag. */
+  const leftOut: (ast: SchemaAST.AST, key: string, site: Site) => Eval<V | undefined> =
+    Effect.fnUntraced(function* (ast: SchemaAST.AST, key: string, site: Site) {
+      const given = ast.context?.constructorDefault;
+      if (given === undefined) return undefined;
+      // One that is there already is what it is. Any other is worked out each time: a clock's.
+      const value =
+        Exit.isExit(given) && Exit.isSuccess(given) ? Known.known(given.value, key) : undefined;
+      return (
+        value ??
+        (yield* fail(site, `leaves out ${key}, which its schema works out each time it is made`))
+      );
+    });
+
+  /** What `make` leaves of what it is given: each field left out has what its schema gives it. */
+  const filled: (given: V, ast: SchemaAST.AST, site: Site) => Eval<V> = Effect.fnUntraced(
+    function* (given: V, ast: SchemaAST.AST, site: Site) {
+      if (!fills(ast)) return given;
+      if (ast._tag === "Arrays" && given._tag === "Arr") {
+        const items: Array<V> = [];
+        for (const [index, item] of given.items.entries()) {
+          const of = ast.elements[index] ?? ast.rest[0];
+          items.push(of === undefined ? item : yield* filled(item, of, site));
+        }
+        return { ...given, items };
+      }
+      // An instance of a class is made already.
+      if (given._tag !== "Obj" || given.brand !== undefined) return given;
+      if (ast._tag === "Union") {
+        // One of several kinds: the one its literals say it is.
+        const could = ast.types.filter(
+          (member) =>
+            member._tag === "Objects" &&
+            member.propertySignatures.every(({ name, type }) => {
+              const held = given.fields[String(name)];
+              return (
+                held === undefined ||
+                held._tag === "Undef" ||
+                type._tag !== "Literal" ||
+                Symbolic.fits(held, type, current.run) !== "false"
+              );
+            }),
+        );
+        if (could.length === 1) return yield* filled(given, could[0]!, site);
+        return could.some((member) => fills(member))
+          ? yield* fail(site, "makes a value that could be more than one of what its schema is of")
+          : given;
+      }
+      if (ast._tag !== "Objects") return given;
+      const fields: Record<string, V> = { ...given.fields };
+      for (const { name, type } of ast.propertySignatures) {
+        const key = String(name);
+        const held = fields[key];
+        const made =
+          held === undefined || held._tag === "Undef" ? yield* leftOut(type, key, site) : held;
+        if (made !== undefined) fields[key] = yield* filled(made, type, site);
+      }
+      return Value.obj(fields, given.brand);
+    },
+  );
 
   /** An instance of a class of `effect/Data` or `effect/Schema`: its fields, and its tag. */
   const constructData = (

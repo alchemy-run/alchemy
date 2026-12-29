@@ -1,5 +1,6 @@
 import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
 import type * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Solve from "@alchemy.run/symbolic/Solve";
 import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
 import * as Value from "@alchemy.run/symbolic/Value";
 import * as DateTime from "effect/DateTime";
@@ -240,7 +241,11 @@ const atStart = Effect.fn(function* (
     ).pipe(Effect.result);
     prefix = Value.nextPrefix(run.taken);
     if (Result.isFailure(condition)) {
-      if (condition.failure._tag === "NotTranslated")
+      // A path no input takes says nothing of the code: what stopped the prover there is never met.
+      if (
+        condition.failure._tag === "NotTranslated" &&
+        (yield* Solve.solve(solver, run, "false"))._tag !== "Unsat"
+      )
         note(tally, Induction.notRead(condition.failure), by);
       continue;
     }
@@ -345,7 +350,8 @@ const acrossCommand = Effect.fn(function* (
     );
     prefix = Value.nextPrefix(run.taken);
     if (run.bounds.size > 0) note(tally, Induction.within({ _tag: "Proved" }, run), by);
-    if (taken._tag === "Stopped") note(tally, Induction.notRead(taken.error), by);
+    if (taken._tag === "Stopped" && (yield* Solve.solve(solver, run, "false"))._tag !== "Unsat")
+      note(tally, Induction.notRead(taken.error), by);
     if (taken._tag !== "Ran" || !taken.made) continue;
     const { assumption, stepped, condition } = taken.made;
     const on = Object.fromEntries(names.map((other, index) => [other, index]));
@@ -422,7 +428,8 @@ const acrossDecision = Effect.fn(function* (
         Rejected: () => Effect.succeed({ _tag: "Infeasible" } as const),
       }),
     );
-    if (stepped._tag === "Stopped") note(tally, Induction.notRead(stepped.error), by);
+    if (stepped._tag === "Stopped" && (yield* Solve.solve(solver, run, "false"))._tag !== "Unsat")
+      note(tally, Induction.notRead(stepped.error), by);
     if (stepped._tag !== "Ran" || stepped.step.applied._tag !== "Changed") {
       prefix = Value.nextPrefix(run.taken);
       if (run.bounds.size > 0) note(tally, Induction.within({ _tag: "Proved" }, run), by);
@@ -506,7 +513,8 @@ const acrossDecision = Effect.fn(function* (
     );
     prefix = Value.nextPrefix(run.taken);
     if (run.bounds.size > 0) note(tally, Induction.within({ _tag: "Proved" }, run), by);
-    if (prepared._tag === "Stopped") note(tally, Induction.notRead(prepared.error), by);
+    if (prepared._tag === "Stopped" && (yield* Solve.solve(solver, run, "false"))._tag !== "Unsat")
+      note(tally, Induction.notRead(prepared.error), by);
     if (prepared._tag !== "Ran") continue;
     for (const check of checks) {
       const verdict = yield* Check.checkDecision(

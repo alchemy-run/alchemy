@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import * as Brands from "./Brands.ts";
 import * as Compare from "./Compare.ts";
+import { valuesOf } from "./Sample.ts";
 import type { Sort, Term } from "./Smt.ts";
 import * as Smt from "./Smt.ts";
 import type { Brand, Run, V } from "./Value.ts";
@@ -597,6 +598,21 @@ const listOf = (elements: ReadonlyArray<SchemaAST.AST>, rest: ReadonlyArray<Sche
 export const typeOf = (schema: unknown): SchemaAST.AST | undefined =>
   Schema.isSchema(schema) ? Schema.toType(schema).ast : undefined;
 
+/** Values the real code takes for a constant held to a check the solver is not told of. */
+const allowing = (ast: SchemaAST.AST, checks: Checks, term: Term, run: Run): void => {
+  if (checks.unread.length === 0 || run.allowed.has(term.text)) return;
+  run.allowed.set(
+    term.text,
+    valuesOf(ast).flatMap((value) =>
+      typeof value === "string"
+        ? [Smt.string(value).text]
+        : typeof value === "bigint" || typeof value === "number"
+          ? [literal(term.sort, value)]
+          : [],
+    ),
+  );
+};
+
 /**
  * Every value a schema allows, as one symbolic value: an input constant per
  * leaf, with the schema's bounds assumed. A union is a choice the run makes.
@@ -605,14 +621,17 @@ export const symbolic = (ast: SchemaAST.AST, name: string, run: Run, brand?: Bra
   switch (ast._tag) {
     case "String":
     case "TemplateLiteral": {
+      const checks = checksOf(ast);
       const term = run.constant(name, "String");
-      for (const formula of checkFormulas(checksOf(ast), "String", term.text)) run.assume(formula);
+      for (const formula of checkFormulas(checks, "String", term.text)) run.assume(formula);
+      allowing(ast, checks, term, run);
       return { _tag: "Term", term };
     }
     case "Number": {
       const checks = checksOf(ast);
       const term = run.constant(name, checks.integer ? "Int" : "Real");
       for (const formula of checkFormulas(checks, term.sort, term.text)) run.assume(formula);
+      allowing(ast, checks, term, run);
       return { _tag: "Term", term };
     }
     case "BigInt": {
@@ -934,6 +953,8 @@ const sample = (ast: SchemaAST.AST): V | undefined => {
   switch (ast._tag) {
     case "String": {
       const checks = checksOf(ast);
+      const [made] = checks.unread.length > 0 ? valuesOf(ast) : [];
+      if (typeof made === "string") return Value.str(made);
       return Value.str("a".repeat(checks.minLength));
     }
     case "Number": {

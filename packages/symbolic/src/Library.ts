@@ -2612,6 +2612,21 @@ export const make = (host: Host) => {
     }
   };
 
+  /** The tag of a case as its schema says it: one told by a number is that number. */
+  const literalTag = (
+    union: { readonly tag: string; readonly cases: Readonly<Record<string, unknown>> },
+    tag: string,
+  ): V => {
+    const ast = Symbolic.typeOf(union.cases[tag]);
+    const type =
+      ast?._tag === "Objects"
+        ? ast.propertySignatures.find(({ name }) => name === union.tag)?.type
+        : undefined;
+    return type?._tag === "Literal" && typeof type.literal === "number"
+      ? Value.num(type.literal)
+      : Value.str(tag);
+  };
+
   /**
    * `Status.guards`, `Status.isAnyOf`, `Status.match` and `Status.matchOrElse`
    * of a tagged union: each reads the value's tag, and a guard also asks that
@@ -2627,7 +2642,7 @@ export const make = (host: Host) => {
       value._tag !== "Obj" || (value.brand !== undefined && Brands.SEALED.has(value.brand.kind))
         ? Effect.succeed(false)
         : host
-            .equal(value.fields[union.tag] ?? Value.undef, Value.str(tag), site)
+            .equal(value.fields[union.tag] ?? Value.undef, literalTag(union, tag), site)
             .pipe(Effect.flatMap((equal) => host.truth(equal, site)));
     /** The case's handler, called with the value: the first case whose tag the value has. */
     const matching: (
@@ -2660,9 +2675,23 @@ export const make = (host: Host) => {
               tag,
               native(`${name}.guards.${tag}`, ([value], site) => {
                 const ast = Symbolic.typeOf(member);
-                return seen(value) && ast
-                  ? Effect.succeed(Compare.fromTruth(Symbolic.fits(value, ast, host.current.run)))
-                  : wrongArguments(site, `${name}.guards.${tag}`);
+                if (!seen(value) || !ast) return wrongArguments(site, `${name}.guards.${tag}`);
+                const formula = Symbolic.fits(value, ast, host.current.run);
+                // It says no where the value cannot be one, and yes only where every check of
+                // the case is one the prover reads: any other is the real guard's to answer.
+                if (formula === "false" || Symbolic.exact(ast))
+                  return Effect.succeed(Compare.fromTruth(formula));
+                const known = Known.real(value);
+                return known
+                  ? Effect.succeed(
+                      Value.bool(Schema.is(member as Schema.Schema<unknown>)(known.value)),
+                    )
+                  : Effect.fail(
+                      Value.notTranslated(
+                        site,
+                        `asks ${name}.guards.${tag}, whose schema has a check the prover does not read`,
+                      ),
+                    );
               }),
             ]),
           ),

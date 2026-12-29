@@ -29,6 +29,16 @@ export type Op =
     }
   | { readonly _tag: "Note"; readonly text: string };
 
+/** Whether a value holds this time: as a time, as its milliseconds, or as a text of its day. */
+const says = (now: number, value: unknown): boolean => {
+  if (typeof value === "number") return value === now;
+  if (typeof value === "string")
+    return Number.isFinite(now) && value.includes(new Date(now).toISOString().slice(0, 10));
+  if (typeof value !== "object" || value === null) return false;
+  if (DateTime.isDateTime(value)) return DateTime.toEpochMillis(value) === now;
+  return Object.values(value).some((held) => says(now, held));
+};
+
 /**
  * A story the explorer found, as the steps of a `Story`. A story stops where
  * what it shows happened; a `Story` has to account for everything the model
@@ -38,7 +48,12 @@ export type Op =
 export const ops = (shown: Story): ReadonlyArray<Op> => {
   const story = whole(shown);
   const made: Array<Op> = [];
-  const timed = new Set(story.map((step) => DateTime.toEpochMillis(step.now))).size > 1;
+  // The clock matters where time passes, and where what is expected says what time it was.
+  const timed =
+    new Set(story.map((step) => DateTime.toEpochMillis(step.now))).size > 1 ||
+    story.some((step) =>
+      says(DateTime.toEpochMillis(step.now), [step.outcome, step.recorded, step.asked]),
+    );
   const provided = new Map<string, string>();
   let clock: number | undefined;
   let at = 0;
