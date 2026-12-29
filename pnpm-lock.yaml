@@ -12769,6 +12769,9 @@ importers:
       '@alchemy.run/domain':
         specifier: workspace:*
         version: link:../domain
+      '@alchemy.run/doppler':
+        specifier: workspace:*
+        version: link:../doppler
       '@alchemy.run/drizzle':
         specifier: workspace:*
         version: link:../drizzle

@@ -15,6 +15,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import {
   DopplerAuth,
   type DopplerAuthConfig,
@@ -26,6 +27,14 @@ export interface DopplerOptions {
   project?: string;
   /** Config slug, e.g. `dev` or `prd`. Required with browser login or personal tokens. */
   config?: string;
+  /**
+   * Secret names to load from the config. When omitted, every secret in the
+   * config is loaded. Doppler selects the keys server-side from this list of
+   * names only; values are never sent. The list must not be empty, and each
+   * name must be non-blank and cannot contain a comma or line break. Duplicate
+   * names are ignored.
+   */
+  keys?: readonly string[];
 }
 
 interface DopplerCredentials {
@@ -55,7 +64,7 @@ const describeSelection = (options: DopplerOptions) => {
 export class DopplerSecretsError extends Data.TaggedError("DopplerSecretsError")<{
   readonly selection: DopplerOptions;
   readonly credentials: DopplerCredentials;
-  /** What the Doppler SDK failed with. */
+  /** What the Doppler SDK failed with, or why its response was rejected. */
   readonly cause: { readonly _tag: string; readonly message: string };
 }> {
   readonly [UserFacingError] = true;
@@ -69,6 +78,10 @@ export class DopplerSecretsError extends Data.TaggedError("DopplerSecretsError")
           : `Doppler credentials were rejected. ${refreshHint("Doppler", this.credentials.profileName)}`;
       case "NotFound":
         return `Doppler could not find ${selection}: ${this.cause.message}. Check Doppler.Secrets({ project, config }) and that the token has access to it.`;
+      case "MissingKeys":
+        return `Doppler did not return the requested secrets for ${selection}: ${this.cause.message}. Check the key names and that the token can read them.`;
+      case "InvalidResponse":
+        return `Doppler returned an invalid secrets response for ${selection}: ${this.cause.message}`;
       default:
         return `Doppler could not download secrets for ${selection}: ${this.cause.message}`;
     }
@@ -92,15 +105,50 @@ const resolveCredentials = Effect.gen(function* () {
   return credentials;
 }).pipe(Effect.provide(CredentialsConfig));
 
-/** Download every secret of the selected project/config as a flat env map. */
+const validateKeys = Effect.fn("validateDopplerKeys")(function* (
+  keys: readonly string[] | undefined,
+) {
+  if (keys === undefined) return undefined;
+  if (keys.length === 0) {
+    return yield* AuthError.make({
+      message:
+        "Doppler.Secrets({ keys }) must include at least one key; omit keys to load the whole config.",
+    });
+  }
+  const selected: string[] = [];
+  const seen = new Set<string>();
+  for (const key of keys) {
+    if (key.trim() === "") {
+      return yield* AuthError.make({
+        message: "Doppler.Secrets({ keys }) cannot include an empty key name.",
+      });
+    }
+    if (/[,\r\n]/.test(key)) {
+      return yield* AuthError.make({
+        message: `Doppler.Secrets({ keys }) key ${JSON.stringify(key)} cannot contain a comma or line break; Doppler takes a comma-delimited list of secret names.`,
+      });
+    }
+    if (!seen.has(key)) {
+      seen.add(key);
+      selected.push(key);
+    }
+  }
+  return selected;
+});
+
+const SecretsResponse = Schema.Record(Schema.String, Schema.String);
+
+/** Download the selected secrets of the project/config as a flat env map. */
 const downloadSecrets = Effect.fn("downloadDopplerSecrets")(function* (
   options: DopplerOptions,
   credentials: DopplerCredentials,
+  keys: readonly string[] | undefined,
 ) {
-  const secrets = yield* downloadSecret({
+  const response = yield* downloadSecret({
     project: options.project,
     config: options.config,
     format: "json",
+    ...(keys === undefined ? {} : { secrets: keys.join(",") }),
   }).pipe(
     Retry.none,
     Effect.provide(fromApiKey({ apiKey: credentials.token })),
@@ -108,9 +156,41 @@ const downloadSecrets = Effect.fn("downloadDopplerSecrets")(function* (
     Effect.mapError((cause) => new DopplerSecretsError({ selection: options, credentials, cause })),
   );
 
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(secrets)) {
-    if (value !== undefined) env[key] = value;
+  const secrets = yield* Schema.decodeUnknownEffect(SecretsResponse)(response).pipe(
+    Effect.mapError(
+      () =>
+        new DopplerSecretsError({
+          selection: options,
+          credentials,
+          cause: {
+            _tag: "InvalidResponse",
+            message: "expected a JSON object of secret strings",
+          },
+        }),
+    ),
+  );
+
+  const env: Record<string, string> = Object.create(null);
+  if (keys === undefined) {
+    for (const [key, value] of Object.entries(secrets)) {
+      env[key] = value;
+    }
+    return env;
+  }
+
+  const missing = keys.filter((key) => !Object.hasOwn(secrets, key));
+  if (missing.length > 0) {
+    return yield* new DopplerSecretsError({
+      selection: options,
+      credentials,
+      cause: {
+        _tag: "MissingKeys",
+        message: missing.map((key) => JSON.stringify(key)).join(", "),
+      },
+    });
+  }
+  for (const key of keys) {
+    env[key] = secrets[key];
   }
   return env;
 });
@@ -137,6 +217,18 @@ export class DopplerSecretsProvider extends Data.TaggedClass("alchemy/SecretProv
  *   })),
  * ]
  * ```
+ *
+ * ### Selecting keys
+ * **Example:** Load only the secrets a stack needs
+ * ```ts
+ * secrets: [
+ *   Doppler.Secrets({
+ *     project: "my-app",
+ *     config: "prd",
+ *     keys: ["DATABASE_URL", "MAIL_API_KEY"],
+ *   }),
+ * ]
+ * ```
  */
 export const Secrets = (options: SecretsOption<DopplerOptions> = {}) =>
   new DopplerSecretsProvider({
@@ -148,6 +240,7 @@ export const Secrets = (options: SecretsOption<DopplerOptions> = {}) =>
         if (yield* SuppressMissingProviderConfig) return ConfigProvider.fromEnv({ env: {} });
 
         const resolved = yield* resolveSecretsOption(options);
+        const keys = yield* validateKeys(resolved.keys);
         const credentials = yield* resolveCredentials;
 
         // Browser-login tokens are personal tokens: they can see every project,
@@ -160,7 +253,7 @@ export const Secrets = (options: SecretsOption<DopplerOptions> = {}) =>
           });
         }
 
-        const env = yield* downloadSecrets(resolved, credentials);
+        const env = yield* downloadSecrets(resolved, credentials, keys);
         yield* logLoadedKeys(`Doppler (${describeSelection(resolved)})`, Object.keys(env));
         return ConfigProvider.fromEnv({ env, preserveEmptyStrings: true });
       }),
