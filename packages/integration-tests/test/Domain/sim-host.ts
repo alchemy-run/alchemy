@@ -160,7 +160,11 @@ export const simHost = (
   options: {
     readonly disk?: Disk;
     readonly intercept?: Intercept;
-    /** Give each instance Rivet's input gate: construction and each call are calls of their own. */
+    /**
+     * Give each instance Rivet's input gate: construction and each call are
+     * calls of their own. A call that answers nothing answers `null`, as on
+     * the hosts that have the gate.
+     */
     readonly inputGate?: boolean;
     /** Fail the puts it answers true for, inside or outside a transaction. */
     readonly failPut?: FailPut;
@@ -316,7 +320,11 @@ export const simHost = (
                 ...args: ReadonlyArray<unknown>
               ) => Effect.Effect<unknown, unknown>;
               return call(...structuredClone(args)).pipe(
-                Effect.map((result) => (result === undefined ? result : structuredClone(result))),
+                Effect.map((result) => {
+                  if (result !== undefined) return structuredClone(result);
+                  // Rivet and Effect Cluster answer in JSON, which has no `undefined`.
+                  return options.inputGate ? null : undefined;
+                }),
               );
             });
             return options.intercept === undefined

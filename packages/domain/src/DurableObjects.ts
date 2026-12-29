@@ -1616,7 +1616,10 @@ const aggregateObject = Effect.fn(function* (
   aging: Aging,
 ) {
   const state = withRows(yield* ObjectState, EVENT_ROWS);
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
+  // On the same storage: a commit's events are written in its outbox's put (see `persist`).
+  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES).pipe(
+    Effect.provideService(ObjectState, state),
+  );
   /** Index a receipt, and delete a few receipts and cancelled names past their window. */
   const receiptKept = (key: string) =>
     Effect.andThen(aging.stamp("receipts", key), aging.prune(["receipts", "cancelled"]));
@@ -4633,9 +4636,10 @@ export const makePlatform = <R>(
                       ),
                     ),
                   receipt: (id, lookup) =>
-                    unwrapDefects<ReceiptResult | undefined>(
+                    // `null` from a host whose calls answer in JSON.
+                    unwrapDefects<ReceiptResult | null | undefined>(
                       namespace.getByName(id).receipt(id, lookup),
-                    ),
+                    ).pipe(Effect.map((result) => result ?? undefined)),
                   state: (id) =>
                     announce.pipe(
                       Effect.andThen(
