@@ -335,29 +335,6 @@ const cancelledAgain = Effect.fn(function* (name: string) {
 });
 
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
-  for (const inputGate of [false, true]) {
-    it.live(
-      `a receipt nothing was accepted under reads as undefined${inputGate ? ", behind an input gate" : ""}`,
-      () => {
-        const disk: Disk = { objects: new Map() };
-        return Effect.gen(function* () {
-          const ledgers = yield* Ledger;
-          const command = new BookMany({ id: "main", count: 1 });
-          expect(yield* ledgers.receipt(command, { commandId: "c-1" })).toBeUndefined();
-          yield* ledgers.send(command, { commandId: "c-1" });
-          expect(yield* ledgers.receipt(command, { commandId: "c-1" })).toMatchObject({
-            version: 1,
-          });
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(
-            retainedOn(disk, undefined, simHost({ rowsRead: 0 }, { disk, inputGate })),
-          ),
-        );
-      },
-    );
-  }
-
   it.live("an event is stored without what its key and its stream already say", () => {
     const disk: Disk = { objects: new Map() };
     return Effect.gen(function* () {

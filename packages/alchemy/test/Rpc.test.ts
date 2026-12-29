@@ -162,6 +162,15 @@ describe("Rpc fetch protocol", { tags: ["unit", "local"] }, () => {
       ),
     );
 
+    it.effect("keeps an undefined result undefined, and a null one null", () =>
+      withRpc(shape, (stub) =>
+        Effect.gen(function* () {
+          expect(yield* stub.identity(undefined)).toBeUndefined();
+          expect(yield* stub.identity(null)).toBeNull();
+        }),
+      ),
+    );
+
     it.effect("round-trips nested/array/null argument shapes", () =>
       withRpc(shape, (stub) =>
         Effect.gen(function* () {
@@ -611,6 +620,20 @@ describe("Rpc method addressing", { tags: ["unit", "local"] }, () => {
       expect(of("https://worker/page?next=/__rpc__/increment")).toBeUndefined();
       expect(of("https://worker/page#/__rpc__/increment")).toBeUndefined();
       expect(of("https://worker/")).toBeUndefined();
+    }),
+  );
+});
+
+describe("Rpc result encoding", { tags: ["unit", "local"] }, () => {
+  it.effect("keeps an undefined result undefined, and a null one null", () =>
+    Effect.sync(() => {
+      const roundTrip = (value: unknown) => Rpc.decodeRpcAnswer(Rpc.encodeRpcAnswer(value));
+      expect(roundTrip(undefined)).toBeUndefined();
+      expect(roundTrip(null)).toBeNull();
+      expect(roundTrip({ a: [1, null] })).toEqual({ a: [1, null] });
+      // A callee on an earlier version answers plain JSON.
+      expect(Rpc.decodeRpcAnswer("null")).toBeNull();
+      expect(Rpc.decodeRpcAnswer(`{"a":1}`)).toEqual({ a: 1 });
     }),
   );
 });

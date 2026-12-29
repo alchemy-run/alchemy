@@ -34,6 +34,7 @@ const notes = (name: string) => ({
   put: (key: string, value: unknown) => Effect.succeed({ key, value }),
   args: (...args: ReadonlyArray<unknown>) =>
     Effect.succeed(args.map((arg) => (arg === undefined ? "undefined" : arg))),
+  same: (value: unknown) => Effect.succeed(value),
   get: (key: string) => Effect.fail(new NoteMissing({ key })),
   crash: () => Effect.die(new Error("the binding crashed")),
   // A member of a member.
@@ -281,6 +282,9 @@ describe("a sandbox's bindings run in its gateway", { tags: ["unit", "local"] },
           expect(yield* shout("quiet")).toBe("QUIET");
           // An `undefined` argument stays `undefined`, wherever it is.
           expect(yield* notes.args("a", undefined, 1)).toEqual(["a", "undefined", 1]);
+          // So does a result, and `null` stays `null`.
+          expect(yield* notes.same(undefined)).toBeUndefined();
+          expect(yield* notes.same(null)).toBeNull();
         }),
       ),
     options,

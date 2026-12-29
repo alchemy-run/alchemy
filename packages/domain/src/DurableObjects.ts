@@ -788,13 +788,14 @@ const DELIVERY_LANES = {
 };
 
 const queue = Effect.fn(function* <Row>(
+  /** Where its rows go, and those staged with them: an object that packs its rows passes that storage. */
+  state: ObjectStateShape,
   name: string,
   process: (rows: ReadonlyArray<Row>) => Effect.Effect<void>,
   options?: { readonly lane: (row: Row) => string; readonly batch?: number },
 ) {
   const laneOf = options?.lane ?? (() => "");
   const batch = Math.min(options?.batch ?? 1, CALL_ROWS);
-  const state = yield* ObjectState;
   const prefix = `${name}:`;
   const lease = yield* drainLease(state, `${name}-lease`);
   /**
@@ -1616,10 +1617,7 @@ const aggregateObject = Effect.fn(function* (
   aging: Aging,
 ) {
   const state = withRows(yield* ObjectState, EVENT_ROWS);
-  // On the same storage: a commit's events are written in its outbox's put (see `persist`).
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES).pipe(
-    Effect.provideService(ObjectState, state),
-  );
+  const outbox = yield* queue<Delivery>(state, "outbox", kit.deliver, DELIVERY_LANES);
   /** Index a receipt, and delete a few receipts and cancelled names past their window. */
   const receiptKept = (key: string) =>
     Effect.andThen(aging.stamp("receipts", key), aging.prune(["receipts", "cancelled"]));
@@ -2816,7 +2814,7 @@ const viewObject = Effect.fn(function* (
 ) {
   const state = withRows(yield* ObjectState, ENTRY_ROWS);
   const expiry = yield* makeExpiry;
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
+  const outbox = yield* queue<Delivery>(state, "outbox", kit.deliver, DELIVERY_LANES);
   const stored = state.storage
     .get<StoredViewSnapshot>("snapshot")
     .pipe(Effect.map((s) => s ?? emptySnapshot));
@@ -3340,7 +3338,7 @@ interface ViewRevisions {
 
 const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Backfill.Network) {
   const state = yield* ObjectState;
-  const inbox = yield* queue<Delivery>("inbox", ([delivery]) => kit.run(delivery));
+  const inbox = yield* queue<Delivery>(state, "inbox", ([delivery]) => kit.run(delivery));
   return {
     receive: (arrived: ReadonlyArray<Delivery>) =>
       reportDefects(
@@ -4636,10 +4634,9 @@ export const makePlatform = <R>(
                       ),
                     ),
                   receipt: (id, lookup) =>
-                    // `null` from a host whose calls answer in JSON.
-                    unwrapDefects<ReceiptResult | null | undefined>(
+                    unwrapDefects<ReceiptResult | undefined>(
                       namespace.getByName(id).receipt(id, lookup),
-                    ).pipe(Effect.map((result) => result ?? undefined)),
+                    ),
                   state: (id) =>
                     announce.pipe(
                       Effect.andThen(

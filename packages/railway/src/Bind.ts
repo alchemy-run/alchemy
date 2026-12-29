@@ -1,6 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { Rpc } from "alchemy/Rpc";
-import { encodeRpcArgs } from "alchemy/RpcArgs";
+import { decodeRpcAnswer, encodeRpcArgs } from "alchemy/RpcArgs";
 import { readEnvValue } from "alchemy/RuntimeContext";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
 import * as Data from "effect/Data";
@@ -89,7 +89,7 @@ const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: st
               return yield* new RpcUnauthorized({ method: prop });
             }
             const value = yield* Effect.tryPromise({
-              try: () => response.json() as Promise<unknown>,
+              try: () => response.text().then(decodeRpcAnswer),
               catch: (cause) => new RpcCallError({ method: prop, cause }),
             });
             if (

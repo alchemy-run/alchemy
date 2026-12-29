@@ -17,6 +17,7 @@ const shape = {
   // JSON has no `undefined`, so the result names which arguments arrived undefined.
   undefinedArgs: (...args: ReadonlyArray<unknown>) =>
     Effect.succeed(args.map((arg) => (arg === undefined ? "undefined" : arg))),
+  same: (value: unknown) => Effect.succeed(value),
 };
 
 const fallback = Effect.succeed(HttpServerResponse.text("ok"));
@@ -146,6 +147,7 @@ describe.sequential(
               const stub = yield* bindFunction<{
                 greet: (name: string) => Effect.Effect<string>;
                 undefinedArgs: (...args: ReadonlyArray<unknown>) => Effect.Effect<unknown>;
+                same: (value: unknown) => Effect.Effect<unknown>;
               }>({ Type: "Railway.Function", LogicalId: "Greeter" } as never);
               expect(yield* stub.greet("sam")).toBe("hello sam");
               // An undefined argument arrives undefined, in any position. A trailing
@@ -153,6 +155,8 @@ describe.sequential(
               expect(yield* stub.undefinedArgs(undefined, "a", undefined, null, undefined)).toEqual(
                 ["undefined", "a", "undefined", null],
               );
+              expect(yield* stub.same(undefined)).toBeUndefined();
+              expect(yield* stub.same(null)).toBeNull();
             }),
           ),
         ),

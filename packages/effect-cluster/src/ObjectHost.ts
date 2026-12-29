@@ -6,7 +6,7 @@
  */
 import type { HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
-import { decodeRpcArgs, encodeRpcArgs } from "alchemy/Rpc";
+import { decodeRpcArgs, decodeRpcAnswer, encodeRpcArgs, encodeRpcAnswer } from "alchemy/Rpc";
 import { entrypointLayer, entrypointTag } from "alchemy/Runtime/Bootstrap";
 import { CurrentRuntimeContext, RuntimeContext } from "alchemy/RuntimeContext";
 import { makeInputGate } from "alchemy/Workers/InputGate";
@@ -215,7 +215,7 @@ const remote =
                       Effect.flatMap(namespace.getByName(objectName(cls, key)), (client) =>
                         client
                           .Call({ method: String(method), args: encodeRpcArgs(args) })
-                          .pipe(Effect.map((result) => JSON.parse(result) as unknown)),
+                          .pipe(Effect.map(decodeRpcAnswer)),
                       ),
         },
       ) as never,
@@ -679,7 +679,7 @@ export const layerObjectHost = <PoolReq>(
                         ),
                       )
                     : Effect.die(new Error(`${id} has no method ${payload.method}`));
-                }).pipe(Effect.map((result) => JSON.stringify(result ?? null))),
+                }).pipe(Effect.map(encodeRpcAnswer)),
               ),
             ).pipe(
               // What another runner's instance left to run is this one's now.
