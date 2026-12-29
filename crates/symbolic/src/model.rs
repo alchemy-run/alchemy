@@ -8,7 +8,7 @@
 
 use crate::eval::{Program, Stop};
 use crate::ir::*;
-use crate::lower::{self, Kind};
+use crate::lower::Kind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,6 +19,10 @@ pub struct Request {
     pub source: String,
     /// The model's class, by name.
     pub model: String,
+    /// What a package's `exports` are read under: what the program that runs the model's code
+    /// reads them under.
+    #[serde(default = "node")]
+    pub conditions: Vec<String>,
     pub aggregates: Vec<AggregateRequest>,
     #[serde(default)]
     pub policies: Vec<PolicyRequest>,
@@ -273,6 +277,12 @@ pub struct ViewRequest {
 
 fn yes() -> bool {
     true
+}
+
+fn node() -> Vec<String> {
+    ["node", "import", "module-sync", "default"]
+        .map(String::from)
+        .to_vec()
 }
 
 fn a_thousand() -> usize {
@@ -1372,43 +1382,8 @@ fn intern(json: &serde_json::Value, names: &mut Names) {
 
 impl Model {
     pub fn load(request: &Request) -> Result<Model, String> {
-        let source = std::fs::read_to_string(&request.source)
-            .map_err(|error| format!("{}: {error}", request.source))?;
         let mut names = Names::default();
-        let mut module = lower::module(&source, &request.source, 0, &mut names)?;
-        let name_of = |path: &std::path::Path| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_default()
-        };
-        module.files.push(name_of(std::path::Path::new(&request.source)));
-        // A model is declared across files: each one it imports by a path of its own is
-        // read too, and what they declare is one namespace.
-        let mut read = std::collections::BTreeSet::from([std::path::PathBuf::from(&request.source)]);
-        let mut waiting: Vec<(std::path::PathBuf, String)> = module
-            .imports
-            .iter()
-            .map(|from| (std::path::PathBuf::from(&request.source), from.clone()))
-            .collect();
-        while let Some((by, from)) = waiting.pop() {
-            let path = by.parent().unwrap_or(std::path::Path::new(".")).join(&from);
-            let Ok(path) = path.canonicalize() else { continue };
-            if !read.insert(path.clone()) {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let other = lower::module(
-                &text,
-                &path.to_string_lossy(),
-                module.files.len() as u32,
-                &mut names,
-            )?;
-            module.files.push(name_of(&path));
-            waiting.extend(other.imports.iter().map(|from| (path.clone(), from.clone())));
-            module.absorb(other);
-        }
+        let module = crate::files::load(&request.source, &request.conditions, &mut names)?;
         // Every name a request gives is one the program can look up.
         for aggregate in &request.aggregates {
             for command in &aggregate.commands {

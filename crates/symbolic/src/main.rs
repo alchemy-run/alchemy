@@ -6,6 +6,7 @@
 mod engine;
 mod eval;
 mod feedback;
+mod files;
 mod ir;
 #[cfg(feature = "linked")]
 mod linked;

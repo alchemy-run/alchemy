@@ -5,7 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Counters, CountersApi, Watched, WatchedApi } from "./fixtures/Numbered.model.ts";
-import { Parcels, ParcelsApi } from "./fixtures/Parcel.model.ts";
+import { Postmarks, PostmarksApi } from "./fixtures/Postmark.model.ts";
 
 // What the engine says of a model rests on its reading the model's code as JavaScript runs
 // it. Here every fixture model is searched, the calls of each `decide` and each rule the
@@ -105,13 +105,13 @@ it.effect(
   "a time an event keeps is the same time to the engine and to the code, in UTC and in a zone",
   () =>
     Effect.gen(function* () {
-      const report = yield* Native.check(Parcels, {
-        source: new URL("Parcel.model.ts", dir),
-        apis: [ParcelsApi],
+      const report = yield* Native.check(Postmarks, {
+        source: new URL("Postmark.model.ts", dir),
+        apis: [PostmarksApi],
         proofs: false,
         samples: 6,
       });
-      const held = Verify.handlers(Parcels, (report.samples ?? []) as never);
+      const held = Verify.handlers(Postmarks, (report.samples ?? []) as never);
       expect(held.differs).toEqual([]);
       expect(held.left).toEqual([]);
       expect(held.same).toBeGreaterThan(0);

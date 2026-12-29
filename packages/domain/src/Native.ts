@@ -1375,6 +1375,10 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
   return {
     source: typeof options.source === "string" ? options.source : fileURLToPath(options.source),
     model: definitions.modelName,
+    // A package the model imports is found as the program running it finds it.
+    ...(process.versions.bun === undefined
+      ? {}
+      : { conditions: ["bun", "node", "import", "module-sync", "default"] }),
     depth: options.depth === "any" ? ANY : (options.depth ?? (derive ? ANY : 2)),
     ...(derive ? { derive: true } : {}),
     ...(derive && options.depth === undefined ? { open: true } : {}),
