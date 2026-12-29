@@ -9,11 +9,15 @@ mod feedback;
 mod ir;
 #[cfg(feature = "linked")]
 mod linked;
+mod lists;
 mod lower;
 mod model;
+mod native;
 mod optic;
+mod prelude;
 mod prove;
 mod reads;
+mod regex;
 mod scope;
 mod support;
 
@@ -25,9 +29,31 @@ use std::io::Read;
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    // Code is read and run by functions that call themselves, as deep as it is nested: on a
+    // stack with room for code nested thousands deep.
+    let ran = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run)
+        .expect("a thread to run on")
+        .join();
+    if ran.is_err() {
+        std::process::exit(101);
+    }
+}
+
+fn run() {
     // What it runs and what it refuses, for the tests and the docs: asked with no request.
     if std::env::args().any(|arg| arg == "--support") {
         println!("{}", support::json());
+        return;
+    }
+    // The library as it is run: each module's source, for what holds it to `effect`.
+    if std::env::args().any(|arg| arg == "--prelude") {
+        let modules: serde_json::Map<String, serde_json::Value> = prelude::MODULES
+            .iter()
+            .map(|(module, source)| ((*module).to_string(), serde_json::Value::from(*source)))
+            .collect();
+        println!("{}", serde_json::Value::Object(modules));
         return;
     }
     let mut input = String::new();
@@ -95,12 +121,18 @@ fn main() {
         .iter()
         .filter(|check| check.lifted.is_none() && !check.helper)
         .count();
+    // Which views what comes first makes a difference to: a proof and a search both ask.
+    model.unordered = prove::unordered(&model, &solver_of_request(&request));
+    model.telling = prove::telling(&model, &solver_of_request(&request));
     // What a proof settles is settled for every model, not only the ones reached: it is
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];
     // What is proved only of whole numbers that are exact, where a step can take one past
     // the ones that are: see where it is searched for.
     let mut rounds = vec![false; first + declared];
+    // What is proved of whole numbers that are exact, and only of them, where the request
+    // did not ask for no such proof.
+    let mut given = vec![false; first + declared];
     let mut solver_of = None;
     let mut assumed = Vec::new();
     let mut inferred = Vec::new();
@@ -113,7 +145,7 @@ fn main() {
         if let Some(directory) = &request.cache {
             prove::remember(directory);
         }
-        prove::LENIENT.store(request.exact, std::sync::atomic::Ordering::Relaxed);
+        prove::LENIENT.store(!request.strict, std::sync::atomic::Ordering::Relaxed);
         // Each rule proved, by its place in a report.
         let placed =
             |model: &model::Model, found: (Vec<bool>, Vec<usize>, Vec<usize>), into: &mut Vec<bool>| {
@@ -140,7 +172,9 @@ fn main() {
             };
         let found = prove::prove(&model, &solver, request.passes.as_deref());
         solver_of = Some(solver.clone());
-        assumed = prove::assumed(&model, &solver, &found.0);
+        if request.strict || request.exact {
+            assumed = prove::assumed(&model, &solver, &found.0, None);
+        }
         taken = prove::taken();
         lap("proved what is declared");
         // Which rules nobody declared each proof needs: said with the rule, to declare.
@@ -156,7 +190,7 @@ fn main() {
         // A rule left unproved only because a step can take a whole number past the ones
         // JavaScript holds exactly is one nothing but such a number breaks. Which those are
         // is what is proved with whole numbers taken as exact, and not without.
-        if !request.exact && prove::any_inexact() {
+        if request.strict && prove::any_inexact() {
             prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
             let found = prove::prove(&model, &solver, request.passes.as_deref());
             prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -165,6 +199,28 @@ fn main() {
                 rounds[at] &= !*held;
             }
             lap("proved again, of exact numbers");
+        }
+        // Where a step can take a whole number past the ones that are exact, which proofs
+        // lean on none being taken there is what is not proved with that not taken for
+        // granted. Each says so, and what of the model would show it.
+        if !request.strict && !request.exact && prove::any_leaning() {
+            let kept = prove::hold();
+            prove::forget();
+            prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
+            let found = prove::prove(&model, &solver, request.passes.as_deref());
+            let mut sure = vec![false; first + declared];
+            assumed = prove::assumed(&model, &solver, &found.0, None);
+            placed(&model, found, &mut sure);
+            let loose = prove::loose();
+            prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
+            prove::give_back(&kept);
+            for (at, held) in proved.iter().enumerate() {
+                given[at] = *held && !sure[at];
+            }
+            if given.iter().any(|held| *held) {
+                assumed.extend(prove::assumed(&model, &solver, &[], Some(&loose)));
+            }
+            lap("proved again, of any numbers");
         }
     }
     if said {
@@ -206,16 +262,24 @@ fn main() {
             let mut whole = engine.check(&model);
             (whole.millis, whole.states, whole.settled, whole.transitions) = (0, 0, 0, 0);
             let mut left = open.clone();
+            // What each rule was searched for with, and whether that ended: where nothing more
+            // could come to it, searching again would go through the same models.
+            let mut had: Vec<(usize, Option<Vec<Sym>>, bool)> = Vec::new();
             for tight in [true, false] {
                 let mut groups: Vec<(Option<Vec<Sym>>, Vec<usize>)> = Vec::new();
+                let mut complete = true;
                 for at in &left {
                     let reached = model.reaching(leads, &[*at], tight);
+                    if let Some((_, _, ended)) = had.iter().find(|(of, with, _)| of == at && *with == reached)
+                    {
+                        complete &= *ended;
+                        continue;
+                    }
                     match groups.iter_mut().find(|(known, _)| *known == reached) {
                         Some((_, rules)) => rules.push(*at),
                         None => groups.push((reached, vec![*at])),
                     }
                 }
-                let mut complete = true;
                 for (relevant, rules) in groups {
                     if std::env::var_os("SYMBOLIC_SCOPE").is_some() {
                         eprintln!(
@@ -226,9 +290,10 @@ fn main() {
                                 .collect::<Vec<_>>())
                         );
                     }
-                    model.relevant = relevant;
+                    model.relevant = relevant.clone();
                     model.settled = (0..settled.len()).map(|at| !rules.contains(&at)).collect();
                     let found = engine.check(&model);
+                    had.extend(rules.iter().map(|at| (*at, relevant.clone(), found.complete)));
                     lap("searched");
                     for at in rules {
                         if let (Some(into), Some(from)) = (whole.rules.get_mut(at), found.rules.get(at))
@@ -275,6 +340,62 @@ fn main() {
         depth: (model.depth != u32::MAX).then_some(model.depth),
     };
     let watched = std::mem::take(&mut report.watched);
+    // A search that ran out of room before it ran out of models leaves the longer sequences
+    // untried: some of those are walked. A rule one breaks is searched for again, with only
+    // the commands it was broken by, for the shortest sequence of them that does.
+    if model.open && !report.complete {
+        let unsettled = |report: &model::Report| -> Vec<bool> {
+            report
+                .rules
+                .iter()
+                .map(|rule| !matches!(rule.standing, "checked" | "unreached"))
+                .zip(settled.iter().chain(std::iter::repeat(&false)))
+                .map(|(stands, settled)| stands || *settled)
+                .collect()
+        };
+        let (depth, limit) = (model.depth, model.limit);
+        model.relevant = None;
+        model.settled = unsettled(&report);
+        if model.settled.iter().any(|settled| !settled) {
+            model.depth = depth.min(engine::walk::LONGEST);
+            let walks = (limit / 64).min(MOST_WALKS) as u64;
+            for (at, trace) in engine::walk::swarm(&model, walks) {
+                let sent: Vec<String> = trace
+                    .iter()
+                    .filter(|step| !step.starts_with("  "))
+                    .map(|step| step.to_string())
+                    .collect();
+                let Some(rule) = report.rules.get_mut(at) else {
+                    continue;
+                };
+                model.settled = (0..settled.len()).map(|other| other != at).collect();
+                // What an operator does is one more thing sent, and is shown as a step.
+                let reacts = |step: &str| {
+                    ["  ↳", "  ⏲", "  ⟳", "  ⏱", "  ⇄"]
+                        .iter()
+                        .any(|one| step.starts_with(one))
+                };
+                model.depth = trace.iter().filter(|step| !reacts(step)).count() as u32;
+                model.sent = Some(sent);
+                model.limit = limit.min(SHORTEN);
+                let short = engine::named(None).map(|explicit| explicit.check(&model)).ok();
+                let short = short
+                    .and_then(|mut short| (at < short.rules.len()).then(|| short.rules.swap_remove(at)))
+                    .filter(|short| matches!(short.standing, "broken" | "reached"));
+                rule.standing = match rule.standing {
+                    "unreached" => "reached",
+                    _ => "broken",
+                };
+                rule.trace = match short {
+                    Some(short) => short.trace,
+                    None => trace.iter().map(|step| step.to_string()).collect(),
+                };
+            }
+            lap("walked");
+        }
+        model.sent = None;
+        (model.depth, model.limit) = (depth, limit);
+    }
     // What only a number past the exact ones breaks is searched for with such numbers: each
     // field of a command that takes a whole number is tried with the most JavaScript holds
     // exactly, for three commands. Two take a sum past it, and a third adds one more.
@@ -347,6 +468,11 @@ fn main() {
             rule.standing = "proved";
             let unran = format!("{} is a rule the engine does not run: ", rule.name);
             report.unread.retain(|note| !note.starts_with(&unran));
+        }
+    }
+    for (rule, given) in report.rules.iter_mut().zip(given) {
+        if given && rule.standing == "proved" {
+            rule.given = Some("exact-numbers");
         }
     }
     // What a rule that is proved leans on, where it leans on what nobody declared.
@@ -445,6 +571,7 @@ fn main() {
         }
     }
     report.tried = tried;
+    report.samples = engine::explicit::sampled();
     // What everything the callers can send comes to is a search of its own: one that
     // leaves nothing out for the rules, and goes to the depth whatever it finds broken.
     if let Some(depth) = request.reach {
@@ -487,6 +614,7 @@ fn main() {
     if request.engine.as_deref() == Some("tla") {
         assumed.extend(prove::read_as_caught_up(&model));
     }
+    assumed.extend(engine::explicit::taken_in_order(&model));
     report.assumed = assumed;
     if request.proofs {
         report.questions = Some(model::Questions {
@@ -498,6 +626,10 @@ fn main() {
     println!("{}", serde_json::to_string(&report).unwrap());
 }
 
+/// The most walks taken past what a search had room for.
+const MOST_WALKS: usize = 16_384;
+/// How many models a search for a shorter sequence than a walk's holds, at most.
+const SHORTEN: usize = 200_000;
 /// How many models the search that looks at proved rules again holds, at most.
 const SECOND_LOOK: usize = 2_000;
 

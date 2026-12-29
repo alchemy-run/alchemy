@@ -181,22 +181,22 @@ struct Waiting {
     aggregate: Sym,
     command: Value,
     next: Vec<Edge>,
-    /// It is the first thing its reaction does, on one of several ways that turn on what
-    /// views hold.
+    /// It is the first thing its reaction does, a read, on one of several ways that turn on
+    /// what views hold.
     gate: Option<Gate>,
     /// It was sent for some time from now: nothing waits on it, and it lands whenever.
     later: bool,
 }
 
-/// What a reaction that reads views takes of them on one way: read as its first command
-/// lands, which is when the reaction runs.
+/// What a reaction that reads views takes of them on one way: read some time before its first
+/// command lands.
 struct Gate {
     /// Each key read, by view: the terms name its state by its place here.
     reads: Vec<(Sym, std::sync::Arc<str>)>,
     guard: Vec<String>,
     /// What a saga's run has to have been given for this way: written as the module writes it.
     given: Vec<String>,
-    /// The first commands of the other ways: taking this way, none of them waits any more.
+    /// The first of the other ways: taking this way, none of them waits any more.
     rivals: Vec<usize>,
     /// The sagas the reaction starts before its first command.
     starts: Vec<usize>,
@@ -452,21 +452,20 @@ impl Reactions {
                 if !edge.alike.is_empty() || !edge.signals.is_empty() || !edge.laters.is_empty() {
                     return Err(());
                 }
-                let first = match edge.to {
-                    Some(first) => first,
-                    // A way that sends nothing is still a say the reaction has.
-                    None => {
-                        self.nodes.push(Waiting {
-                            kind,
-                            aggregate: model.program.id,
-                            command: Value::Undef,
-                            next: vec![Edge::default()],
-                            gate: None,
-                            later: false,
-                        });
-                        self.nodes.len() - 1
-                    }
-                };
+                // The read is a step of its own: what others do lands between it and what
+                // the reaction sends next. A way that sends nothing is still a say it has.
+                self.nodes.push(Waiting {
+                    kind,
+                    aggregate: model.program.id,
+                    command: Value::Undef,
+                    next: vec![Edge {
+                        to: edge.to,
+                        ..Edge::default()
+                    }],
+                    gate: None,
+                    later: false,
+                });
+                let first = self.nodes.len() - 1;
                 self.nodes[first].gate = Some(Gate {
                     reads: read.reads.clone(),
                     guard,
@@ -991,6 +990,7 @@ impl Engine for Tla {
             unproved: None,
             why: None,
             inferred: Vec::new(),
+            given: None,
         };
         for (name, _) in &model.rules {
             rules.push(skipped(name, "invariant"));
@@ -1032,6 +1032,7 @@ impl Engine for Tla {
             watched: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
+            samples: Vec::new(),
             reach: None,
             reached: Vec::new(),
         };
@@ -1045,6 +1046,13 @@ impl Engine for Tla {
         {
             unread.push(format!(
                 "{} reacts to what a view emits, which the tla engine does not write out",
+                names.text(policy.name)
+            ));
+            return report(rules, unread, 0, false);
+        }
+        if let Some(policy) = model.policies.iter().find(|policy| policy.keyed) {
+            unread.push(format!(
+                "{} says what its keys are, which the tla engine does not write out",
                 names.text(policy.name)
             ));
             return report(rules, unread, 0, false);
@@ -1226,13 +1234,20 @@ impl Engine for Tla {
                             .as_deref()
                             .unwrap_or("a scheduled command")
                     ),
-                    false => format!(
-                        "  ↳ {}",
-                        names.text(match model.policies.get(by) {
+                    false => {
+                        let name = names.text(match model.policies.get(by) {
                             Some(policy) => policy.name,
                             None => model.sagas[by - model.policies.len()].name,
-                        })
-                    ),
+                        });
+                        match reactions.nodes[node]
+                            .gate
+                            .as_ref()
+                            .and_then(|gate| gate.reads.last())
+                        {
+                            Some((view, _)) => format!("  ↳ {name} reads {}", names.text(*view)),
+                            None => format!("  ↳ {name}"),
+                        }
+                    }
                 };
                 if matches!(command, Value::Undef) {
                     acts.push(Act {

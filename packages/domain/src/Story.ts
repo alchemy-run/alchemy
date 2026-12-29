@@ -849,7 +849,7 @@ const clockMillis = (at: string | number | DateTime.DateTime) =>
 
 /** An `advance` step's duration; `undefined` for an input that is not a finite duration. */
 const advanceDuration = (by: Duration.Input) =>
-  Option.getOrUndefined(Option.filter(Duration.fromInput(by), Duration.isFinite));
+  Duration.fromInput(by).pipe(Option.filter(Duration.isFinite), Option.getOrUndefined);
 
 const showDurationInput = (by: Duration.Input): string =>
   typeof by === "string" ? by : Formatter.format(by);
@@ -944,10 +944,13 @@ const describeStep = (s: Step): string => {
       return `${callName(s.tag, s.op)} → ${
         Exit.isSuccess(s.exit)
           ? summarize(s.exit.value)
-          : Option.match(Cause.findErrorOption(s.exit.cause), {
-              onSome: (error) => `fail ${summarize(error)}`,
-              onNone: () => "die",
-            })
+          : s.exit.cause.pipe(
+              Cause.findErrorOption,
+              Option.match({
+                onSome: (error) => `fail ${summarize(error)}`,
+                onNone: () => "die",
+              }),
+            )
       }`;
     case "Returned":
       return `${callName(s.tag, s.op)} → ${

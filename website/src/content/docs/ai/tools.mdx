@@ -232,6 +232,52 @@ export class RunTests extends AI.Tool<RunTests>()("run_tests", {
 }) {}
 ```
 
+### Charge or send only once
+
+A tool that charges a card or sends a message must not do it twice. A call that runs again keeps its `callId`, so build an idempotency key from it and pass the key to the service:
+
+```typescript title="src/GiveCredit.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Stripe from "@alchemy.run/stripe";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+export class GiveCredit extends AI.Tool<GiveCredit>()("give_credit", {
+  description: "Give a customer credit, in US cents.",
+  parameters: Schema.Struct({ customer: Schema.String, cents: Schema.Number }),
+  success: Schema.Struct({ grantId: Schema.String }),
+  replay: "safe",
+}) {}
+
+export const GiveCreditLive = GiveCredit.make(
+  Effect.gen(function* () {
+    const createGrant = yield* Stripe.CreateCreditGrant();
+
+    return Effect.fn(function* ({ customer, cents }) {
+      const { conversationId, callId } = yield* AI.ToolCall;
+      const grant = yield* createGrant({
+        customer,
+        amount: { type: "monetary", monetary: { currency: "usd", value: cents } },
+        applicability_config: { scope: { price_type: "metered" } },
+        idempotencyKey: `${conversationId}/${callId}`,
+      }).pipe(Effect.orDie);
+      return { grantId: grant.id };
+    });
+  }),
+).pipe(Layer.provide(Stripe.CreateCreditGrantHttp));
+```
+
+If the first run reached Stripe, the second gets the same grant back and the customer is credited once.
+
+If the service takes no key, leave `replay` out. Pi then tells the model the call was interrupted and may have partially run, so it can check before it tries again.
+
+### What each harness does
+
+[Pi](/ai/pi#surviving-a-crash) runs a cut-off call again only when its tool is `replay: "safe"`. [Claude Managed Agents](/aws/bedrock/managed-agents) runs any call that was never answered again, whatever its tool says, so give every tool with an outside effect a key there.
+
+[OpenCode](/ai/opencode#sessions-and-prompts) never runs a call again. It tells the model the call was interrupted, and if the model calls the tool again, that is a new call with a new `callId`. To cover that too, build the key from what the effect is for, such as an order's id.
+
 ## Declare only a name
 
 A tool declared with only a name has no schema of its own. Its Layer brings the description, the schema and the handler:

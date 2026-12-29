@@ -173,13 +173,16 @@ export const LocalSandboxes = () =>
               );
         },
         start: (line, run?: RunOptions) =>
-          Effect.map(spawn(commandOf(line, directory, run)), (handle) => ({
-            output: Stream.merge(
-              Stream.map(handle.stdout, (data) => ({ fd: "stdout" as const, data })),
-              Stream.map(handle.stderr, (data) => ({ fd: "stderr" as const, data })),
-            ),
-            kill: () => handle.kill(),
-          })),
+          commandOf(line, directory, run).pipe(
+            spawn,
+            Effect.map((handle) => ({
+              output: Stream.merge(
+                Stream.map(handle.stdout, (data) => ({ fd: "stdout" as const, data })),
+                Stream.map(handle.stderr, (data) => ({ fd: "stderr" as const, data })),
+              ),
+              kill: () => handle.kill(),
+            })),
+          ),
       });
 
       return {

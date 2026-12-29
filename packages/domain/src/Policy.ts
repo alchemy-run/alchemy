@@ -236,15 +236,17 @@ export const make = <
           this as unknown as Context.Key<Identifier<Self>, Handler<TriggerOf<Self>>>,
           // Built as a term of its own: what the policy binds is recorded under it.
           retry
-            ? Effect.map(
-                framed("Policy", name, { hosted: false })(build),
-                (handle): Handler<TriggerOf<Self>> =>
-                  (trigger) =>
-                    handle(trigger).pipe(
-                      Effect.catchDefect((defect) => Effect.fail(defect)),
-                      Effect.retry(retry),
-                      Effect.orDie,
-                    ),
+            ? build.pipe(
+                framed("Policy", name, { hosted: false }),
+                Effect.map(
+                  (handle): Handler<TriggerOf<Self>> =>
+                    (trigger) =>
+                      handle(trigger).pipe(
+                        Effect.catchDefect((defect) => Effect.fail(defect)),
+                        Effect.retry(retry),
+                        Effect.orDie,
+                      ),
+                ),
               )
             : framed("Policy", name, { hosted: false })(build),
         ),

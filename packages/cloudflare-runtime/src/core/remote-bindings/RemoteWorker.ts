@@ -166,7 +166,7 @@ export const make: (
 export const layer = (
   accountId: Effect.Effect<string>,
 ): Layer.Layer<RemoteWorker, never, Access.Access | Credentials | HttpClient.HttpClient> =>
-  Layer.effect(RemoteWorker, make(accountId));
+  accountId.pipe(make, Layer.effect(RemoteWorker));
 
 /**
  * Wrap a Cloudflare SDK call so that both typed failures and defects (the

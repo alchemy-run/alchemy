@@ -251,7 +251,7 @@ export const of = (model: Model.Any, entries: Entries): Mention<unknown, unknown
           ...new Set(
             operations.flatMap((op) => [...op.rpc.middlewares] as Array<RpcMiddleware.AnyService>),
           ),
-        ].filter((middleware) => Option.isNone(Context.getOption(context, middleware)));
+        ].filter((middleware) => context.pipe(Context.getOption(middleware), Option.isNone));
         const acting = Layer.mergeAll(
           Layer.empty,
           ...answered.map((middleware) =>
@@ -269,13 +269,14 @@ export const of = (model: Model.Any, entries: Entries): Mention<unknown, unknown
         let client: Promise<Client> | undefined;
         const clientOf = Effect.promise(
           () =>
-            (client ??= Effect.runPromiseWith(context)(
-              Effect.flatMap(Scope.make(), (scope) =>
+            (client ??= Scope.make().pipe(
+              Effect.flatMap((scope) =>
                 (outsideClient(api) as Effect.Effect<Client>).pipe(
                   Effect.provide(acting),
                   Effect.provideService(Scope.Scope, scope),
                 ),
               ),
+              Effect.runPromiseWith(context),
             )),
         );
         return operations.map((op) => {

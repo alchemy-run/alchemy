@@ -83,8 +83,8 @@ const isEnvironment = (target: Application | Environment): target is Environment
 export const AppConfigDeploymentEventSource = Layer.effect(
   AppConfigDeploymentEventSourceContract,
   // The impl resolves plan-time services (Role, Extension, Association)
-  // whereas DeploymentEventSourceService erases the requirement channel to
-  // `never`.
+  // whereas DeploymentEventSourceService only carries the handler's
+  // requirements.
   // @effect-diagnostics-next-line missingEffectContext:off
   Effect.gen(function* () {
     const host = yield* Lambda.eventSourceHost("AWS.Lambda.AppConfigDeploymentEventSource");

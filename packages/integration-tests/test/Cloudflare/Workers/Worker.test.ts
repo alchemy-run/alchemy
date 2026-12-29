@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { inspect } from "node:util";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import * as R2 from "@alchemy.run/cloudflare/R2";
@@ -6,6 +7,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as wfp from "@distilled.cloud/cloudflare/workers_for_platforms";
+import { TelemetryDebug } from "@distilled.cloud/core/telemetry-debug";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Command from "alchemy/Command";
@@ -19,6 +21,7 @@ import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { isResourceState } from "alchemy/State/State";
 import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -28,6 +31,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -2269,7 +2273,7 @@ export default { fetch() { return new Response("${version}"); } };
 
           // The record a `StateEncryption` writes holds neither secret.
           const address = { stack: stack.name, stage: stack.stage, fqn: "SealedSecretWorker" };
-          const sealed = yield* Effect.gen(function* () {
+          const encodeRow = Effect.gen(function* () {
             const state = yield* yield* State;
             const row = yield* state.get(address);
             expect(isResourceState(row)).toBe(true);
@@ -2279,6 +2283,7 @@ export default { fetch() { return new Response("${version}"); } };
               Layer.merge(stack.state, passphraseEncryption({ passphrase: Redacted.make("test") })),
             ),
           );
+          const sealed = yield* encodeRow;
           expect(sealed.includes(worker.workerName)).toBe(true);
           expect(sealed.includes(secret)).toBe(false);
 
@@ -2293,15 +2298,120 @@ export default { fetch() { return new Response("${version}"); } };
           });
 
           // Sealing changes nothing a plan compares: a redeploy is a noop.
-          const plan = yield* stack.plan(program);
-          expect(
-            Object.values(plan.resources).find(
-              (node) => node.resource.LogicalId === "SealedSecretWorker",
-            )?.action,
-          ).toBe("noop");
+          const action = Effect.map(
+            stack.plan(program),
+            (plan) => plan.resources.SealedSecretWorker.action,
+          );
+          expect(yield* action).toBe("noop");
+
+          // A record written before #4516 holds both secrets in plain text.
+          // The next deploy plans an update and rewrites the record.
+          yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            const row = yield* state.get(address);
+            if (!isResourceState(row)) return expect.fail("the Worker has no state record");
+            yield* state.set({
+              ...address,
+              value: {
+                ...row,
+                bindings: row.bindings.map((b) => ({
+                  ...b,
+                  data: {
+                    ...b.data,
+                    bindings: b.data.bindings?.map((item: Record<string, unknown>) =>
+                      item.type === "secret_text" ? { ...item, text: reveal(item.text) } : item,
+                    ),
+                  },
+                })),
+              },
+            });
+          }).pipe(Effect.provide(stack.state));
+          expect((yield* encodeRow).includes(secret)).toBe(true);
+          expect(yield* action).toBe("update");
+          yield* stack.deploy(program);
+          expect((yield* encodeRow).includes(secret)).toBe(false);
+          expect(yield* action).toBe("noop");
 
           yield* stack.destroy();
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 240_000 },
+    );
+
+    // With `TelemetryDebug`, the SDK logs each call's input. Secrets went into
+    // the upload in plain text, so those lines printed them.
+    test.provider(
+      "debug logs of a Worker and a Preview upload hold no secret",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          yield* stack.destroy();
+
+          const secret = "worker-debug-log-secret";
+          const key = Buffer.from("worker-debug-log-signing-key").toString("base64");
+          const jwkSecret = Buffer.from("worker-debug-log-jwk").toString("base64url");
+          const usages: Array<"sign" | "verify"> = ["sign", "verify"];
+          const algorithm = { name: "HMAC", hash: "SHA-256" };
+          const script = `const data = new TextEncoder().encode("message");
+const sign = async (key) => (await crypto.subtle.sign("HMAC", key, data)).byteLength;
+export default { async fetch(_request, env) { return Response.json({ API_KEY: env.API_KEY, raw: await sign(env.RAW), jwk: await sign(env.JWK) }); } };`;
+          const env = {
+            API_KEY: Redacted.make(secret),
+            RAW: Cloudflare.Workers.SecretKey("RAW", {
+              format: "raw",
+              algorithm,
+              usages,
+              keyBase64: Redacted.make(key),
+            }),
+            JWK: Cloudflare.Workers.SecretKey("JWK", {
+              format: "jwk",
+              algorithm,
+              usages,
+              keyJwk: Redacted.make({ kty: "oct", alg: "HS256", k: jwkSecret }),
+            }),
+          };
+
+          const logged: string[] = [];
+          const logger = Logger.make(({ message }) => {
+            logged.push(inspect(message, { depth: Number.POSITIVE_INFINITY }));
+          });
+          const { parent, preview } = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const parent = yield* Cloudflare.Worker("DebugLogWorker", { script, env });
+                const preview = yield* Cloudflare.Worker("DebugLogPreview", {
+                  script,
+                  env,
+                  preview: { of: parent },
+                });
+                return { parent, preview };
+              }),
+            )
+            .pipe(
+              Effect.provideService(MinimumLogLevel, "Debug"),
+              Effect.provide(Layer.mergeAll(TelemetryDebug.layer, Logger.layer([logger]))),
+            );
+
+          // Both uploads were logged with their bindings, and neither value.
+          for (const upload of ["UpdateLegacyScript", "CreatePreviewDeployment"]) {
+            const call = logged.find((line) => line.includes(`call Cloudflare.${upload}`));
+            expect(call).toContain("API_KEY");
+          }
+          for (const value of [secret, key, jwkSecret]) {
+            expect(logged.some((line) => line.includes(value))).toBe(false);
+          }
+
+          // Both still received the values.
+          for (const url of [parent.url!, preview.url!]) {
+            const body = yield* requestWorker(HttpClientRequest.get(url)).pipe(
+              Effect.flatMap((response) => response.json),
+              Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 10 }),
+            );
+            expect(body).toEqual({ API_KEY: secret, raw: 32, jwk: 32 });
+          }
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(parent.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 240_000 },
     );

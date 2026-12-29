@@ -60,7 +60,7 @@ export const makeFunctionHttpBinding = <I extends { FunctionName?: string }, A, 
       // resolved per bind because a host with a created key signs in the function's own region
       const op = yield* AWSBindings.withCredentials(
         options.operation,
-        Effect.succeed(Effect.map(FunctionArn, regionFromArn)),
+        FunctionArn.pipe(Effect.map(regionFromArn), Effect.succeed),
       );
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         yield* bind`${options.tag}(${func})`({

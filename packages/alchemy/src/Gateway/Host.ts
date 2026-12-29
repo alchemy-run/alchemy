@@ -197,17 +197,20 @@ export const makeHost = (
      */
     const refuseSecret = (key: string, by: string | undefined) =>
       Output.mapEffect((value: unknown) =>
-        Effect.flatMap(Ref.get(state), (now) =>
-          !Redacted.isRedacted(value) || now.gateway !== undefined || now.unprotected
-            ? Effect.succeed(value)
-            : Effect.die(
-                new SecretInSandbox({
-                  message:
-                    `${by ?? "A binding"} would put a credential (${key}) in the sandbox ${ctx.id}, where the code it runs can read it. ` +
-                    "Provide a gateway Layer to the sandbox's binding Layers (Cloudflare.Workers.SandboxGateway, AWS.Lambda.SandboxGateway, …), " +
-                    "or Gateway.Unprotected if the sandbox only runs your own code.",
-                }),
-              ),
+        state.pipe(
+          Ref.get,
+          Effect.flatMap((now) =>
+            !Redacted.isRedacted(value) || now.gateway !== undefined || now.unprotected
+              ? Effect.succeed(value)
+              : Effect.die(
+                  new SecretInSandbox({
+                    message:
+                      `${by ?? "A binding"} would put a credential (${key}) in the sandbox ${ctx.id}, where the code it runs can read it. ` +
+                      "Provide a gateway Layer to the sandbox's binding Layers (Cloudflare.Workers.SandboxGateway, AWS.Lambda.SandboxGateway, …), " +
+                      "or Gateway.Unprotected if the sandbox only runs your own code.",
+                  }),
+                ),
+          ),
         ),
       );
 

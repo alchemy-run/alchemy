@@ -65,8 +65,10 @@ export const EfsWorkspaces = <E, R>(
   accessPoint: Effect.Effect<EFS.AccessPoint, E, R>,
   options: WorkspacesOptions = {},
 ): Layer.Layer<Workspaces, never, R> =>
-  workspacesFromMount(
-    Effect.flatMap(accessPoint, (target) =>
+  accessPoint.pipe(
+    Effect.flatMap((target) =>
       EFS.Mount(target, { path: options.path ?? DEFAULT_WORKSPACES_PATH }),
     ),
-  ).pipe(Layer.provide(EFS.MountLive));
+    workspacesFromMount,
+    Layer.provide(EFS.MountLive),
+  );

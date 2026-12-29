@@ -318,15 +318,12 @@ export const uploadPack = Effect.fn(function* (
   });
 
   const body = sideband
-    ? Stream.concat(
-        Stream.concat(
-          Stream.fromArray([
-            ...prelude,
-            progressMessage(`Enumerating objects: ${result.entries.length}, done.`),
-          ]),
-          Stream.flatMap(events, muxPackEvent),
-        ),
-        Stream.succeed(flushPkt),
+    ? Stream.fromArray([
+        ...prelude,
+        progressMessage(`Enumerating objects: ${result.entries.length}, done.`),
+      ]).pipe(
+        Stream.concat(Stream.flatMap(events, muxPackEvent)),
+        Stream.concat(Stream.succeed(flushPkt)),
       )
     : Stream.concat(Stream.fromArray(prelude), packDataBytes(events));
 

@@ -210,9 +210,9 @@ More: [Say where sandboxes run](https://alchemy.run/ai/sandboxes#say-where-sandb
 
 ## Sessions survive eviction
 
-The harness arms the object's alarm while a session has work. An evicted object wakes up and the session carries on. Mark a tool `replay: "safe"` if its call may run again after a crash.
+The harness arms the object's alarm while a session has work. An evicted object wakes up and the session carries on. Mark a tool `replay: "safe"` if its call may run again after a crash. If it charges or sends something, pass the service an idempotency key made from `AI.ToolCall`'s `conversationId` and `callId`, which a call that runs again keeps.
 
-More: [A session survives its object](https://alchemy.run/ai/hosting#a-session-survives-its-object), [Say whether a call may run twice](https://alchemy.run/ai/tools#say-whether-a-call-may-run-twice).
+More: [A session survives its object](https://alchemy.run/ai/hosting#a-session-survives-its-object), [Say whether a call may run twice](https://alchemy.run/ai/tools#say-whether-a-call-may-run-twice), [Charge or send only once](https://alchemy.run/ai/tools#charge-or-send-only-once).
 
 ## See what a session did
 

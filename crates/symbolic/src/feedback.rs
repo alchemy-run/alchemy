@@ -839,11 +839,30 @@ fn inferred_of(
         .map(|pass| pass.to_string())
         .collect();
     let tries = std::cell::Cell::new(0usize);
-    let run = |model: &Model, without: Vec<usize>| {
+    // The same rules left out of the same model prove the same: what that came to is kept,
+    // with what the proofs said of why.
+    type Tried = (usize, Vec<usize>, BTreeSet<Proved>, prove::Kept);
+    let known: std::cell::RefCell<Vec<Tried>> = std::cell::RefCell::new(Vec::new());
+    let run = |model: &Model, mut without: Vec<usize>| {
+        without.sort_unstable();
+        without.dedup();
+        let declared = model.checks.len();
+        if let Some((.., found, said)) = known
+            .borrow()
+            .iter()
+            .find(|(of, left, ..)| *of == declared && *left == without)
+        {
+            prove::give_back(said);
+            return found.clone();
+        }
         tries.set(tries.get() + 1);
         prove::forget();
-        prove::without(without);
-        proved(model, &prove::prove(model, solver, Some(&ways)))
+        prove::without(without.clone());
+        let found = proved(model, &prove::prove(model, solver, Some(&ways)));
+        known
+            .borrow_mut()
+            .push((declared, without, found.clone(), prove::hold()));
+        found
     };
     // Each thing the solver found, declared: its place, and the rule it was found for.
     let mut written: Vec<(usize, String)> = Vec::new();

@@ -278,7 +278,6 @@ export const DeviceDefaultProfileProvider = () =>
       // 2. Sync — four independent idempotent diffs.
 
       // (a) General profile patch.
-      const desiredMode = news.mode ?? inferMode(obs.profile);
       const observedSm = obs.profile.serviceModeV2;
       const desiredSm = news.serviceModeV2;
       const patchBody: zeroTrust.UpdateDeviceProfileDefaultRequest = {
@@ -352,7 +351,6 @@ export const DeviceDefaultProfileProvider = () =>
       // PATCH endpoint surfaces it as a SIDE-EFFECT of which array
       // (`include`/`exclude`) is non-empty. We let the include/exclude
       // sync blocks below handle persistence.
-      void desiredMode;
 
       if (needsPatch) {
         yield* zeroTrust.updateDeviceProfileDefault(patchBody);

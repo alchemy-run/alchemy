@@ -111,7 +111,7 @@ export const ReservedIpProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observeReservedIp(output.ip);
-      return Option.getOrUndefined(Option.map(observed, toReservedIpAttrs));
+      return observed.pipe(Option.map(toReservedIpAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

@@ -121,7 +121,9 @@ export const makeRemoteEngine = (
         url: `${target.url.replace(/\/+$/, "")}${GATEWAY_PATH}`,
         transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(target.token)),
       }).pipe(Layer.provide([FetchHttpClient.layer, RpcSerialization.layerNdjson]));
-      return yield* Effect.flatMap(RpcClient.make(WorkflowRpcs), use).pipe(
+      return yield* WorkflowRpcs.pipe(
+        RpcClient.make,
+        Effect.flatMap(use),
         Effect.scoped,
         Effect.provide(protocol),
         Effect.provideService(FetchHttpClient.Fetch, yield* gatewayFetch(target.service)),
@@ -173,14 +175,17 @@ export const makeRemoteEngine = (
     activityExecute: () => onPool("Activity execution"),
     deferredResult: () => onPool("DurableDeferred reads"),
     deferredDone: ({ workflowName, executionId, deferredName, exit }) =>
-      Effect.flatMap(encodeExit(exit), (text) =>
-        call(workflowName, (client) =>
-          client["Workflow.Signal"]({
-            workflow: workflowName,
-            executionId,
-            name: deferredName,
-            exit: text,
-          }),
+      exit.pipe(
+        encodeExit,
+        Effect.flatMap((text) =>
+          call(workflowName, (client) =>
+            client["Workflow.Signal"]({
+              workflow: workflowName,
+              executionId,
+              name: deferredName,
+              exit: text,
+            }),
+          ),
         ),
       ),
     scheduleClock: () => onPool("DurableClock scheduling"),

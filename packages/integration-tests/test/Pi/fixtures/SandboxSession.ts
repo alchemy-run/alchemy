@@ -95,6 +95,14 @@ export default class PiSandboxSession extends Cloudflare.DurableObject<PiSandbox
               : [],
           );
         }),
+        /** The directories pi-env daemons were installed in. */
+        daemons: Effect.fn(function* (name: string) {
+          const sandbox = yield* sandboxes.connect((yield* sandboxOf(name))!.id);
+          const entries = yield* sandbox.files.list("/tmp");
+          return entries
+            .map((entry) => entry.path.split("/").at(-1)!)
+            .filter((entry) => entry.startsWith("alchemy-pi-env-"));
+        }),
         /** The sandbox's state on Boat: `running`, `paused` (stopped, disk kept), or `null` when it has none. */
         sandboxState: Effect.fn(function* (name: string) {
           const state = (yield* sandboxOf(name))?.state;

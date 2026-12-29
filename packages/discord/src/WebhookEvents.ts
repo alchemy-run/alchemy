@@ -1,4 +1,5 @@
 import type * as discord from "@distilled.cloud/discord/discord";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type { WebhookEventType } from "./EventWebhook.ts";
@@ -98,15 +99,15 @@ export interface WebhookEventsProps<T extends WebhookEventType = WebhookEventTyp
 export const consumeWebhookEvents = <const T extends WebhookEventType, Req = never>(
   props: WebhookEventsProps<T>,
   handler: (event: WebhookEvent<T>) => Effect.Effect<void, never, Req | Providers>,
-): Effect.Effect<void, never, WebhookEvents> =>
+): Effect.Effect<void, never, WebhookEvents | HandlerRequirements<Req>> =>
   WebhookEvents.use((source) =>
-    source(props, handler as (event: WebhookEvent) => Effect.Effect<void, never, never>),
+    source(props, handler as (event: WebhookEvent) => Effect.Effect<void, never, Req | Providers>),
   );
 
-export type WebhookEventsService = (
+export type WebhookEventsService = <Req = never>(
   props: WebhookEventsProps,
-  handler: (event: WebhookEvent) => Effect.Effect<void, never, never>,
-) => Effect.Effect<void, never, never>;
+  handler: (event: WebhookEvent) => Effect.Effect<void, never, Req | Providers>,
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 export class WebhookEvents extends Context.Service<WebhookEvents, WebhookEventsService>()(
   "Discord.WebhookEvents",

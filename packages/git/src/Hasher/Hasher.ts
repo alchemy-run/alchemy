@@ -177,14 +177,14 @@ export const INLINE_CHUNK_BYTES = 1024 * 1024;
  * nothing from concurrency, and the pump uploads the 8 MiB spill parts
  * itself (`writesSpill: false`).
  */
-export const HasherInline: Layer.Layer<Hasher, never, BlobStore> = Layer.effect(
-  Hasher,
-  Effect.map(BlobStore, (blobs) => ({
+export const HasherInline: Layer.Layer<Hasher, never, BlobStore> = BlobStore.pipe(
+  Effect.map((blobs) => ({
     ...makeInlineHasher(blobs),
     writesSpill: false,
     chunkBytes: INLINE_CHUNK_BYTES,
     concurrency: 1,
   })),
+  Layer.effect(Hasher),
 );
 
 /**

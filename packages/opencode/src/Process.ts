@@ -53,9 +53,9 @@ const failed = (error: OpenCodeError | NotOnHarness) =>
 export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<Storage>(
   "opencode",
   (options) =>
-    Effect.flatMap(
-      Effect.flatMap(Storage, (storage) => storage.instance),
-      (storage) => {
+    Storage.pipe(
+      Effect.flatMap((storage) => storage.instance),
+      Effect.flatMap((storage) => {
         const values = storage.values ?? memoryValues();
         return Effect.map(
           Harness({
@@ -117,8 +117,8 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                   ),
                 interrupt: whenStarted(opencode.abort, undefined),
                 events: (options) =>
-                  Stream.unwrap(
-                    Effect.map(exists, (started) =>
+                  exists.pipe(
+                    Effect.map((started) =>
                       started
                         ? Stream.mapError(opencode.events(options), failed)
                         : Stream.make<[SessionEvent, SessionEvent]>(
@@ -126,6 +126,7 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
                             { type: "live", text: "", tools: [] },
                           ),
                     ),
+                    Stream.unwrap,
                   ),
                 state: whenStarted(opencode.status, { status: "idle", queued: [] }),
                 history: (options) => whenStarted(opencode.history(options), { items: [] }),
@@ -134,6 +135,6 @@ export const HarnessLive: Layer.Layer<AiHarness, never, Storage> = makeHarness<S
             },
           }),
         );
-      },
+      }),
     ),
 );

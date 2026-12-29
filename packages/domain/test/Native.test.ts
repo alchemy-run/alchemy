@@ -311,9 +311,9 @@ it.effect(
       expect(report.unread ?? []).toEqual([]);
       expect(standings(report)).toEqual({
         TakingsAreTheSales: "checked",
-        AShopWithASaleHasTakings: "checked",
+        AShopWithASaleHasTakings: "proved",
         BestIsAtLeastNow: "checked",
-        EverySaleHasAReceipt: "checked",
+        EverySaleHasAReceipt: "proved",
         // A refund takes a shop's takings below its best.
         TakingsNeverFall: "broken",
       });
@@ -337,18 +337,13 @@ it.effect(
       expect(report.unread ?? []).toEqual([]);
       expect(standings(report)).toEqual({
         OnlyBigOrdersAreHeld: "checked",
-        SpendIsTheTotal: "checked",
+        SpendIsTheTotal: "proved",
         NoOrderIsBig: "broken",
         // The view says the order is big, the policy scores it, and the scorer says it is risky.
         NoOrderIsHeld: "broken",
       });
-      // The scorer was asked, so the event comes again, and it can say something else: only
-      // once that is handled too is nothing left to react.
-      expect(steps(report, "NoOrderIsHeld")).toEqual([
-        "Place",
-        "↳ Review",
-        "↳ Review, handling its event again",
-      ]);
+      // The scorer was asked, so the event coming again can end another way. It need not come.
+      expect(steps(report, "NoOrderIsHeld")).toEqual(["Place", "↳ Review"]);
     }),
   60_000,
 );
@@ -466,15 +461,19 @@ it.effect(
         "Arrive",
         "Arrive",
         "⟳ Doors catches up",
+        "↳ Usher reads Doors",
         "↳ Usher",
+        "↳ Usher reads Doors",
         "↳ Usher",
       ]);
       // And the other way: each usher runs before the view has caught up, reads a hall
       // nobody has come to, and seats. Two are seated in one hall.
       expect(steps(report, "NoHallSeatsTwo")).toEqual([
         "Arrive",
+        "↳ Usher reads Doors",
         "↳ Usher",
         "Arrive",
+        "↳ Usher reads Doors",
         "↳ Usher",
         "⟳ Doors catches up",
       ]);

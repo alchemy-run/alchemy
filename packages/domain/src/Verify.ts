@@ -39,6 +39,7 @@ import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
 import { Story } from "./Story.ts";
 import * as Confirm from "./Verify/internal/Confirm.ts";
+import * as Handlers from "./Verify/internal/Handlers.ts";
 import * as Histories from "./Verify/internal/Histories.ts";
 import * as Recorded from "./Verify/internal/Recorded.ts";
 
@@ -1007,6 +1008,27 @@ export const send = Confirm.send;
  */
 export const walk = Confirm.walks;
 
+/**
+ * A step of a trace as a person reads it: a bigint and what the library makes, which a
+ * step writes as the request does so that it can be sent again, as JavaScript writes them.
+ */
+const shownStep = (step: string): string =>
+  step
+    .replace(/\{"\$bigint":"(-?\d+)"\}/g, "$1n")
+    .replace(
+      /\{"\$library":\["(\w+)","(\w+)"\],"args":\[([^[\]{}]*)\]\}/g,
+      (_, module, member, args) => `${module}.${member}(${String(args).split(",").join(", ")})`,
+    )
+    .replace(/\{"\$library":\["(\w+)","(\w+)"\]\}/g, "$1.$2");
+
+/**
+ * Make each call of a handler the engine wrote down again of the code itself: see
+ * `Report.handlers`.
+ *
+ * @internal
+ */
+export const handlers = Handlers.check;
+
 /** One rule of the model, and how far it is known to hold. */
 export interface Rule {
   /** `Account.NeverOverdrawn`, or `Bank.NoTransferLeftPending`. */
@@ -1019,6 +1041,11 @@ export interface Rule {
    * engine asked did not look at it.
    */
   readonly standing: Native.Rule["standing"];
+  /**
+   * What the proof takes for granted, where it stands `proved`: see
+   * `Native.Rule.given`. With `Options.strict` no such rule is proved.
+   */
+  readonly given?: Native.Rule["given"];
   /** The commands that break it or reach it, and what reacted to each. */
   readonly trace: ReadonlyArray<string>;
   /** Why it is not proved, where it stands `checked`: see `Native.Rule.unproved`. */
@@ -1162,6 +1189,18 @@ export interface Report {
   readonly reached?: Reach;
   /** Each rewrite and compaction of the model, and whether it keeps the rules of its aggregate. */
   readonly changes: ReadonlyArray<Kept>;
+  /**
+   * The engine's reading of the model's code, held to the code: each call of a
+   * `decide` and of a rule the search made is made again of the real function,
+   * in this process. `same` came to the same, `differs` did not, which is a
+   * fault of the engine and fails the check, and `left` are the kinds of call
+   * the code cannot be made of alone, each with why.
+   */
+  readonly handlers: {
+    readonly same: number;
+    readonly differs: ReadonlyArray<string>;
+    readonly left: ReadonlyArray<string>;
+  };
   /**
    * With `Options.real`: what runs of the real model at random found. `sent`
    * is the commands sent in all, and `broke` each rule a run broke, with the
@@ -1330,9 +1369,11 @@ export const report = (
       assumed,
       refuted,
       reach,
+      samples,
       questions: _questions,
       ...search
     } = yield* Native.check(model, {
+      samples: 4,
       ...engine,
       source,
       apis,
@@ -1389,6 +1430,7 @@ export const report = (
         name: nativeName(model.modelName, rule),
         kind: rule.kind,
         standing: rule.standing,
+        ...(rule.given === undefined ? {} : { given: rule.given }),
         trace: rule.trace ?? [],
         ...(rule.unproved === undefined ? {} : { unproved: rule.unproved }),
         ...(rule.why !== undefined
@@ -1415,6 +1457,8 @@ export const report = (
             reading: {},
           });
     const changes = keptBy(model, rules, options.rewrites !== false);
+    // Each call of a handler the search made, made again of the code itself.
+    const held = Handlers.check(model, (samples ?? []) as ReadonlyArray<Handlers.Sample>);
     // The real model, run at random with what the engine sent.
     const asked = real?.walks ?? {};
     const walked =
@@ -1460,6 +1504,7 @@ export const report = (
       model: model.modelName,
       rules,
       changes,
+      handlers: held,
       ...(reach === undefined ? {} : { reached: reachOf(model, reach) }),
       ...(walked === undefined
         ? {}
@@ -1542,13 +1587,18 @@ export const report = (
                 `${one.rule}: a run of the real model breaks it, by ${one.commands.join(" ; ")}, and the engine says ${one.standing === "unknown" ? "nothing of it" : one.standing}${one.standing === "proved" ? ": the proof is wrong, and that is a fault of the engine to report" : ""}`,
               ],
         ),
+        // The engine made something else of a handler than the code does: nothing it says
+        // of the model stands on that reading.
+        ...held.differs.map(
+          (one) =>
+            `the engine does not read the code as it runs, which is a fault of the engine to report: ${one}`,
+        ),
         ...required(rules, require),
         ...unlocked.reasons,
       ],
       relocked: unlocked.relocked,
       assumptions: [
-        // A whole number is shown to be exact, or nothing is proved of it: only told to
-        // take it so is it taken so.
+        // A whole number is shown to be exact, or each proof of it says it is taken so.
         options.exact === true
           ? "a number is exact: nothing is rounded, and none is too big to hold"
           : "what is added up across instances is exact: no total is too big to hold",
@@ -1915,9 +1965,11 @@ const renderModel = (report: Report): string => {
               : rule.standing === "unreached"
                 ? "not reached"
                 : "not looked at by this engine";
-    out.push(`  ${mark} ${rule.name}: ${said}`);
+    out.push(
+      `  ${mark} ${rule.name}: ${said}${rule.given === undefined ? "" : ", while whole numbers stay below 2^53"}`,
+    );
     if (rule.standing === "broken" || rule.standing === "reached")
-      out.push(...rule.trace.map((step) => `      ${step}`));
+      out.push(...rule.trace.map((step) => `      ${shownStep(step)}`));
     if (rule.real !== undefined)
       out.push(
         rule.real.outcome === "confirmed"
@@ -1993,6 +2045,15 @@ const renderModel = (report: Report): string => {
           search.complete ? "" : ", and it stopped at the most it holds"
         }, in ${(search.millis / 1000).toFixed(1)}s`,
   );
+  if (report.handlers.same + report.handlers.differs.length > 0)
+    out.push(
+      "",
+      `Held the engine's reading to the code: ${count(report.handlers.same)} calls of its handlers and rules made again of the code itself${
+        report.handlers.differs.length === 0
+          ? ", each the same"
+          : `, and ${count(report.handlers.differs.length)} came to something else`
+      }`,
+    );
   if (report.unread.length > 0)
     out.push(
       "",

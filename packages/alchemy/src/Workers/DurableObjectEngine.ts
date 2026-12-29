@@ -308,12 +308,15 @@ class CurrentExecution extends Context.Service<
 >()("alchemy/Workers/DurableObjectEngine/CurrentExecution") {}
 
 const currentExecution = (operation: string) =>
-  Effect.flatMap(Effect.serviceOption(CurrentExecution), (current) =>
-    Option.isSome(current)
-      ? Effect.succeed(current.value)
-      : Effect.die(
-          new Error(`DurableObjectEngine: ${operation} only runs inside a workflow execution`),
-        ),
+  CurrentExecution.pipe(
+    Effect.serviceOption,
+    Effect.flatMap((current) =>
+      Option.isSome(current)
+        ? Effect.succeed(current.value)
+        : Effect.die(
+            new Error(`DurableObjectEngine: ${operation} only runs inside a workflow execution`),
+          ),
+    ),
   );
 
 const SCHEMA = `
@@ -550,11 +553,12 @@ const executionObject = <State>(
             }),
           ),
         poll: () =>
-          reportDefects(
-            Effect.map(readExecution, (row) => ({
+          readExecution.pipe(
+            Effect.map((row) => ({
               started: row !== undefined,
               result: row?.result ?? null,
             })),
+            reportDefects,
           ),
         deferredDone: (deferredName: string, exit: string) =>
           reportDefects(complete(deferredName, exit)),

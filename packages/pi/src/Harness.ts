@@ -447,8 +447,9 @@ export const Harness = <
           context: Parameters<Parameters<typeof fromPi>[0]>[0],
         ) => Promise<A>,
       ) =>
-        Effect.orDie(
-          Effect.flatMap(open, (harness) => fromPi((context) => call(harness, context))),
+        open.pipe(
+          Effect.flatMap((harness) => fromPi((context) => call(harness, context))),
+          Effect.orDie,
         );
       return {
         get: (name) =>
@@ -482,18 +483,21 @@ export const Harness = <
     // Resolve every model and tool implementation here, where their Layers
     // (and the bindings those declare) are provided.
     const models = yield* Effect.forEach(options.models, (model) =>
-      Effect.map(Effect.service(model as Context.Key<unknown, ModelService>), (languageModel) => ({
-        model,
-        languageModel,
-      })),
+      (model as Context.Key<unknown, ModelService>).pipe(
+        Effect.service,
+        Effect.map((languageModel) => ({
+          model,
+          languageModel,
+        })),
+      ),
     );
     const resolveTools = (list: ReadonlyArray<AnyTool>) =>
       Effect.forEach(flattenTools(list), (tool) => {
         switch (kindOf(tool)) {
           case "tag":
-            return Effect.flatMap(
-              Effect.service(tool as unknown as Context.Key<unknown, ToolTagService>),
-              (impl) => {
+            return (tool as unknown as Context.Key<unknown, ToolTagService>).pipe(
+              Effect.service,
+              Effect.flatMap((impl) => {
                 if (impl.kind === "tool") {
                   return Effect.succeed({
                     tool: { toolName: tool.toolName, spec: impl.spec } as unknown as ToolRef,
@@ -516,7 +520,7 @@ export const Harness = <
                   } as unknown as ToolRef,
                   handler: undefined as any,
                 });
-              },
+              }),
             );
           case "inline":
             return Effect.succeed({ tool, handler: (tool as { handler: any }).handler });
@@ -578,9 +582,9 @@ export const Harness = <
         (server) => server.serverName,
       ),
       (server) =>
-        Effect.map(
-          Effect.service(server as Context.Key<unknown, McpServerService>),
-          ({ client }) => ({ server, client }),
+        (server as Context.Key<unknown, McpServerService>).pipe(
+          Effect.service,
+          Effect.map(({ client }) => ({ server, client })),
         ),
     );
     /** Each server's tools, by name: known once an instance has opened and asked it. */
@@ -804,8 +808,15 @@ export const Harness = <
                   : {}),
                 ...(toolHooks.onYield
                   ? {
-                      onYield: (answer, api) =>
-                        runHook(toolHooks.onYield!(answer), api.conversationId),
+                      onYield: async (answer, api) => {
+                        const decision = await runHook(
+                          toolHooks.onYield!(answer),
+                          api.conversationId,
+                        );
+                        return decision === undefined
+                          ? undefined
+                          : { kind: "continue", continue: decision.continue };
+                      },
                     }
                   : {}),
               }),
@@ -945,10 +956,12 @@ export const Harness = <
                       ? {}
                       : {
                           env: (target) =>
-                            Effect.runPromiseWith(base)(
-                              Effect.flatMap(shellEnvOf(target.conversationId), (shellEnv) =>
+                            shellEnvOf(target.conversationId).pipe(
+                              Effect.flatMap((shellEnv) =>
                                 envFor({ ...target, instanceId: storage.id }, shellEnv),
-                              ).pipe(Effect.catch((error) => Effect.die(new Error(error.message)))),
+                              ),
+                              Effect.catch((error) => Effect.die(new Error(error.message))),
+                              Effect.runPromiseWith(base),
                             ),
                         }),
                     // With `onWake`, Pi arms no timers of its own: the
@@ -1258,8 +1271,8 @@ export const Harness = <
             ).pipe(Effect.map((page) => page.items)),
           ),
         watch: (window) =>
-          Stream.unwrap(
-            Effect.map(raw, ({ conversation }) =>
+          raw.pipe(
+            Effect.map(({ conversation }) =>
               Stream.callback<ConversationView, PiError>((queue) =>
                 Effect.acquireRelease(
                   fromPi((context) => conversation.watch(context, window)).pipe(
@@ -1282,6 +1295,7 @@ export const Harness = <
                 ),
               ),
             ),
+            Stream.unwrap,
           ),
       };
     };

@@ -3,6 +3,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { App } from "./App.ts";
 import type { buildFromOptions, ImagesOps } from "./CreateImageHttp.ts";
+import type { Image } from "./Image.ts";
 import type { ErrorOf, OpError } from "./internal.ts";
 
 /** What to build: Modal's image inputs, in memory (no build context directory). */
@@ -25,7 +26,7 @@ export interface ImageBuildOptions {
   readonly force?: boolean;
 }
 
-/** Build images in one App at runtime. */
+/** Build images in one App at runtime: the App itself, or the App a `Modal.Image` was built in. */
 export interface ImagesClient {
   /**
    * Build an image (or return the cached one: Modal content-addresses
@@ -99,7 +100,7 @@ export interface ImagesClient {
 export interface CreateImage extends Binding.Service<
   CreateImage,
   "Modal.CreateImage",
-  (app: App) => Effect.Effect<ImagesClient>
+  (app: App | Image) => Effect.Effect<ImagesClient>
 > {}
 
 export const CreateImage = Binding.Service<CreateImage>("Modal.CreateImage");

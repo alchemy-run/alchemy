@@ -1,4 +1,5 @@
 import * as discord from "@distilled.cloud/discord/discord";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -170,11 +171,11 @@ export interface InteractionsProps {
  */
 export function consumeInteractions<Req = never>(
   handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req | Providers>,
-): Effect.Effect<void, never, Interactions>;
+): Effect.Effect<void, never, Interactions | HandlerRequirements<Req>>;
 export function consumeInteractions<Req = never>(
   props: InteractionsProps,
   handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req | Providers>,
-): Effect.Effect<void, never, Interactions>;
+): Effect.Effect<void, never, Interactions | HandlerRequirements<Req>>;
 export function consumeInteractions<Req = never>(
   propsOrHandler:
     | InteractionsProps
@@ -192,8 +193,8 @@ export function consumeInteractions<Req = never>(
 
 export type InteractionsService = <Req = never>(
   props: InteractionsProps,
-  handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req>,
-) => Effect.Effect<void, never, never>;
+  handler: (interaction: Interaction) => Effect.Effect<InteractionResponse, never, Req | Providers>,
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 export class Interactions extends Context.Service<Interactions, InteractionsService>()(
   "Discord.Interactions",

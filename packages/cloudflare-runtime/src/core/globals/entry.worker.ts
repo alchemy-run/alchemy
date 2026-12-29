@@ -207,12 +207,10 @@ async function validateReply(
     // if the email has the References header, we just validate it matches the
     // incoming References header and also includes the incoming message ID.
     // Refer to https://datatracker.ietf.org/doc/html/rfc5322#section-3.6.4
-    if (
-      !(
-        parsedReply.references.includes(incomingMessage.messageId) &&
-        parsedReply.references.includes(incomingReferences)
-      )
-    ) {
+    if (!(
+      parsedReply.references.includes(incomingMessage.messageId) &&
+      parsedReply.references.includes(incomingReferences)
+    )) {
       throw new Error("provided References header is invalid");
     }
   } else {

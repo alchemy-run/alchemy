@@ -167,8 +167,9 @@ export const UptimeAlertProvider = () =>
     read: Effect.fn(function* ({ id, olds, output }) {
       const name = olds.name ?? (yield* physicalName(id));
       const observed = yield* observe(output?.checkId ?? olds.checkId, name, output);
-      return Option.getOrUndefined(
-        Option.map(observed, (alert) => toAttrs(output?.checkId ?? olds.checkId, alert)),
+      return observed.pipe(
+        Option.map((alert) => toAttrs(output?.checkId ?? olds.checkId, alert)),
+        Option.getOrUndefined,
       );
     }),
     diff: Effect.fn(function* ({ olds, news }) {

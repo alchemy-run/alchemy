@@ -590,8 +590,13 @@ describe("local state with StateEncryption", { tags: ["unit", "local"] }, () => 
         ),
       ).toEqual({ format: STATE_STORE_FORMAT });
       for (const entry of yield* fs.readDirectory(path.join(initialCwd, ".alchemy", "state"))) {
-        const info = yield* fs.stat(path.join(initialCwd, ".alchemy", "state", entry));
-        expect(`${entry}: ${info.type}`).toBe(`${entry}: Directory`);
+        // Other test files share this directory and may delete their stack
+        // between the listing and the stat.
+        const type = yield* fs.stat(path.join(initialCwd, ".alchemy", "state", entry)).pipe(
+          Effect.map((info) => info.type),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("Directory")),
+        );
+        expect(`${entry}: ${type}`).toBe(`${entry}: Directory`);
       }
 
       const off = yield* withEncryption({ ...keyring, decryptOnly: true });

@@ -107,7 +107,7 @@ export const DropletSnapshotProvider = () =>
       }
       const name = olds.name ?? (yield* physicalName(id));
       const named = yield* observeByName(olds.dropletId, name);
-      return Option.getOrUndefined(Option.map(named, toAttrs));
+      return named.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

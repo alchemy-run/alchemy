@@ -55,7 +55,7 @@ const definitionOf = (aggregate: unknown): Definition =>
  * a rule that leaves this list is one the engine now runs, and has to agree on.
  */
 const notRun: Record<string, ReadonlyArray<string>> = {
-  "the operator typeof": ["Page.ATextIsText"],
+  "the operator |": ["Page.ANumberHasBits"],
 };
 
 it.effect(
@@ -129,10 +129,10 @@ it.effect(
       const verified = yield* Verify.report(Language, { source, apis: [LanguageApi] });
       expect(Verify.verified(verified)).toBe(false);
       expect(verified.undone).toContain(
-        "Page.ATextIsText was not looked at: the engine does not run it, and says why above",
+        "Page.ANumberHasBits was not looked at: the engine does not run it, and says why above",
       );
       expect(Verify.render(verified)).toContain(
-        "Page.ATextIsText is a rule the engine does not run: Language.model.ts:",
+        "Page.ANumberHasBits is a rule the engine does not run: Language.model.ts:",
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,

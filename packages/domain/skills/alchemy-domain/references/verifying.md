@@ -77,6 +77,10 @@ More: [Verifying a model: Refine the model from its report](https://alchemy.run/
 
 `rule.trace` is the shortest sequence that breaks it, with what reacted (`↳`). Decide which is wrong. If the sequence is something the business forbids, fix `decide` (refuse it) or the policy (make it idempotent). If the business allows it, the rule said too much: fix the rule, and tell the user you changed what the model promises. Never weaken a rule just to get a pass.
 
+A line names what a reaction did: `↳ Admission reads Room` is a read, and anything can land before its next `↳ Admission`. When two of one policy's reactions interleave, give the policy a `key`: it handles one key's events one at a time. A key does not order two policies, or two sagas, so a rule that must hold whoever sends the command belongs in the aggregate. `⇄ Sign hears of Closed before Raised` is a view given two instances' events in the other order: fold each source into its own field.
+
+More: [Verifying a model: Two things happen at once](https://alchemy.run/domain/verifying-models#two-things-happen-at-once).
+
 More: [Verifying a model: Fix what breaks](https://alchemy.run/domain/verifying-models#fix-what-breaks).
 
 ## `proved` with `inferred`: declare it
@@ -103,7 +107,7 @@ More: [Verifying a model: Pin a proof that rests on an inferred rule](https://al
 ```text
   ✓ Clock.NeverSeven: checked, not proved: one step does not keep it
       ▸ fails from  count = 5, by Tick with id = "", where it records Ticked
-        that state is not reached: the search reached every model its values make (249), and it is none of them
+        that state is not reached: the search reached every model its values make (128), and it is none of them
         in the search, count was 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20
         no inferred rule rules it out: these hold, and allow it: (clock) => clock.count >= 0
         to prove it: declare a rule of Clock that rules that state out
@@ -121,8 +125,8 @@ More: [Verifying a model: Rule out a state that is never reached](https://alchem
 
 ## `checked`, the other reasons
 
-- **`unbounded-whole-number`**: a command takes a whole number with no most, so sums can pass `Number.MAX_SAFE_INTEGER`, where `n + 1 === n`. Apply the `bound` fix: add `check` to `field` of `command` (`Schema.Int.check(Schema.isLessThanOrEqualTo(4294967296))`), or refuse in `decide` what would pass a limit. Pass `exact: true` only if the user accepts that numbers never get that large.
-- **`not-followed`**: the proof does not follow the code at `why.at` (`file`, `line`, `code`). The `rewrite` fix says what to write where the engine knows. Common ones: `.length` of a text (keep a count in the state), `/` (multiply the other side), a loop over a list from the state (use `every`, `some`, `filter`, `map`, or a `reduce` that adds). If the rule needs that code, accept `checked` and say so.
+- **`unbounded-whole-number`** (only with `strict: true`): a command takes a whole number with no most, so sums can pass `Number.MAX_SAFE_INTEGER`, where `n + 1 === n`. Apply the `bound` fix: add `check` to `field` of `command` (`Schema.Int.check(Schema.isLessThanOrEqualTo(4294967296))`), or refuse in `decide` what would pass a limit. Without `strict`, such a rule is `proved` with `given: "exact-numbers"`: it holds while whole numbers stay below 2^53, and the same bound drops the condition.
+- **`not-followed`**: the proof does not follow the code at `why.at` (`file`, `line`, `code`). The `rewrite` fix says what to write where the engine knows. Common ones: `.length` of a text (keep a count in the state), `/` (multiply the other side), a loop over a list from the state whose turns read what earlier turns did (one that adds up, sets a flag, pushes or returns is followed). If the rule needs that code, accept `checked` and say so.
 - **`starts-false`**: the rule is false of `initial`. Fix `initial`, or guard the rule by kind (`state._tag !== "Open" || …`).
 - **`schema-not-kept`**: a command can leave a state its schema refuses. Refuse that input in `decide`, or bound the command's field.
 - **`solver-gave-up`**: no answer in time. Split the rule, remove multiplication of two unknowns, or accept `checked`.
@@ -133,7 +137,7 @@ More: [Verifying a model: Give a whole number a most](https://alchemy.run/domain
 
 ```text
   – Bells.ABellIsRungFiveHundredTimes: not reached
-      the search reached every model its values make (18), and none makes it
+      the search reached every model its values make (9), and none makes it
       tried Ring with id = "bell-1" | "bell-2", times = 1 | 1000
 ```
 
