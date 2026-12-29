@@ -640,6 +640,13 @@ const SEAL_WHEN_BELOW = KV_PAGE;
 /** The target's move state, or `undefined` before it begins. */
 export const moveState = (raw: cf.DurableObjectStorage) => raw.kv.get<MoveState>(STATE);
 
+/** Whether `raw`'s data is on its way to or from another object: its tables stay as they are. */
+export const isMoving = (raw: cf.DurableObjectStorage) => {
+  if (raw.kv.get(TRACKING) !== undefined || raw.kv.get(SEALED) !== undefined) return true;
+  const state = moveState(raw);
+  return state !== undefined && state.phase !== "owned";
+};
+
 const setState = (raw: cf.DurableObjectStorage, state: MoveState) =>
   Effect.sync(() => raw.kv.put(STATE, state));
 

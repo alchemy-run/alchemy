@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import type { RuntimeContext } from "../../RuntimeContext.ts";
 import {
   ensureAlarmTables,
+  hasAlarmTables,
   legacyEventWritten,
   reconcileDurableObjectAlarm,
 } from "./DurableObjectAlarmStorage.ts";
@@ -47,6 +48,12 @@ export const makeScheduledEvents = <I>(State: Context.Key<I, WorkerdDurableObjec
   const ensureTable = Effect.gen(function* () {
     const ctx = yield* State;
     yield* ensureAlarmTables(ctx.raw.storage);
+  });
+
+  /** Whether anything was ever scheduled and is still there to read. */
+  const hasTable = Effect.gen(function* () {
+    const ctx = yield* State;
+    return yield* hasAlarmTables(ctx.raw.storage);
   });
 
   const inTransaction = <A, R>(effect: Effect.Effect<A, never, R>) =>
@@ -98,7 +105,7 @@ export const makeScheduledEvents = <I>(State: Context.Key<I, WorkerdDurableObjec
    * Cancel a previously scheduled event by id. No-op if the event does not exist.
    */
   const cancelEvent = Effect.fn(function* (id: string) {
-    yield* ensureTable;
+    if (!(yield* hasTable)) return;
     const ctx = yield* State;
 
     yield* ctx.storage.sql
@@ -113,7 +120,7 @@ export const makeScheduledEvents = <I>(State: Context.Key<I, WorkerdDurableObjec
    */
   const listEvents: Effect.Effect<ScheduledEvent[], never, I | RuntimeContext> = Effect.gen(
     function* () {
-      yield* ensureTable;
+      if (!(yield* hasTable)) return [];
       const ctx = yield* State;
 
       const cursor = yield* ctx.storage.sql.exec<EventRow>(
@@ -144,7 +151,10 @@ export const makeScheduledEvents = <I>(State: Context.Key<I, WorkerdDurableObjec
    */
   const processScheduledEvents: Effect.Effect<ScheduledEvent[], never, I | RuntimeContext> =
     Effect.gen(function* () {
-      yield* ensureTable;
+      if (!(yield* hasTable)) {
+        yield* reconcileAlarm;
+        return [];
+      }
       const ctx = yield* State;
       const now = yield* Clock.currentTimeMillis;
 

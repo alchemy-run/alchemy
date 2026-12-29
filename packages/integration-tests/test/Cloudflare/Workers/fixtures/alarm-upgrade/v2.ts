@@ -63,9 +63,12 @@ export class UpgradeObject extends Cloudflare.DurableObject<UpgradeObject>()(
             id: yield* Effect.sync(() => state.id.toString()),
             marker: (yield* storage.get<string>("marker")) ?? null,
             constructors: (yield* storage.get<string[]>("constructors")) ?? [],
-            legacyRows: yield* (yield* storage.sql.exec<LegacyRow>(
-              "SELECT id, run_at, repeat_ms, payload FROM alchemy_scheduled_events ORDER BY id",
-            )).toArray(),
+            // Dropped with the other tables once nothing is scheduled.
+            legacyRows: tables.includes("alchemy_scheduled_events")
+              ? yield* (yield* storage.sql.exec<LegacyRow>(
+                  "SELECT id, run_at, repeat_ms, payload FROM alchemy_scheduled_events ORDER BY id",
+                )).toArray()
+              : [],
             legacyColumns: yield* (yield* storage.sql.exec<Column>(
               "SELECT name, type, \"notnull\", pk FROM pragma_table_info('alchemy_scheduled_events') ORDER BY cid",
             )).toArray(),
@@ -97,11 +100,10 @@ export class UpgradeObject extends Cloudflare.DurableObject<UpgradeObject>()(
               });
               yield* storage.sql.exec("UPDATE alchemy_alarm_schema SET version = 3 WHERE id = 1");
             } else {
-              // Fail after the migration has created its first index and callback table.
-              yield* storage.sql.exec("DROP INDEX idx_alchemy_scheduled_events_run_at");
-              yield* storage.sql.exec(
-                "CREATE TABLE idx_alchemy_alarm_callbacks_run_at (value TEXT)",
-              );
+              // Fail after the migration has created its callback table: an index
+              // has the name of the table it creates next.
+              yield* storage.sql.exec("CREATE TABLE occupied (value TEXT)");
+              yield* storage.sql.exec("CREATE INDEX alchemy_alarm_schema ON occupied (value)");
             }
             // As an instance started after the tables changed: this one has
             // already checked them, and trusts what it saw.
@@ -135,7 +137,7 @@ export class UpgradeObject extends Cloudflare.DurableObject<UpgradeObject>()(
             let retryBefore: Snapshot | null = null;
             let recovered: Snapshot | null = null;
             if (kind === "rollback") {
-              yield* storage.sql.exec("DROP TABLE idx_alchemy_alarm_callbacks_run_at");
+              yield* storage.sql.exec("DROP TABLE occupied");
               yield* storage.sql.exec(`
               CREATE TABLE alchemy_alarm_schema (
                 id INTEGER PRIMARY KEY CHECK (id = 1),

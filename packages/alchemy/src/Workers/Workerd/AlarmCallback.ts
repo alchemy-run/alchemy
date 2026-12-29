@@ -23,11 +23,16 @@ import {
 } from "../../Callback.ts";
 import { RuntimeContext } from "../../RuntimeContext.ts";
 import {
+  dropEmptyAlarmTables,
   earliestJob,
   ensureAlarmTables,
   WAKE_AHEAD_MS,
+  hasAlarmTables,
   hasNoLegacyEvents,
   instanceStarting,
+  jobsRan,
+  jobsRunning,
+  reclaimAlarmTables,
   reconcileDurableObjectAlarm,
   sawNoLegacyEvents,
   wakeAsked,
@@ -35,6 +40,7 @@ import {
   wakesRunning,
   withoutWakes,
 } from "./DurableObjectAlarmStorage.ts";
+import { isMoving } from "./DurableObjectMove.ts";
 import {
   fromDurableObjectState,
   type NativeDurableObjectState,
@@ -138,15 +144,16 @@ const CurrentAlarmPass = Context.Reference<AlarmPass | undefined>(
   { defaultValue: () => undefined },
 );
 const readAlarm = (storage: cf.DurableObjectStorage, callback: string, id: string) =>
-  Effect.sync(
-    () =>
-      storage.sql
-        .exec<AlarmRow>(
-          "SELECT * FROM alchemy_alarm_callbacks WHERE callback = ? AND id = ?",
-          callback,
-          id,
-        )
-        .toArray()[0],
+  Effect.map(hasAlarmTables(storage), (tables) =>
+    tables
+      ? storage.sql
+          .exec<AlarmRow>(
+            "SELECT * FROM alchemy_alarm_callbacks WHERE callback = ? AND id = ?",
+            callback,
+            id,
+          )
+          .toArray()[0]
+      : undefined,
   );
 
 const activePass = (storage: cf.DurableObjectStorage, callback: string) =>
@@ -202,6 +209,9 @@ export const initializeAlarmCallbacks = (state: cf.DurableObjectState) => {
   return () => {
     registry.open = false;
     if (registry.wakes.size === 0) withoutWakes(state.storage);
+    // An object whose storage is being moved is left as it is: the move reads
+    // and writes its tables a page at a time.
+    if (state.storage.sql) reclaimAlarmTables(state.storage, () => isMoving(state.storage));
   };
 };
 
@@ -479,7 +489,8 @@ const makeAlarmCallback = <Payload, E, R>(
         yield* transaction(
           Effect.gen(function* () {
             yield* activePass(raw, name);
-            yield* ensureAlarmTables(raw);
+            // Nothing was ever scheduled, or nothing is left: no job to cancel.
+            if (!(yield* hasAlarmTables(raw))) return;
             yield* Effect.sync(() =>
               raw.sql.exec(
                 "DELETE FROM alchemy_alarm_callbacks WHERE callback = ? AND id = ?",
@@ -494,7 +505,6 @@ const makeAlarmCallback = <Payload, E, R>(
       getStatus: Effect.fn(function* (id: string) {
         return yield* transaction(
           Effect.gen(function* () {
-            yield* ensureAlarmTables(raw);
             const row = yield* readAlarm(raw, name, id);
             return row === undefined
               ? undefined
@@ -529,26 +539,15 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
         }
       }
     }
-    if (registry.callbacks.size === 0) {
-      const hasJobs = yield* Effect.sync(
-        () =>
-          raw.sql
-            ?.exec(
-              "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('alchemy_alarm_callbacks', 'alchemy_alarm_schema', 'alchemy_scheduled_events')",
-            )
-            .toArray().length > 0,
-      );
-      if (!hasJobs) {
-        // No jobs to re-arm for: only a wake requested while the wakes ran.
-        if (wakeOwed(raw)) {
-          const at = (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS;
-          yield* Effect.promise(() => raw.setAlarm(at));
-        }
-        return;
+    if (!raw.sql || !(yield* hasAlarmTables(raw))) {
+      // No jobs to re-arm for: only a wake requested while the wakes ran.
+      if (wakeOwed(raw)) {
+        const at = (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS;
+        yield* Effect.promise(() => raw.setAlarm(at));
       }
+      return;
     }
     const storage = fromDurableObjectStorage(raw);
-    yield* ensureAlarmTables(raw);
     if (!hasLegacyHandler && !hasNoLegacyEvents(raw)) {
       const legacy = yield* Effect.sync(() =>
         raw.sql.exec("SELECT id FROM alchemy_scheduled_events LIMIT 1").toArray(),
@@ -576,13 +575,31 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
     // the earliest job stored; with neither, the alarm that ran this pass is
     // cleared once it returns.
     if (due.length === 0) {
-      const next = wakeOwed(raw) ? now : yield* Effect.sync(() => earliestJob(raw));
+      const scheduled = yield* earliestJob(raw);
+      if (scheduled === null) yield* Effect.sync(() => dropEmptyAlarmTables(raw));
+      const next = wakeOwed(raw) ? now : scheduled;
       if (next !== null) {
         const at = Math.max(next, (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS);
         yield* Effect.promise(() => raw.setAlarm(at));
       }
       return;
     }
+    yield* runDueJobs(raw, storage, registry, due).pipe(
+      Effect.ensuring(Effect.sync(() => jobsRan(raw))),
+    );
+    // Dropped after the pass, whose jobs read and write their rows until then.
+    if ((yield* earliestJob(raw)) === null) yield* Effect.sync(() => dropEmptyAlarmTables(raw));
+  });
+
+/** Run the due jobs of one alarm, in order, and re-arm the alarm for what is left. */
+const runDueJobs = (
+  raw: cf.DurableObjectStorage,
+  storage: ReturnType<typeof fromDurableObjectStorage>,
+  registry: CallbackRegistry,
+  due: ReadonlyArray<AlarmRow>,
+) =>
+  Effect.gen(function* () {
+    jobsRunning(raw);
     // Whether the last job's own transaction re-armed the alarm: the pass then
     // ends without another.
     let rearmed = false;

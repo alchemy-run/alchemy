@@ -139,14 +139,17 @@ const makeExecution = Effect.fn(function* (
       Effect.flatMap(WorkflowEngine.WorkflowEngine, (engine) =>
         engine.interruptUnsafe(Once, executionId),
       ).pipe(Effect.provide(context)),
-    /** The pending run job, if any. */
-    pendingRun: Effect.sync(
-      () =>
-        fixture.db
-          .query<{ version: string }, []>(
-            "SELECT version FROM alchemy_alarm_callbacks WHERE callback = 'run' AND id = 'run'",
-          )
-          .get() ?? undefined,
+    /** The pending run job, if any: with none pending there is no table of jobs either. */
+    pendingRun: Effect.sync(() =>
+      fixture.db
+        .query("SELECT name FROM sqlite_master WHERE name = 'alchemy_alarm_callbacks'")
+        .get() === null
+        ? undefined
+        : (fixture.db
+            .query<{ version: string }, []>(
+              "SELECT version FROM alchemy_alarm_callbacks WHERE callback = 'run' AND id = 'run'",
+            )
+            .get() ?? undefined),
     ),
     poll: (executionId: string) =>
       Effect.flatMap(WorkflowEngine.WorkflowEngine, (engine) =>

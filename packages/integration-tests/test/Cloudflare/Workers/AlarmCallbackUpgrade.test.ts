@@ -374,6 +374,7 @@ for (const dev of [true, false]) {
             expect(legacySurvived.legacyRows).toEqual([]);
             expect(legacySurvived.callbacks).toEqual([]);
             expect(legacySurvived.alarm).toBeNull();
+            expect(legacySurvived.tables).toEqual([]);
             expect(legacySurvived.id).toBe(before.id);
             expect(legacySurvived.marker).toBe("written-by-v1");
 
@@ -403,13 +404,8 @@ for (const dev of [true, false]) {
             expect(rollback.before.schemaRows).toEqual([]);
             expect(rollback.before.tables).not.toContain("alchemy_alarm_callbacks");
             expect(rollback.before.tables).not.toContain("alchemy_alarm_schema");
-            expect(
-              rollback.before.schema.some(
-                (row) => row.name === "idx_alchemy_scheduled_events_run_at",
-              ),
-            ).toBe(false);
             expect(rollback.failure).not.toBeNull();
-            expect(rollback.failure!.message).toContain("idx_alchemy_alarm_callbacks_run_at");
+            expect(rollback.failure!.message).toContain("alchemy_alarm_schema");
             expect(rollback.after).toEqual(rollback.before);
             expect(rollback.after.alarm).toBe(rollbackOriginal.alarm);
             expect(rollback.retryBefore?.schemaVersion).toBe(0);
@@ -420,11 +416,6 @@ for (const dev of [true, false]) {
             expect(rollback.recovered?.legacyRows).toEqual(rollbackOriginal.legacyRows);
             expect(rollback.recovered?.callbacks).toEqual([]);
             expect(rollback.recovered?.tables).toContain("alchemy_alarm_callbacks");
-            expect(
-              rollback.recovered?.schema.some(
-                (row) => row.name === "idx_alchemy_scheduled_events_run_at" && row.type === "index",
-              ),
-            ).toBe(true);
             expect(rollback.recovered?.alarm).toBe(rollbackOriginal.alarm);
             yield* stack.destroy();
           }),

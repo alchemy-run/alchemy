@@ -70,10 +70,22 @@ export class LegacyAlarmObject extends Cloudflare.DurableObject<LegacyAlarmObjec
               sleep: (duration) => clock.sleep(duration),
             };
             const storage = state.storage;
+            // The scheduler's tables exist only while something is scheduled.
+            const hasEvents = Effect.map(
+              Effect.flatMap(
+                storage.sql.exec<{ name: string }>(
+                  "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alchemy_scheduled_events'",
+                ),
+                (cursor) => cursor.toArray(),
+              ),
+              (tables) => tables.length === 1,
+            );
             const snapshot = Effect.gen(function* () {
-              const rows = yield* (yield* storage.sql.exec<ScheduledRow>(
-                "SELECT id, run_at, repeat_ms, payload FROM alchemy_scheduled_events ORDER BY id",
-              )).toArray();
+              const rows = (yield* hasEvents)
+                ? yield* (yield* storage.sql.exec<ScheduledRow>(
+                    "SELECT id, run_at, repeat_ms, payload FROM alchemy_scheduled_events ORDER BY id",
+                  )).toArray()
+                : [];
               const callbackTables = yield* (yield* storage.sql.exec<{ name: string }>(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alchemy_alarm_callbacks'",
               )).toArray();
@@ -85,7 +97,7 @@ export class LegacyAlarmObject extends Cloudflare.DurableObject<LegacyAlarmObjec
               } satisfies ScheduledSnapshot;
             });
             const reset = Effect.gen(function* () {
-              yield* storage.sql.exec("DELETE FROM alchemy_scheduled_events");
+              if (yield* hasEvents) yield* storage.sql.exec("DELETE FROM alchemy_scheduled_events");
               yield* storage.sql.exec("DROP TABLE IF EXISTS scheduler_expected");
               yield* storage.delete("scheduler-marker");
               yield* storage.deleteAlarm();
@@ -93,9 +105,6 @@ export class LegacyAlarmObject extends Cloudflare.DurableObject<LegacyAlarmObjec
             const schedule = (id: string, at: number, repeat?: number) =>
               Cloudflare.scheduleEvent(id, new Date(at), { id }, repeat);
             return yield* Effect.gen(function* () {
-              // Initialize through the public scheduler before using SQL to
-              // inspect its persisted state or introduce a corruption fault.
-              yield* Cloudflare.listEvents;
               yield* reset;
               yield* storage.transaction(
                 Effect.gen(function* () {
