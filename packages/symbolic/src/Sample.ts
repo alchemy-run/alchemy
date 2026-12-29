@@ -1,7 +1,11 @@
 import * as Arbitrary from "effect/Arbitrary";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
+
+/** A schema `Arbitrary` can make nothing of. */
+class Unmakeable extends Data.TaggedError("Unmakeable")<{}> {}
 
 const made = new WeakMap<SchemaAST.AST, ReadonlyArray<unknown>>();
 
@@ -19,7 +23,7 @@ export const valuesOf = (ast: SchemaAST.AST): ReadonlyArray<unknown> => {
   // It throws of a schema it can make nothing of.
   const found = Effect.try({
     try: () => Arbitrary.schema(Schema.make(SchemaAST.toType(ast))),
-    catch: (cause) => cause,
+    catch: () => new Unmakeable(),
   }).pipe(
     Effect.flatMap((of) => Arbitrary.sampleEffect(of, { count: COUNT, seed: 1 })),
     Effect.orElseSucceed((): ReadonlyArray<unknown> => []),

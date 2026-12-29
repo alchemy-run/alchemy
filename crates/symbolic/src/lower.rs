@@ -223,9 +223,12 @@ impl Declares {
     }
 }
 
+/// What a name stands for of the library: a module, and one thing of a module.
+type OfLibrary = (Option<String>, Option<(String, String)>);
+
 /// What is said of the library by the name one file gives a part of it: a module, or one thing
 /// of one.
-fn of_library(from: &str, specifier: &Json) -> Option<(Option<String>, Option<(String, String)>)> {
+fn of_library(from: &str, specifier: &Json) -> Option<OfLibrary> {
     let named = match specifier["type"].as_str() {
         Some("ImportNamespaceSpecifier") => from.strip_prefix("effect/"),
         Some("ImportSpecifier") if from == "effect" => specifier["imported"]["name"].as_str(),

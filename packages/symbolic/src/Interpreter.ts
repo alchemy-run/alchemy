@@ -1960,9 +1960,7 @@ export const makeUnsafe = (
             _tag: "Native",
             name: `${value.name}.make`,
             call: ([given = Value.undef], at: Site) =>
-              filled(given, ast, at).pipe(
-                Effect.flatMap((made) => Effect.as(refuses([[made, ast]]), made)),
-              ),
+              filled(given, ast, at).pipe(Effect.tap((made) => refuses([[made, ast]]))),
           };
         }
         return (
