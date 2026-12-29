@@ -2460,12 +2460,22 @@ impl<'m> Run<'m> {
                             let (Some(value), Some(cases)) = (args.next(), args.next()) else {
                                 return Err(gave_up());
                             };
-                            self.matched(value, &cases, args.next(), line)
+                            let by = match &**of {
+                                Lib::Schema(described) => described.by.unwrap_or(self.program.tag),
+                                _ => self.program.tag,
+                            };
+                            self.matched(value, &cases, args.next(), by, line)
                         }
                         // `union.match(cases)(value)`, with the cases known whole.
-                        Lib::Match(cases, other) => {
+                        Lib::Match(cases, other, by) => {
                             let value = args.into_iter().next().ok_or_else(gave_up)?;
-                            self.matched(value, &S::Val(cases.clone()), other.clone().map(S::Val), line)
+                            self.matched(
+                                value,
+                                &S::Val(cases.clone()),
+                                other.clone().map(S::Val),
+                                *by,
+                                line,
+                            )
                         }
                         // `schema.make(fields)`: the fields its schema declares, in that order,
                         // with the tag the schema gives.
@@ -2476,26 +2486,13 @@ impl<'m> Run<'m> {
                             let Lib::Schema(described) = &**of else {
                                 return Err(gave_up());
                             };
-                            let (Type::Struct { fields, .. }, Some(S::Obj(given))) =
-                                (&described.ty, args.into_iter().next())
-                            else {
+                            let Some(given @ S::Obj(_)) = args.into_iter().next() else {
                                 return Err(gave_up());
                             };
-                            let mut made = Vec::with_capacity(fields.len());
-                            for name in fields.keys() {
-                                let key = self.program.names.met(name);
-                                match (given.get(key), &described.tag) {
-                                    (Some(held), _) => made.push((key, held.clone())),
-                                    (None, Some(tag)) if key == self.program.tag => {
-                                        made.push((key, S::Val(Value::Str(tag.clone()))));
-                                    }
-                                    _ => {}
-                                }
+                            if described.fields.is_empty() {
+                                return Err(gave_up());
                             }
-                            Ok(S::Obj(Arc::new(SObj {
-                                class: None,
-                                fields: made,
-                            })))
+                            self.filled(described, given)
                         }
                         // `union.guards.Case(value)`: whether the value is what the case says.
                         Lib::Is(described) => {
@@ -2512,9 +2509,9 @@ impl<'m> Run<'m> {
                             })
                         }
                         // `union.isAnyOf(tags)(value)` and `Predicate.isTagged(tag)(value)`.
-                        Lib::Tagged(tags, _) => {
+                        Lib::Tagged(tags, _, by) => {
                             let value = args.into_iter().next().ok_or_else(gave_up)?;
-                            self.tagged(&value, tags)
+                            self.tagged(&value, tags, *by)
                         }
                         // A function of the library written both ways, called with all it takes.
                         Lib::Dual(Value::Num(arity), body) if args.len() as f64 >= *arity => {
@@ -2616,11 +2613,11 @@ impl<'m> Run<'m> {
     }
 
     /// Whether something made carries one of these tags.
-    fn tagged(&self, value: &S, tags: &[Arc<str>]) -> P<S> {
+    fn tagged(&self, value: &S, tags: &[Arc<str>], by: Sym) -> P<S> {
         if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
             return Err(gave_up());
         }
-        Ok(match self.member(value, self.program.tag)? {
+        Ok(match self.member(value, by)? {
             S::Val(Value::Str(held)) => S::Val(Value::Bool(tags.contains(&held))),
             S::Str(term) => match tags {
                 [] => S::Val(Value::Bool(false)),
@@ -2637,13 +2634,92 @@ impl<'m> Run<'m> {
         })
     }
 
+    /// What `make` leaves of what it is given: the fields its schema declares, in that order,
+    /// each left out given what its own schema gives it, in every part of it. A part it could
+    /// fill something in and that is not known well enough to say what is not followed.
+    fn filled(&mut self, described: &Described, given: S) -> P<S> {
+        if described.hides {
+            return Err(gave_up());
+        }
+        if !described.fills && described.fields.is_empty() {
+            return Ok(given);
+        }
+        let given = match given {
+            S::Obj(given) if given.class.is_none() => given,
+            S::Val(Value::Obj(given)) if given.class.is_none() => Arc::new(SObj {
+                class: None,
+                fields: (given.fields.iter())
+                    .map(|(key, value)| (*key, S::Val(value.clone())))
+                    .collect(),
+            }),
+            S::Arr(items) if described.items.is_some() => {
+                let of = described.items.clone().ok_or_else(gave_up)?;
+                let items = items.iter().map(|item| self.filled(&of, item.clone()));
+                return Ok(S::Arr(Arc::new(items.collect::<P<_>>()?)));
+            }
+            // What a schema let through has nothing left out of it: only what the code made has.
+            S::List(list) => {
+                let whole = list.items.is_empty()
+                    && (list.rests.iter()).all(|rest| self.typed.iter().any(|(name, _)| name == rest));
+                return if whole { Ok(S::List(list)) } else { Err(gave_up()) };
+            }
+            S::Val(Value::Arr(_)) => return Err(gave_up()),
+            // No object, and so nothing with a field to fill in.
+            given @ (S::Val(_) | S::Str(_) | S::Num(..) | S::Bool(_) | S::Big(_) | S::Dec(..)) => {
+                return Ok(given);
+            }
+            _ => return Err(gave_up()),
+        };
+        if described.fields.is_empty() {
+            // One of several kinds: the one its literals say it is, where they are known.
+            let mut could = Vec::new();
+            for member in &described.members {
+                let mut is = true;
+                for (key, field) in &member.fields {
+                    if !matches!(field.ty, Type::Lit { .. }) {
+                        continue;
+                    }
+                    match given.get(*key) {
+                        None | Some(S::Val(Value::Undef)) => {}
+                        Some(S::Val(held)) => {
+                            is &= crate::eval::allows(&field.ty, held, &self.program.names) != Some(false);
+                        }
+                        Some(_) => return Err(gave_up()),
+                    }
+                }
+                if is {
+                    could.push(member.clone());
+                }
+            }
+            return match could.as_slice() {
+                [of] => self.filled(of, S::Obj(given)),
+                _ => Err(gave_up()),
+            };
+        }
+        let mut made = Vec::with_capacity(described.fields.len());
+        for (key, field) in &described.fields {
+            let left = matches!(given.get(*key), None | Some(S::Val(Value::Undef)));
+            let held = match (&field.filled, given.get(*key)) {
+                (Some(Filled::Tag(value) | Filled::With(value)), _) if left => S::Val(value.clone()),
+                (Some(Filled::Unread), _) if left => return Err(gave_up()),
+                (_, Some(held)) => held.clone(),
+                (_, None) => continue,
+            };
+            made.push((*key, self.filled(field, held)?));
+        }
+        Ok(S::Obj(Arc::new(SObj {
+            class: None,
+            fields: made,
+        })))
+    }
+
     /// The case of a tagged union a value's tag names, called with the value: the other
     /// where no case is written for it.
-    fn matched(&mut self, value: S, cases: &S, other: Option<S>, line: u32) -> P<S> {
+    fn matched(&mut self, value: S, cases: &S, other: Option<S>, by: Sym, line: u32) -> P<S> {
         if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
             return Err(gave_up());
         }
-        let S::Val(Value::Str(tag)) = self.member(&value, self.program.tag)? else {
+        let S::Val(Value::Str(tag)) = self.member(&value, by)? else {
             return Err(gave_up());
         };
         let case = match self.member(cases, self.program.names.met(&tag))? {
@@ -5556,7 +5632,7 @@ fn known_by_value(value: &Value, depth: u32, out: &mut String) -> P<()> {
         Value::Lib(inner) => match &**inner {
             Lib::Member(module, member) => out.push_str(&format!("m{}.{}", module.0, member.0)),
             Lib::Class(class) => out.push_str(&format!("c{}", class.0)),
-            Lib::Tagged(tags, reads) => out.push_str(&format!("g{tags:?}{reads}")),
+            Lib::Tagged(tags, reads, by) => out.push_str(&format!("g{tags:?}{reads}{}", by.0)),
             _ => {
                 std::mem::forget(inner.clone());
                 out.push_str(&format!("l{}", Arc::as_ptr(inner) as *const u8 as usize));

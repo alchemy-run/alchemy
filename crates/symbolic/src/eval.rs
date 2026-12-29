@@ -383,8 +383,13 @@ impl Program {
     }
 
     pub fn tag_of(&self, value: &Value) -> Option<Arc<str>> {
+        self.told(value, self.tag)
+    }
+
+    /// What tells which kind a value is, where this field of it says.
+    fn told(&self, value: &Value, by: Sym) -> Option<Arc<str>> {
         match value {
-            Value::Obj(obj) => match obj.get(self.tag) {
+            Value::Obj(obj) => match obj.get(by) {
                 Some(Value::Str(tag)) => Some(tag.clone()),
                 _ => None,
             },
@@ -1163,16 +1168,14 @@ impl Program {
                         Some(schema @ Value::Lib(_)) if args.len() == 1 => match self.shaped(schema) {
                             Some(Shape::Ty(ty)) => Ok(lib(Lib::Is(Arc::new(Described {
                                 ty,
-                                tag: None,
-                                cases: Vec::new(),
                                 shape: None,
+                                ..Described::default()
                             })))),
                             Some(shape) => Ok(lib(Lib::Decode(
                                 Arc::new(Described {
                                     ty: Type::Any,
-                                    tag: None,
-                                    cases: Vec::new(),
                                     shape: Some(Arc::new(shape)),
+                                    ..Described::default()
                                 }),
                                 self.names.met("is"),
                             ))),
@@ -1215,9 +1218,8 @@ impl Program {
                         Ok(lib(Lib::Decode(
                             Arc::new(Described {
                                 ty: Type::Any,
-                                tag: None,
-                                cases: Vec::new(),
                                 shape: shape.map(Arc::new),
+                                ..Described::default()
                             }),
                             self.names.met(member),
                         )))
@@ -1233,14 +1235,7 @@ impl Program {
                             _ => unread(line, format!("Schema.{member} of something that is no schema")),
                         }
                     }
-                    ("Schema", "check") => Ok(lib(Lib::Schema(Arc::new(
-                        self.checked(&args[0], &args[1..]).unwrap_or_else(|| Described {
-                            ty: Type::Any,
-                            tag: None,
-                            cases: Vec::new(),
-                            shape: self.shape_checked(&args[0], &args[1..]).map(Arc::new),
-                        }),
-                    )))),
+                    ("Schema", "check") => Ok(lib(Lib::Schema(Arc::new(self.held(&args[0], &args[1..]))))),
                     ("Schema", "fieldsAssign") => {
                         let shape = match (self.shaped(&args[0]), self.shape_of("Struct", &args[1..])) {
                             (Some(Shape::Struct(mut fields)), Some(Shape::Struct(more)))
@@ -1258,9 +1253,8 @@ impl Program {
                         };
                         Ok(lib(Lib::Schema(Arc::new(Described {
                             ty: Type::Any,
-                            tag: None,
-                            cases: Vec::new(),
                             shape: shape.map(Arc::new),
+                            ..Described::default()
                         }))))
                     }
                     // A value a field that is left out reads as, given alone, waits for the
@@ -1297,9 +1291,8 @@ impl Program {
                         });
                         Ok(lib(Lib::Schema(Arc::new(Described {
                             ty: Type::Any,
-                            tag: None,
-                            cases: Vec::new(),
                             shape: shape.map(Arc::new),
+                            ..Described::default()
                         }))))
                     }
                     // `Schema.Opaque<Self>()(schema)` is the schema itself.
@@ -1379,10 +1372,37 @@ impl Program {
                         };
                         Ok(lib(Lib::Schema(Arc::new(Described {
                             ty: Type::Any,
-                            tag: None,
-                            cases: Vec::new(),
                             shape: shape.map(Arc::new),
+                            ..Described::default()
                         }))))
+                    }
+                    // What a field is where `make` is not given it, and the field a union's cases
+                    // are told apart by: given alone, each waits for the schema.
+                    ("Schema", "withConstructorDefault" | "toTaggedUnion") => {
+                        match (args.as_slice(), &**callee) {
+                            ([schema @ Value::Lib(_), with], _) => {
+                                let made = match member {
+                                    "toTaggedUnion" => self.told_apart(schema, with, line)?,
+                                    _ => Described {
+                                        filled: Some(match with {
+                                            Value::Lib(effect) => match &**effect {
+                                                Lib::Effect(Effect::Succeed(value)) => {
+                                                    Filled::With(value.clone())
+                                                }
+                                                _ => Filled::Unread,
+                                            },
+                                            _ => Filled::Unread,
+                                        }),
+                                        ..(*self.schema_of(schema)).clone()
+                                    },
+                                };
+                                Ok(lib(Lib::Schema(Arc::new(made))))
+                            }
+                            ([_], Lib::Member(module, member)) => {
+                                Ok(lib(Lib::Partial(*module, *member, args)))
+                            }
+                            _ => unread(line, format!("Schema.{member} of something that is no schema")),
+                        }
                     }
                     // A name or a note put on a schema changes nothing of what it takes: given
                     // alone, it waits for the schema.
@@ -1405,15 +1425,22 @@ impl Program {
                         Ok(match (self.declared(member, &args), shape) {
                             (Some(mut described), shape) => {
                                 described.shape = shape;
-                                lib(Lib::Schema(Arc::new(described)))
+                                lib(Lib::Schema(Arc::new(
+                                    self.made_of_parts(member, &args, described),
+                                )))
                             }
-                            (None, Some(shape)) => lib(Lib::Schema(Arc::new(Described {
-                                ty: Type::Any,
-                                tag: None,
-                                cases: Vec::new(),
-                                shape: Some(shape),
-                            }))),
-                            (None, None) => Value::Lib(callee.clone()),
+                            (None, shape) => {
+                                let read = shape.is_some();
+                                let described = Described {
+                                    shape,
+                                    ..Described::default()
+                                };
+                                let described = self.made_of_parts(member, &args, described);
+                                match read || described.fills || described.filled.is_some() {
+                                    true => lib(Lib::Schema(Arc::new(described))),
+                                    false => Value::Lib(callee.clone()),
+                                }
+                            }
                         })
                     }
                     // A relation is what it is declared with: what it is over, and when it holds.
@@ -1505,20 +1532,37 @@ impl Program {
                     ),
                 }
             }
-            Lib::Is(described) => match allows(&described.ty, &first(&mut args), &self.names) {
-                Some(is) => Ok(Value::Bool(is)),
-                None => unread(line, "a guard of a schema the engine does not read whole"),
-            },
-            Lib::Tagged(tags, strict) => match first(&mut args) {
+            Lib::Is(described) => {
+                let value = first(&mut args);
+                let read = described.shape.as_ref().and_then(|shape| {
+                    let mut cx = Cx {
+                        program: self,
+                        line,
+                        host,
+                        depth: 0,
+                    };
+                    keep(shape, &value, &self.names, Way::Is, &mut cx)
+                });
+                match read
+                    .map(|read| read.is_some())
+                    .or_else(|| allows(&described.ty, &value, &self.names))
+                {
+                    Some(is) => Ok(Value::Bool(is)),
+                    None => unread(line, "a guard of a schema the engine does not read whole"),
+                }
+            }
+            Lib::Tagged(tags, strict, by) => match first(&mut args) {
                 Value::Undef | Value::Null if *strict => unread(
                     line,
                     "isAnyOf of nothing, which throws: it reads the tag of what it is given",
                 ),
                 value => Ok(Value::Bool(
-                    self.tag_of(&value).is_some_and(|held| tags.contains(&held)),
+                    self.told(&value, *by).is_some_and(|held| tags.contains(&held)),
                 )),
             },
-            Lib::Match(cases, other) => self.matched(&first(&mut args), cases, other.as_ref(), line, host),
+            Lib::Match(cases, other, by) => {
+                self.matched(&first(&mut args), cases, other.as_ref(), *by, line, host)
+            }
             Lib::Native(name) => self.native(name, args, line, host),
             // `String(value)`, `Number(value)` and `Boolean(value)`, of the language's own.
             Lib::Module(module) if self.names.text(*module).starts_with("global:") => {
@@ -1613,16 +1657,14 @@ impl Program {
                         "check" => lib(Lib::Schema(Arc::new(self.checked(receiver, &args).unwrap_or(
                             Described {
                                 ty: Type::Any,
-                                tag: None,
-                                cases: Vec::new(),
                                 shape: self.shape_checked(receiver, &args).map(Arc::new),
+                                ..Described::default()
                             },
                         )))),
                         _ => lib(Lib::Schema(Arc::new(Described {
                             ty: Type::Any,
-                            tag: None,
-                            cases: Vec::new(),
                             shape: None,
+                            ..Described::default()
                         }))),
                     });
                 }
@@ -1632,20 +1674,13 @@ impl Program {
                     }
                     return match (name, args.len()) {
                         ("make" | "makeUnsafe", _) => {
-                            Ok(self.made(described, args.first().cloned().unwrap_or(Value::Undef)))
+                            self.made(described, args.first().cloned().unwrap_or(Value::Undef), line)
                         }
                         ("annotate" | "annotateKey", _) => Ok(receiver.clone()),
                         // Held to something more: a number to its bounds, and anything else to
                         // what is not read, so whether a value is one is no longer said. Its
                         // tag and its cases are what they were.
-                        ("check", _) => Ok(lib(Lib::Schema(Arc::new(
-                            self.checked(receiver, &args).unwrap_or_else(|| Described {
-                                ty: Type::Any,
-                                tag: described.tag.clone(),
-                                cases: described.cases.clone(),
-                                shape: self.shape_checked(receiver, &args).map(Arc::new),
-                            }),
-                        )))),
+                        ("check", _) => Ok(lib(Lib::Schema(Arc::new(self.held(receiver, &args))))),
                         ("isAnyOf", _) => match args.first() {
                             Some(Value::Arr(tags)) => Ok(lib(Lib::Tagged(
                                 tags.iter()
@@ -1655,25 +1690,31 @@ impl Program {
                                     })
                                     .collect(),
                                 true,
+                                described.by.unwrap_or(self.tag),
                             ))),
                             _ => unread(line, "isAnyOf of something that is no list of tags"),
                         },
-                        ("match", 1) => Ok(lib(Lib::Match(args.remove(0), None))),
+                        ("match", 1) => Ok(lib(Lib::Match(
+                            args.remove(0),
+                            None,
+                            described.by.unwrap_or(self.tag),
+                        ))),
                         ("matchOrElse", 2) => {
                             let other = args.pop();
-                            Ok(lib(Lib::Match(args.remove(0), other)))
+                            let by = described.by.unwrap_or(self.tag);
+                            Ok(lib(Lib::Match(args.remove(0), other, by)))
                         }
                         ("match", 2) | ("matchOrElse", 3) => {
                             let other = (args.len() == 3).then(|| args.remove(2));
-                            self.matched(&args[0], &args[1], other.as_ref(), line, host)
+                            let by = described.by.unwrap_or(self.tag);
+                            self.matched(&args[0], &args[1], other.as_ref(), by, line, host)
                         }
                         // Made into another schema some way that is not read: what its values
                         // are is no longer said.
                         _ => Ok(lib(Lib::Schema(Arc::new(Described {
                             ty: Type::Any,
-                            tag: None,
-                            cases: Vec::new(),
                             shape: None,
+                            ..Described::default()
                         })))),
                     };
                 }
@@ -3062,9 +3103,8 @@ impl Program {
     pub(crate) fn declared(&self, member: &str, args: &[Value]) -> Option<Described> {
         let plain = |ty| Described {
             ty,
-            tag: None,
-            cases: Vec::new(),
             shape: None,
+            ..Described::default()
         };
         let literal = |value: &Value| {
             Some(Type::Lit {
@@ -3114,12 +3154,8 @@ impl Program {
                 let Some(Value::Str(tag)) = args.first() else {
                     return None;
                 };
-                Some(Described {
-                    ty: fields(args.get(1)?, args.first())?,
-                    tag: Some(tag.clone()),
-                    cases: Vec::new(),
-                    shape: None,
-                })
+                let _ = tag;
+                Some(plain(fields(args.get(1)?, args.first())?))
             }
             "TaggedUnion" => {
                 let Some(Value::Obj(given)) = args.first() else {
@@ -3128,23 +3164,21 @@ impl Program {
                 let mut cases = Vec::with_capacity(given.fields.len());
                 for (name, of) in &given.fields {
                     let tag: Arc<str> = Arc::from(self.names.text(*name));
-                    cases.push((
-                        tag.clone(),
-                        Arc::new(Described {
-                            ty: fields(of, Some(&Value::Str(tag.clone())))?,
-                            tag: Some(tag),
-                            cases: Vec::new(),
-                            shape: None,
-                        }),
-                    ));
+                    let args = [Value::Str(tag.clone()), of.clone()];
+                    let case = Described {
+                        ty: fields(of, Some(&args[0]))?,
+                        shape: self.shape_of("TaggedStruct", &args).map(Arc::new),
+                        ..Described::default()
+                    };
+                    cases.push((tag, Arc::new(self.made_of_parts("TaggedStruct", &args, case))));
                 }
                 Some(Described {
                     ty: Type::Union {
                         of: cases.iter().map(|(_, case)| case.ty.clone()).collect(),
                     },
-                    tag: None,
+                    members: cases.iter().map(|(_, case)| case.clone()).collect(),
                     cases,
-                    shape: None,
+                    ..Described::default()
                 })
             }
             "Union" => match args.first() {
@@ -3281,46 +3315,226 @@ impl Program {
                 xmin,
                 xmax,
             },
-            tag: None,
-            cases: Vec::new(),
             shape: None,
+            ..Described::default()
         })
     }
 
-    /// `schema.make(given)`: a struct's fields in the order it declares them, with the tag
-    /// its schema gives where none was given. What the schema is not read to hold is kept
-    /// as it was given.
-    fn made(&self, described: &Described, given: Value) -> Value {
-        let Value::Obj(obj) = &given else {
-            return given;
+    /// What is said of any schema: one the code made, or one of the library's own.
+    fn schema_of(&self, schema: &Value) -> Arc<Described> {
+        if let Value::Lib(inner) = schema
+            && let Lib::Schema(described) = &**inner
+        {
+            return described.clone();
+        }
+        Arc::new(Described {
+            ty: self.described(schema),
+            shape: self.shaped(schema).map(Arc::new),
+            ..Described::default()
+        })
+    }
+
+    /// A schema held to checks: a number to its bounds, and anything else to what is not read,
+    /// so whether a value is one is no longer said. What `make` fills in and what tells its
+    /// cases apart are what they were.
+    fn held(&self, schema: &Value, checks: &[Value]) -> Described {
+        let was = self.schema_of(schema);
+        let is = self.checked(schema, checks).unwrap_or_else(|| Described {
+            shape: self.shape_checked(schema, checks).map(Arc::new),
+            ..Described::default()
+        });
+        Described {
+            ty: is.ty,
+            shape: is.shape,
+            ..(*was).clone()
+        }
+    }
+
+    /// What a schema made by `Schema.member(...args)` is made of, for `make` to fill in what
+    /// is left out of any part of it.
+    fn made_of_parts(&self, member: &str, args: &[Value], mut made: Described) -> Described {
+        let fields = |given: Option<&Value>, tag: Option<&Value>| {
+            let tag = tag.map(|tag| {
+                let of = Described {
+                    ty: self
+                        .declared("Literal", std::slice::from_ref(tag))
+                        .map_or(Type::Any, |of| of.ty),
+                    filled: Some(Filled::Tag(tag.clone())),
+                    ..Described::default()
+                };
+                (self.tag, Arc::new(of))
+            });
+            let given = match given {
+                Some(Value::Obj(given)) => given.fields.as_slice(),
+                _ => &[],
+            };
+            tag.into_iter()
+                .chain(given.iter().map(|(name, of)| (*name, self.schema_of(of))))
+                .collect()
         };
-        let tagged = |made: &mut Vec<(Sym, Value)>| {
-            if let Some(tag) = &described.tag {
-                made.push((self.tag, Value::Str(tag.clone())));
-            }
-        };
-        let mut made = Vec::with_capacity(obj.fields.len() + 1);
-        match &described.ty {
-            Type::Struct { fields, .. } => {
-                for name in fields.keys() {
-                    let key = self.names.met(name);
-                    match obj.get(key) {
-                        Some(held) => made.push((key, held.clone())),
-                        None if key == self.tag => tagged(&mut made),
-                        None => {}
-                    }
+        let of = |at: usize| args.get(at).map(|schema| self.schema_of(schema));
+        match member {
+            "Struct" => made.fields = fields(args.first(), None),
+            "TaggedStruct" => made.fields = fields(args.get(1), args.first()),
+            "TaggedUnion" => {}
+            "Union" => {
+                if let Some(Value::Arr(members)) = args.first() {
+                    made.members = members.iter().map(|member| self.schema_of(member)).collect();
                 }
             }
-            _ if described.tag.is_some() && obj.get(self.tag).is_none() => {
-                tagged(&mut made);
-                made.extend(obj.fields.iter().cloned());
+            "NullOr" | "UndefinedOr" | "NullishOr" | "optional" | "optionalKey" | "mutable"
+            | "mutableKey" => {
+                made.members = of(0).into_iter().collect();
+                made.filled = made.members.first().and_then(|of| of.filled.clone());
             }
-            _ => return given,
+            "Array" | "NonEmptyArray" => made.items = of(0),
+            "Record" => made.items = of(1),
+            "tag" | "tagDefaultOmit" => made.filled = args.first().cloned().map(Filled::Tag),
+            _ => made.hides = args.iter().any(|arg| self.hidden(arg)),
         }
-        Value::Obj(Arc::new(Obj {
+        made.sealed()
+    }
+
+    /// Whether a schema is given here whose `make` fills in more than tags.
+    fn hidden(&self, given: &Value) -> bool {
+        match given {
+            Value::Lib(inner) => matches!(&**inner, Lib::Schema(described)
+                if matches!(described.filled, Some(Filled::With(_) | Filled::Unread)) || described.fills_more()),
+            Value::Arr(items) => items.iter().any(|item| self.hidden(item)),
+            Value::Obj(obj) => obj.fields.iter().any(|(_, value)| self.hidden(value)),
+            _ => false,
+        }
+    }
+
+    /// `union.pipe(Schema.toTaggedUnion(key))`: the same union, its cases told apart by what
+    /// that field of each says. The library throws where one says nothing, or two the same.
+    fn told_apart(&self, union: &Value, by: &Value, line: u32) -> Res<Described> {
+        fn walk(of: &Arc<Described>, by: Sym, out: &mut Vec<(Arc<str>, Arc<Described>)>) -> Option<()> {
+            if !of.members.is_empty() {
+                return of.members.iter().try_for_each(|member| walk(member, by, out));
+            }
+            let (_, field) = of.fields.iter().find(|(name, _)| *name == by)?;
+            let Type::Lit {
+                value: serde_json::Value::String(tag),
+            } = &field.ty
+            else {
+                return None;
+            };
+            let tag: Arc<str> = Arc::from(tag.as_str());
+            if out.iter().any(|(held, _)| *held == tag) {
+                return None;
+            }
+            out.push((tag, of.clone()));
+            Some(())
+        }
+        let Value::Str(by) = by else {
+            return unread(line, "a union told apart by a field whose name is no text");
+        };
+        let by = self.names.met(by);
+        let of = self.schema_of(union);
+        let mut cases = Vec::new();
+        match walk(&of, by, &mut cases) {
+            Some(()) => Ok(Described {
+                cases,
+                by: Some(by),
+                ..(*of).clone()
+            }),
+            None => unread(
+                line,
+                format!(
+                    "a union whose cases are not each read to say a text of its own in {}",
+                    self.names.text(by)
+                ),
+            ),
+        }
+    }
+
+    /// `schema.make(given)`: a struct's fields in the order it declares them, with what its
+    /// schema gives the ones left out. What the schema is not read to hold is kept as it was
+    /// given.
+    fn made(&self, described: &Described, given: Value, line: u32) -> Res<Value> {
+        let Value::Obj(obj) = &given else {
+            return self.filled(described, given, line);
+        };
+        if described.fields.is_empty() {
+            return self.filled(described, given, line);
+        }
+        let mut made = Vec::with_capacity(described.fields.len());
+        for (key, field) in &described.fields {
+            // What is given as `undefined` is given nothing, where there is something to give.
+            match (obj.get(*key), &field.filled) {
+                (None | Some(Value::Undef), Some(Filled::Tag(value) | Filled::With(value))) => {
+                    made.push((*key, self.filled(field, value.clone(), line)?));
+                }
+                (None | Some(Value::Undef), Some(Filled::Unread)) => {
+                    return unread(
+                        line,
+                        format!(
+                            "make, which works out {} each time where it is left out",
+                            self.names.text(*key)
+                        ),
+                    );
+                }
+                (Some(held), _) => made.push((*key, self.filled(field, held.clone(), line)?)),
+                (None, None) => {}
+            }
+        }
+        Ok(Value::Obj(Arc::new(Obj {
             class: None,
             fields: made,
-        }))
+        })))
+    }
+
+    /// Something given to `make` as a part of what it makes, with what is left out of it.
+    fn filled(&self, described: &Described, given: Value, line: u32) -> Res<Value> {
+        if !described.fills {
+            return Ok(given);
+        }
+        if described.hides {
+            return unread(
+                line,
+                "make of a schema that holds, in a way the engine does not follow, one with fields it fills in",
+            );
+        }
+        match &given {
+            Value::Arr(items) if described.items.is_some() => {
+                let of = described.items.as_ref().map_or(described, |of| of);
+                let items = items.iter().map(|item| self.filled(of, item.clone(), line));
+                Ok(Value::Arr(Arc::new(items.collect::<Res<_>>()?)))
+            }
+            Value::Obj(obj) if obj.class.is_none() => {
+                if let Some(of) = &described.items {
+                    let fields = obj.fields.iter();
+                    let fields = fields.map(|(key, item)| Ok((*key, self.filled(of, item.clone(), line)?)));
+                    return Ok(Value::Obj(Arc::new(Obj {
+                        class: None,
+                        fields: fields.collect::<Res<_>>()?,
+                    })));
+                }
+                if !described.fields.is_empty() {
+                    return self.made(described, given, line);
+                }
+                // One of several kinds: the one its literals say it is.
+                let could = |member: &&Arc<Described>| {
+                    member.fields.iter().all(|(key, field)| {
+                        let held = obj.get(*key);
+                        let left = matches!(held, None | Some(Value::Undef));
+                        left || !matches!(field.ty, Type::Lit { .. })
+                            || held.and_then(|held| allows(&field.ty, held, &self.names)) != Some(false)
+                    })
+                };
+                let mut could = described.members.iter().filter(could);
+                match (could.next(), could.next()) {
+                    (None, _) => Ok(given),
+                    (Some(of), None) => self.filled(of, given, line),
+                    _ => unread(
+                        line,
+                        "make of a union, given something that could be more than one of what it is of",
+                    ),
+                }
+            }
+            _ => Ok(given),
+        }
     }
 
     /// `union.match(value, cases)` and `union.matchOrElse(value, cases, other)`: the case
@@ -3330,6 +3544,7 @@ impl Program {
         value: &Value,
         cases: &Value,
         other: Option<&Value>,
+        by: Sym,
         line: u32,
         host: &mut Option<&mut dyn Host>,
     ) -> Res<Value> {
@@ -3339,7 +3554,7 @@ impl Program {
                 "a match of nothing, which throws: it reads the tag of what it is given",
             );
         }
-        let case = match (self.tag_of(value), cases) {
+        let case = match (self.told(value, by), cases) {
             (Some(tag), Value::Obj(cases)) => self
                 .names
                 .find(&tag)

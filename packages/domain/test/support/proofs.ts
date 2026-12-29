@@ -85,6 +85,16 @@ const doing = (a) => { let turns = a; let at = 0; do { turns++; at++; } while (a
 const defaulted = (a, b = 5) => a + b;
 const resting = (first, ...rest) => rest.length;
 const evens = function (n) { return n % 2 === 0; };
+const Door = Schema.Union([
+  Schema.Struct({ status: Schema.tag("Shut") }),
+  Schema.Struct({
+    status: Schema.tag("Ajar"),
+    wide: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withConstructorDefault(Effect.succeed(3))),
+    by: Schema.String.check(Schema.isMinLength(1)),
+  }),
+]).pipe(Schema.toTaggedUnion("status"));
+const Hall = Schema.Struct({ door: Door, more: Schema.Array(Door), last: Schema.NullOr(Door) });
+const Timed = Schema.Struct({ at: Schema.Number.pipe(Schema.withConstructorDefault(Effect.sync(() => 1))) });
 `;
 
 const n = (x: number, y = 0) => ({ x, y });
@@ -365,6 +375,32 @@ export const proofCases: ReadonlyArray<ProofCase> = [
     one(`library:Math.${member}`, `Math.${member}(s.a)`, [...fractions, { a: -2.5 }, { a: 2.5 }]),
   ),
   one("library:Math.floor", "Math.floor(s.x / 2)", [...small, ...huge]),
+  // What a schema's own make gives a field that is left out, and what asks which case a value is.
+  one("library:Schema.*", 'Door.cases.Ajar.make({ by: "x" }).wide + s.x', small),
+  one("library:Schema.*", 'Door.cases.Ajar.make({ by: "x", wide: s.x }).wide', [n(1), n(2), n(7)]),
+  one("library:Schema.*", 'Door.cases.Ajar.make({ by: "x", wide: s.x }).status', [n(1), n(7)]),
+  one(
+    "library:Schema.*",
+    'Hall.make({ door: { status: "Ajar", by: "x" }, more: [], last: null }).door.wide === s.x',
+    [n(3), n(0)],
+  ),
+  one("library:Schema.*", 'Door.guards.Ajar({ status: "Ajar", wide: s.x, by: "x" })', small),
+  one(
+    "library:Schema.*",
+    'Door.guards.Ajar({ status: "Ajar", wide: 1, by: s.name })',
+    ["", "a"].map((name) => ({ name })),
+  ),
+  one("library:Schema.*", 'Door.isAnyOf(["Shut"])({ status: s.name })', [
+    { name: "Shut" },
+    { name: "Ajar" },
+    { name: "" },
+  ]),
+  one(
+    "library:Schema.*",
+    'Door.match({ status: "Ajar", wide: s.x, by: "x" }, { Shut: () => 0, Ajar: (door) => door.wide })',
+    small,
+  ),
+  one("library:Schema.*", "Timed.make({}).at + s.x", small),
 ];
 
 /** Rows a case over a state cannot say, and where a proof of each is held to JavaScript. */

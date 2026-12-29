@@ -88,6 +88,7 @@ const pinned = (state: State): string =>
 
 const header = `// @ts-nocheck
 import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 class Bare extends Schema.Class<Bare>("Bare")({ v: Schema.Int }) {}
 ${helpers}`;

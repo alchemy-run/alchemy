@@ -116,7 +116,7 @@
   "[s.x, s.y].filter((v) => v > 1).length": "exact in a rule, exact in a handler",
   "[s.x, s.y].map((v, i) => v + i)[1]": "exact in a rule, exact in a handler",
   "[s.x, s.y].map((v, i, all) => all.length)[0]": "exact in a rule, exact in a handler",
-  "[s.x, s.y].map((...all) => all.length)[0]": "loose in a rule, loose in a handler",
+  "[s.x, s.y].map((...all) => all.length)[0]": "exact in a rule, exact in a handler",
   "[s.x, s.y].flatMap((v, i) => (i === 0 ? [v, v] : [])).length": "exact in a rule, exact in a handler",
   "[s.x, s.y].reduce((sum, v, i) => sum + (i === undefined ? 0 : 1), 0)": "exact in a rule, exact in a handler",
   "[s.x, s.y].reduce((sum, v) => sum + v, 0)": "exact in a rule, exact in a handler",
@@ -207,5 +207,14 @@
   "Math.ceil(s.a)": "refused in a rule, refused in a handler",
   "Math.round(s.a)": "refused in a rule, refused in a handler",
   "Math.trunc(s.a)": "refused in a rule, refused in a handler",
-  "Math.floor(s.x / 2)": "refused in a rule, refused in a handler"
+  "Math.floor(s.x / 2)": "refused in a rule, refused in a handler",
+  "Door.cases.Ajar.make({ by: \"x\" }).wide + s.x": "exact in a rule, exact in a handler",
+  "Door.cases.Ajar.make({ by: \"x\", wide: s.x }).wide": "exact in a rule, exact in a handler",
+  "Door.cases.Ajar.make({ by: \"x\", wide: s.x }).status": "exact in a rule, exact in a handler",
+  "Hall.make({ door: { status: \"Ajar\", by: \"x\" }, more: [], last: null }).door.wide === s.x": "exact in a rule, exact in a handler",
+  "Door.guards.Ajar({ status: \"Ajar\", wide: s.x, by: \"x\" })": "refused in a rule, refused in a handler",
+  "Door.guards.Ajar({ status: \"Ajar\", wide: 1, by: s.name })": "refused in a rule, refused in a handler",
+  "Door.isAnyOf([\"Shut\"])({ status: s.name })": "exact in a rule, exact in a handler",
+  "Door.match({ status: \"Ajar\", wide: s.x, by: \"x\" }, { Shut: () => 0, Ajar: (door) => door.wide })": "exact in a rule, exact in a handler",
+  "Timed.make({}).at + s.x": "refused in a rule, refused in a handler"
 }

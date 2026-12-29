@@ -320,10 +320,12 @@ pub enum Lib {
     /// Whether a value carries one of these tags: `union.isAnyOf(tags)` and
     /// `Predicate.isTagged(tag)`. The first reads the tag of whatever it is given, and so
     /// throws on nothing: the second says no.
-    Tagged(Vec<Arc<str>>, bool),
+    /// The last is the field that holds the tag.
+    Tagged(Vec<Arc<str>>, bool, Sym),
     /// `union.match(cases)` and `union.matchOrElse(cases, orElse)`: called with a value,
     /// the case its tag names, or the other.
-    Match(Value, Option<Value>),
+    /// The last is the field that holds the tag.
+    Match(Value, Option<Value>, Sym),
     /// Something only the engine can do, that the library written in `prelude.ts` is built
     /// of: what kind of value something is, a list put in order.
     Native(&'static str),
@@ -342,15 +344,77 @@ pub enum Lib {
 
 /// What the code says a schema is. A part that is not read is `Type::Any`: whether a value
 /// is one is then not said.
+#[derive(Clone)]
 pub struct Described {
     pub ty: crate::model::Type,
-    /// The tag its `make` adds: `Schema.TaggedStruct(tag, fields)`.
-    pub tag: Option<Arc<str>>,
-    /// The cases of a `Schema.TaggedUnion`, each by its tag, in the order they are written.
+    /// What `make` gives a field of this schema where it is left out.
+    pub filled: Option<Filled>,
+    /// The fields of a struct, each as its own schema, in the order they are written.
+    pub fields: Vec<(Sym, Arc<Described>)>,
+    /// What a union is of.
+    pub members: Vec<Arc<Described>>,
+    /// What each thing in a list or a record is.
+    pub items: Option<Arc<Described>>,
+    /// Whether `make` could fill something in somewhere in a value of it: see `sealed`.
+    pub fills: bool,
+    /// It is made of a schema with fields `make` fills in, in a way that is not followed.
+    pub hides: bool,
+    /// The cases of a tagged union, each by its tag, in the order they are written.
     pub cases: Vec<(Arc<str>, Arc<Described>)>,
+    /// The field that tells the cases apart, where it is not `_tag`.
+    pub by: Option<Sym>,
     /// What it is to `Schema.is` and to decoding, where that reads more than the type says:
     /// a field that may be left out, a text held to a length.
     pub shape: Option<Arc<Shape>>,
+}
+
+/// What `make` gives a field that is left out.
+#[derive(Clone)]
+pub enum Filled {
+    /// The tag a schema is written with: `Schema.tag`, and each tagged struct.
+    Tag(Value),
+    /// What `Schema.withConstructorDefault` says, where it is a value that is there already.
+    With(Value),
+    /// What it says is worked out each time one is made, which is not read.
+    Unread,
+}
+
+impl Default for Described {
+    /// A schema nothing is said of.
+    fn default() -> Described {
+        Described {
+            ty: crate::model::Type::Any,
+            filled: None,
+            fields: Vec::new(),
+            members: Vec::new(),
+            items: None,
+            fills: false,
+            hides: false,
+            cases: Vec::new(),
+            by: None,
+            shape: None,
+        }
+    }
+}
+
+impl Described {
+    /// The same, knowing whether `make` could fill something in, in any part of it.
+    pub fn sealed(mut self) -> Described {
+        self.fills = self.hides
+            || self.items.as_ref().is_some_and(|of| of.fills)
+            || self.members.iter().any(|member| member.fills)
+            || (self.fields.iter()).any(|(_, field)| field.filled.is_some() || field.fills);
+        self
+    }
+    /// Whether it fills in more than tags.
+    pub fn fills_more(&self) -> bool {
+        self.hides
+            || self.items.as_ref().is_some_and(|of| of.fills_more())
+            || self.members.iter().any(|member| member.fills_more())
+            || self.fields.iter().any(|(_, field)| {
+                matches!(field.filled, Some(Filled::With(_) | Filled::Unread)) || field.fills_more()
+            })
+    }
 }
 
 /// A schema as it is asked of a value that is known whole: more than a proof reads of one.

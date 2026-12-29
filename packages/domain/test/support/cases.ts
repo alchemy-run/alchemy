@@ -101,6 +101,16 @@ const boxed = Optic.makeIso((box) => box.v, (v) => ({ v }));
 const head = Optic.makeLens((list) => list[0] ?? 0, (item, list) => (list.length > 0 ? [item, ...list.slice(1)] : list));
 const rec = (o) => Object.entries(o).reduce((out, [key, held], at) => out + (at > 0 ? "," : "") + key + ":" + held, "");
 const Shape = Schema.TaggedUnion({ Dot: {}, Box: { side: Schema.Int.check(Schema.isGreaterThan(0)) } });
+const Door = Schema.Union([
+  Schema.Struct({ status: Schema.tag("Shut") }),
+  Schema.Struct({
+    status: Schema.tag("Ajar"),
+    wide: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.withConstructorDefault(Effect.succeed(3))),
+    by: Schema.String.check(Schema.isMinLength(1)),
+  }),
+]).pipe(Schema.toTaggedUnion("status"));
+const Hall = Schema.Struct({ door: Door, more: Schema.Array(Door), last: Schema.NullOr(Door) });
+const Timed = Schema.Struct({ at: Schema.Number.pipe(Schema.withConstructorDefault(Effect.sync(() => 1))) });
 const Named = Schema.TaggedUnion({ Tag: { name: Schema.String.check(Schema.isMinLength(2)) } });
 const Pin = Schema.TaggedStruct("Pin", { at: Schema.Number, note: Schema.optional(Schema.String) });
 `;
@@ -778,12 +788,32 @@ export const cases: ReadonlyArray<Case> = [
     rows: ["library:Schema.*"],
     js: "Shape.isAnyOf(['Dot'])(Shape.cases.Dot.make({})) && !Shape.isAnyOf(['Dot'])({ _tag: 'Box', side: 1 }) && Shape.isAnyOf(['Dot', 'Box'])({ _tag: 'Box', side: 1 })",
   },
-  // A guard over a check the engine does not read is not run: a text held to a length.
+  // A guard holds a value to every check of its case, and not to its tag alone.
   {
     rows: ["library:Schema.*"],
-    js: "!Named.guards.Tag({ _tag: 'Tag', name: 'a' })",
-    refused: true,
+    js: "!Named.guards.Tag({ _tag: 'Tag', name: 'a' }) && Named.guards.Tag({ _tag: 'Tag', name: 'ab' })",
   },
+  // A union told apart by a field of its own name.
+  {
+    rows: ["library:Schema.*"],
+    js: "Door.guards.Ajar({ status: 'Ajar', wide: 1, by: 'x' }) && !Door.guards.Ajar({ status: 'Ajar', wide: 1, by: '' }) && !Door.guards.Ajar({ status: 'Ajar', wide: 0, by: 'x' }) && !Door.guards.Ajar({ status: 'Ajar', by: 'x' }) && !Door.guards.Ajar({ _tag: 'Ajar', wide: 1, by: 'x' }) && Door.guards.Shut({ status: 'Shut' }) && !Door.guards.Shut({ status: 'Ajar' })",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Door.isAnyOf(['Shut'])({ status: 'Shut' }) && !Door.isAnyOf(['Shut'])({ _tag: 'Shut', status: 'Ajar', wide: 1, by: 'x' }) && Door.match({ status: 'Ajar', wide: 4, by: 'x' }, { Shut: () => 0, Ajar: (door) => door.wide }) === 4 && Door.match({ Shut: () => 0, Ajar: (door) => door.wide })({ status: 'Shut' }) === 0 && Door.matchOrElse({ status: 'Shut' }, { Ajar: () => 1 }, (door) => door.status) === 'Shut'",
+  },
+  // What `make` gives a field that is left out, or given as nothing, wherever it is.
+  {
+    rows: ["library:Schema.*"],
+    js: "Door.cases.Shut.make({}).status === 'Shut' && Door.cases.Ajar.make({ by: 'x' }).wide === 3 && Door.cases.Ajar.make({ by: 'x', wide: undefined }).wide === 3 && Door.cases.Ajar.make({ by: 'x', wide: 5 }).wide === 5 && `${Object.keys(Door.cases.Ajar.make({ by: 'x' }))}` === 'status,wide,by'",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Hall.make({ door: { status: 'Ajar', by: 'x' }, more: [{ status: 'Ajar', by: 'y' }, { status: 'Shut' }], last: null }).door.wide === 3 && Hall.make({ door: { status: 'Shut' }, more: [{ status: 'Ajar', by: 'y' }], last: { status: 'Ajar', by: 'z' } }).more[0].wide === 3 && Hall.make({ door: { status: 'Shut' }, more: [], last: { status: 'Ajar', by: 'z' } }).last.wide === 3",
+  },
+  // One worked out as it is made is not read: a clock, or a random id.
+  { rows: ["library:Schema.*"], js: "Timed.make({}).at === 1", refused: true },
+  { rows: ["library:Schema.*"], js: "Timed.make({ at: 2 }).at === 2" },
   // What a schema is asked that gives no schema is run or not run: it does not come back as
   // the function that was called.
   {
