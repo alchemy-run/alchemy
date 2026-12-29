@@ -221,6 +221,12 @@ export interface Options {
    */
   readonly passes?: ReadonlyArray<string>;
   /**
+   * Ways of proving to try each by itself as well, by the same names. Which
+   * rules each proves is in {@link Report.alone}, and nothing else of the
+   * report is changed by it: the engine's own tests hold each to what it proves.
+   */
+  readonly alone?: ReadonlyArray<string>;
+  /**
    * How the engine finds which rules nobody declared a proof leans on. Left
    * out, the solver says with each answer which it used, and nothing is
    * proved a second time unless it named one. `"proved"` proves everything
@@ -256,6 +262,7 @@ export interface Options {
    * A directory the solver's answers are kept in, so a question it answered
    * on an earlier run is not asked again. An answer is kept by the question's
    * whole text: a change to the model that changes a question asks it anew.
+   * Each model has a file of its own there.
    * Left out, it is the one `SYMBOLIC_CACHE` names, or
    * `node_modules/.cache/symbolic` where there is a `node_modules`.
    * `false` keeps nothing.
@@ -504,6 +511,8 @@ export interface Report {
    * the engine wrote it, and nothing is proved by it.
    */
   readonly refuted?: ReadonlyArray<string>;
+  /** The rules each way of proving {@link Options.alone} names proves by itself. */
+  readonly alone?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** With `Options.reach`: what a search of everything the callers can send came to. */
   readonly reach?: {
     readonly depth: number;
@@ -1391,6 +1400,7 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.samples === undefined ? {} : { samples: options.samples }),
     ...(options.passes === undefined ? {} : { passes: options.passes }),
+    ...(options.alone === undefined ? {} : { alone: options.alone }),
     ...(options.leans === "proved" ? { leans: "proved" } : {}),
     ...(options.exact === true ? { exact: true } : {}),
     ...(options.strict === true ? { strict: true } : {}),

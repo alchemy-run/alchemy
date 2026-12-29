@@ -1029,6 +1029,7 @@ impl Engine for Tla {
             not_run: Vec::new(),
             assumed: Vec::new(),
             refuted: Vec::new(),
+            alone: Default::default(),
             watched: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,

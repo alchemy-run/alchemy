@@ -82,6 +82,10 @@ pub struct Request {
     /// The ways of proving to try, each by its name in `prove::PASSES`: all of them, left
     /// out. For holding each to what it proves by itself.
     pub passes: Option<Vec<String>>,
+    /// Ways of proving to try each by itself as well, once every rule has been: the report
+    /// says which rules each proves. For holding each to that without asking for it apart.
+    #[serde(default)]
+    pub alone: Vec<String>,
     /// How it is found which rules nobody declared a proof leans on. Left out, the solver
     /// says with each answer which it used, and nothing is proved again unless it named
     /// one. `proved` proves everything again with them left out, whatever the solver
@@ -822,6 +826,9 @@ pub struct Report {
     /// The rules a proof settled that a search then broke: each stands `broken`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refuted: Vec<String>,
+    /// The rules each way of proving the request names in `alone` proves by itself.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub alone: BTreeMap<String, Vec<String>>,
     /// What a search sends: each command a caller can send with the values tried for each
     /// of its fields, and who sends them.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
