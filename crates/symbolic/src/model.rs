@@ -587,7 +587,7 @@ pub struct Model {
     /// The aggregates whose instances keep the events they recorded: the ones whose
     /// history some code of the model can read.
     pub histories: Vec<Sym>,
-    /// Some code reads a `version`: each instance keeps how many events it has recorded.
+    /// Some code reads a `version` or a `seq`: each instance keeps how many events it has recorded.
     pub versioned: bool,
     /// How many calls of each handler and rule to write down: see `Request.samples`.
     pub samples: usize,

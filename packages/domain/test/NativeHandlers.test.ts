@@ -4,6 +4,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Counters, CountersApi, Watched, WatchedApi } from "./fixtures/Numbered.model.ts";
 import { Parcels, ParcelsApi } from "./fixtures/Parcel.model.ts";
 
 // What the engine says of a model rests on its reading the model's code as JavaScript runs
@@ -114,6 +115,35 @@ it.effect(
       expect(held.differs).toEqual([]);
       expect(held.left).toEqual([]);
       expect(held.same).toBeGreaterThan(0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "evolve is told the number of each event and its stream, and a view's envelope is not misread",
+  () =>
+    Effect.gen(function* () {
+      const source = new URL("Numbered.model.ts", dir);
+      const report = yield* Native.check(Counters, {
+        source,
+        apis: [CountersApi],
+        proofs: false,
+        samples: 6,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]))).toEqual({
+        First: "reached",
+        Named: "reached",
+        "Counter.TheLastIsHowMany": "checked",
+        "Counter.NeverTwo": "broken",
+      });
+      const held = Verify.handlers(Counters, (report.samples ?? []) as never);
+      expect(held.differs).toEqual([]);
+      // The number is not one the engine gives a view: it says so, and proves nothing of it.
+      const watched = yield* Native.check(Watched, { source, apis: [WatchedApi] });
+      const rule = watched.rules.find((one) => one.name === "NeverNumbered");
+      expect(rule?.standing).not.toBe("proved");
+      expect(JSON.stringify(watched.unread)).toContain(".seq of what a handler is given");
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

@@ -1173,7 +1173,7 @@ impl Lowering<'_> {
                 (_, other) => other.to_string(),
             }
         });
-        self.versioned |= text == "version";
+        self.versioned |= matches!(text.as_str(), "version" | "seq");
         // A field the library keeps to itself is written `$name` in the prelude, and is held
         // under a name no model writes: what a model calls `$name` is another field.
         let text = match (

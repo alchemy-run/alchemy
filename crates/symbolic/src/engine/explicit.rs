@@ -959,13 +959,28 @@ fn react(
 
 /// What a route is told of an event besides the event: whose it is, and when it was.
 fn envelope(model: &Model, state: &State, source: &Value) -> Value {
-    object(vec![
-        (
-            model.program.id,
-            id_of(model, source).map(Value::Str).unwrap_or(Value::Undef),
-        ),
-        (model.program.names.met("at"), moment(model, time(model, state))),
-    ])
+    let id = id_of(model, source).map(Value::Str).unwrap_or(Value::Undef);
+    let at = moment(model, time(model, state));
+    given(
+        model,
+        vec![(model.program.id, id), (model.program.names.met("at"), at)],
+    )
+}
+
+/// What `evolve` is told of an event an instance records: whose it is, when it was, and its
+/// place among all the instance recorded, the first of them `1`.
+fn recorded(model: &Model, state: &State, aggregate: Sym, id: &Arc<str>, seq: u32) -> Value {
+    let names = &model.program.names;
+    let stream = format!("{}/{id}", names.text(aggregate));
+    let mut fields = vec![
+        (names.met("at"), moment(model, time(model, state))),
+        (model.program.id, Value::Str(id.clone())),
+        (names.met("stream"), Value::str(&stream)),
+    ];
+    if model.versioned {
+        fields.push((names.met("seq"), Value::Num(f64::from(seq))));
+    }
+    given(model, fields)
 }
 
 /// Record events on an instance: fold them into its state, into the views that read it,
@@ -1000,12 +1015,14 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
         }
     };
     let mut next = state.instances[at].state.clone();
+    let mut seq = state.instances[at].version;
     let tag_of = |event: &Value| program.tag_of(event).and_then(|tag| names.find(&tag));
     for event in events {
+        seq += 1;
         if let Some(evolve) = tag_of(event).and_then(|tag| defined.evolve.get(tag)) {
             next = program.call(
                 evolve,
-                vec![next, event.clone(), clock(model, state, "at")],
+                vec![next, event.clone(), recorded(model, state, aggregate, id, seq)],
                 0,
                 &mut None,
             )?;

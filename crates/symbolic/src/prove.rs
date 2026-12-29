@@ -364,6 +364,16 @@ fn moment(program: &Program, time: String) -> S {
     }))
 }
 
+/// What a view, a route or a projection is told of an event besides the event. Not all a
+/// platform tells one is here: a field of it that is not stops the proof, where a plain object
+/// would read it as `undefined`.
+fn enveloped(program: &Program, id: S, at: S) -> S {
+    S::Obj(Arc::new(SObj {
+        class: Some(program.given),
+        fields: vec![(program.id, id), (program.names.met("at"), at)],
+    }))
+}
+
 struct SObj {
     class: Option<Sym>,
     fields: Vec<(Sym, S)>,
@@ -7985,7 +7995,7 @@ impl Run<'_> {
             let at = moment(program, at);
             let id = S::Str(id);
             let source = instance(of, id.clone());
-            let envelope = record(vec![(program.id, id.clone()), (names.met("at"), at.clone())]);
+            let envelope = enveloped(program, id.clone(), at.clone());
             let pick = |handlers: &Obj| {
                 handlers
                     .get(*tag)
@@ -8385,10 +8395,7 @@ impl Run<'_> {
                     let at = self.name("at");
                     self.declared.push(format!("(declare-const {at} Int)"));
                     let at = moment(program, at);
-                    let envelope = S::Obj(Arc::new(SObj {
-                        class: None,
-                        fields: vec![(program.id, id.clone()), (names.met("at"), at.clone())],
-                    }));
+                    let envelope = enveloped(program, id.clone(), at.clone());
                     let key = match pick(&view.key_of) {
                         Some(to) => {
                             let routing = S::Obj(Arc::new(SObj {
@@ -8598,13 +8605,7 @@ impl Run<'_> {
                                 (names.met("state"), held.clone()),
                                 (
                                     names.met("envelope"),
-                                    S::Obj(Arc::new(SObj {
-                                        class: None,
-                                        fields: vec![
-                                            (program.id, own.clone()),
-                                            (names.met("at"), moment(program, at)),
-                                        ],
-                                    })),
+                                    enveloped(program, own.clone(), moment(program, at)),
                                 ),
                             ],
                         }));
@@ -9796,10 +9797,7 @@ impl Run<'_> {
                     (names.met("state"), S::Val(Value::Undef)),
                     (
                         names.met("envelope"),
-                        record(vec![
-                            (program.id, id.clone()),
-                            (names.met("at"), moment(program, at)),
-                        ]),
+                        enveloped(program, id.clone(), moment(program, at)),
                     ),
                 ]);
                 let key = match self.call(&S::Val(to), vec![routing], 0)? {
@@ -17599,7 +17597,7 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
                     continue;
                 };
                 let envelope = S::Obj(Arc::new(SObj {
-                    class: None,
+                    class: Some(program.given),
                     fields: vec![
                         (program.id, own.clone()),
                         (names.met("at"), S::Val(Value::Num(AT))),
