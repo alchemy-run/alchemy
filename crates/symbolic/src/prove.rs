@@ -91,6 +91,11 @@ struct Row {
     key: S,
     before: Option<S>,
     after: S,
+    /// Whether the view holds the key, before and after: one it was given nothing for holds
+    /// what a key starts with, and is no row of the view. Said only of a view some rule
+    /// goes by that of: see `sparse`.
+    was: bool,
+    is: bool,
 }
 
 /// What a step comes to in the views and the projections that are built from it.
@@ -596,6 +601,13 @@ struct Run<'m> {
     rows: Option<Folded>,
     /// The model a rule is being given is the one after the step.
     late: bool,
+    /// The views, by their place, some rule asked could be false of for want of a row.
+    sparse: Vec<usize>,
+    /// A rule is being given only the rows such a view holds, and not each key it could.
+    held_rows: bool,
+    /// Whether a rule true of a view's rows is true of fewer of them, by the rule's place and
+    /// the view's: kept from one way to the next.
+    fewer: Vec<((usize, usize), bool)>,
     /// What every other item of a list is, by the name of the part: an instance of an
     /// aggregate with none of these ids, or a row of a view under none of these keys.
     others: Vec<(String, Other)>,
@@ -5193,7 +5205,189 @@ static SETTLED: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Ve
 /// rule taken as holding then may be given up later, and what rested on it with it.
 fn granted(given: &Given) -> String {
     let exact = LENIENT.load(std::sync::atomic::Ordering::Relaxed);
-    format!("{exact} {:?} {:?}", given.provable, given.assumed)
+    let rows = FITTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    format!("{exact} {:?} {:?} {:?}", given.provable, given.assumed, *rows)
+}
+
+/// What is shown of the rows of a view: that each is what the view's schema says, and that
+/// each whole number in one is held exactly. Neither is so because a schema says it: a view
+/// holds what its code makes of what it was given. `asked` is that a step still answers for it.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct Fitting {
+    schema: bool,
+    /// Each is of the kind the schema says, within no bounds it gives a number or a text.
+    kind: bool,
+    exact: bool,
+    asked: bool,
+}
+
+/// The same, of each view by its place among the model's. Nothing is taken of one not here.
+static FITTING: std::sync::Mutex<Vec<Fitting>> = std::sync::Mutex::new(Vec::new());
+
+fn fitting(view: usize) -> Fitting {
+    let all = FITTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    all.get(view).copied().unwrap_or_default()
+}
+
+fn set_fitting(all: Vec<Fitting>) {
+    *FITTING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = all;
+}
+
+/// The places of what is asked of a view's rows after a step.
+fn fits_of(view: usize) -> usize {
+    usize::MAX / 64 + view
+}
+fn exact_row_of(view: usize) -> usize {
+    usize::MAX / 64 + GROWN + view
+}
+fn kind_of(view: usize) -> usize {
+    usize::MAX / 64 + 2 * GROWN + view
+}
+
+/// What a schema says something is, with no bound on a number or on how long a text is.
+fn unbounded(ty: &Type) -> Type {
+    match ty {
+        Type::Num { int, finite, .. } => Type::Num {
+            int: *int,
+            finite: *finite,
+            min: None,
+            max: None,
+            xmin: None,
+            xmax: None,
+        },
+        Type::String { .. } => Type::TEXT,
+        Type::Big { .. } => Type::Big {
+            min: None,
+            max: None,
+            xmin: None,
+            xmax: None,
+        },
+        Type::Struct { fields, .. } => Type::Struct {
+            fields: fields
+                .iter()
+                .map(|(key, ty)| (key.clone(), unbounded(ty)))
+                .collect(),
+            names: Default::default(),
+        },
+        Type::Union { of } => Type::Union {
+            of: of.iter().map(unbounded).collect(),
+        },
+        Type::List { of } => Type::List {
+            of: Box::new(unbounded(of)),
+        },
+        ty => ty.clone(),
+    }
+}
+
+/// Which views' rows are shown to fit by what any event leaves of one that does, whatever
+/// recorded the event and whichever instance did.
+fn fed_rows(model: &Model, solver: &str) -> Vec<Fitting> {
+    let all = Fitting {
+        schema: true,
+        kind: true,
+        exact: true,
+        asked: true,
+    };
+    // One whose rows are not followed has nothing shown of it.
+    let mut shown: Vec<Fitting> = model
+        .views
+        .iter()
+        .map(|view| followed(model, view).map_or(Fitting::default(), |_| all))
+        .collect();
+    set_fitting(shown.clone());
+    for (at, view) in model.views.iter().enumerate() {
+        if shown[at] == Fitting::default() {
+            continue;
+        }
+        // Each is shown of a row it was so of, with whatever else still is: what is not is
+        // taken back, and the rest asked again without it.
+        while shown[at].schema || shown[at].kind || shown[at].exact {
+            set_fitting(shown.clone());
+            let mut queries = Vec::new();
+            let mut sources = model
+                .aggregates
+                .iter()
+                .filter(|one| view.from.contains(&one.name));
+            let ran = sources.try_for_each(|aggregate| {
+                ways(model, &Given::default(), &mut queries, |run, queries| {
+                    run.fed_any(aggregate, at, queries)
+                })
+            });
+            let answered = ran.ok().and_then(|()| answers(solver, &queries));
+            let kept = |of: usize| {
+                answered.as_ref().is_some_and(|answered| {
+                    let mut all = queries.iter().zip(answered);
+                    all.all(|(query, no)| query.check != of || *no)
+                })
+            };
+            let was = shown[at];
+            shown[at].schema &= kept(fits_of(at));
+            shown[at].kind &= kept(kind_of(at));
+            shown[at].exact &= kept(exact_row_of(at));
+            if shown[at] == was {
+                break;
+            }
+        }
+        // One not shown to fit so may be by the steps that record events, along with the rules
+        // those keep: that is left to them, where nothing else gives the view anything.
+        let rewritten = model.rewrites.iter().any(|one| view.from.contains(&one.of));
+        let left = !shown[at].schema && shown[at].kind && !rewritten;
+        shown[at].schema |= left;
+        shown[at].asked = left;
+    }
+    set_fitting(shown.clone());
+    shown
+}
+
+/// Whether a rule of the model that is true is still true with fewer of a view's rows there:
+/// it reads the view only to say something of every row, and says that only as something
+/// that has to hold. Any other way of reading it is taken to want a row.
+fn true_of_fewer(rule: &Value, view: Sym, words: [Sym; 2]) -> bool {
+    fn reads(expr: &Expr, model: Sym, view: Sym) -> bool {
+        let mut out = Vec::new();
+        !read(expr, model, &mut out) || out.contains(&view)
+    }
+    fn said(function: &Function, model: Sym, view: Sym, words: [Sym; 2]) -> bool {
+        match &function.body {
+            Body::Expr(expr) => holds(expr, model, view, words),
+            Body::Block(statements) => match statements.split_last() {
+                Some((Stmt::Return(Some(expr)), before)) => {
+                    holds(expr, model, view, words)
+                        && before
+                            .iter()
+                            .all(|one| matches!(one, Stmt::Let(_, expr) if !reads(expr, model, view)))
+                }
+                _ => false,
+            },
+        }
+    }
+    fn holds(expr: &Expr, model: Sym, view: Sym, words: [Sym; 2]) -> bool {
+        if !reads(expr, model, view) {
+            return true;
+        }
+        match expr {
+            Expr::And(left, right) | Expr::Or(left, right) => {
+                holds(left, model, view, words) && holds(right, model, view, words)
+            }
+            Expr::Call(callee, args, _) => {
+                let (Expr::Member(list, method), [Expr::Function(each)]) = (&**callee, args.as_slice())
+                else {
+                    return false;
+                };
+                let every = *method == words[0];
+                let whole = matches!(&**list, Expr::Member(of, name)
+                    if *name == view && matches!(&**of, Expr::Var(of, _) if *of == model));
+                (every && whole || (every || *method == words[1]) && !reads(list, model, view))
+                    && said(each, model, view, words)
+            }
+            _ => false,
+        }
+    }
+    let Value::Fn(closure) = rule else { return false };
+    let [Pattern::Name(model)] = closure.function.params.as_slice() else {
+        return false;
+    };
+    said(&closure.function, *model, view, words)
 }
 
 /// Any item of a part of a list, of which nothing more is known than what the part is of: an
@@ -6810,8 +7004,7 @@ impl Run<'_> {
                 object(vec![(model.program.id, id), (names.met("event"), event)])
             }
             Items::Row(view) => {
-                let state = model.views[*view].state.as_ref().ok_or_else(gave_up)?;
-                let state = self.any(state, "row", true)?;
+                let state = self.any_row(*view)?;
                 object(vec![(model.program.id, id), (names.met("state"), state)])
             }
             Items::Of(ty) => self.any(ty, "item", true)?,
@@ -7387,8 +7580,12 @@ impl Run<'_> {
                 let name = names.text(view.name).to_string();
                 let mut items = Vec::new();
                 let mut keys = Vec::new();
+                let held = self.held_rows && self.sparse.contains(&place);
                 for row in rows.iter().filter(|row| row.view == place) {
                     keys.push(row.key.clone());
+                    if held && !(if self.late { row.is } else { row.was }) {
+                        continue;
+                    }
                     let state = if self.late {
                         Some(row.after.clone())
                     } else {
@@ -7403,6 +7600,11 @@ impl Run<'_> {
                 }
                 let rests: Vec<String> = match keyed {
                     Keyed::One(_) => Vec::new(),
+                    // The rows it holds are not every key it could: each is a part of its own.
+                    _ if held => parts
+                        .iter()
+                        .map(|part| format!("{name} rows#held{part}"))
+                        .collect(),
                     _ => parts.iter().map(|part| format!("{name} rows{part}")).collect(),
                 };
                 if let ([rest], [""]) = (rests.as_slice(), parts)
@@ -7578,8 +7780,7 @@ impl Run<'_> {
                 )
             }
             Other::Row(place, keys) => {
-                let view = model.views.get(place).ok_or_else(gave_up)?;
-                let state = self.any(view.state.as_ref().ok_or_else(gave_up)?, "row", true)?;
+                let state = self.any_row(place)?;
                 (
                     keys,
                     S::Obj(Arc::new(SObj {
@@ -7763,7 +7964,8 @@ impl Run<'_> {
                 Truth::Term(term) => self.path.push(format!("(not {term})")),
             }
         }
-        let held = self.any(view.state.as_ref().ok_or_else(gave_up)?, "row", true)?;
+        // Of any row of its kind: that each is within what its schema says is not shown here.
+        let held = self.any(&unbounded(view.state.as_ref().ok_or_else(gave_up)?), "row", true)?;
         let mut left = Vec::with_capacity(2);
         // What it told of each event, and held then, one way and the other.
         let mut told: [Vec<(Vec<S>, S)>; 2] = [Vec::new(), Vec::new()];
@@ -7867,6 +8069,156 @@ impl Run<'_> {
         Ok(Some(sent))
     }
 
+    /// Any row of a view, by its place among the model's: what its schema says of one is taken
+    /// only where every event is shown to leave one it allows. See `FITTING`.
+    fn any_row(&mut self, view: usize) -> P<S> {
+        let model = self.model;
+        let ty = model.views[view].state.as_ref().ok_or_else(gave_up)?;
+        let fits = fitting(view);
+        let row = if fits.schema {
+            self.any(ty, "row", true)?
+        } else {
+            self.any(&unbounded(ty), "row", fits.kind)?
+        };
+        let exact = fits.exact || LENIENT.load(std::sync::atomic::Ordering::Relaxed);
+        Ok(if exact { row } else { self.any_whole(&row, &[]) })
+    }
+
+    /// What a step finds under a key of a view, and whether the view holds it. One it does not
+    /// hold is what a key starts with to what is folded into it.
+    fn found_row(&mut self, view: usize) -> P<(S, bool)> {
+        if self.sparse.contains(&view) && self.choose(2) == 1 {
+            return Ok((S::Val(self.model.views[view].initial.clone()), false));
+        }
+        Ok((self.any_row(view)?, true))
+    }
+
+    /// Whether a rule could be false of some view for want of a row: which views those are is
+    /// kept for `rowed` and `world`.
+    fn wants_rows(&mut self, at: usize) -> bool {
+        let mut wants = false;
+        let words = ["every", "some"].map(|word| self.program.names.met(word));
+        for (place, view) in self.model.views.iter().enumerate() {
+            let known = self.fewer.iter().find(|(of, _)| *of == (at, place));
+            let fewer = match known {
+                Some((_, fewer)) => *fewer,
+                None => {
+                    let fewer = true_of_fewer(&self.rule(at), view.name, words);
+                    self.fewer.push(((at, place), fewer));
+                    fewer
+                }
+            };
+            if !fewer {
+                wants = true;
+                if !self.sparse.contains(&place) {
+                    self.sparse.push(place);
+                }
+            }
+        }
+        wants
+    }
+
+    /// Ask of each view a step folded into whether what it left is what the view's schema says.
+    fn ask_rows(&mut self, only: Option<usize>, queries: &mut Vec<Query>) -> P<()> {
+        let model = self.model;
+        let Some(folded) = self.rows.clone() else {
+            return Ok(());
+        };
+        for place in &folded.left {
+            if only.map_or(fitting(*place).asked, |only| only == *place) {
+                for of in [fits_of(*place), kind_of(*place), exact_row_of(*place)] {
+                    self.ask(of, Truth::Known(false), queries);
+                }
+            }
+        }
+        for row in &folded.rows {
+            if only.is_some_and(|only| only != row.view) || !fitting(row.view).asked {
+                continue;
+            }
+            let ty = model.views[row.view].state.as_ref().ok_or_else(gave_up)?;
+            let fitted = self.fitted_to(&row.after, ty)?;
+            self.ask(fits_of(row.view), fitted, queries);
+            if only.is_none() {
+                continue;
+            }
+            let fitted = self.fitted_to(&row.after, &unbounded(ty))?;
+            self.ask(kind_of(row.view), fitted, queries);
+            let mut goals = Vec::new();
+            self.exactly(&row.after, ty, &mut goals);
+            let each: Vec<String> = goals.iter().map(Exact::goal).collect();
+            let held = match each.is_empty() {
+                true => Truth::Known(true),
+                false => Truth::Term(lists::all(&each)),
+            };
+            self.ask(exact_row_of(row.view), held, queries);
+        }
+        Ok(())
+    }
+
+    /// Any event of an aggregate folded into the views, whatever recorded it.
+    fn fed_any(&mut self, aggregate: &Aggregate, view: usize, queries: &mut Vec<Query>) -> P<()> {
+        if aggregate.events.is_empty() {
+            return Ok(());
+        }
+        let event = &aggregate.events[self.choose(aggregate.events.len() as u32) as usize];
+        let event = self.recorded(event)?;
+        let id = self.name("id");
+        self.declared.push(format!("(declare-const {id} String)"));
+        let hand = [(
+            aggregate.name,
+            S::Str(id),
+            Some(S::Val(aggregate.initial.clone())),
+            true,
+            vec![event],
+        )];
+        self.rows = Some(self.rowed(&hand, None)?);
+        self.ask_rows(Some(view), queries)?;
+        self.rows = None;
+        Ok(())
+    }
+
+    /// The model a rule is given: every key a view could have a row under, where a rule true of
+    /// those is true of fewer, and only the rows there are where it could want one.
+    fn given_to(&mut self, at: usize, hand: &[InHand], made: &mut [Option<S>; 2]) -> S {
+        let held = self.wants_rows(at);
+        if let Some(world) = &made[usize::from(held)] {
+            return world.clone();
+        }
+        self.held_rows = held;
+        let world = self.world(hand, &[""]);
+        self.held_rows = false;
+        made[usize::from(held)] = Some(world.clone());
+        world
+    }
+
+    /// Take of the model before a step each rule taken as holding: whether they can hold.
+    fn take_before(&mut self, rules: &[usize], hand: &[InHand]) -> P<bool> {
+        let mut made = [None, None];
+        for at in rules {
+            let was = self.given_to(*at, hand, &mut made);
+            let held = self.held(&self.rule(*at), vec![was])?;
+            let held = self.truth(&held);
+            if !self.take(held) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Ask of the model after a step each rule.
+    fn ask_after(&mut self, rules: &[usize], hand: &[InHand], queries: &mut Vec<Query>) -> P<()> {
+        let mut made = [None, None];
+        for at in rules {
+            self.late = true;
+            let is = self.given_to(*at, hand, &mut made);
+            self.late = false;
+            let held = self.held(&self.rule(*at), vec![is])?;
+            let held = self.truth(&held);
+            self.ask(whole_of(*at), held, queries);
+        }
+        Ok(())
+    }
+
     /// The rows of each view a step is on: what each key held before, and holds once every
     /// event the step recorded is folded in. A view keyed by its source has a row for each
     /// instance in hand, which holds anything before the step where the instance had
@@ -7889,17 +8241,18 @@ impl Run<'_> {
                 left.push(place);
                 continue;
             }
-            let state_type = view.state.as_ref().ok_or_else(gave_up)?;
             let start = S::Val(view.initial.clone());
             let mut mine: Vec<Row> = Vec::new();
             let mut sent: Vec<(usize, S, S, S)> = Vec::new();
             if let Keyed::One(key) = &keyed {
-                let held = self.any(state_type, "row", true)?;
+                let (held, there) = self.found_row(place)?;
                 mine.push(Row {
                     view: place,
                     key: S::Val(Value::Str(key.clone())),
                     before: Some(held.clone()),
                     after: held,
+                    was: there,
+                    is: there,
                 });
             }
             let mut lost = false;
@@ -7908,15 +8261,20 @@ impl Run<'_> {
                     continue;
                 }
                 if matches!(keyed, Keyed::Own) {
-                    let before = match existed {
-                        true => Some(self.any(state_type, "row", true)?),
-                        false => None,
+                    let (before, there) = match existed {
+                        true => {
+                            let (held, there) = self.found_row(place)?;
+                            (Some(held), there)
+                        }
+                        false => (None, false),
                     };
                     mine.push(Row {
                         view: place,
                         key: id.clone(),
                         after: before.clone().unwrap_or_else(|| start.clone()),
                         before,
+                        was: there,
+                        is: there,
                     });
                 }
                 let source = S::Obj(Arc::new(SObj {
@@ -7985,12 +8343,14 @@ impl Run<'_> {
                     let row = match mine.iter().position(|row| same_text(&row.key, &key)) {
                         Some(row) => row,
                         None if mine.iter().all(|row| apart(&row.key, &key)) => {
-                            let held = self.any(state_type, "row", true)?;
+                            let (held, there) = self.found_row(place)?;
                             mine.push(Row {
                                 view: place,
                                 key: key.clone(),
                                 before: Some(held.clone()),
                                 after: held,
+                                was: there,
+                                is: there,
                             });
                             mine.len() - 1
                         }
@@ -8028,6 +8388,7 @@ impl Run<'_> {
                         made => (made.clone(), made),
                     };
                     mine[row].after = after;
+                    mine[row].is = !matches!(now, S::Val(Value::Null));
                     let Some(out) = self.sends(
                         view,
                         tag,
@@ -8043,7 +8404,7 @@ impl Run<'_> {
                     };
                     // What is told with it turns on what was heard first: it can be anything.
                     let shown = match model.telling.iter().find(|(of, _)| *of == view.name) {
-                        Some(_) if !out.is_empty() => self.any(state_type, "shown", true)?,
+                        Some(_) if !out.is_empty() => self.any_row(place)?,
                         _ => now,
                     };
                     sent.extend(
@@ -8266,6 +8627,10 @@ impl Run<'_> {
         let path = std::mem::replace(&mut self.path, apart);
         let mut asked = Ok(());
         for at in rules {
+            // One given only the rows there are is given none here.
+            if self.wants_rows(*at) {
+                continue;
+            }
             match self.held(&self.rule(*at), vec![base.clone()]) {
                 Ok(held) => {
                     let held = self.truth(&held);
@@ -8527,26 +8892,17 @@ impl Run<'_> {
                 added[slot].clone(),
             ));
         }
+        for at in rules {
+            self.wants_rows(*at);
+        }
         if !self.loose {
             self.rows = Some(self.rowed(&is, None)?);
         }
-        let was = self.world(&was, &[""]);
-        for at in rules {
-            let held = self.held(&model.rules[*at].1, vec![was.clone()])?;
-            match self.truth(&held) {
-                Truth::Known(true) => {}
-                Truth::Known(false) => return Ok(()),
-                Truth::Term(term) => self.path.push(term),
-            }
+        if !self.take_before(rules, &was)? {
+            return Ok(());
         }
-        self.late = true;
-        let is = self.world(&is, &[""]);
-        self.late = false;
-        for at in rules {
-            let held = self.held(&model.rules[*at].1, vec![is.clone()])?;
-            let held = self.truth(&held);
-            self.ask(whole_of(*at), held, queries);
-        }
+        self.ask_rows(None, queries)?;
+        self.ask_after(rules, &is, queries)?;
         self.rows = None;
         Ok(())
     }
@@ -8648,43 +9004,25 @@ impl Run<'_> {
         }
         let id = self.call(&S::Val(aggregate.key_of.clone()), vec![sent], 0)?;
         let is = [(aggregate.name, id.clone(), Some(after), existed, events)];
+        let taken: Vec<usize> = rules.iter().chain(&self.given.granted).copied().collect();
+        for at in &taken {
+            self.wants_rows(*at);
+        }
         self.rows = Some(self.rowed(&is, None)?);
         // Before the step: every rule taken as holding held of the model as it was.
-        let was = self.world(
-            &[(
-                aggregate.name,
-                id.clone(),
-                existed.then(|| before.clone()),
-                existed,
-                Vec::new(),
-            )],
-            &[""],
-        );
-        for at in rules {
-            let held = self.held(&self.rule(*at), vec![was.clone()])?;
-            match self.truth(&held) {
-                Truth::Known(true) => {}
-                Truth::Known(false) => return Ok(()),
-                Truth::Term(term) => self.path.push(term),
-            }
+        let was = [(
+            aggregate.name,
+            id.clone(),
+            existed.then(|| before.clone()),
+            existed,
+            Vec::new(),
+        )];
+        if !self.take_before(&taken, &was)? {
+            return Ok(());
         }
-        for at in self.given.granted.clone() {
-            let held = self.held(&self.rule(at), vec![was.clone()])?;
-            match self.truth(&held) {
-                Truth::Known(true) => {}
-                Truth::Known(false) => return Ok(()),
-                Truth::Term(term) => self.path.push(term),
-            }
-        }
-        self.late = true;
-        let is = self.world(&is, &[""]);
-        self.late = false;
+        self.ask_rows(None, queries)?;
+        self.ask_after(rules, &is, queries)?;
         self.rows = None;
-        for at in rules {
-            let held = self.held(&self.rule(*at), vec![is.clone()])?;
-            let held = self.truth(&held);
-            self.ask(whole_of(*at), held, queries);
-        }
         Ok(())
     }
 }
@@ -12024,11 +12362,23 @@ fn unstepped(step: &str) -> String {
 
 fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str) -> Vec<usize> {
     let program = &model.program;
+    // What a step has to answer for is not shown until every step has: a proof that stops
+    // short of that takes nothing of it.
+    let mut rows = fed_rows(model, solver);
+    let unshown = || {
+        let sure = |one: Fitting| Fitting {
+            schema: one.schema && !one.asked,
+            asked: false,
+            ..one
+        };
+        set_fitting((0..model.views.len()).map(|at| sure(fitting(at))).collect());
+    };
     // Why none of the rules still tried is proved: said of each.
     let none = |rules: &[usize], said: String| {
         for at in rules {
             why(Whom::Rule(*at), Reason::Said(Code::NotFollowed, said.clone()));
         }
+        unshown();
         Vec::new()
     };
     let every: Vec<usize> = (0..model.rules.len()).collect();
@@ -12047,6 +12397,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
     let mut touched: Vec<Vec<Sym>> = Vec::with_capacity(model.rewrites.len());
     for rewrite in &model.rewrites {
         let Some(aggregate) = model.aggregates.iter().find(|one| one.name == rewrite.of) else {
+            unshown();
             return Vec::new();
         };
         let unfollowed = || {
@@ -12149,6 +12500,21 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         );
         false
     });
+    // That what comes first makes no difference to a view is shown of rows of its kind.
+    for (at, view) in model.views.iter().enumerate() {
+        if rows[at].kind || !hears_several(model, view) {
+            continue;
+        }
+        rules.retain(|rule| {
+            let reads = lists_read(&model.rules[*rule].1).is_none_or(|read| read.contains(&view.name));
+            if reads {
+                let name = program.names.text(view.name);
+                let said = format!("what {name} holds is not shown to be what its schema says");
+                why(Whom::Rule(*rule), Reason::Said(Code::NotFollowed, said));
+            }
+            !reads
+        });
+    }
     // A rule the engine does not run is no rule to take as holding: each is tried alone
     // first, and one that stops the run is left out.
     rules.retain(|at| {
@@ -12225,7 +12591,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         });
     }
     loop {
-        if rules.is_empty() {
+        if rules.is_empty() && !rows.iter().any(|one| one.asked) {
             return rules;
         }
         let mut queries = Vec::new();
@@ -12352,7 +12718,17 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
             }
         }
         rules.retain(|at| kept(whole_of(*at)));
-        if rules.len() == before {
+        let mut lost = false;
+        for (at, one) in rows.iter_mut().enumerate().filter(|(_, one)| one.asked) {
+            if kept(fits_of(at)) {
+                continue;
+            }
+            lost = true;
+            one.schema = false;
+            one.asked = false;
+        }
+        set_fitting(rows.clone());
+        if rules.len() == before && !lost {
             return rules;
         }
     }
@@ -13443,6 +13819,9 @@ fn every(
         trail: Vec::new(),
         rows: None,
         late: false,
+        sparse: Vec::new(),
+        held_rows: false,
+        fewer: Vec::new(),
         others: Vec::new(),
         generic: Vec::new(),
         finals: None,
@@ -13489,6 +13868,8 @@ fn every(
         run.trail.clear();
         run.rows = None;
         run.late = false;
+        run.sparse.clear();
+        run.held_rows = false;
         run.others.clear();
         run.generic.clear();
         run.finals = None;
@@ -15326,6 +15707,9 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         trail: Vec::new(),
         rows: None,
         late: false,
+        sparse: Vec::new(),
+        held_rows: false,
+        fewer: Vec::new(),
         others: Vec::new(),
         generic: Vec::new(),
         finals: None,
@@ -16281,8 +16665,19 @@ pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>
         related.clear();
     }
     let mut whole = Vec::new();
-    if tried("whole") {
-        whole = kept_whole(model, &provable, &assumed, solver);
+    // What is shown of the rows of views is shown along with the rules a step keeps, and
+    // every way of proving after this one may read a row.
+    if tried("whole") || !model.views.is_empty() {
+        let held = kept_whole(model, &provable, &assumed, solver);
+        if tried("whole") {
+            whole = held;
+        }
+        let all: Vec<Fitting> = (0..model.views.len()).map(fitting).collect();
+        set_fitting(
+            all.into_iter()
+                .map(|one| Fitting { asked: false, ..one })
+                .collect(),
+        );
     }
     if tried("each") {
         let each = kept_each(model, &provable, &assumed, solver, &whole);
@@ -17251,73 +17646,75 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
     Ok((reached, made))
 }
 
+/// What code reads of the model, by name: whether it reads it in no other way.
+fn read_block(statements: &[Stmt], model: Sym, out: &mut Vec<Sym>) -> bool {
+    statements.iter().all(|statement| match statement {
+        Stmt::Let(_, expr) | Stmt::Expr(expr) => read(expr, model, out),
+        Stmt::Return(expr) => expr.as_ref().is_none_or(|expr| read(expr, model, out)),
+        Stmt::If(test, then, otherwise) => {
+            read(test, model, out) && read_block(then, model, out) && read_block(otherwise, model, out)
+        }
+        Stmt::Switch(on, cases) => {
+            read(on, model, out)
+                && cases.iter().all(|(test, body)| {
+                    test.as_ref().is_none_or(|test| read(test, model, out)) && read_block(body, model, out)
+                })
+        }
+        Stmt::Each(_, list, body) => read(list, model, out) && read_block(body, model, out),
+        Stmt::Break | Stmt::Continue => true,
+        Stmt::Assign(_, expr) => read(expr, model, out),
+        Stmt::Loop(test, body, step, _) => {
+            read(test, model, out) && read_block(body, model, out) && read_block(step, model, out)
+        }
+    })
+}
+fn read(expr: &Expr, model: Sym, out: &mut Vec<Sym>) -> bool {
+    match expr {
+        Expr::Lit(_) | Expr::Unread(..) => true,
+        // The model by itself, handed on or looked into some other way.
+        Expr::Var(name, _) => *name != model,
+        Expr::Member(object, name) => match &**object {
+            Expr::Var(of, _) if *of == model => {
+                if !out.contains(name) {
+                    out.push(*name);
+                }
+                true
+            }
+            object => read(object, model, out),
+        },
+        Expr::New(_, args, _) => args.iter().all(|arg| read(arg, model, out)),
+        Expr::Index(object, index) => read(object, model, out) && read(index, model, out),
+        Expr::Call(callee, args, _) => {
+            read(callee, model, out) && args.iter().all(|arg| read(arg, model, out))
+        }
+        Expr::Function(function) => match &function.body {
+            Body::Expr(expr) => read(expr, model, out),
+            Body::Block(statements) => read_block(statements, model, out),
+        },
+        Expr::Array(items) => items.iter().all(|item| match item {
+            Item::One(expr) | Item::Spread(expr) => read(expr, model, out),
+        }),
+        Expr::Object(fields) => fields.iter().all(|field| match field {
+            Field::One(_, expr) | Field::Spread(expr) => read(expr, model, out),
+            Field::Computed(key, expr) => read(key, model, out) && read(expr, model, out),
+        }),
+        Expr::Cond(test, then, otherwise) => {
+            read(test, model, out) && read(then, model, out) && read(otherwise, model, out)
+        }
+        Expr::Binary(_, left, right)
+        | Expr::And(left, right)
+        | Expr::Or(left, right)
+        | Expr::Coalesce(left, right) => read(left, model, out) && read(right, model, out),
+        Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) | Expr::Spread(inner) => {
+            read(inner, model, out)
+        }
+        Expr::Template(_, values) => values.iter().all(|value| read(value, model, out)),
+    }
+}
+
 /// The aggregates, views and projections a rule of the model reads, where it reads the
 /// model in no other way than by naming them: nothing where it hands the model on.
 pub fn lists_read(rule: &Value) -> Option<Vec<Sym>> {
-    fn block(statements: &[Stmt], model: Sym, out: &mut Vec<Sym>) -> bool {
-        statements.iter().all(|statement| match statement {
-            Stmt::Let(_, expr) | Stmt::Expr(expr) => read(expr, model, out),
-            Stmt::Return(expr) => expr.as_ref().is_none_or(|expr| read(expr, model, out)),
-            Stmt::If(test, then, otherwise) => {
-                read(test, model, out) && block(then, model, out) && block(otherwise, model, out)
-            }
-            Stmt::Switch(on, cases) => {
-                read(on, model, out)
-                    && cases.iter().all(|(test, body)| {
-                        test.as_ref().is_none_or(|test| read(test, model, out)) && block(body, model, out)
-                    })
-            }
-            Stmt::Each(_, list, body) => read(list, model, out) && block(body, model, out),
-            Stmt::Break | Stmt::Continue => true,
-            Stmt::Assign(_, expr) => read(expr, model, out),
-            Stmt::Loop(test, body, step, _) => {
-                read(test, model, out) && block(body, model, out) && block(step, model, out)
-            }
-        })
-    }
-    fn read(expr: &Expr, model: Sym, out: &mut Vec<Sym>) -> bool {
-        match expr {
-            Expr::Lit(_) | Expr::Unread(..) => true,
-            // The model by itself, handed on or looked into some other way.
-            Expr::Var(name, _) => *name != model,
-            Expr::Member(object, name) => match &**object {
-                Expr::Var(of, _) if *of == model => {
-                    if !out.contains(name) {
-                        out.push(*name);
-                    }
-                    true
-                }
-                object => read(object, model, out),
-            },
-            Expr::New(_, args, _) => args.iter().all(|arg| read(arg, model, out)),
-            Expr::Index(object, index) => read(object, model, out) && read(index, model, out),
-            Expr::Call(callee, args, _) => {
-                read(callee, model, out) && args.iter().all(|arg| read(arg, model, out))
-            }
-            Expr::Function(function) => match &function.body {
-                Body::Expr(expr) => read(expr, model, out),
-                Body::Block(statements) => block(statements, model, out),
-            },
-            Expr::Array(items) => items.iter().all(|item| match item {
-                Item::One(expr) | Item::Spread(expr) => read(expr, model, out),
-            }),
-            Expr::Object(fields) => fields.iter().all(|field| match field {
-                Field::One(_, expr) | Field::Spread(expr) => read(expr, model, out),
-                Field::Computed(key, expr) => read(key, model, out) && read(expr, model, out),
-            }),
-            Expr::Cond(test, then, otherwise) => {
-                read(test, model, out) && read(then, model, out) && read(otherwise, model, out)
-            }
-            Expr::Binary(_, left, right)
-            | Expr::And(left, right)
-            | Expr::Or(left, right)
-            | Expr::Coalesce(left, right) => read(left, model, out) && read(right, model, out),
-            Expr::Not(inner) | Expr::Neg(inner) | Expr::Yield(inner) | Expr::Spread(inner) => {
-                read(inner, model, out)
-            }
-            Expr::Template(_, values) => values.iter().all(|value| read(value, model, out)),
-        }
-    }
     let Value::Fn(closure) = rule else { return None };
     let [Pattern::Name(model)] = closure.function.params.as_slice() else {
         return None;
@@ -17325,7 +17722,7 @@ pub fn lists_read(rule: &Value) -> Option<Vec<Sym>> {
     let mut out = Vec::new();
     let named = match &closure.function.body {
         Body::Expr(expr) => read(expr, *model, &mut out),
-        Body::Block(statements) => block(statements, *model, &mut out),
+        Body::Block(statements) => read_block(statements, *model, &mut out),
     };
     named.then_some(out)
 }

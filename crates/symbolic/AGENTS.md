@@ -86,6 +86,8 @@ If you close one of these, add its cases and take it off this list.
 ## Rules for changes
 
 - **A name stands for everything the thing depends on.** Two things given one solver name are taken to be equal. Include the code, what it closed over, and what it was made from. Never use an address without keeping what is there.
+- **A schema says what a value should be, not what it is.** What an aggregate or a view holds is what its code makes. Take a schema to hold of it only where every step is shown to keep it: `provable` for an aggregate, `Fitting` for a view.
+- **A view has no row until it is told something.** A rule that could want one (`some`, `length`, `find`) is given the rows there are: see `true_of_fewer`.
 - **Trying something leaves nothing behind.** `quietly` and `held_folded` take back every list a run adds to. Add a list to `Run`, and add it to both.
 - **`refuted` is a bug, not a safety net.** It means a short search happened to notice a wrong proof. Fix the reading and add the case.
 - **A lost proof is acceptable, a wrong one is not.** If a fix moves rules from `proved` to `checked`, list them in the pull request.
