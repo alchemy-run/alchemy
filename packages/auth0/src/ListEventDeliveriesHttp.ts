@@ -37,13 +37,15 @@ export const ListEventDeliveriesHttp = Layer.effect(
     return Effect.fn(function* (stream: EventStream) {
       const { op, id } = yield* bind(stream);
       const list = (request?: ListEventDeliveriesRequest) =>
-        Effect.flatMap(id, (id) => op({ id, ...filters(request), from: request?.from })).pipe(
+        id.pipe(
+          Effect.flatMap((id) => op({ id, ...filters(request), from: request?.from })),
           Effect.map((page) => ({ deliveries: [...(page.deliveries ?? [])], next: page.next })),
         );
       return Object.assign(list, {
         items: (request?: Omit<ListEventDeliveriesRequest, "from">) =>
-          Stream.unwrap(
-            Effect.map(id, (id) => op.items({ id, ...filters(request) })),
+          id.pipe(
+            Effect.map((id) => op.items({ id, ...filters(request) })),
+            Stream.unwrap,
           ) as Stream.Stream<auth0.EventStreamDelivery, auth0.GetEventDeliveriesError>,
       }) satisfies ListEventDeliveriesClient;
     });

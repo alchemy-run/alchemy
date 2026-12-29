@@ -186,8 +186,8 @@ export const makeOperationHttpBinding = <Res extends ResourceLike>(options: {
         pages === undefined || items === undefined
           ? {}
           : {
-              pages: (input?: object) => Stream.unwrap(Effect.map(request(input), pages)),
-              items: (input?: object) => Stream.unwrap(Effect.map(request(input), items)),
+              pages: (input?: object) => request(input).pipe(Effect.map(pages), Stream.unwrap),
+              items: (input?: object) => request(input).pipe(Effect.map(items), Stream.unwrap),
             },
       ) as never;
     });

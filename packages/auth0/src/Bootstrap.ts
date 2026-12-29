@@ -53,7 +53,8 @@ const start = (entrypoint: unknown, secrets: Record<string, string>): Promise<In
     Layer.provideMerge(Layer.succeed(ActionSecrets, secrets)),
   );
   return Effect.runPromise(
-    Layer.buildWithScope(entryLayer, instanceScope).pipe(
+    entryLayer.pipe(
+      Layer.buildWithScope(instanceScope),
       Effect.flatMap((context) =>
         entrypointTag.pipe(
           Effect.map((action): Instance => ({
