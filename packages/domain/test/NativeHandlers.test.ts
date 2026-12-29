@@ -169,6 +169,16 @@ it.effect(
       });
       const broken = report.rules.find((rule) => rule.name === "Coupon.UsedOnce");
       expect(broken?.trace?.join(" ")).toMatch(/"code":"C-[0-9]{4}"/);
+      // Nor does a proof have the search send what a schema refuses: `worth: 1` is no dozen.
+      const proved = yield* Native.check(Coupons, {
+        source: new URL("Coupon.model.ts", dir),
+        apis: [CouponsApi],
+        exact: true,
+        limit: 500,
+      });
+      expect(proved.rules.find((rule) => rule.name === "Coupon.IsWorthDozens")?.standing).toBe(
+        "checked",
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
