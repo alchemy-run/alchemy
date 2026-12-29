@@ -1,0 +1,121 @@
+---
+title: Organizations and keys
+description: How a Maple organization, its region and its keys fit together, which scopes a deploy key needs, and how to use one organization per environment or deploy from CI.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Everything in Maple belongs to an **organization**: telemetry, alerts, dashboards, keys and your bill. An organization lives in one **region**, the United States or the European Union, chosen when you create it. You can't move it later.
+
+<Tree
+  nodes={[
+    { id: "deploy", label: "alchemy deploy", type: "your machine or CI", icon: "terminal" },
+    { id: "app", label: "Api", type: "your Worker", icon: "square-function" },
+    {
+      id: "org", label: "acme", type: "organization · US", icon: "brand:maple",
+      areas: ["config", "data"],
+      phoneAreas: ["config", "data"],
+    },
+    { id: "config", label: "alerts, dashboards", type: "api.maple.dev", parent: "org", icon: "bell" },
+    { id: "data", label: "traces, logs, metrics", type: "ingest.maple.dev", parent: "org", tone: "accent", icon: "activity" },
+  ]}
+  areas={["deploy org", "app org"]}
+  phoneAreas={["deploy", "org", "app"]}
+  colGap={6}
+  links={[
+    { from: "deploy", to: "config", label: "API key" },
+    { from: "app", to: "data", label: "ingest key" },
+  ]}
+  caption="An API key manages what's in the organization and can't send telemetry. An ingest key sends telemetry and can't read anything."
+/>
+
+## Two kinds of key
+
+An **API key** (`maple_ak_…`) calls Maple's API. Alchemy deploys with one, and it decides which organization you deploy to.
+
+An **ingest key** only sends telemetry. Each organization has two: a private one (`maple_sk_…`) for servers, and a public one (`maple_pk_…`) that is safe in a browser or a mobile app.
+
+## Use the ingest keys in your Stack
+
+`IngestKeys` reads both. There is one pair per organization, so it creates nothing, and removing it from your Stack leaves the keys working:
+
+```typescript title="src/observability.ts"
+import * as Maple from "@maple-dev/alchemy";
+
+export const Ingest = Maple.IngestKeys("Ingest");
+```
+
+`Telemetry` uses the private key. For anything else, `privateKey` and `publicKey` are `Redacted` outputs. To replace a key, click **Roll** in **Settings → Ingestion**, then deploy. The old key stops working within a minute.
+
+## Give the deploy key only what it needs
+
+A key created with **Full access** works for everything. A restricted key needs one scope for each kind of resource in your Stack:
+
+| Your Stack uses | Scope |
+| --- | --- |
+| `IngestKeys` | `ingest_keys:read` |
+| `AlertRule`, `AlertDestination` | `alerts:write` |
+| `UptimeMonitor` | `uptime_monitors:write` |
+| `StatusPage` | `status_pages:write` |
+| `Dashboard` | `dashboards:write` |
+| `SourceMaps` | `source_maps:write` |
+| `recordDeploys` | `deployments:write` |
+| `ApiKey` | `api_keys:write` |
+
+A key also acts with the role of the person who created it. An engineer's key covers everything here except `ApiKey`, which needs an admin's.
+
+## Create a key for something else
+
+Give another tool its own key, with only the scopes it uses:
+
+```typescript title="alchemy.run.ts"
+const reports = yield* Maple.ApiKey("Reports", {
+  name: "weekly-reports",
+  scopes: ["dashboards:read"],
+  rotate: 1,
+});
+```
+
+`reports.secret` is a `Redacted` output you can pass to a Worker or a secret store. Raise `rotate` to get a new secret and cancel the old one. Changing the name or scopes also creates a new key, and removing the resource cancels it.
+
+Maple shows a secret only once, so your [state store](/state-store) holds the only copy.
+
+## One organization per environment
+
+The stage decides what you deploy, and `MAPLE_API_KEY` decides where it goes. To keep production's data apart, create a second organization and deploy with its key.
+
+Your `.env` file is only the default source for that key. A secrets manager can supply a different one per stage:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Doppler from "@alchemy.run/doppler";
+import * as Maple from "@maple-dev/alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), Maple.providers()),
+    state: Cloudflare.state(),
+    secrets: ({ stage }) =>
+      stage === "prod"
+        ? Doppler.Secrets({ project: "my-app", config: "prd" })
+        : Alchemy.Secrets.DotEnv(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+See [Secret providers](/environments/secret-providers).
+
+One organization can also hold every stage. Then [set the environment](/maple/worker-telemetry#tell-stages-apart) on your telemetry, so you can filter by it.
+
+## In CI
+
+Set `MAPLE_API_KEY` in the job's environment, and `MAPLE_API_URL=https://api.eu.maple.dev` for an EU organization. See [CI](/environments/ci).

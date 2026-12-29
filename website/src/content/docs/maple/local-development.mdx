@@ -1,0 +1,145 @@
+---
+title: Local development
+description: Run Maple Local inside alchemy dev to see your Workers' traces, logs and metrics on your machine, with no Maple account or keys.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+**Maple Local** is Maple running on your machine. `alchemy dev` starts it, your local Workers send their telemetry to it, and you read it in Maple's dashboard. It needs no account, and your telemetry stays on your machine.
+
+<Tree
+  nodes={[
+    {
+      id: "machine", label: "your machine", type: "alchemy dev", icon: "laptop", colGap: 5,
+      areas: ["api local", "jobs local"],
+      phoneAreas: ["api jobs", "local local"],
+    },
+    { id: "api", label: "Api", type: "Worker", parent: "machine", icon: "square-function" },
+    { id: "jobs", label: "Jobs", type: "Worker", parent: "machine", icon: "square-function" },
+    { id: "local", label: "Observability", type: "Maple Local · :4318", parent: "machine", tone: "accent", icon: "brand:maple" },
+  ]}
+  links={[
+    { from: "api", to: "local", label: "sends" },
+    { from: "jobs", to: "local", label: "sends" },
+  ]}
+  caption="Every Worker in the Stack shares one Maple Local, so a request that crosses two Workers is one trace."
+/>
+
+Maple Local runs on macOS and Linux and needs [Bun](https://bun.sh), so start `alchemy dev` with Bun.
+
+## Declare Maple Local
+
+```typescript title="src/observability.ts"
+import { Local } from "@maple-dev/alchemy/local";
+
+export const Observability = Local("Observability");
+```
+
+## Send a Worker's telemetry to it
+
+Pass it to the Worker's `Telemetry` as `local`:
+
+```typescript title="src/api.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Telemetry } from "@maple-dev/alchemy/telemetry";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Observability } from "./observability.ts";
+
+const loadUser = Effect.fn("loadUser")(function* (id: string) {
+  yield* Effect.logInfo("loading user").pipe(Effect.annotateLogs({ id }));
+  return { id, name: "Ada" };
+});
+
+export default Cloudflare.Worker(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        const user = yield* loadUser("user-42");
+        return yield* HttpServerResponse.json(user);
+      }),
+    };
+  }).pipe(Effect.provide(Telemetry({ serviceName: "api", local: Observability }))),
+);
+```
+
+## Register it in your Stack
+
+`localProviders()` needs no Maple key. Return `dashboardUrl` to print the dashboard's address:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { localProviders } from "@maple-dev/alchemy/local";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+import { Observability } from "./src/observability.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), localProviders()),
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    const local = yield* Observability;
+    return { url: api.url, dashboard: local.dashboardUrl };
+  }),
+);
+```
+
+## Look at a trace
+
+```sh
+bun alchemy dev
+```
+
+The first run downloads the database Maple Local uses, about 330 MB. Later runs reuse it.
+
+Request the Worker, then open the `dashboard` address. The request is a trace: a `GET` span with `loadUser` inside it, and the `loading user` log attached.
+
+## Use hosted Maple when you deploy
+
+`Local` does nothing in a deploy. To send to your Maple organization there, pass an ingest key as well. `Telemetry` uses `local` under `alchemy dev` and `ingestKey` everywhere else:
+
+```typescript title="src/observability.ts"
+import * as Maple from "@maple-dev/alchemy";
+import { Local } from "@maple-dev/alchemy/local";
+import { Telemetry } from "@maple-dev/alchemy/telemetry";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export const Ingest = Maple.IngestKeys("Ingest");
+export const Observability = Local("Observability");
+
+export const ApiTelemetry = Layer.unwrap(
+  Effect.gen(function* () {
+    const local = yield* Observability;
+    return Telemetry({ serviceName: "api", ingestKey: Ingest, local });
+  }),
+);
+```
+
+Provide `ApiTelemetry` on the Worker, and register both providers:
+
+```typescript title="alchemy.run.ts"
+providers: Layer.mergeAll(Cloudflare.providers(), Maple.providers(), localProviders()),
+```
+
+`Maple.providers()` needs `MAPLE_API_KEY` during `alchemy dev` too, so keep it in your `.env`.
+
+Only telemetry has a local version. Alert rules, monitors and dashboards in the Stack are created in your Maple organization during `alchemy dev`, so [declare them only in production](/maple/alert-rules#alert-only-in-production).
+
+## Keep or clear the data
+
+Telemetry is kept under `.alchemy/maple-local` between runs. If Maple Local is killed before it closes its database, it won't open that database again. Let it start over with an empty one instead:
+
+```typescript title="src/observability.ts"
+export const Observability = Local("Observability", { onDirtyStore: "wipe" });
+```
+
+It listens on port 4318, or on a free port when that one is taken.

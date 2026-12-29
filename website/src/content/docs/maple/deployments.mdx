@@ -1,0 +1,73 @@
+---
+title: Deployments (beta)
+description: Record every Alchemy deploy in Maple, with its release, result and changed resources, by wrapping your Stack's state store.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+:::note[Beta]
+Maple is still rolling this out. Until it's on for your organization, deploys aren't recorded. Ask Maple's support to turn it on.
+:::
+
+When errors start, the first question is what changed. `recordDeploys` puts each `alchemy deploy` on Maple's Deployments page: the commit, whether it succeeded, and the resources it changed.
+
+## Wrap your state store
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Maple from "@maple-dev/alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), Maple.providers()),
+    state: Maple.recordDeploys(Cloudflare.state()),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+Your state stays where it was. Maple receives the names and IDs of your resources and how they connect, never their props, outputs or secrets.
+
+The key you deploy with needs the `deployments:write` scope.
+
+## Deploy
+
+<PackageManagers run="alchemy deploy --stage prod" />
+
+The deploy ends with a line saying Maple recorded it. If Maple can't be reached, you see a warning and the deploy still succeeds.
+
+A deploy that creates, updates or replaces something is recorded, and so is one that fails part way. `alchemy dev`, `alchemy plan`, destroys and deploys that change nothing are not.
+
+## Match deploys to your traces
+
+Use the same environment name your telemetry reports, so Maple can line the two up:
+
+```typescript title="alchemy.run.ts"
+state: Maple.recordDeploys(Cloudflare.state(), {
+  environment: (stage) => (stage === "prod" ? "production" : stage),
+}),
+```
+
+If your Worker sets `environment: stage`, as in [Tell stages apart](/maple/worker-telemetry#tell-stages-apart), pass `(stage) => stage` here.
+
+## Choose the release
+
+In GitHub Actions the release is the commit, from `GITHUB_SHA`. Elsewhere, pass your own:
+
+```typescript title="alchemy.run.ts"
+state: Maple.recordDeploys(Cloudflare.state(), { release: "1.4.2" }),
+```
+
+## Record only some stages
+
+```typescript title="alchemy.run.ts"
+state: Maple.recordDeploys(Cloudflare.state(), { stages: ["prod"] }),
+```

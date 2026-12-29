@@ -1,0 +1,101 @@
+---
+title: Maple
+description: OpenTelemetry observability from your Stack. Send a Worker's traces, logs and metrics to Maple, and declare its alerts, uptime monitors, status page and dashboards beside it.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+
+Maple is an observability platform built on OpenTelemetry. Your apps send it traces, logs and metrics over OTLP, and it shows each service's throughput, errors and latency, groups exceptions into issues, and alerts you when something crosses a line.
+
+It also checks your endpoints from outside, hosts your status page, and runs on your machine during `alchemy dev`, with no account.
+
+**New to Maple?** Start with [What is Maple?](/maple/what-is-maple).
+
+:::note
+Maple builds and maintains this provider, [`@maple-dev/alchemy`](https://www.npmjs.com/package/@maple-dev/alchemy). Report problems in [their repository](https://github.com/MapleTechLabs/maple/issues).
+:::
+
+## A quick example
+
+`IngestKeys` reads your organization's ingest keys, so you never copy one by hand:
+
+```typescript title="src/observability.ts"
+import * as Maple from "@maple-dev/alchemy";
+
+export const Ingest = Maple.IngestKeys("Ingest");
+```
+
+`Telemetry` sends a Worker's traces, logs and metrics to Maple:
+
+```typescript title="src/api.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Telemetry } from "@maple-dev/alchemy/telemetry";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Ingest } from "./observability.ts";
+
+export default Cloudflare.Worker(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        yield* Effect.logInfo("saying hello");
+        return HttpServerResponse.text("Hello!");
+      }),
+    };
+  }).pipe(Effect.provide(Telemetry({ serviceName: "api", ingestKey: Ingest }))),
+);
+```
+
+An `AlertRule` watches the service and tells an `AlertDestination`:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Maple from "@maple-dev/alchemy";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), Maple.providers()),
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+
+    const oncall = yield* Maple.AlertDestination("OnCall", {
+      type: "pagerduty",
+      name: "On-call",
+      integration_key: yield* Config.Redacted("PAGERDUTY_ROUTING_KEY"),
+    });
+
+    yield* Maple.AlertRule("ApiErrors", {
+      name: "API error rate",
+      severity: "critical",
+      signal_type: "error_rate",
+      comparator: "gt",
+      threshold: 0.05,
+      window_minutes: 5,
+      service_names: ["api"],
+      destination_ids: [oncall.destinationId],
+    });
+
+    return { url: api.url };
+  }),
+);
+```
+
+## Where to start
+
+**Want to build?** Get an API key in [Setup](/maple/setup), then send your first trace with [Worker telemetry](/maple/worker-telemetry). To try it without an account, use [Local development](/maple/local-development).
+
+**Looking for something specific?** Every section of these docs is listed below, and Maple documents every prop in its [resource reference](https://maple.dev/docs/iac/alchemy-resources/).
+
+## The docs
+
+<HubMap />

@@ -1,0 +1,207 @@
+---
+title: Alert rules
+description: Alert on a service's error rate, latency or any SQL query with Maple alert rules, and deliver incidents to PagerDuty, Discord, webhooks and more.
+---
+
+import Timeline from "../../../components/diagrams/Timeline.astro";
+
+An **alert rule** measures one thing over a rolling window, such as the share of failed requests in the last 5 minutes. When the value crosses the rule's threshold, Maple opens an **incident** and notifies the rule's **destinations**. When it recovers, Maple resolves the incident and tells them again.
+
+<Timeline
+  end={11}
+  lanes={[
+    { id: "checks", label: "API p95 latency", type: "each check" },
+    { id: "incident", label: "incident", type: "OnCall" },
+  ]}
+  bars={[
+    { lane: "checks", start: 0.1, end: 1.5, label: "310 ms" },
+    { lane: "checks", start: 1.8, end: 3.2, label: "920 ms", tone: "danger" },
+    { lane: "checks", start: 3.5, end: 4.9, label: "980 ms", tone: "danger" },
+    { lane: "checks", start: 5.2, end: 6.6, label: "870 ms", tone: "danger" },
+    { lane: "checks", start: 6.9, end: 8.3, label: "290 ms" },
+    { lane: "checks", start: 8.6, end: 10, label: "280 ms" },
+    { lane: "incident", start: 4.9, end: 10, label: "open", tone: "warn" },
+  ]}
+  marks={[{ at: 4.9, label: "2nd breach" }, { at: 10, label: "resolved" }]}
+  caption="A rule with a threshold of 800 ms that needs two breaches in a row to open an incident, and two healthy checks to resolve it. One slow check alone wouldn't alert anyone."
+/>
+
+## Create a destination
+
+A destination is where alerts go. This one pages through PagerDuty:
+
+```typescript title="alchemy.run.ts"
+const oncall = yield* Maple.AlertDestination("OnCall", {
+  type: "pagerduty",
+  name: "On-call",
+  integration_key: yield* Config.Redacted("PAGERDUTY_ROUTING_KEY"),
+});
+```
+
+Use the integration key of a PagerDuty **Events API v2** integration, not a PagerDuty API token.
+
+## Alert on errors
+
+```typescript title="alchemy.run.ts"
+yield* Maple.AlertRule("ApiErrors", {
+  name: "API error rate",
+  severity: "critical",
+  signal_type: "error_rate",
+  comparator: "gt",
+  threshold: 0.05,
+  window_minutes: 5,
+  service_names: ["api"],
+  destination_ids: [oncall.destinationId],
+});
+```
+
+An error rate is a ratio, so `0.05` is 5% of requests. `service_names` uses the `serviceName` from your [telemetry](/maple/worker-telemetry).
+
+Change the threshold and deploy, and the rule updates in place.
+
+## Alert on latency
+
+Latency is in milliseconds. Set how many breaches in a row open an incident, and how many healthy checks close it:
+
+```typescript title="alchemy.run.ts"
+yield* Maple.AlertRule("ApiLatency", {
+  name: "API p95 latency",
+  severity: "warning",
+  signal_type: "p95_latency",
+  comparator: "gt",
+  threshold: 800,
+  window_minutes: 10,
+  consecutive_breaches_required: 2,
+  consecutive_healthy_required: 2,
+  service_names: ["api"],
+  destination_ids: [oncall.destinationId],
+});
+```
+
+## Alert when traffic stops
+
+A service that receives no requests has no errors either. Watch its throughput:
+
+```typescript title="alchemy.run.ts"
+yield* Maple.AlertRule("ApiTraffic", {
+  name: "API traffic",
+  severity: "critical",
+  signal_type: "throughput",
+  comparator: "lt",
+  threshold: 10,
+  window_minutes: 5,
+  minimum_sample_count: 0,
+  service_names: ["api"],
+  destination_ids: [oncall.destinationId],
+});
+```
+
+Keep `minimum_sample_count` at 0. Maple skips windows with fewer requests than that, which would include a full outage.
+
+## Cover every service with one rule
+
+Group by service instead of naming them. Each service gets its own incident, and new ones are covered as soon as they send telemetry:
+
+```typescript title="alchemy.run.ts"
+yield* Maple.AlertRule("AnyServiceErrors", {
+  name: "Service error rate",
+  severity: "warning",
+  signal_type: "error_rate",
+  comparator: "gt",
+  threshold: 0.05,
+  window_minutes: 5,
+  group_by: ["service.name"],
+  exclude_service_names: ["playground"],
+  destination_ids: [oncall.destinationId],
+});
+```
+
+## Alert on a SQL query
+
+For anything else, query your telemetry with ClickHouse SQL. Return a time column and a number called `value`:
+
+```typescript title="alchemy.run.ts"
+yield* Maple.AlertRule("PaymentFailures", {
+  name: "Payment failures",
+  severity: "critical",
+  signal_type: "raw_query",
+  raw_query_sql: `
+    SELECT toStartOfInterval(Timestamp, INTERVAL 1 MINUTE) AS bucket,
+           count() AS value
+    FROM logs
+    WHERE $__orgFilter AND $__timeFilter(Timestamp)
+      AND Body LIKE '%payment failed%'
+    GROUP BY bucket
+    ORDER BY bucket
+  `,
+  raw_query_reducer: "sum",
+  comparator: "gt",
+  threshold: 10,
+  window_minutes: 5,
+  destination_ids: [oncall.destinationId],
+});
+```
+
+Every query needs `$__orgFilter` and `$__timeFilter`. `raw_query_reducer` turns the rows into the one number Maple compares: here, all the failures in the window. Maple lists the tables and columns in its [SQL reference](https://maple.dev/docs/reference/sql/).
+
+## Send alerts to other places
+
+`type` picks the channel, and each has its own fields. A Discord channel takes a webhook URL:
+
+```typescript title="alchemy.run.ts"
+const team = yield* Maple.AlertDestination("Team", {
+  type: "discord",
+  name: "Team channel",
+  webhook_url: yield* Config.Redacted("DISCORD_WEBHOOK_URL"),
+});
+```
+
+Your own endpoint takes a URL, and a secret Maple signs each request with:
+
+```typescript title="alchemy.run.ts"
+const hook = yield* Maple.AlertDestination("IncidentHook", {
+  type: "webhook",
+  name: "Incident hook",
+  url: "https://hooks.example.com/maple",
+  signing_secret: yield* Config.Redacted("MAPLE_SIGNING_SECRET"),
+});
+```
+
+Maple also supports Telegram, Google Chat, Microsoft Teams, incident.io, email and Linear, with [the fields for each](https://maple.dev/docs/iac/alchemy-resources/#maplealertdestination) in its reference. Slack needs your workspace linked in Maple, so add that destination in Maple's dashboard.
+
+Changing a destination's `type` replaces it.
+
+## Alert only in production
+
+Rule names are unique in an organization, so two stages can't share one. Create the rules only where someone should be paged:
+
+```typescript title="alchemy.run.ts"
+const { stage } = yield* Alchemy.Stack;
+
+if (stage === "prod") {
+  const oncall = yield* Maple.AlertDestination("OnCall", {
+    type: "pagerduty",
+    name: "On-call",
+    integration_key: yield* Config.Redacted("PAGERDUTY_ROUTING_KEY"),
+  });
+
+  yield* Maple.AlertRule("ApiErrors", {
+    name: "API error rate",
+    severity: "critical",
+    signal_type: "error_rate",
+    comparator: "gt",
+    threshold: 0.05,
+    window_minutes: 5,
+    service_names: ["api"],
+    destination_ids: [oncall.destinationId],
+  });
+}
+```
+
+If every stage reports to one organization, a rule counts all of them. Give production [its own organization](/maple/organizations-and-keys#one-organization-per-environment), or filter by `ResourceAttributes['deployment.environment.name']` in a SQL rule.
+
+## Take over a rule made in Maple
+
+A deploy stops if a rule with that name already exists and your Stack didn't create it. To manage it from your Stack, deploy with `--adopt`. See [Adopting resources](/cli/adopting-resources).
+
+Alchemy marks each rule it owns with a tag that starts with `alchemy:`. Leave that tag in place.

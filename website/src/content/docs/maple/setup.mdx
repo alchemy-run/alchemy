@@ -1,0 +1,68 @@
+---
+title: Setup
+description: Install @maple-dev/alchemy, create a Maple API key, and register the provider in your Stack.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+## Prerequisites
+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
+- An Alchemy project. If you don't have one, follow [Getting started](/getting-started)
+- A [Maple](https://app.maple.dev/sign-up) account
+
+To try Maple without an account, go to [Local development](/maple/local-development) instead.
+
+## Install
+
+<PackageManagers add="@maple-dev/alchemy" />
+
+## Create an API key
+
+In Maple, open **Settings → Keys** and create a key. A key with full access from an organization admin works for everything on these pages. To give it less, see [scopes](/maple/organizations-and-keys#give-the-deploy-key-only-what-it-needs).
+
+Maple shows the key once. Save it in `.env`, and keep that file out of git:
+
+```sh title=".env"
+MAPLE_API_KEY=maple_ak_...
+```
+
+The provider reads the key from your environment. Maple isn't part of [profiles](/environments/profiles), so `alchemy profile edit` doesn't list it.
+
+## Point at the EU region
+
+If your organization is in the European Union, set the API's address too:
+
+```sh title=".env"
+MAPLE_API_KEY=maple_ak_...
+MAPLE_API_URL=https://api.eu.maple.dev
+```
+
+**Settings → General** shows your organization's region.
+
+## Register the provider
+
+Add `Maple.providers()` next to your cloud's providers:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Maple from "@maple-dev/alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), Maple.providers()),
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+Next, send your first trace with [Worker telemetry](/maple/worker-telemetry).
