@@ -529,13 +529,17 @@ impl Program {
         let mut env = closure.env.clone();
         let mut args = args.into_iter();
         for pattern in &closure.function.params {
-            env = self.bind(pattern, args.next().unwrap_or(Value::Undef), env)?;
+            env = self
+                .bind(pattern, args.next().unwrap_or(Value::Undef), env)
+                .map_err(|stop| self.on(stop, || closure.function.line()))?;
         }
         if let Some(rest) = &closure.function.rest {
             env = self.bind(rest, Value::Arr(Arc::new(args.collect())), env)?;
         }
         match &closure.function.body {
-            Body::Expr(expr) => self.eval(expr, &env, host),
+            Body::Expr(expr) => self
+                .eval(expr, &env, host)
+                .map_err(|stop| self.on(stop, || expr.line())),
             Body::Block(statements) => Ok(self.exec(statements, &mut env, host)?.unwrap_or(Value::Undef)),
         }
     }
@@ -553,7 +557,37 @@ impl Program {
     }
 
     fn flow(&self, statements: &[Stmt], env: &mut Env, host: &mut Option<&mut dyn Host>) -> Res<Flow> {
-        for statement in statements {
+        let mut at = 0;
+        self.flow_to(statements, env, host, &mut at)
+            .map_err(|stop| self.on(stop, || statements.get(at).and_then(Stmt::line)))
+    }
+
+    /// What stopped a run, said to be on a line, where it says none itself: a line of the
+    /// model's, as a run comes back to it from the library's own code.
+    fn on(&self, stop: Stop, line: impl FnOnce() -> Option<u32>) -> Stop {
+        let known = |line: u32| {
+            let file = self.module.files.get((line / crate::lower::FILE) as usize);
+            line > 0 && !file.is_some_and(|file| file.starts_with("effect/"))
+        };
+        match stop {
+            Stop::Unread(unread) if !known(unread.line) => Stop::Unread(Unread {
+                line: line().filter(|line| *line > 0).unwrap_or(unread.line),
+                what: unread.what,
+            }),
+            stop => stop,
+        }
+    }
+
+    /// Run a block, keeping which of its statements it has come to.
+    fn flow_to(
+        &self,
+        statements: &[Stmt],
+        env: &mut Env,
+        host: &mut Option<&mut dyn Host>,
+        at: &mut usize,
+    ) -> Res<Flow> {
+        for (place, statement) in statements.iter().enumerate() {
+            *at = place;
             match statement {
                 Stmt::Let(pattern, expr) => {
                     let value = self.eval(expr, env, host)?;
@@ -3335,14 +3369,21 @@ impl Program {
             _ => false,
         };
         match self.shapes.get(&class) {
-            Some(shape) if whole(shape) && allows(shape, &made, &self.names) == Some(false) => unread(
-                line,
-                format!(
-                    "a {} its schema does not allow, which throws: {}",
-                    self.names.text(class),
-                    made.shown(&self.names)
-                ),
-            ),
+            Some(shape) if whole(shape) && allows(shape, &made, &self.names) == Some(false) => {
+                unread(
+                    line,
+                    format!(
+                        "new {}({}) throws: {}",
+                        self.names.text(class),
+                        match &made {
+                            // A tag is its class's to give, and nobody's to pass.
+                            Value::Obj(obj) => fields_written(obj, Some(self.tag), &self.names),
+                            other => code_of(other, &self.names),
+                        },
+                        refused(shape, &made, "", &self.names)
+                    ),
+                )
+            }
             _ => Ok(made),
         }
     }
@@ -4174,13 +4215,9 @@ impl Program {
             Expr::Call(callee, args, line) => {
                 let named = callee;
                 // What is called is said to be where the call is, where it says nowhere itself.
-                let callee = self.eval(callee, env, host).map_err(|stop| match stop {
-                    Stop::Unread(unread) if unread.line == 0 => Stop::Unread(Unread {
-                        line: *line,
-                        what: unread.what,
-                    }),
-                    stop => stop,
-                })?;
+                let callee = self
+                    .eval(callee, env, host)
+                    .map_err(|stop| self.on(stop, || Some(*line)))?;
                 // What is called is not there to call: it is said by its name, so whoever
                 // reads the report knows which method or function the engine has no way to run.
                 if !matches!(callee, Value::Fn(_) | Value::Lib(_)) {
@@ -4211,23 +4248,23 @@ impl Program {
                 self.call(&callee, values, *line, host)
             }
             // Only what the model declares is made here: `new Date()` is not.
-            Expr::New(class, _) if !self.module.classes.contains_key(class) => unread(
-                0,
+            Expr::New(class, _, line) if !self.module.classes.contains_key(class) => unread(
+                *line,
                 format!(
                     "new {}, which the model does not declare",
                     self.names.text(*class)
                 ),
             ),
-            Expr::New(class, args) => {
+            Expr::New(class, args, line) => {
                 let given = match args.first() {
                     Some(arg) => Some(self.eval(arg, env, host)?),
                     None => None,
                 };
                 // A schema's class holds what it is made of to its checks.
                 if matches!(self.kind(*class), Kind::Class | Kind::TaggedClass) {
-                    return self.instantiate(*class, &given.unwrap_or(Value::Undef), 0);
+                    return self.instantiate(*class, &given.unwrap_or(Value::Undef), *line);
                 }
-                self.held_to(*class, given.as_ref(), 0)
+                self.held_to(*class, given.as_ref(), *line)
             }
             Expr::Function(function) => Ok(Value::Fn(Arc::new(Closure {
                 function: function.clone(),
@@ -5670,6 +5707,165 @@ const SCHEMA_ANSWERS: &[&str] = &[
     "toStandardJSONSchemaV1",
     "toStandardSchemaV1",
 ];
+
+/// What of a value its schema refuses, said to whoever wrote it: the first field at fault, what
+/// it is, and what is allowed there.
+fn refused(ty: &Type, value: &Value, path: &str, names: &Names) -> String {
+    match (ty, value) {
+        (Type::Struct { fields, .. }, Value::Obj(obj)) => {
+            for (name, inner) in fields {
+                let held = names
+                    .find(name)
+                    .and_then(|key| obj.get(key))
+                    .unwrap_or(&Value::Undef);
+                if allows(inner, held, names) == Some(false) {
+                    let dot = if path.is_empty() { "" } else { "." };
+                    return refused(inner, held, &format!("{path}{dot}{name}"), names);
+                }
+            }
+        }
+        (Type::List { of }, Value::Arr(held)) => {
+            for (at, one) in held.iter().enumerate() {
+                if allows(of, one, names) == Some(false) {
+                    return refused(of, one, &format!("{path}[{at}]"), names);
+                }
+            }
+        }
+        _ => {}
+    }
+    let held = code_of(value, names);
+    let subject = if path.is_empty() {
+        "it".to_string()
+    } else {
+        format!("`{path}`")
+    };
+    match wanted(ty) {
+        Some(wanted) => format!("{subject} is {held}, and its schema allows only {wanted}"),
+        None => format!("{subject} is {held}, which its schema does not allow"),
+    }
+}
+
+/// A value as JavaScript writes it, for a person to read.
+fn code_of(value: &Value, names: &Names) -> String {
+    match value {
+        Value::Undef => "undefined".to_string(),
+        Value::Big(held) => format!("{held}n"),
+        Value::Arr(items) => {
+            let items: Vec<String> = items.iter().map(|item| code_of(item, names)).collect();
+            format!("[{}]", items.join(", "))
+        }
+        // What a class or the library makes is written as a report writes it anywhere.
+        Value::Obj(obj) if obj.class.is_none() => fields_written(obj, None, names),
+        held => held.shown(names),
+    }
+}
+
+/// An object's fields as an object is written, but for one of them.
+fn fields_written(obj: &Obj, but: Option<Sym>, names: &Names) -> String {
+    let fields: Vec<String> = obj
+        .fields
+        .iter()
+        .filter(|(name, _)| Some(*name) != but)
+        .map(|(name, held)| {
+            let name = names.text(*name);
+            let plain = !name.starts_with(|first: char| first.is_ascii_digit())
+                && name
+                    .chars()
+                    .all(|one| one.is_alphanumeric() || one == '_' || one == '$')
+                && !name.is_empty();
+            let name = if plain {
+                name.to_string()
+            } else {
+                format!("{name:?}")
+            };
+            format!("{name}: {}", code_of(held, names))
+        })
+        .collect();
+    if fields.is_empty() {
+        "{}".to_string()
+    } else {
+        format!("{{ {} }}", fields.join(", "))
+    }
+}
+
+/// What a schema allows, in words, where a few say it.
+fn wanted(ty: &Type) -> Option<String> {
+    let bounded = |kind: &str, bounds: [(&str, Option<String>); 4]| {
+        if let [(_, Some(least)), (_, None), (_, Some(most)), (_, None)] = &bounds {
+            return format!("{kind} from {least} to {most}");
+        }
+        let bounds: Vec<String> = bounds
+            .into_iter()
+            .filter_map(|(word, bound)| bound.map(|bound| format!("{word} {bound}")))
+            .collect();
+        if bounds.is_empty() {
+            kind.to_string()
+        } else {
+            format!("{kind} {}", bounds.join(" and "))
+        }
+    };
+    Some(match ty {
+        Type::Num {
+            int,
+            finite,
+            min,
+            max,
+            xmin,
+            xmax,
+        } => {
+            let said = |bound: &Option<f64>| bound.map(|bound| bound.to_string());
+            let kind = match (int, finite) {
+                (true, _) => "a whole number",
+                (_, true) => "a finite number",
+                _ => "a number",
+            };
+            bounded(
+                kind,
+                [
+                    ("at least", said(min)),
+                    ("above", said(xmin)),
+                    ("at most", said(max)),
+                    ("below", said(xmax)),
+                ],
+            )
+        }
+        Type::Big { min, max, xmin, xmax } => {
+            let said = |bound: &Option<String>| bound.as_ref().map(|bound| format!("{bound}n"));
+            bounded(
+                "a bigint",
+                [
+                    ("at least", said(min)),
+                    ("above", said(xmin)),
+                    ("at most", said(max)),
+                    ("below", said(xmax)),
+                ],
+            )
+        }
+        Type::String { min, max } => {
+            let said = |bound: &Option<usize>| bound.map(|bound| bound.to_string());
+            match (min, max) {
+                (None, None) => "a string".to_string(),
+                _ => bounded(
+                    "a string of length",
+                    [
+                        ("at least", said(min)),
+                        ("", None),
+                        ("at most", said(max)),
+                        ("", None),
+                    ],
+                ),
+            }
+        }
+        Type::Bool => "a boolean".to_string(),
+        Type::Null => "null".to_string(),
+        Type::Undef => "undefined".to_string(),
+        Type::Lit { value } => value.to_string(),
+        Type::Decimal => "a BigDecimal".to_string(),
+        Type::List { .. } => "a list".to_string(),
+        Type::Union { of } => of.iter().map(wanted).collect::<Option<Vec<_>>>()?.join(" or "),
+        Type::Struct { .. } | Type::Any => return None,
+    })
+}
 
 /// Whether a value is what a schema says, where the schema is read whole: nothing where a
 /// part the answer turns on is not.

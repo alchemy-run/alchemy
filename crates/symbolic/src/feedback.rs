@@ -12,14 +12,12 @@ pub fn at(model: &Model, said: &str) -> Option<At> {
     let rest = &said[said.find("line ")? + "line ".len()..];
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let line: u32 = digits.parse().ok()?;
-    let code = rest[digits.len()..]
-        .strip_prefix(", ")
-        .map(|code| {
-            code.strip_suffix(" is something only a search runs")
-                .unwrap_or(code)
-        })
-        .unwrap_or("")
-        .trim_matches('`')
+    let code = rest[digits.len()..].strip_prefix(", ").unwrap_or("");
+    // One name written as code is given bare: words with code in them are given as they are.
+    let bare = code.strip_prefix('`').and_then(|code| code.strip_suffix('`'));
+    let code = bare
+        .filter(|bare| !bare.contains('`'))
+        .unwrap_or(code)
         .to_string();
     let files = &model.program.module.files;
     Some(At {
@@ -33,31 +31,137 @@ pub fn at(model: &Model, said: &str) -> Option<At> {
     })
 }
 
-/// What to write in place of code a proof does not follow, where that is known.
-pub fn instead(code: &str) -> Option<String> {
-    let known: &[(&str, &str)] = &[
-        (
+/// Whose code a proof stopped in, where a reason names it: a command, or a rewrite.
+pub fn whose(said: &str) -> Option<String> {
+    let rest = said.strip_prefix("the proof stops in ")?;
+    let name = rest.split_once(':').map_or(rest, |(name, _)| name);
+    (!name.contains(' ')).then(|| name.to_string())
+}
+
+/// What a proof follows in place of code it does not, by what the code is known by: the first
+/// row one of whose words the code has. `NativeMessages.test.ts` writes each, is told this,
+/// does it, and has the rule proved.
+const FOLLOWED: &[(&[&str], &str)] = &[
+    (
+        &[
             "/",
-            "dividing is not followed, since it rounds: keep the number undivided and multiply the other side",
-        ),
-        (
-            "a loop over a list that is not known whole",
-            "use `every`, `some`, `filter`, `map` or a `reduce` that adds, which are followed over any list",
-        ),
-        (
-            "a loop that ends on a value that is not known",
-            "loop over something whose length is known, or say it without a loop",
-        ),
-        ("a function that takes `...rest`", "name each argument"),
-        (
-            "a state that holds `NaN` or an infinity",
-            "say the number is finite: `Schema.Finite`, `Schema.Int`, or a least and a most",
-        ),
-    ];
-    known
+            "Math.floor(…)",
+            "Math.ceil(…)",
+            "Math.round(…)",
+            "Math.trunc(…)",
+        ],
+        "dividing is not followed, since it rounds: keep the number undivided and multiply the other side",
+    ),
+    (
+        &["by its place", ".at(…)", "a list taken apart"],
+        "say it of every item, `list.every((item) => …)`, or keep that item in a field of its own as each event is recorded",
+    ),
+    (
+        &[
+            ".findIndex(…)",
+            ".findLastIndex(…)",
+            ".indexOf(…)",
+            ".lastIndexOf(…)",
+        ],
+        "ask whether there is one, not where: `list.some((item) => …)`, `list.includes(item)`",
+    ),
+    (
+        &[".find(…)", ".findLast(…)"],
+        "ask whether there is one, `list.some((item) => …)`, or say it of every one, `list.every((item) => …)`",
+    ),
+    (
+        &["Math.max(…)", "Math.min(…)"],
+        "say it of each: the most is no more than n where `list.every((item) => item <= n)`",
+    ),
+    (
+        &[".reduce(…)"],
+        "only a `reduce` that adds is followed: say it of every item, `list.every((item) => …)`, or keep the answer in a field as each event is recorded",
+    ),
+    (
+        &[".filter(…)"],
+        "keep the count in a field as each event is recorded, or say it of each two instances with one of the model's `relations`",
+    ),
+    (
+        &["Object.values(…)", "Object.entries(…)", "Object.keys(…)"],
+        "name the fields: `[state.a, state.b].every((value) => …)`",
+    ),
+    (
+        &["an object written out"],
+        "write the field's name out, in place of `[name]`",
+    ),
+    (
+        &[".join(…)"],
+        "ask the list, not the text it makes: `list.includes(item)`, `list.every((item) => …)`",
+    ),
+    (
+        &[
+            ".split(…)",
+            ".test(…)",
+            ".match(…)",
+            ".matchAll(…)",
+            ".replace(…)",
+            ".replaceAll(…)",
+        ],
+        "ask the text itself: `text.includes(other)`, `text.startsWith(other)`, `text.endsWith(other)`",
+    ),
+    (
+        &["a loop"],
+        "use `every`, `some`, `filter`, `map` or a `reduce` that adds, which are followed over any list",
+    ),
+    (&["a function that takes `...rest`"], "name each argument"),
+    (
+        &["a state that holds `NaN` or an infinity", "NaN or an infinity"],
+        "say the number is finite: `Schema.Finite`, `Schema.Int`, or a least and a most",
+    ),
+    (
+        &["a reaction sends the command of the decision"],
+        "send a command of one aggregate from the reaction, and have that aggregate refuse what must not be",
+    ),
+    (
+        &["it reads several instances of"],
+        "give each instance the decision reads a name of its own under `reads`",
+    ),
+    (
+        &["ways through it"],
+        "split the command into several, or what it decides into fewer branches",
+    ),
+    (
+        &["whichever of two instances' events"],
+        "fold what each instance says into a field or a key of its own, so that it is the same whichever comes first",
+    ),
+    (
+        &["only of one over two instances"],
+        "say it of two instances at a time: a relation for each two",
+    ),
+];
+
+/// What to write in place of code a proof does not follow. There is always something: where
+/// it is no code there is a better way to write, the answer can be kept in the state.
+pub fn followed(code: &str) -> String {
+    // What the engine does not run at all has its own row: that is what to write here too.
+    if [
+        "the operator ",
+        "a statement the engine",
+        "an expression the engine",
+    ]
+    .iter()
+    .any(|known| code.starts_with(known))
+        || code.contains("which the engine has no model for")
+    {
+        return remedy(code, false).1;
+    }
+    FOLLOWED
         .iter()
-        .find(|(what, _)| *what == code)
-        .map(|(_, instead)| instead.to_string())
+        .find(|(known, _)| {
+            known
+                .iter()
+                .any(|word| if word.len() < 3 { code == *word } else { code.contains(word) })
+        })
+        .map_or(
+            "work it out where the event is recorded, keep it in a field of the state, and read that field here",
+            |(_, instead)| instead,
+        )
+        .to_string()
 }
 
 /// What a solver named, as data: `held = 3` for each field is `{ "held": 3 }`.
@@ -409,14 +513,20 @@ fn parameter(aggregate: &str) -> String {
 /// wallet.balance`. Nothing where it is not one expression of its state.
 fn written_rule(model: &Model, check: &Check) -> Option<String> {
     let names = &model.program.names;
-    let Value::Fn(closure) = &check.rule else {
+    written_as(names, &check.rule, |_| parameter(names.text(check.of)))
+}
+
+/// A function of one thing whose body is one expression, as TypeScript: `named` says what
+/// to call what it is given, from what it calls it.
+fn written_as(names: &crate::ir::Names, rule: &Value, named: impl Fn(&str) -> String) -> Option<String> {
+    let Value::Fn(closure) = rule else {
         return None;
     };
     let ([Pattern::Name(param)], Body::Expr(body)) = (&closure.function.params[..], &closure.function.body)
     else {
         return None;
     };
-    let written = parameter(names.text(check.of));
+    let written = named(names.text(*param));
     let bound = [Bound {
         name: *param,
         value: T::Name(written.clone()),
@@ -1159,6 +1269,17 @@ pub fn searched(
         Some(steps) => {
             why.reached = Some(true);
             why.reached_by = steps.clone();
+            // It happens, so no rule that is true rules it out. What is left is the input:
+            // the search did not send it, or sent it and the code did something else.
+            why.fixes
+                .retain(|fix| !matches!(fix, crate::model::Fix::Declare { rule: None, .. }));
+            why.fixes.insert(
+                0,
+                crate::model::Fix::Try {
+                    command: why.example.by.clone().unwrap_or_default(),
+                    input: why.example.input.clone(),
+                },
+            );
         }
         // A state some field of which no search holds a state against is not said to be
         // reached or not.
@@ -1168,22 +1289,178 @@ pub fn searched(
 }
 
 /// Code the engine did not run, as data: `Shop.model.ts:12: the operator **` is the file,
-/// the line and the code, with what to write instead where the table of what is run says.
+/// the line and the code, with whether the real code throws there, and what to do about it.
 pub fn not_run(said: &str) -> crate::model::NotRun {
-    let placed = said.split_once(": ").and_then(|(place, code)| {
+    // Whose code it is, where that is said first: a rule's, or a part's that is left out.
+    let (rule, said) = match said.split_once(" is a rule the engine does not run: ") {
+        Some((rule, said)) => (Some(rule.to_string()), said),
+        None => (None, said),
+    };
+    let (part, rest) = match said.split_once(" is left out: ") {
+        Some((part, rest)) => (Some(part), rest),
+        None => (None, said),
+    };
+    let placed = rest.split_once(": ").and_then(|(place, code)| {
         let (file, line) = place.rsplit_once(':')?;
         Some((file.to_string(), line.parse::<u32>().ok()?, code))
     });
     let (file, line, code) = match placed {
         Some((file, line, code)) => (Some(file), Some(line), code),
-        None => (None, None, said),
+        None => (None, None, rest),
     };
+    let (kind, instead) = remedy(code, part.is_some());
+    crate::model::NotRun {
+        file,
+        line,
+        code: match part {
+            Some(part) => format!("{part} is left out: {code}"),
+            None => code.to_string(),
+        },
+        kind,
+        rule,
+        instead,
+    }
+}
+
+/// What a rule has to do with code that was not run: a rule that did not run says what
+/// stopped it, and one no proof was had of, where the command it was tried with makes an
+/// event the real code throws on, says to see to that first.
+pub fn unran(rule: &mut crate::model::RuleReport, not_run: &[crate::model::NotRun]) {
+    use crate::model::Fix;
+    let place = |one: &crate::model::NotRun| {
+        Some(At {
+            file: one.file.clone()?,
+            line: one.line?,
+            code: one.code.clone(),
+        })
+    };
+    if rule.standing == "skipped" && rule.why.is_none() {
+        let bare = rule.name.rsplit('.').next().unwrap_or(&rule.name);
+        let stopped = not_run.iter().find(|one| {
+            one.rule
+                .as_deref()
+                .is_some_and(|of| of == rule.name || of == bare)
+        });
+        if let Some(one) = stopped {
+            rule.unproved = Some(match (&one.file, one.line) {
+                (Some(file), Some(line)) => format!("{file}:{line}: {}", one.code),
+                _ => one.code.clone(),
+            });
+            rule.why = Some(Why {
+                reason: "not-run",
+                at: place(one),
+                fixes: vec![Fix::Rewrite {
+                    at: place(one),
+                    instead: Some(one.instead.clone()),
+                }],
+                ..Why::default()
+            });
+        }
+        return;
+    }
+    let Some(why) = rule.why.as_mut() else { return };
+    let Some(records) = why
+        .example
+        .way
+        .as_deref()
+        .and_then(|way| way.strip_prefix("records "))
+    else {
+        return;
+    };
+    if rule.standing != "checked" {
+        return;
+    }
+    let throws = not_run.iter().find(|one| {
+        one.kind == "throws"
+            && records
+                .split(", then ")
+                .any(|event| one.code.starts_with(&format!("new {event}(")))
+    });
+    if let Some(one) = throws {
+        why.fixes.retain(|fix| !matches!(fix, Fix::Try { .. }));
+        why.fixes.insert(
+            0,
+            Fix::Rewrite {
+                at: place(one),
+                instead: Some(format!("first see to what throws: {}", one.code)),
+            },
+        );
+    }
+}
+
+/// The few of these names most like one: those that share the most pairs of letters with it.
+fn nearest(name: &str, mut all: Vec<&'static str>) -> Vec<&'static str> {
+    let pairs = |name: &str| -> BTreeSet<(char, char)> {
+        let lower: Vec<char> = name.to_lowercase().chars().collect();
+        lower.windows(2).map(|two| (two[0], two[1])).collect()
+    };
+    let wanted = pairs(name);
+    all.sort_by_key(|other| {
+        let other = pairs(other);
+        let shared = other.intersection(&wanted).count();
+        std::cmp::Reverse(200 * shared / (other.len() + wanted.len()).max(1))
+    });
+    all.truncate(6);
+    all
+}
+
+/// Whether code that was not run is at fault itself, and what to do about it.
+fn remedy(code: &str, left_out: bool) -> (&'static str, String) {
     let table = |kinds: &[&str], name: &str| {
         kinds
             .iter()
             .find_map(|kind| crate::support::instead(kind, name))
             .map(str::to_string)
     };
+    // What a message itself says to write.
+    let written = code
+        .split_once(": write ")
+        .map(|(_, instead)| format!("write {instead}"))
+        .or_else(|| {
+            code.split_once(": give ")
+                .map(|(_, instead)| format!("give {instead}"))
+        });
+    if code.starts_with("new ") && code.contains(") throws: ") {
+        return (
+            "throws",
+            "refuse the input before it is made, or have its schema allow it".to_string(),
+        );
+    }
+    if code.contains("which throws") {
+        return (
+            "throws",
+            written.unwrap_or_else(|| {
+                "the real code throws here too: test for it first, or have a schema rule the value out"
+                    .to_string()
+            }),
+        );
+    }
+    const LEFT_OUT: &[(&str, &str)] = &[
+        (
+            "gives no answers for",
+            "name it under `externals`, and give what it answers a schema values can be made for",
+        ),
+        (
+            "a service nothing here provides",
+            "declare what it asks as a `Domain.ExternalSystem` and name it under `externals`, or provide it in the handler",
+        ),
+        (
+            "is no aggregate or view of the model",
+            "name what it reads among the model's `aggregates` or `views`",
+        ),
+        (
+            "is not run in a search",
+            "nothing in the model is at fault: `real: { layer }` runs it on the real model",
+        ),
+        (
+            "nothing in the model starts it",
+            "start it from a policy, or name the keys an operator starts it under",
+        ),
+        ("no value is made for", "give its schema `examples`"),
+    ];
+    if let Some((_, instead)) = LEFT_OUT.iter().find(|(known, _)| code.contains(known)) {
+        return ("left-out", written.unwrap_or_else(|| instead.to_string()));
+    }
     let instead = if let Some(operator) = code.strip_prefix("the operator ") {
         table(&["binary", "unary", "logical"], operator)
     } else if let Some(form) = code
@@ -1192,15 +1469,219 @@ pub fn not_run(said: &str) -> crate::model::NotRun {
     {
         table(&["syntax"], form)
     } else {
-        code.split_once(": write ")
-            .map(|(_, instead)| format!("write {instead}"))
+        written
     };
-    crate::model::NotRun {
-        file,
-        line,
-        code: code.to_string(),
-        instead,
+    // What JavaScript has of its own and a model has no use for, by its name.
+    const KNOWN: &[(&str, &str)] = &[
+        ("Array.from", "spread it into a list: `[...items]`"),
+        (
+            ".sort",
+            "say it of every item, `list.every((item) => …)`: a rule seldom goes by the order",
+        ),
+        (
+            ".toSorted",
+            "say it of every item, `list.every((item) => …)`: a rule seldom goes by the order",
+        ),
+        (
+            "JSON",
+            "compare the fields themselves: a rule that reads text made of them reads less",
+        ),
+        (
+            "Date",
+            "take the time a handler is given: `now` in `decide`, `at` in `evolve`",
+        ),
+        (
+            "Math.random",
+            "make it where the command is sent, and send it as a field",
+        ),
+        (
+            "crypto",
+            "make it where the command is sent, and send it as a field",
+        ),
+        ("console", "log from a policy or a projection, with `Effect.log`"),
+    ];
+    let named = code.split([',', '(', ' ']).next().unwrap_or_default();
+    let instead = instead.or_else(|| {
+        KNOWN
+            .iter()
+            .find(|(known, _)| {
+                named
+                    .strip_prefix(known)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            })
+            .map(|(_, instead)| instead.to_string())
+    });
+    // A member of a module some of which is run: the rest of it that is.
+    let instead = instead.or_else(|| {
+        let (module, member) = named.split_once('.').filter(|(module, _)| !module.is_empty())?;
+        let others = crate::support::others(module);
+        const SAID: usize = 12;
+        match others.len() {
+            0 => None,
+            1..=SAID => Some(format!(
+                "write it with what the engine runs of {module}: {}",
+                others.join(", ")
+            )),
+            many => Some(format!(
+                "write it with another of the {many} functions of {module} the engine runs: the nearest are {}",
+                nearest(member, others).join(", ")
+            )),
+        }
+    });
+    (
+        if left_out { "left-out" } else { "unsupported" },
+        instead.unwrap_or_else(|| {
+            "write it another way, or work it out where the command is sent and send the answer: the real code may be right, and the engine has no way to run this"
+                .to_string()
+        }),
+    )
+}
+
+// ── A rule that is broken ──────────────────────────────────────────────────────────────
+
+/// Where a function of the model is written, and what it is where it is one expression.
+fn written_at(model: &Model, function: &Value) -> Option<At> {
+    let Value::Fn(closure) = function else { return None };
+    let line = closure.function.line().filter(|line| *line > 0)?;
+    Some(At {
+        file: model
+            .program
+            .module
+            .files
+            .get((line / crate::lower::FILE) as usize)?
+            .clone(),
+        line: line % crate::lower::FILE,
+        code: written_as(&model.program.names, function, str::to_string).unwrap_or_default(),
+    })
+}
+
+/// What a rule that is broken is told with: what the last step was, what was held before it
+/// and after, the rule itself, and what would mend it. `trace` is the sequence that breaks it.
+pub fn broken(
+    model: &Model,
+    rule: Option<&Value>,
+    (name, kind): (&str, &str),
+    trace: &[String],
+    fault: Option<&crate::model::Fault>,
+) -> Why {
+    use crate::model::{Example, Fault, Fix};
+    let program = &model.program;
+    let names = &program.names;
+    let at = rule.and_then(|rule| written_at(model, rule));
+    let mut why = Why {
+        reason: "broken",
+        rule: at.clone(),
+        ..Why::default()
+    };
+    // What only the engine's own steps are: a reaction, time, an order, a view behind.
+    let reacts = |step: &&String| step.trim_start().starts_with(['↳', '⏲', '⟳', '⏱', '⇄']);
+    let last = trace.last();
+    let mut mend = None;
+    match fault {
+        Some(Fault::Step {
+            id,
+            before,
+            after,
+            command,
+            events,
+        }) => {
+            why.example.state = Some(before.json(names));
+            why.after = Some(after.json(names));
+            if let Some(command) = command {
+                let by = program.tag_of(command).map(|tag| tag.to_string());
+                let decides = by.as_deref().and_then(|by| decided_by(model, name, by));
+                why.example = Example {
+                    by: by.clone(),
+                    way: (!events.is_empty()).then(|| {
+                        let tags: Vec<String> = events
+                            .iter()
+                            .filter_map(|event| program.tag_of(event))
+                            .map(|tag| tag.to_string())
+                            .collect();
+                        format!("records {}", tags.join(", then "))
+                    }),
+                    input: Some(command.json(names)),
+                    ..why.example
+                };
+                why.id = id.as_deref().map(str::to_string);
+                if let Some(command) = by {
+                    let (by, at) =
+                        decides.unwrap_or_else(|| (name.split('.').next().unwrap_or(name).to_string(), None));
+                    mend = Some(Fix::Refuse { command, by, at });
+                }
+            } else {
+                why.id = id.as_deref().map(str::to_string);
+            }
+        }
+        Some(Fault::Held(all)) => {
+            let mut held = serde_json::Map::new();
+            for (of, value) in all {
+                held.insert(of.clone(), value.json(names));
+            }
+            why.after = Some(serde_json::Value::Object(held));
+        }
+        None => {}
     }
+    match last {
+        // It is false before anything is sent.
+        None => why.fixes.push(match name.split_once('.') {
+            Some((aggregate, _)) => Fix::Initial {
+                aggregate: aggregate.to_string(),
+            },
+            None => Fix::React { step: String::new() },
+        }),
+        // Nothing is left to react, so what is missing is a step that never comes.
+        Some(_) if kind == "eventually" => why.fixes.push(Fix::Settle),
+        Some(step) if reacts(&step) => why.fixes.push(Fix::React {
+            step: step.trim().to_string(),
+        }),
+        // A rule of the model is told of a command by the step that sent it.
+        Some(step) if mend.is_none() => {
+            let command = step.split(' ').next().unwrap_or(step);
+            mend = Some(match decided_by(model, name, command) {
+                Some((by, at)) => Fix::Refuse {
+                    command: command.to_string(),
+                    by,
+                    at,
+                },
+                // A rewrite, or what else an operator runs.
+                None => Fix::React {
+                    step: step.trim().to_string(),
+                },
+            });
+        }
+        Some(_) => {}
+    }
+    // An aggregate can refuse what a reaction sends too: that is said after the reaction.
+    why.fixes.extend(mend);
+    why.fixes.push(Fix::Relax { at });
+    why
+}
+
+/// Whose `decide` takes a command that broke a rule, and where that is written.
+fn decided_by(model: &Model, rule: &str, command: &str) -> Option<(String, Option<At>)> {
+    let names = &model.program.names;
+    let declares = rule.split('.').next().unwrap_or(rule);
+    let takes = |one: &crate::model::Command| names.text(one.tag) == command;
+    let decision = model.decisions.iter().find(|one| takes(&one.command));
+    if let Some(decision) = decision {
+        return Some((
+            names.text(decision.name).to_string(),
+            written_at(model, &decision.decide),
+        ));
+    }
+    let mut takers = model
+        .aggregates
+        .iter()
+        .filter(|one| one.commands.iter().any(takes))
+        .collect::<Vec<_>>();
+    takers.sort_by_key(|one| names.text(one.name) != declares);
+    let taker = takers.first()?;
+    let handler = names
+        .find(command)
+        .and_then(|command| taker.decide.get(command))
+        .and_then(|handler| written_at(model, handler));
+    Some((names.text(taker.name).to_string(), handler))
 }
 
 #[cfg(test)]
@@ -1331,40 +1812,38 @@ mod tests {
         assert_eq!(parameter("Class"), "class_");
     }
 
+    /// Code that was not run is a place, whose it is, whether the real code throws there too,
+    /// and always something to do about it.
     #[test]
-    fn what_a_solver_named_and_what_was_not_run_are_data() {
-        let said = [
-            "held = 3".to_string(),
-            "id = \"a\"".to_string(),
-            "open = true".to_string(),
-            "rate = 0.5".to_string(),
-        ];
-        assert_eq!(
-            fields(&said),
-            serde_json::json!({ "held": 3, "id": "a", "open": true, "rate": 0.5 })
-        );
+    fn code_that_was_not_run_is_a_place_and_what_to_do() {
         let one = not_run("Shop.model.ts:12: the operator **");
+        assert_eq!((one.file.as_deref(), one.line), (Some("Shop.model.ts"), Some(12)));
+        assert_eq!((one.kind, one.code.as_str()), ("unsupported", "the operator **"));
+        assert_eq!(one.instead, "multiply it out, a * a");
+
+        let one = not_run("Page.HasBits is a rule the engine does not run: Shop.model.ts:9: the operator |");
+        assert_eq!((one.rule.as_deref(), one.line), (Some("Page.HasBits"), Some(9)));
+        assert_eq!(one.instead, "keep each flag in a field of its own, a boolean");
+
+        let one = not_run("Shop.model.ts:3: new Took({ n: 5 }) throws: `n` is 5");
+        assert_eq!((one.kind, one.line), ("throws", Some(3)));
+        let one = not_run("a match of a value no case is written for, which throws");
+        assert_eq!((one.kind, one.file.is_none()), ("throws", true));
+        let one = not_run(".length read of null, which throws: write ?. where it may not be there");
         assert_eq!(
-            (
-                one.file.as_deref(),
-                one.line,
-                one.code.as_str(),
-                one.instead.as_deref()
-            ),
-            (
-                Some("Shop.model.ts"),
-                Some(12),
-                "the operator **",
-                Some("multiply it out, a * a")
-            )
+            (one.kind, one.instead.as_str()),
+            ("throws", "write ?. where it may not be there")
         );
-        let one = not_run("Shop.model.ts:3: a statement the engine does not run: ThrowStatement");
-        assert_eq!(one.instead.as_deref(), Some("fail with a rejection"));
-        let one = not_run("Shop.model.ts:4: var: write const");
-        assert_eq!(one.instead.as_deref(), Some("write const"));
-        // What has no place and no row is said as it is.
-        let one = not_run("what compacts Coffer is not run in a search");
-        assert_eq!((one.file, one.line, one.instead), (None, None, None));
-        assert_eq!(one.code, "what compacts Coffer is not run in a search");
+
+        // A member the engine has no model for is told the ones there are.
+        let one = not_run("Shop.model.ts:4: Effect.race, which the engine has no model for");
+        assert!(one.instead.contains("functions of Effect"), "{}", one.instead);
+        let one = not_run("Shop.model.ts:4: Array.from, which the engine has no model for");
+        assert!(one.instead.contains("[...items]"), "{}", one.instead);
+        let one = not_run("Desk is left out: yield* Clock, a service nothing here provides");
+        assert_eq!(one.kind, "left-out");
+        assert!(one.instead.contains("ExternalSystem"), "{}", one.instead);
+        // And what no table knows is still told something.
+        assert!(!not_run("half a letter cut out of a text").instead.is_empty());
     }
 }

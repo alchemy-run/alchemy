@@ -56,6 +56,7 @@ const REASONS: ReadonlyArray<string> = [
   "schema-not-kept",
   "starts-false",
   "not-followed",
+  "order-matters",
   "unbounded-whole-number",
   "solver-gave-up",
 ];

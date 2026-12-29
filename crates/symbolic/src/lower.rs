@@ -1863,7 +1863,11 @@ impl Lowering<'_> {
                 self.native("regexp", args, node)
             }
             Some("NewExpression") => match node["callee"]["name"].as_str() {
-                Some(name) => Expr::New(self.names.of(name), self.list(&node["arguments"])),
+                Some(name) => Expr::New(
+                    self.names.of(name),
+                    self.list(&node["arguments"]),
+                    self.line(node),
+                ),
                 // `new SchemaIssue.MissingKey(...)`: why an optic the code wrote leads nowhere.
                 // Nothing reads inside one.
                 None if node["callee"]["object"]["name"] == "SchemaIssue" => {

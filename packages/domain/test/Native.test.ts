@@ -1838,7 +1838,7 @@ it.effect("the engine's program is the one named, and a missing one says so", ()
         ConfigProvider.layer(ConfigProvider.fromUnknown({ SYMBOLIC_BINARY: "/nowhere/symbolic" })),
       ),
     );
-    expect(failed.reason).toBe("/nowhere/symbolic is not there: the engine's program");
+    expect(failed.reason).toContain("/nowhere/symbolic is not there: it is the engine's program");
     expect(Native.binary("/nowhere/symbolic")).toBe("/nowhere/symbolic");
     // Left unnamed, it is the one built here, or the one the package ships.
     expect(Native.binary()).not.toBe("/nowhere/symbolic");

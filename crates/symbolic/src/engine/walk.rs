@@ -8,7 +8,7 @@
 
 use super::Engine;
 use super::explicit::{Search, State};
-use crate::model::{Model, Report};
+use crate::model::{Fault, Model, Report};
 use rayon::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,10 +18,13 @@ pub struct Walk;
 /// The sequence that led somewhere, as the labels of its steps.
 pub type Trace = Vec<Arc<str>>;
 
+/// A sequence that breaks a rule, and what the rule is false of there.
+type Broken = (Trace, Fault);
+
 /// What one walk came across: each rule, and the sequence that led to it.
 struct Found {
-    broken: Vec<Option<Trace>>,
-    strayed: Vec<Option<Trace>>,
+    broken: Vec<Option<Broken>>,
+    strayed: Vec<Option<Broken>>,
     steps: usize,
     settled: usize,
     transitions: usize,
@@ -51,17 +54,17 @@ const TOGETHER: u64 = 16;
 /// settled that some walk broke, or reached, the shortest sequence that did.
 ///
 /// The same model gets the same walks, so a report says the same every time.
-pub fn swarm(model: &Model, walks: u64) -> Vec<(usize, Trace)> {
+pub fn swarm(model: &Model, walks: u64) -> Vec<(usize, Broken)> {
     let whole = Search::new(model);
     let settled = |at: usize| model.settled.get(at).copied().unwrap_or(false);
     let rules = whole.rules.len();
     let first = rules;
-    let found: Vec<(usize, Trace)> = (0..walks / TOGETHER)
+    let found: Vec<(usize, Broken)> = (0..walks / TOGETHER)
         .into_par_iter()
         .flat_map_iter(|group| {
             let mut picks = Picks((group + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
             let search = whole.some(|of| picks.below(of));
-            let mut all: Vec<(usize, Trace)> = Vec::new();
+            let mut all: Vec<(usize, Broken)> = Vec::new();
             for at in 0..TOGETHER {
                 let found = walk(&search, model, group * TOGETHER + at);
                 all.extend(
@@ -69,7 +72,7 @@ pub fn swarm(model: &Model, walks: u64) -> Vec<(usize, Trace)> {
                         .broken
                         .into_iter()
                         .enumerate()
-                        .filter_map(|(at, trace)| Some((at, trace?))),
+                        .filter_map(|(at, found)| Some((at, found?))),
                 );
                 // The rules aggregates declare come after the model's, in a report's order.
                 let declared = model
@@ -80,17 +83,17 @@ pub fn swarm(model: &Model, walks: u64) -> Vec<(usize, Trace)> {
                 all.extend(
                     declared
                         .enumerate()
-                        .filter_map(|(at, (_, trace))| Some((first + at, trace?))),
+                        .filter_map(|(at, (_, found))| Some((first + at, found?))),
                 );
             }
             all.retain(|(at, _)| !settled(*at));
             all
         })
         .collect();
-    let mut shortest: Vec<(usize, Trace)> = Vec::new();
+    let mut shortest: Vec<(usize, Broken)> = Vec::new();
     for (at, trace) in found {
         match shortest.iter_mut().find(|(known, _)| *known == at) {
-            Some((_, known)) if known.len() <= trace.len() => {}
+            Some((_, known)) if known.0.len() <= trace.0.len() => {}
             Some((_, known)) => *known = trace,
             None => shortest.push((at, trace)),
         }
@@ -125,7 +128,7 @@ fn walk(search: &Search, model: &Model, seed: u64) -> Found {
         found.settled += usize::from(out.settled);
         found.transitions += out.transitions;
         for index in out.broken {
-            found.broken[index].get_or_insert_with(|| trace.clone());
+            found.broken[index].get_or_insert_with(|| (trace.clone(), search.held(&state, index)));
         }
         for text in out.unread {
             if !found.unread.contains(&text) {
@@ -139,9 +142,9 @@ fn walk(search: &Search, model: &Model, seed: u64) -> Found {
         let (next, label, costs) = out.next.swap_remove(picked);
         trace.push(label);
         // What broke on the way to the picked one is what is kept.
-        for (rule, place) in &out.broke {
+        for (rule, place, fault) in &out.broke {
             if *place == picked {
-                found.strayed[*rule].get_or_insert_with(|| trace.clone());
+                found.strayed[*rule].get_or_insert_with(|| (trace.clone(), fault.clone()));
             }
         }
         state = next;
@@ -163,13 +166,13 @@ impl Engine for Walk {
             .map(|at| walk(&search, model, model.seed.wrapping_add(at)))
             .collect();
         // The shortest sequence any walk found for each rule, and the first walk's among equals.
-        let shortest = |of: &dyn Fn(&Found) -> &Vec<Option<Trace>>, rules: usize| {
+        let shortest = |of: &dyn Fn(&Found) -> &Vec<Option<Broken>>, rules: usize| {
             (0..rules)
                 .map(|rule| {
                     walks
                         .iter()
                         .filter_map(|found| of(found)[rule].as_ref())
-                        .min_by_key(|trace| trace.len())
+                        .min_by_key(|(trace, _)| trace.len())
                 })
                 .collect::<Vec<_>>()
         };
@@ -181,7 +184,13 @@ impl Engine for Walk {
                 unread.push(text.clone());
             }
         }
-        let trace = |labels: &Trace| labels.iter().map(|label| label.to_string()).collect();
+        let of = |found: &[Option<&Broken>]| -> Vec<Option<Fault>> {
+            found
+                .iter()
+                .map(|one| one.map(|(_, fault)| fault.clone()))
+                .collect()
+        };
+        let trace = |(labels, _): &Broken| labels.iter().map(|label| label.to_string()).collect();
         Report {
             engine: self.name().to_string(),
             depth: model.depth,
@@ -191,7 +200,7 @@ impl Engine for Walk {
             transitions: walks.iter().map(|found| found.transitions).sum(),
             // A walk reaches what it happens on: it is never all there is.
             complete: false,
-            rules: search.reports(&broken, &strayed, &trace),
+            rules: search.reports(&broken, &strayed, (&of(&broken), &of(&strayed)), &trace),
             unread: {
                 for note in super::explicit::unran_notes() {
                     if !unread.contains(&note) {

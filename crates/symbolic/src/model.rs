@@ -623,6 +623,9 @@ pub struct RuleReport {
     /// the solver gave, and what would change it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
+    /// What a search saw break it: said in `why`.
+    #[serde(skip)]
+    pub fault: Option<Fault>,
     /// It is `proved`, and only with these taken of the state a command finds: rules nobody
     /// declared, that the engine tried or the solver found. Each is one a proof needs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -642,9 +645,15 @@ pub struct NotRun {
     pub line: Option<u32>,
     /// What it is: `the operator **`.
     pub code: String,
-    /// What to write in its place, where the engine's table of what it runs says.
+    /// `throws`: the real code throws there too, so it is the model that is at fault.
+    /// `unsupported`: the engine has no way to run it, and the real code may be right.
+    /// `left-out`: a part of the model no search was given what it needs for.
+    pub kind: &'static str,
+    /// The rule that reads it, where it is a rule that did not run.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub instead: Option<String>,
+    pub rule: Option<String>,
+    /// What to do about it.
+    pub instead: String,
 }
 
 /// Where in the model's files a piece of code is.
@@ -674,15 +683,43 @@ pub struct Example {
     pub input: Option<serde_json::Value>,
 }
 
-/// Why a rule left `checked` is not proved, as data.
+/// What broke a rule, where a search saw it break.
+#[derive(Clone)]
+pub enum Fault {
+    /// A command one instance took: what it held before and after, and what it recorded.
+    Step {
+        /// The instance, or nothing for a decision, which is given several.
+        id: Option<Arc<str>>,
+        before: Value,
+        after: Value,
+        /// Nothing where what was recorded was rewritten.
+        command: Option<Value>,
+        events: Vec<Value>,
+    },
+    /// What was held once a sequence ended: each instance or view the rule was given, under
+    /// what it is known by.
+    Held(Vec<(String, Value)>),
+}
+
+/// Why a rule is broken, or is not proved, as data.
 #[derive(Serialize, Clone, Default)]
 pub struct Why {
     /// `not-inductive`, `schema-not-kept`, `starts-false`, `not-followed`,
-    /// `unbounded-whole-number`, `solver-gave-up`, or `unreached` for what the model says
-    /// can happen.
+    /// `unbounded-whole-number`, `solver-gave-up`, `unreached` for what the model says can
+    /// happen, or `broken`.
     pub reason: &'static str,
     #[serde(flatten)]
     pub example: Example,
+    /// For a rule that is broken, what it is false of: the state the command left, or each
+    /// instance and view it was given, under what it is known by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<serde_json::Value>,
+    /// The instance that took the last command, by its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The rule itself: where it is written, and as what, where that is one expression.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<At>,
     /// Whether a search reached the state: `true` with the commands that get there,
     /// `false` where the search reached every model there is and it was none of them.
     /// Nothing where the search stopped before that.
@@ -782,6 +819,30 @@ pub enum Fix {
     Initial { aggregate: String },
     /// Install a solver, or give it longer.
     Solver,
+    /// Have a command refused where it breaks the rule, or what it records leave another
+    /// state: where the command is decided.
+    Refuse {
+        command: String,
+        by: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<At>,
+    },
+    /// Change what the last thing to happen does, or what reacts to it.
+    React { step: String },
+    /// Add what is missing: nothing is left to react, and what has to be so in the end is not.
+    Settle,
+    /// Send this from the state named, which is reached: it breaks the rule, or the code
+    /// does something there the proof does not follow.
+    Try {
+        command: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input: Option<serde_json::Value>,
+    },
+    /// Change the rule, where the business allows what breaks it.
+    Relax {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<At>,
+    },
 }
 
 /// How much a run's proofs asked.
@@ -1089,7 +1150,10 @@ fn field(program: &Program, obj: &Obj, name: &str) -> Value {
 /// A command as a request describes it: its class, and the values to try for each field.
 fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Result<Command, String> {
     let Some(class) = program.names.find(&command.name) else {
-        return Err(format!("{source} declares no command {}", command.name));
+        return Err(format!(
+            "{source} declares no command {}: export its class from there, or from a file it imports",
+            command.name
+        ));
     };
     let Some(declared) = program
         .module
@@ -1427,11 +1491,16 @@ impl Model {
                 .find(name)
                 .and_then(|sym| program.module.classes.get(&sym));
             let Some(expr) = class.and_then(|declared| declared.definition.as_ref()) else {
-                return Err(format!("{} declares no {name}", request.source));
+                return Err(format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ));
             };
             // Only what an engine runs is built: a schema is declared with much it never reads.
             let Expr::Object(fields) = expr else {
-                return Err(format!("{name} is declared with something that is no object"));
+                return Err(format!(
+                    "{name} is declared with something that is no object: write its definition where it is declared, `{{ … }}`"
+                ));
             };
             let read = |key: Sym| {
                 matches!(
@@ -1489,7 +1558,7 @@ impl Model {
             let defined = definition(&requested.name)?;
             let Value::Obj(evolve) = field(&program, &defined, "evolve") else {
                 return Err(format!(
-                    "{} has no evolve written where it is declared",
+                    "{} has no evolve written where it is declared: write `evolve: {{ … }}` in its definition, with a function for each event",
                     requested.name
                 ));
             };
@@ -1548,7 +1617,10 @@ impl Model {
                 .find(name)
                 .and_then(|sym| program.module.layers.get(&sym))
             else {
-                return Err(format!("{} has no {name}.toLayer(...)", request.source));
+                return Err(format!(
+                    "{} has no {name}.toLayer(...): write its handler as one, in the file `source` names or one it imports",
+                    request.source
+                ));
             };
             let built = program
                 .eval(layer, &Env::default(), &mut None)
@@ -1574,7 +1646,10 @@ impl Model {
                 program
                     .names
                     .find(name)
-                    .ok_or_else(|| format!("{} declares no {name}", request.source))
+                    .ok_or_else(|| format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ))
             };
             let name = sym(&requested.name)?;
             let mut handler = handler(&requested.name);
@@ -1635,7 +1710,10 @@ impl Model {
         let mut left: Vec<String> = Vec::new();
         for name in &request.sagas {
             let Some(sym) = program.names.find(name) else {
-                return Err(format!("{} declares no {name}", request.source));
+                return Err(format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ));
             };
             // A saga nothing in the model starts is one an operator starts.
             let started = program
@@ -1679,7 +1757,10 @@ impl Model {
             program
                 .names
                 .find(name)
-                .ok_or_else(|| format!("{} declares no {name}", request.source))
+                .ok_or_else(|| format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ))
         };
         let mut decisions = Vec::new();
         for requested in &request.decisions {

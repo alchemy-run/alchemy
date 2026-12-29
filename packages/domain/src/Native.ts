@@ -345,27 +345,46 @@ export interface At {
   readonly code?: string;
 }
 
-/** Why a rule is not proved, or not reached. */
+/** Why a rule is broken, not proved, or not reached. */
 export interface Why extends Example {
   /**
    * - `not-inductive`: one step does not keep the rule, from a state the
    *   rules proved allow. The state need not be one that is reached.
    * - `schema-not-kept`: a step is not shown to leave a state the schema allows.
    * - `starts-false`: it is false of where an instance starts.
-   * - `not-followed`: the proof does not follow some code, named in `at`.
+   * - `not-followed`: the proof does not follow some code, named in `at`. A
+   *   search ran it, and the rule held: it is only the proof that is missing.
+   * - `order-matters`: what a view holds goes by which of two instances'
+   *   events it is given first, and a platform says nothing of that order.
+   * - `not-run`: the engine could not run the rule, or the code it needs.
    * - `unbounded-whole-number`: a command can take a whole number past
    *   `Number.MAX_SAFE_INTEGER`.
    * - `solver-gave-up`: the solver gave no answer.
    * - `unreached`: a `sometimes` rule no sequence the search sent makes true.
+   * - `broken`: the commands in the rule's `trace` make it false. `state` is
+   *   what the last of them found, `after` what it left, and `by` which it was.
    */
   readonly reason:
+    | "broken"
     | "not-inductive"
     | "schema-not-kept"
     | "starts-false"
     | "not-followed"
+    | "order-matters"
+    | "not-run"
     | "unbounded-whole-number"
     | "solver-gave-up"
     | "unreached";
+  /**
+   * For `broken`, what the rule is false of. For a rule of an aggregate or a
+   * decision, the state the last command left. For one of the model's, each
+   * instance and view it is given, under its name and id: `Room room-1`.
+   */
+  readonly after?: Readonly<Record<string, unknown>>;
+  /** For `broken`, the instance that took the last command, by its id. */
+  readonly id?: string;
+  /** For `broken`, where the rule is written, and its text where it is one expression. */
+  readonly rule?: At;
   /**
    * Whether a search reached `state`: `true`, with `reachedBy`; `false` where
    * the search reached every model its values make and it was none of them.
@@ -457,7 +476,21 @@ export type Fix =
   /** Start an instance where the rule holds. */
   | { readonly fix: "initial"; readonly aggregate: string }
   /** Install a solver, or ask it less. */
-  | { readonly fix: "solver" };
+  | { readonly fix: "solver" }
+  /** Have `by` refuse `command` where it breaks the rule: `at` is where it is decided. */
+  | { readonly fix: "refuse"; readonly command: string; readonly by: string; readonly at?: At }
+  /** Change what happens at `step`, which no caller sent: a reaction, or time passing. */
+  | { readonly fix: "react"; readonly step: string }
+  /** Add what is missing: nothing is left to react, and an `eventually` rule is still false. */
+  | { readonly fix: "settle" }
+  /** Send this from `state`, which is reached: it breaks the rule, or does what the proof does not follow. */
+  | {
+      readonly fix: "try";
+      readonly command: string;
+      readonly input?: Readonly<Record<string, unknown>>;
+    }
+  /** Change the rule, where the business allows what breaks it. */
+  | { readonly fix: "relax"; readonly at?: At };
 
 /** Code the engine did not run. */
 export interface NotRun {
@@ -465,8 +498,17 @@ export interface NotRun {
   readonly line?: number;
   /** What it is: `the operator **`. */
   readonly code: string;
-  /** What to write in its place, where the engine's table of what it runs says. */
-  readonly instead?: string;
+  /**
+   * - `throws`: the real code throws there too, so it is the model that is
+   *   at fault.
+   * - `unsupported`: the engine has no way to run it. The code may be right.
+   * - `left-out`: a part of the model the search was not given what it needs for.
+   */
+  readonly kind: "throws" | "unsupported" | "left-out";
+  /** The rule that needs it, where it is a rule that did not run. */
+  readonly rule?: string;
+  /** What to do about it. There is always something. */
+  readonly instead: string;
 }
 
 export interface Report {
@@ -1527,7 +1569,7 @@ const run = (
             reason:
               program === undefined
                 ? `the engine has no program for ${process.platform}-${process.arch}: build one with \`cargo build --release\` in crates/ of github.com/alchemy-run/alchemy, and name it in SYMBOLIC_BINARY`
-                : `${program} is not there: the engine's program`,
+                : `${program} is not there: it is the engine's program, which SYMBOLIC_BINARY or \`binary\` names. Leave both out to use the one that is installed`,
           }),
         ),
       );
@@ -1540,7 +1582,13 @@ const run = (
     child.on("close", () => {
       const line = out.trim().split("\n").at(-1) ?? "";
       if (!line.startsWith("{"))
-        return resume(Effect.fail(new NativeError({ reason: err.trim() || "it gave no report" })));
+        return resume(
+          Effect.fail(
+            new NativeError({
+              reason: `the engine stopped before it gave a report. That is a fault of the engine: report it, and change nothing in the model for it${err.trim() === "" ? "" : `\n${err.trim()}`}`,
+            }),
+          ),
+        );
       const parsed = JSON.parse(line) as Report | { readonly failed: string };
       resume(
         "failed" in parsed

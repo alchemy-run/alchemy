@@ -9,7 +9,7 @@
 use super::Engine;
 use crate::eval::{Host, Res, Stop};
 use crate::ir::*;
-use crate::model::{Model, Report, RuleReport};
+use crate::model::{Fault, Model, Report, RuleReport};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -1710,7 +1710,7 @@ fn apply(
             let after = state.instances[at].state.clone();
             look(
                 model,
-                aggregate,
+                (aggregate, Some(&state.instances[at].id)),
                 &current,
                 &after,
                 command,
@@ -1863,7 +1863,10 @@ fn apply_decision(
                     held.clone()
                 };
                 match decided(model, &check.rule, vec![given], contexts, time(model, state)) {
-                    Ok(Ok(kept)) if !kept.truthy() => BROKE.with(|broke| broke.borrow_mut().push(at)),
+                    Ok(Ok(kept)) if !kept.truthy() => {
+                        let id = Arc::from(&*ids[slot]);
+                        blame(at, Some(&id), &before[slot].1, &held, Some(command), &on(slot));
+                    }
                     Err(stop) => unran(model, &check.name, &stop),
                     _ => {}
                 }
@@ -1872,7 +1875,7 @@ fn apply_decision(
         }
         look(
             model,
-            decision.name,
+            (decision.name, None),
             &object(before),
             &object(after),
             command,
@@ -2095,7 +2098,7 @@ thread_local! {
     /// How many calls of each kind this thread has written down.
     static SEEN: std::cell::RefCell<FxHashMap<String, usize>> = std::cell::RefCell::new(FxHashMap::default());
     /// The aggregate rules the command being applied broke, each by its place among the model's.
-    static BROKE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    static BROKE: std::cell::RefCell<Vec<(usize, Fault)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// What the commands applied since the last was taken came to, where that is asked for.
     static CAME: std::cell::RefCell<Vec<Came>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -2159,7 +2162,7 @@ pub(super) fn unran_notes() -> Vec<String> {
 /// rules of a change to the state before and after, the command, and the events it recorded.
 fn look(
     model: &Model,
-    of: Sym,
+    (of, id): (Sym, Option<&Arc<str>>),
     before: &Value,
     after: &Value,
     command: &Value,
@@ -2201,11 +2204,30 @@ fn look(
             });
         }
         match ran {
-            Ok(Ok(held)) if !held.truthy() => BROKE.with(|broke| broke.borrow_mut().push(at)),
+            Ok(Ok(held)) if !held.truthy() => blame(at, id, before, after, Some(command), events),
             Err(stop) => unran(model, &check.name, &stop),
             _ => {}
         }
     }
+}
+
+/// Note that a step broke a rule, by its place among the model's checks, and what the step was.
+fn blame(
+    rule: usize,
+    id: Option<&Arc<str>>,
+    before: &Value,
+    after: &Value,
+    command: Option<&Value>,
+    events: &[Value],
+) {
+    let fault = Fault::Step {
+        id: id.cloned(),
+        before: before.clone(),
+        after: after.clone(),
+        command: command.cloned(),
+        events: events.to_vec(),
+    };
+    BROKE.with(|broke| broke.borrow_mut().push((rule, fault)));
 }
 
 /// Forget what the last command broke: before another is applied.
@@ -2218,8 +2240,12 @@ fn afresh() {
 fn taken(out: &mut Expanded) {
     let at = out.next.len() - 1;
     BROKE.with(|broke| {
-        out.broke
-            .extend(broke.borrow_mut().drain(..).map(|rule| (rule, at)))
+        out.broke.extend(
+            broke
+                .borrow_mut()
+                .drain(..)
+                .map(|(rule, fault)| (rule, at, fault)),
+        )
     });
     let label = out.next[at].1.clone();
     refused(out, &label);
@@ -2544,7 +2570,7 @@ pub(super) struct Expanded {
     /// The print of each, in the same order: taken where the model was made, on its own core.
     prints: Vec<u128>,
     /// The aggregate rules broken on the way to each: the rule, and the model's place in `next`.
-    pub(super) broke: Vec<(usize, usize)>,
+    pub(super) broke: Vec<(usize, usize, Fault)>,
     pub(super) transitions: usize,
     pub(super) unread: Vec<String>,
     /// What each command applied came to, and the step that applied it.
@@ -2566,7 +2592,7 @@ pub(super) enum Rule<'m> {
 
 /// Whether a relation holds of every choice of one instance for each of its names, no
 /// instance chosen twice.
-fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> Res<bool> {
+fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> Res<Option<Vec<usize>>> {
     let names = &model.program.names;
     let held = names.met("state");
     let mut chosen: Vec<usize> = Vec::with_capacity(over.len());
@@ -2577,7 +2603,7 @@ fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> 
         holds: &Value,
         held: Sym,
         chosen: &mut Vec<usize>,
-    ) -> Res<bool> {
+    ) -> Res<Option<Vec<usize>>> {
         if chosen.len() == over.len() {
             let given = object(
                 over.iter()
@@ -2594,7 +2620,8 @@ fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> 
                     })
                     .collect(),
             );
-            return Ok(model.program.call(holds, vec![given], 0, &mut None)?.truthy());
+            let kept = model.program.call(holds, vec![given], 0, &mut None)?.truthy();
+            return Ok((!kept).then(|| chosen.clone()));
         }
         let aggregate = over[chosen.len()].1;
         for at in 0..state.instances.len() {
@@ -2602,13 +2629,13 @@ fn related(model: &Model, state: &State, over: &[(Sym, Sym)], holds: &Value) -> 
                 continue;
             }
             chosen.push(at);
-            let kept = choose(model, state, over, holds, held, chosen)?;
+            let broken = choose(model, state, over, holds, held, chosen)?;
             chosen.pop();
-            if !kept {
-                return Ok(false);
+            if broken.is_some() {
+                return Ok(broken);
             }
         }
-        Ok(true)
+        Ok(None)
     }
     choose(model, state, over, holds, held, &mut chosen)
 }
@@ -2724,12 +2751,15 @@ impl<'m> Search<'m> {
         &self,
         broken: &[Option<At>],
         strayed: &[Option<At>],
+        (held, stepped): (&[Option<Fault>], &[Option<Fault>]),
         trace: &dyn Fn(At) -> Vec<String>,
     ) -> Vec<RuleReport> {
         self.rules
             .iter()
             .zip(broken)
-            .map(|((name, _, kind), at)| RuleReport {
+            .zip(held)
+            .map(|(((name, _, kind), at), fault)| RuleReport {
+                fault: fault.clone(),
                 name: (*name).clone(),
                 kind: match kind {
                     Rule::Invariant => "invariant",
@@ -2756,8 +2786,10 @@ impl<'m> Search<'m> {
                     .checks
                     .iter()
                     .zip(strayed)
-                    .filter(|(check, _)| check.lifted.is_none() && !check.helper)
-                    .map(|(check, at)| RuleReport {
+                    .zip(stepped)
+                    .filter(|((check, _), _)| check.lifted.is_none() && !check.helper)
+                    .map(|((check, at), fault)| RuleReport {
+                        fault: fault.clone(),
                         name: check.name.clone(),
                         kind: if check.transition {
                             "transition"
@@ -2783,6 +2815,39 @@ impl<'m> Search<'m> {
 }
 
 impl Search<'_> {
+    /// What one of the model's own rules was given where it is broken: the instances a
+    /// relation is false of, by the names it knows them by, or everything a rule can read.
+    pub(super) fn held(&self, state: &State, index: usize) -> Fault {
+        let names = &self.model.program.names;
+        let (_, holds, kind) = &self.rules[index];
+        if let Rule::Relation(over) = kind {
+            let chosen = related(self.model, state, over, holds)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            return Fault::Held(
+                over.iter()
+                    .zip(chosen)
+                    .map(|((name, _), at)| {
+                        let one = &state.instances[at];
+                        (format!("{} {}", names.text(*name), one.id), one.state.clone())
+                    })
+                    .collect(),
+            );
+        }
+        let instances = state.instances.iter().map(|one| {
+            (
+                format!("{} {}", names.text(one.aggregate), one.id),
+                one.state.clone(),
+            )
+        });
+        let views = state
+            .views
+            .iter()
+            .map(|(view, key, value)| (format!("{} {key}", names.text(*view)), value.clone()));
+        Fault::Held(instances.chain(views).collect())
+    }
+
     /// Everything one model leads to. It reads the model and nothing else, so many are done at once.
     pub(super) fn expand(&self, state: &State, used: u32, skip: &[bool]) -> Expanded {
         let model = self.model;
@@ -2839,8 +2904,8 @@ impl Search<'_> {
                 continue;
             }
             match related(model, state, over, holds) {
-                Ok(true) => {}
-                Ok(false) => out.broken.push(index),
+                Ok(None) => {}
+                Ok(Some(_)) => out.broken.push(index),
                 Err(stop) => unran(model, self.rules[index].0, &stop),
             }
         }
@@ -3184,7 +3249,7 @@ impl Search<'_> {
                                 match decided(model, &check.rule, vec![held.clone()], &[], time(model, state))
                                 {
                                     Ok(Ok(kept)) if !kept.truthy() => {
-                                        BROKE.with(|broke| broke.borrow_mut().push(rule))
+                                        blame(rule, Some(&instance.id), &instance.state, &held, None, &events)
                                     }
                                     Err(stop) => unran(model, &check.name, &stop),
                                     _ => {}
@@ -3236,6 +3301,9 @@ impl Engine for Explicit {
         let mut broken: Vec<Option<u32>> = search.rules.iter().map(|_| None).collect();
         // Where each rule an aggregate declares of itself was first broken.
         let mut strayed: Vec<Option<u32>> = model.checks.iter().map(|_| None).collect();
+        // What each was false of there.
+        let mut faults: (Vec<Option<Fault>>, Vec<Option<Fault>>) =
+            (vec![None; broken.len()], vec![None; strayed.len()]);
         let mut unread: Vec<String> = model.unbuilt.clone();
         let (mut settled, mut transitions, mut complete) = (0usize, 0usize, true);
         // What each command came to, with the model it was first sent from and the step.
@@ -3318,12 +3386,15 @@ impl Engine for Explicit {
                         .par_iter()
                         .map(|(state, at)| search.expand(state, nodes[*at as usize].used, &skip))
                         .collect();
-                    for ((_, at), found) in part.iter().zip(expanded) {
+                    for ((state, at), found) in part.iter().zip(expanded) {
                         let used = nodes[*at as usize].used;
                         settled += usize::from(found.settled);
                         transitions += found.transitions;
                         for index in found.broken {
-                            broken[index].get_or_insert(*at);
+                            if broken[index].is_none() {
+                                broken[index] = Some(*at);
+                                faults.0[index] = Some(search.held(state, index));
+                            }
                         }
                         for text in found.unread {
                             if !unread.contains(&text) {
@@ -3342,7 +3413,7 @@ impl Engine for Explicit {
                             let news = found
                                 .broke
                                 .iter()
-                                .any(|(rule, of)| *of == place && strayed[*rule].is_none());
+                                .any(|(rule, of, _)| *of == place && strayed[*rule].is_none());
                             if known && !news {
                                 continue;
                             }
@@ -3352,9 +3423,10 @@ impl Engine for Explicit {
                                 label,
                                 used: used + u32::from(costs),
                             });
-                            for (rule, of) in &found.broke {
-                                if *of == place {
-                                    strayed[*rule].get_or_insert(index);
+                            for (rule, of, fault) in &found.broke {
+                                if *of == place && strayed[*rule].is_none() {
+                                    strayed[*rule] = Some(index);
+                                    faults.1[*rule] = Some(fault.clone());
                                 }
                             }
                             if known {
@@ -3437,7 +3509,7 @@ impl Engine for Explicit {
             settled,
             transitions,
             complete,
-            rules: search.reports(&broken, &strayed, &trace),
+            rules: search.reports(&broken, &strayed, (&faults.0, &faults.1), &trace),
             unread: {
                 for note in unran_notes() {
                     if !unread.contains(&note) {
