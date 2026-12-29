@@ -154,6 +154,20 @@ describe("AI.programBody", { tags: ["unit"] }, () => {
 });
 
 describe("AI.EvalQuickJS", { tags: ["unit"] }, () => {
+  it.live("uses the supplied workerUrl even when the default worker is available", () =>
+    Effect.gen(function* () {
+      const evaluate = AI.Eval.use((evaluator) => evaluator.run("return 42;", {}));
+      expect(yield* evaluate.pipe(Effect.provide(AI.EvalQuickJS()))).toMatchObject({
+        ok: true,
+        value: 42,
+      });
+      const workerUrl = new URL("./missing-worker.js", import.meta.url);
+      const result = yield* evaluate.pipe(Effect.provide(AI.EvalQuickJS({ workerUrl })));
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.message).toContain("missing-worker.js");
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
+
   it.live("Pi runs use the shorter of the evaluator cap and the run deadline", () =>
     Effect.gen(function* () {
       const evaluator = yield* AI.Eval;

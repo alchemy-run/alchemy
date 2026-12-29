@@ -718,6 +718,19 @@ export const CodeModeEffect: Layer.Layer<CodeModeConvention, never, Eval> = Eval
  * );
  * ```
  *
+ * ### Bundling the application
+ * Pi looks for its worker beside the module that creates the sandbox. If
+ * that module is bundled into your app, resolve the worker separately.
+ *
+ * **Example:** Load the worker from the installed Pi package
+ * ```typescript
+ * const CodeModeLive = AI.CodeModeAsync.pipe(
+ *   Layer.provide(AI.EvalQuickJS({
+ *     workerUrl: new URL(import.meta.resolve("@earendil-works/pi-codemode/worker")),
+ *   })),
+ * );
+ * ```
+ *
  * @layer
  * @provides AI.Eval
  */
@@ -731,6 +744,12 @@ export const EvalQuickJS = (
     readonly timeoutMs?: number;
     /** Maximum QuickJS heap size in bytes. Omit for no explicit heap limit. */
     readonly memoryLimitBytes?: number;
+    /**
+     * Entry point for the QuickJS worker thread. Use a file URL or, for a
+     * compiled Bun executable, the relative path to the embedded worker.
+     * @default Pi's own worker file
+     */
+    readonly workerUrl?: string | URL;
   } = {},
 ): Layer.Layer<Eval> =>
   load(async () => {
