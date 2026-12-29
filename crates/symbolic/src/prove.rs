@@ -2146,6 +2146,22 @@ impl<'m> Run<'m> {
 
     /// `new Class(fields)`: the fields, with the tag its class gives it.
     fn construct(&self, class: Sym, given: Option<S>) -> P<S> {
+        let made = self.instance_of(class, given)?;
+        // One without a field that has to be there is given it by its class, or throws.
+        if let Some(Type::Struct { fields, .. }) = self.program.shapes.get(&class) {
+            let has = |key: Sym| match &made {
+                S::Obj(obj) => obj.get(key).is_some(),
+                S::Val(Value::Obj(obj)) => obj.get(key).is_some(),
+                _ => true,
+            };
+            if self.program.first_left(fields, has).is_some() {
+                return Err(gave_up());
+            }
+        }
+        Ok(made)
+    }
+
+    fn instance_of(&self, class: Sym, given: Option<S>) -> P<S> {
         let Value::Obj(base) = self.program.make(class, None) else {
             return Err(gave_up());
         };

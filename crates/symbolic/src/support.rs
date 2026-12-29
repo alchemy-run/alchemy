@@ -418,7 +418,7 @@ pub const ROWS: &[Row] = &[
     runs(
         "library",
         "Schema.*",
-        "a schema: what it makes is the value it is given",
+        "a schema: what it makes is the value it is given, with what it gives each field left out",
     ),
     runs(
         "library",

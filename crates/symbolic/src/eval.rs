@@ -3577,7 +3577,17 @@ impl Program {
         if crate::scope::weighing() {
             return Ok(made);
         }
-        // One left out may be a field its class has a value of its own for.
+        // One left out that has to be there is one its class has a value of its own for, or a
+        // mistake the code throws on: which of them is not read.
+        if let Some(left) = self.left_out(class, &made) {
+            return unread(
+                line,
+                format!(
+                    "new {} without {left}: what its class gives it there is not read",
+                    self.names.text(class)
+                ),
+            );
+        }
         let whole = |shape: &Type| match (shape, &made) {
             (Type::Struct { fields, .. }, Value::Obj(obj)) => fields
                 .keys()
@@ -3602,6 +3612,33 @@ impl Program {
             }
             _ => Ok(made),
         }
+    }
+
+    /// The first field a class's schema says is there and that something made of it is without.
+    pub(crate) fn left_out<'s>(&'s self, class: Sym, made: &Value) -> Option<&'s str> {
+        let (Some(Type::Struct { fields, .. }), Value::Obj(obj)) = (self.shapes.get(&class), made) else {
+            return None;
+        };
+        self.first_left(fields, |key| obj.get(key).is_some())
+    }
+
+    pub(crate) fn first_left<'s>(
+        &self,
+        fields: &'s indexmap::IndexMap<String, Type>,
+        has: impl Fn(Sym) -> bool,
+    ) -> Option<&'s str> {
+        let need = |ty: &Type| match ty {
+            Type::Union { of } => !of
+                .iter()
+                .any(|of| matches!(of, Type::Absent | Type::Undef | Type::Any)),
+            Type::Absent | Type::Undef | Type::Any => false,
+            _ => true,
+        };
+        fields
+            .iter()
+            .filter(|(name, ty)| *name != "_tag" && need(ty))
+            .map(|(name, _)| name.as_str())
+            .find(|name| !self.names.find(name).is_some_and(&has))
     }
 
     pub(crate) fn make(&self, class: Sym, given: Option<&Value>) -> Value {

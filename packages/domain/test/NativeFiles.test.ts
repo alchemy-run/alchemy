@@ -162,3 +162,28 @@ export const other = true;
       expect(standings(report)["Counter.AtMostNone"]).not.toBe("proved");
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("an event made without a field its class fills in is not read as one without it", () =>
+  Effect.gen(function* () {
+    const file = "Filled.model.ts";
+    write({
+      [file]: counter(
+        'import { pipe } from "effect/Function";',
+        "counter.n < 4",
+        "NotTwo: (counter) => counter.n !== 2",
+      )
+        .replace(
+          'Domain.Event("Added", {})',
+          'Domain.Event("Added", { by: pipe(Schema.Int, Schema.withConstructorDefault(Effect.succeed(2))) })',
+        )
+        .replace(
+          "counter) => ({ n: counter.n + 1 })",
+          "counter, { by }) => ({ n: counter.n + by })",
+        )
+        .replace("// @ts-nocheck", '// @ts-nocheck\nimport * as Effect from "effect/Effect";'),
+    });
+    const report = yield* check(file, { proofs: true });
+    expect(standings(report)["Counter.NotTwo"]).not.toBe("proved");
+    expect(JSON.stringify(report.unread)).toContain("new Added without by");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
