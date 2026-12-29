@@ -909,7 +909,10 @@ const queue = Effect.fn(function* <Row>(
             }
           }
           for (const [lane, rows] of waiting) {
-            if (busy.size >= LANES) break;
+            // A lane may have failed while the list above ran. Its failed rows
+            // are no longer waiting, so sending its next ones would skip them:
+            // the target takes the newer rows, then ignores the retry as old.
+            if (failure !== undefined || busy.size >= LANES) break;
             if (rows.length > 0 && !busy.has(lane)) yield* send(lane);
           }
         }
