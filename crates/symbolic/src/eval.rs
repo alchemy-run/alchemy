@@ -133,6 +133,8 @@ pub struct Program {
     /// The library as the prelude writes it: each function by its module and its name, as
     /// it was lowered, and what it is once something has read it.
     prelude: FxHashMap<Sym, Written>,
+    /// What the schema of each event and command says one is made of, by its class.
+    pub shapes: FxHashMap<Sym, Type>,
 }
 
 /// A module of the library the prelude writes: its source and where it is among the files,
@@ -274,6 +276,7 @@ impl Program {
             modules,
             unmade: FxHashMap::default(),
             prelude,
+            shapes: FxHashMap::default(),
         };
         // One thing of a module under a name of the file's own: `import { pipe } from "effect"`.
         for (local, of, member) in program.module.members.clone() {
@@ -1729,7 +1732,7 @@ impl Program {
                     return self.instantiate(*class, args.first().unwrap_or(&Value::Undef), line);
                 }
                 Lib::Class(class) if name == "make" => {
-                    return Ok(self.make(*class, args.first()));
+                    return self.held_to(*class, args.first(), line);
                 }
                 Lib::Optic(steps) => return self.optic_method(steps, name, args, line, host),
                 _ => {}
@@ -3315,6 +3318,35 @@ impl Program {
         }
     }
 
+    /// `new Class(given)`, as the code writes it. An event or a command is held to its schema
+    /// where it is made: one of anything else throws, and whatever was making it did nothing.
+    fn held_to(&self, class: Sym, given: Option<&Value>, line: u32) -> Res<Value> {
+        let made = self.make(class, given);
+        // A field is given something that only stands for it while it is learned which values
+        // to try: that is past what its schema allows, and is held to nothing.
+        if crate::scope::weighing() {
+            return Ok(made);
+        }
+        // One left out may be a field its class has a value of its own for.
+        let whole = |shape: &Type| match (shape, &made) {
+            (Type::Struct { fields, .. }, Value::Obj(obj)) => fields
+                .keys()
+                .all(|name| self.names.find(name).is_some_and(|key| obj.get(key).is_some())),
+            _ => false,
+        };
+        match self.shapes.get(&class) {
+            Some(shape) if whole(shape) && allows(shape, &made, &self.names) == Some(false) => unread(
+                line,
+                format!(
+                    "a {} its schema does not allow, which throws: {}",
+                    self.names.text(class),
+                    made.shown(&self.names)
+                ),
+            ),
+            _ => Ok(made),
+        }
+    }
+
     pub(crate) fn make(&self, class: Sym, given: Option<&Value>) -> Value {
         let fields: Vec<(Sym, Value)> = match given {
             Some(Value::Obj(obj)) => obj.fields.clone(),
@@ -4195,7 +4227,7 @@ impl Program {
                 if matches!(self.kind(*class), Kind::Class | Kind::TaggedClass) {
                     return self.instantiate(*class, &given.unwrap_or(Value::Undef), 0);
                 }
-                Ok(self.make(*class, given.as_ref()))
+                self.held_to(*class, given.as_ref(), 0)
             }
             Expr::Function(function) => Ok(Value::Fn(Arc::new(Closure {
                 function: function.clone(),
