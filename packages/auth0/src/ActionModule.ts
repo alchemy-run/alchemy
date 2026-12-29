@@ -295,7 +295,11 @@ export const ActionModuleProvider = () =>
       // Auth0 has no rename and sets the API version on create only.
       const { name } = yield* identityOf(id, news);
       if (name !== output.name) return { action: "replace" } as const;
-      if (news.apiVersion !== output.apiVersion) return { action: "replace" } as const;
+      if (news.apiVersion !== output.apiVersion) {
+        // Reconcile finds a module by its name, so under the same name the
+        // replacement would take the old one: delete it first.
+        return { action: "replace", deleteFirst: news.name === output.name } as const;
+      }
       return undefined;
     }),
 

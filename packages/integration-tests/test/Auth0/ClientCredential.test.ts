@@ -116,11 +116,22 @@ test.provider(
         `${fourth.credential.credentialId} public_key -`,
       ]);
 
+      // Another name on the same key: Auth0 holds a key once per application,
+      // so the replacement must not find the old credential and take it.
+      const renamed = yield* stack.deploy(
+        app({ ...key, name: "renamed", pem: PUBLIC_KEY_2, kid: "rotation-key-0002" }),
+      );
+      expect(renamed.credential.credentialId).not.toEqual(fourth.credential.credentialId);
+      expect(renamed.credential.name).toEqual("renamed");
+      expect(yield* credentialsOf(clientId)).toEqual([
+        `${renamed.credential.credentialId} public_key -`,
+      ]);
+
       // `list` walks the applications Alchemy created.
       const provider = yield* Provider.findProvider(Auth0.ClientCredential);
       const listed = yield* provider.list();
       expect(listed.map((credential) => credential.credentialId)).toContain(
-        fourth.credential.credentialId,
+        renamed.credential.credentialId,
       );
 
       yield* stack.destroy();

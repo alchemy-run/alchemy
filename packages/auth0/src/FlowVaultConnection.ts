@@ -233,11 +233,17 @@ export const FlowVaultConnectionProvider = () =>
   Provider.succeed(FlowVaultConnection, {
     stables: ["connectionId"],
 
-    diff: Effect.fn(function* ({ news, olds }) {
+    diff: Effect.fn(function* ({ news, olds, output }) {
       if (olds === undefined || !isInputObject(news)) return undefined;
       // Auth0 can't change a connection's app.
       if (!isResolved(news.appId) || news.appId !== olds.appId) {
-        return { action: "replace" } as const;
+        // Reconcile finds a connection by its name, so under the same name the
+        // replacement would take the old one: delete it first.
+        const current = output?.name ?? olds.name;
+        return {
+          action: "replace",
+          deleteFirst: news.name !== undefined && news.name === current,
+        } as const;
       }
       return undefined;
     }),

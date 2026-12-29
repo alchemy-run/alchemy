@@ -142,7 +142,34 @@ test.provider(
           },
         }),
       );
-      expect(toEventBridge.resources.Stream?.action).toEqual("replace");
+      expect(toEventBridge.resources.Stream).toMatchObject({
+        action: "replace",
+        deleteFirst: false,
+      });
+
+      // Under an explicit name kept across the change, the old stream goes
+      // first: the replacement would find it by that name and take it.
+      const name = `alchemy-event-stream-${stack.stage.replace(/[^a-zA-Z0-9]+/g, "-")}`.slice(
+        0,
+        60,
+      );
+      const named = yield* stack.deploy(app({ ...bearer("https://example.com/named"), name }));
+      expect(named.name).toEqual(name);
+      const namedToEventBridge = yield* stack.plan(
+        app({
+          name,
+          subscriptions: ["user.created"],
+          destination: {
+            type: "eventbridge",
+            awsAccountId: "123456789012",
+            awsRegion: "us-east-1",
+          },
+        }),
+      );
+      expect(namedToEventBridge.resources.Stream).toMatchObject({
+        action: "replace",
+        deleteFirst: true,
+      });
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(eventStreamId)).toEqual("gone");

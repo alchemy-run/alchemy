@@ -120,10 +120,38 @@ test.provider(
         ignore: ["secretsHash"],
       });
 
+      // A new API version replaces the module. Under an explicit name kept
+      // across the change, the old one goes first: the replacement would find
+      // it by that name and take it. Only planned: Auth0 has one API version.
+      const generated = yield* stack.plan(
+        Auth0.ActionModule("Helpers", { code: V2, apiVersion: "next" }),
+      );
+      expect(generated.resources.Helpers).toMatchObject({ action: "replace", deleteFirst: false });
+
       // The Action deletes first: Auth0 refuses to delete a module in use.
       yield* stack.destroy();
       expect(yield* actionGone(second.action.actionId)).toEqual("gone");
       expect(yield* moduleGone(moduleId)).toEqual("gone");
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "a new API version under the same name deletes the old module first",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = `alchemy-module-${stack.stage.replace(/[^a-zA-Z0-9]+/g, "-")}`
+        .slice(0, 60)
+        .toLowerCase();
+      const module = (apiVersion?: string) =>
+        Auth0.ActionModule("Named", { name, code: V1, apiVersion });
+      const first = yield* stack.deploy(module());
+      expect(first.name).toEqual(name);
+      const next = yield* stack.plan(module("next"));
+      expect(next.resources.Named).toMatchObject({ action: "replace", deleteFirst: true });
+      yield* stack.destroy();
+      expect(yield* moduleGone(first.moduleId)).toEqual("gone");
     }),
   { tags, timeout: 120_000 },
 );

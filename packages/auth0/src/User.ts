@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { sameValue } from "./internal/Compare.ts";
+import { isInputObject } from "./internal/Input.ts";
 import { desiredMetadata, hasOwnMarkers, isAlchemyManaged } from "./Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -263,9 +264,13 @@ export const UserProvider = () =>
     nuke: { dependsOn: ["Auth0.Connection"] },
 
     diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news) || olds === undefined) return undefined;
-      // A user can't move to another connection.
-      if (news.connection !== olds.connection) return { action: "replace" } as const;
+      if (olds === undefined || !isInputObject(news)) return undefined;
+      // A user can't move to another connection. A connection keeps its name
+      // across updates, so an unresolved one is a new connection, whose
+      // cleanup deletes the old one with its users.
+      if (!isResolved(news.connection) || news.connection !== olds.connection) {
+        return { action: "replace" } as const;
+      }
       return undefined;
     }),
 

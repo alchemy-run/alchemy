@@ -110,7 +110,7 @@ export interface ConnectionAttributes {
   metadata: Record<string, string>;
   /**
    * The settings the props declare that Auth0 no longer holds, by Management
-   * API field name (e.g. `callbacks` after a dashboard edit); empty after a
+   * API field name (e.g. `options` after a dashboard edit); empty after a
    * deploy. Drift compares attributes, so this makes it see every declared
    * setting, including those no other attribute holds. Only names, so state
    * holds no secret.

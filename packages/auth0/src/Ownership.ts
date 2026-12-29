@@ -92,9 +92,9 @@ export const desiredMetadata = Effect.fn(function* (
 ) {
   const markers = yield* markersOf(id, keys);
   return {
-    ...Object.fromEntries(
-      Object.entries(user ?? {}).map(([key, value]) => [key, value.slice(0, MAX_METADATA_VALUE)]),
-    ),
+    // Sent as they are: Auth0 refuses a value that is too long, where cutting
+    // it here would silently store another one.
+    ...user,
     ...Object.fromEntries(
       Object.entries(markers).map(([key, value]) => [key, value.slice(0, MAX_METADATA_VALUE)]),
     ),

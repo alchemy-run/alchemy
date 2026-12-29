@@ -4,11 +4,11 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as auth0 from "@distilled.cloud/auth0";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { deployClientId } from "./deployClient.ts";
 import { auth0Api } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
 
@@ -36,17 +36,17 @@ const waitUntilGone = (userId: string) =>
  * a user only on a connection enabled for the application that calls the
  * Management API.
  */
-const usersConnection = Effect.gen(function* () {
-  const deployClientId = yield* Config.String("AUTH0_CLIENT_ID");
+const usersConnection = Effect.fn(function* (name?: string) {
   return yield* Auth0.Connection("Users", {
+    name,
     strategy: "auth0",
-    enabledClients: [deployClientId],
+    enabledClients: [yield* deployClientId],
   });
 });
 
 const user = (props: Omit<Auth0.UserProps, "connection">) =>
   Effect.gen(function* () {
-    const users = yield* usersConnection;
+    const users = yield* usersConnection();
     const user = yield* Auth0.User("Tester", { connection: users.name, ...props });
     return { users, user };
   });
@@ -143,7 +143,7 @@ test.provider(
       const email = emailOf("user-adopt", stack.stage);
       const { users } = yield* stack.deploy(
         Effect.gen(function* () {
-          const users = yield* usersConnection;
+          const users = yield* usersConnection();
           return { users };
         }),
       );
@@ -156,7 +156,7 @@ test.provider(
 
       const program = (allowAdoption: boolean) =>
         Effect.gen(function* () {
-          const users = yield* usersConnection;
+          const users = yield* usersConnection();
           const user = yield* Auth0.User("Adopted", {
             connection: users.name,
             email,
@@ -177,6 +177,43 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(foreign.user_id!)).toEqual("gone");
+    }),
+  { tags, timeout: 180_000 },
+);
+
+test.provider(
+  "replacing the connection moves the user to the new one",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const email = emailOf("user-moved", stack.stage);
+      const deployOn = (name: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const users = yield* usersConnection(name);
+            const user = yield* Auth0.User("Moved", {
+              connection: users.name,
+              email,
+              password: Redacted.make("Alchemy-moved-password-1!"),
+            });
+            return { users, user };
+          }),
+        );
+      const name = (label: string) =>
+        `alchemy-${label}-${stack.stage.replace(/[^a-zA-Z0-9]+/g, "-")}`.slice(0, 34);
+
+      const first = yield* deployOn(name("users-a"));
+      const second = yield* deployOn(name("users-b"));
+      expect(second.users.connectionId).not.toEqual(first.users.connectionId);
+      expect(second.user.userId).not.toEqual(first.user.userId);
+      expect(second.user.connection).toEqual(second.users.name);
+      expect(yield* waitUntilGone(first.user.userId)).toEqual("gone");
+      const moved = yield* auth0.getUser({ id: second.user.userId });
+      expect(moved.email).toEqual(email);
+      expect(moved.identities?.[0]?.connection).toEqual(second.users.name);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(second.user.userId)).toEqual("gone");
     }),
   { tags, timeout: 180_000 },
 );

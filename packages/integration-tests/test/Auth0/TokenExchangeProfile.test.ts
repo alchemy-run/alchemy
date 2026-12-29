@@ -25,13 +25,14 @@ const waitUntilGone = (profileId: string) =>
   );
 
 /** A custom-token-exchange Action, and a profile that runs it. */
-const app = (actionLogicalId: string, subjectTokenType: string) =>
+const app = (actionLogicalId: string, subjectTokenType: string, name?: string) =>
   Effect.gen(function* () {
     const action = yield* Auth0.Action(actionLogicalId, {
       main: handler,
       trigger: "custom-token-exchange",
     });
     const profile = yield* Auth0.TokenExchangeProfile("LegacySession", {
+      name,
       subjectTokenType,
       actionId: action.actionId,
     });
@@ -75,8 +76,20 @@ test.provider(
       expect(listed.some((profile) => profile.profileId === third.profile.profileId)).toBe(true);
       expect(listed.every((profile) => Auth0.hasPhysicalNameShape(profile.name, 50))).toBe(true);
 
+      // Under an explicit name kept across the change, the replacement must
+      // not find the old profile by that name and take it.
+      const name = `alchemy-exchange-${stack.stage.replace(/[^a-zA-Z0-9]+/g, "-")}`.slice(0, 50);
+      const named = yield* stack.deploy(app("ValidateB", urn("two"), name));
+      expect(named.profile.profileId).toEqual(third.profile.profileId);
+      const fourth = yield* stack.deploy(app("ValidateA", urn("three"), name));
+      expect(fourth.profile.profileId).not.toEqual(named.profile.profileId);
+      expect(yield* waitUntilGone(named.profile.profileId)).toEqual("gone");
+      const kept = yield* auth0.getTokenExchangeProfile({ id: fourth.profile.profileId });
+      expect(kept.name).toEqual(name);
+      expect(kept.action_id).toEqual(fourth.action.actionId);
+
       yield* stack.destroy();
-      expect(yield* waitUntilGone(third.profile.profileId)).toEqual("gone");
+      expect(yield* waitUntilGone(fourth.profile.profileId)).toEqual("gone");
     }),
   { tags, timeout: 120_000 },
 );

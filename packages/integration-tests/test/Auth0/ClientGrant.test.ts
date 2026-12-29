@@ -4,10 +4,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as auth0 from "@distilled.cloud/auth0";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import { deployClientId } from "./deployClient.ts";
 import { auth0Api, auth0Applications } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
 
@@ -83,9 +82,7 @@ test.provider(
       // the deploy's own grants.
       const provider = yield* Provider.findProvider(Auth0.ClientGrant);
       const listed = yield* provider.list();
-      const ownClientId = Option.getOrUndefined(
-        yield* Config.option(Config.String("AUTH0_CLIENT_ID")),
-      );
+      const ownClientId = yield* deployClientId;
       expect(listed.some((g) => g.clientGrantId === third.grant.clientGrantId)).toBe(true);
       expect(listed.some((g) => g.isSystem)).toBe(false);
       expect(listed.some((g) => g.clientId === ownClientId)).toBe(false);
@@ -131,9 +128,7 @@ test.provider(
       // Listed for nuke: its application is Alchemy's.
       const provider = yield* Provider.findProvider(Auth0.ClientGrant);
       const listed = yield* provider.list();
-      const ownClientId = Option.getOrUndefined(
-        yield* Config.option(Config.String("AUTH0_CLIENT_ID")),
-      );
+      const ownClientId = yield* deployClientId;
       expect(listed.some((g) => g.clientGrantId === deployed.grant.clientGrantId)).toBe(true);
       expect(listed.some((g) => g.clientId === ownClientId)).toBe(false);
 

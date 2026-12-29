@@ -1098,7 +1098,9 @@ export const ActionProvider = () =>
           const news = stripEffects(desired);
           if (news === undefined || !isResolved(news) || output === undefined) return undefined;
           if (triggerOf(news.trigger).id !== output.trigger.id) {
-            return { action: "replace" } as const;
+            // Reconcile finds an Action by its name, so under the same name the
+            // replacement would take the old one: delete it first.
+            return { action: "replace", deleteFirst: news.name === output.name } as const;
           }
           const bundled = yield* bundleAction(news);
           if (bundled.hash !== output.codeHash) return { action: "update" } as const;

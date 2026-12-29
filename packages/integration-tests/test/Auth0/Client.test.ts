@@ -5,13 +5,12 @@ import * as auth0 from "@distilled.cloud/auth0";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { deployClientId } from "./deployClient.ts";
 import { auth0Api, auth0Applications } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
 
@@ -114,9 +113,7 @@ test.provider(
       // the deploy's own application or the global client.
       const provider = yield* Provider.findProvider(Auth0.Client);
       const listed = yield* provider.list();
-      const ownClientId = Option.getOrUndefined(
-        yield* Config.option(Config.String("AUTH0_CLIENT_ID")),
-      );
+      const ownClientId = yield* deployClientId;
       expect(listed.some((client) => client.clientId === m2m.clientId)).toBe(true);
       const all = yield* auth0.getClients({ fields: "client_id,global,app_type", per_page: 100 });
       const globalIds = (Array.isArray(all) ? all : [])
@@ -331,4 +328,20 @@ test.provider(
       yield* stack.destroy();
     }),
   { tags, exclusive: auth0Applications, timeout: 180_000 },
+);
+
+test.provider(
+  "a metadata value over Auth0's 255 characters is refused, never cut",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const denied = yield* stack
+        .deploy(
+          Auth0.Client("LongMetadata", { appType: "spa", metadata: { note: "x".repeat(256) } }),
+        )
+        .pipe(Effect.result);
+      expect(Result.isFailure(denied)).toBe(true);
+      yield* stack.destroy();
+    }),
+  { tags, exclusive: auth0Applications, timeout: 120_000 },
 );

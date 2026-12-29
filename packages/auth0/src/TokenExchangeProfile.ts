@@ -155,7 +155,7 @@ export const TokenExchangeProfileProvider = () =>
     // A profile references its Action: delete the profile first.
     nuke: { dependsOn: ["Auth0.Action"] },
 
-    diff: Effect.fn(function* ({ news, olds }) {
+    diff: Effect.fn(function* ({ news, olds, output }) {
       if (olds === undefined || !isInputObject(news)) return undefined;
       // Auth0 can't change a profile's Action or type. An Action keeps its
       // ID across updates, so an unresolved ID is a new Action.
@@ -169,7 +169,12 @@ export const TokenExchangeProfileProvider = () =>
         // profile keeps it, the old one goes first.
         const keepsSubject =
           !isResolved(news.subjectTokenType) || news.subjectTokenType === olds.subjectTokenType;
-        return { action: "replace", deleteFirst: keepsSubject } as const;
+        // Reconcile finds a profile by its name, so under the same name the
+        // replacement would take the old one.
+        const keepsName =
+          news.name !== undefined &&
+          (!isResolved(news.name) || news.name === (output?.name ?? olds.name));
+        return { action: "replace", deleteFirst: keepsSubject || keepsName } as const;
       }
       return undefined;
     }),

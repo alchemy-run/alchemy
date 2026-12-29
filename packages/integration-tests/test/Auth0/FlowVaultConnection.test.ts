@@ -98,8 +98,32 @@ test.provider(
       const replaced = yield* oob(auth0.getFlowsVaultConnection({ id: third.connectionId }));
       expect(replaced.app_id).toEqual("JWT");
 
+      // Under an explicit name kept across the change, the replacement must
+      // not find the old connection by that name and take it.
+      const name = `alchemy-vault-${stack.stage.replace(/[^a-zA-Z0-9]+/g, "-")}`.slice(0, 60);
+      const named = yield* stack.deploy(
+        Auth0.FlowVaultConnection("Vault", {
+          name,
+          appId: "JWT",
+          setup: { type: "JWT", algorithm: "HS256", secret: Redacted.make(JWT_SECRET) },
+        }),
+      );
+      expect(named.connectionId).toEqual(third.connectionId);
+      const fourth = yield* stack.deploy(
+        Auth0.FlowVaultConnection("Vault", {
+          name,
+          appId: "HTTP",
+          setup: { type: "BEARER", token: Redacted.make(FIRST_TOKEN) },
+        }),
+      );
+      expect(fourth.connectionId).not.toEqual(named.connectionId);
+      expect(yield* waitUntilGone(named.connectionId)).toEqual("gone");
+      const kept = yield* oob(auth0.getFlowsVaultConnection({ id: fourth.connectionId }));
+      expect(kept.name).toEqual(name);
+      expect(kept.app_id).toEqual("HTTP");
+
       yield* stack.destroy();
-      expect(yield* waitUntilGone(third.connectionId)).toEqual("gone");
+      expect(yield* waitUntilGone(fourth.connectionId)).toEqual("gone");
     }),
   { tags, timeout: 120_000 },
 );

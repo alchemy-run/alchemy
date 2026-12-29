@@ -127,8 +127,18 @@ test.provider.skipIf(!entitled)(
         ignore: ["verificationRecords", "certificateStatus"],
       });
 
-      yield* stack.destroy();
+      // Another certificate type under the same domain: the old one goes
+      // first, or the replacement would find it by its domain and take it.
+      const third = yield* stack.deploy(
+        Auth0.CustomDomain("Login", { domain, type: "self_managed_certs" }),
+      );
+      expect(third.customDomainId).not.toEqual(customDomainId);
+      expect(third.type).toEqual("self_managed_certs");
       expect(yield* waitUntilGone(customDomainId)).toEqual("gone");
+      expect((yield* auth0.getCustomDomain({ id: third.customDomainId })).domain).toEqual(domain);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(third.customDomainId)).toEqual("gone");
     }),
   { tags, timeout: 120_000, exclusive: customDomainSlot },
 );

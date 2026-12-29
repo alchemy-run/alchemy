@@ -296,3 +296,40 @@ test.provider(
     }),
   { tags, exclusive, timeout: 180_000 },
 );
+
+test.provider(
+  "a trigger change under the same name replaces the Action",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      // An explicit name kept across the change: the replacement must not
+      // find the old Action by that name and take it. Never bound, so it runs
+      // on nobody's tokens or logins.
+      const name = `alchemy-trigger-${stack.stage.replace(/[^a-zA-Z0-9]+/g, "-")}`.slice(0, 60);
+      const deployOn = (trigger: string) =>
+        stack.deploy(
+          Auth0.Action("Named", {
+            name,
+            main: fixtures.v1,
+            trigger,
+            env: { GREETING: "hello" },
+            bind: false,
+          }),
+        );
+      const first = yield* deployOn(TRIGGER);
+      expect(first.name).toEqual(name);
+      const second = yield* deployOn("post-login");
+      expect(second.actionId).not.toEqual(first.actionId);
+      expect(second.trigger.id).toEqual("post-login");
+      const kept = yield* auth0.getAction({ id: second.actionId });
+      expect(kept.name).toEqual(name);
+      expect(kept.supported_triggers?.[0]?.id).toEqual("post-login");
+      const old = yield* auth0.getAction({ id: first.actionId }).pipe(
+        Effect.as("found" as const),
+        Effect.catchTag("ActionNotFound", () => Effect.succeed("gone" as const)),
+      );
+      expect(old).toEqual("gone");
+      yield* stack.destroy();
+    }),
+  { tags, exclusive, timeout: 120_000 },
+);

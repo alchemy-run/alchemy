@@ -356,12 +356,15 @@ export const CustomDomainProvider = () =>
       if (olds === undefined) return undefined;
       // The domain, certificate type and verification method are fixed at
       // creation: `PATCH /custom-domains/{id}` doesn't take them.
+      const sameDomain = news.domain.toLowerCase() === olds.domain.toLowerCase();
       if (
-        news.domain.toLowerCase() !== olds.domain.toLowerCase() ||
+        !sameDomain ||
         (news.type ?? DEFAULT_TYPE) !== (olds.type ?? DEFAULT_TYPE) ||
         news.verificationMethod !== olds.verificationMethod
       ) {
-        return { action: "replace" } as const;
+        // A domain name is unique in the tenant: under the same one the
+        // replacement would take the old domain, so delete it first.
+        return { action: "replace", deleteFirst: sameDomain } as const;
       }
       return undefined;
     }),

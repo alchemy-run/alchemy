@@ -282,7 +282,6 @@ const clearedSettings = (
   return cleared;
 };
 
-/** The fields of `desired` whose observed value differs. */
 /**
  * The declared settings Auth0 no longer holds. `scope` is left out: bindings
  * add to it, `read` does not get them, and it is an attribute already.
@@ -292,6 +291,7 @@ const outOfSyncSettings = (grant: ObservedClientGrant, olds: ClientGrantProps): 
     .filter((key) => key !== "scope")
     .sort();
 
+/** The fields of `desired` whose observed value differs. */
 const changedSettings = (
   observed: ObservedClientGrant,
   desired: ClientGrantSettings,

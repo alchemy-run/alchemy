@@ -368,22 +368,41 @@ export const ClientCredentialProvider = () =>
     // A credential is deleted before its application.
     nuke: { dependsOn: ["Auth0.Client"] },
 
-    diff: Effect.fn(function* ({ news, olds }) {
+    diff: Effect.fn(function* ({ news, olds, output }) {
       if (olds === undefined || !isInputObject(news)) return undefined;
       // Only `expiresAt` updates in place. An application keeps its client
       // ID across updates: an unresolved one is a new application.
+      if (!isResolved(news.clientId)) return { action: "replace" } as const;
+      // An application holds a key once: on the same one, a credential that
+      // keeps its key (or may, while unknown at plan time) would be taken as
+      // its own replacement, so the old one goes first.
+      const sameClient = news.clientId === olds.clientId;
       if (REPLACING_PROPS.some((key) => !isResolved<unknown>(news[key]))) {
-        return { action: "replace" } as const;
+        return { action: "replace", deleteFirst: sameClient } as const;
       }
       const next = replacedBy(news as ClientCredentialProps);
       const prev = replacedBy(olds);
       if (REPLACING_PROPS.some((key) => next[key] !== prev[key])) {
-        return { action: "replace" } as const;
+        const identity = yield* identityOf(news as ClientCredentialProps);
+        const keepsKey =
+          identity !== undefined &&
+          output !== undefined &&
+          hasIdentity(
+            {
+              credential_type: output.credentialType as ObservedCredential["credential_type"],
+              name: output.name,
+              kid: output.kid,
+              thumbprint_sha256: output.thumbprint,
+              subject_dn: output.subjectDn,
+            },
+            identity,
+          );
+        return { action: "replace", deleteFirst: sameClient && keepsKey } as const;
       }
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ olds, output }) {
+    read: Effect.fn(function* ({ olds, output, previous }) {
       // Props of an interrupted create can hold holes where unresolved
       // references were stripped: only a string client ID is an identity.
       const props =
@@ -396,7 +415,8 @@ export const ClientCredentialProvider = () =>
       const found = yield* observe(props, output);
       if (found === undefined) return undefined;
       const attrs = toAttrs(props.clientId, found);
-      if (output !== undefined) return attrs;
+      // In state, or the generation being replaced.
+      if (output !== undefined || previous?.credentialId === attrs.credentialId) return attrs;
       // Found without state: ours only when its application is.
       return (yield* isOwnedClient(props.clientId)) ? attrs : Unowned(attrs);
     }),

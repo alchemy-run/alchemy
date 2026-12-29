@@ -183,8 +183,33 @@ test.provider(
           "https://endpoint1.collection.us2.sumologic.com/receiver/v1/http/alchemy-test",
       });
 
+      // Under an explicit name kept across the change, the replacement must
+      // not find the old stream by that name and take it.
+      const name = `alchemy-log-stream-${stack.stage.replace(/[^a-zA-Z0-9]+/g, "-")}`.slice(0, 60);
+      const named = yield* stack.deploy(
+        httpStream({
+          name,
+          sink: {
+            type: "sumo",
+            sourceAddress:
+              "https://endpoint1.collection.us2.sumologic.com/receiver/v1/http/alchemy-test",
+          },
+        }),
+      );
+      expect(named.stream.logStreamId).toEqual(fourth.stream.logStreamId);
+      const fifth = yield* stack.deploy(
+        httpStream({ name, sink: { type: "http", endpoint: "https://example.com/auth0-logs" } }),
+      );
+      expect(fifth.stream.logStreamId).not.toEqual(named.stream.logStreamId);
+      expect(yield* waitUntilGone(named.stream.logStreamId)).toEqual("gone");
+      expect(yield* observed(fifth.stream.logStreamId, undefined)).toMatchObject({
+        name,
+        type: "http",
+        endpoint: "https://example.com/auth0-logs",
+      });
+
       yield* stack.destroy();
-      expect(yield* waitUntilGone(fourth.stream.logStreamId)).toEqual("gone");
+      expect(yield* waitUntilGone(fifth.stream.logStreamId)).toEqual("gone");
     }),
   { tags, timeout: 120_000 },
 );

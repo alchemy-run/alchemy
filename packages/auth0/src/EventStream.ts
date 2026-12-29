@@ -444,13 +444,19 @@ export const EventStreamProvider = () =>
     // An Action destination references the Action: delete the stream first.
     nuke: { dependsOn: ["Auth0.Action"] },
 
-    diff: Effect.fn(function* ({ news, olds }) {
+    diff: Effect.fn(function* ({ news, olds, output }) {
       if (!isResolved(news)) return undefined;
       if (
         olds !== undefined &&
         replacementKey(news.destination) !== replacementKey(olds.destination)
       ) {
-        return { action: "replace" } as const;
+        // Reconcile finds a stream by its name, so under the same name the
+        // replacement would take the old one: delete it first.
+        const current = output?.name ?? olds.name;
+        return {
+          action: "replace",
+          deleteFirst: news.name !== undefined && news.name === current,
+        } as const;
       }
       return undefined;
     }),
