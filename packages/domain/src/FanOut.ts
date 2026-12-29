@@ -434,6 +434,8 @@ export interface RunWork<Plan, P extends Pass, Item> {
    * of items) sets 0, and paces them as they are.
    */
   readonly frontierSize?: number;
+  /** The most entries it works through at once (default all of them): for a run that can take its time. */
+  readonly maxWindow?: number;
   /**
    * Which paths the root lists into its frontier (default every one). A path
    * it leaves stays one entry: a subtree the relays list and split.
@@ -522,7 +524,8 @@ export const makeRun = <Plan, P extends Pass, Item>(
     // what was given back sent again later. Like TCP's congestion window, `window` doubles
     // while the account takes the load, then grows slowly, and halves (once per window)
     // when Cloudflare refuses calls.
-    let window = state.window ?? RUN_WINDOW;
+    const most = Math.min(todo.length, run.maxWindow ?? Infinity);
+    let window = Math.min(state.window ?? RUN_WINDOW, run.maxWindow ?? Infinity);
     let growing = state.window === undefined;
     const queue = [...todo];
     let active = 0;
@@ -575,7 +578,7 @@ export const makeRun = <Plan, P extends Pass, Item>(
         }
       } else {
         const step = batch.length;
-        window = Math.min(todo.length, growing ? window + step : window + (step * step) / window);
+        window = Math.min(most, growing ? window + step : window + (step * step) / window);
       }
       if (back.length === 0) continue;
       // One try at everything: what wasn't done waits for the next pass.

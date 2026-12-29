@@ -573,6 +573,8 @@ export const putSql = (raw: cf.DurableObjectStorage, page: SqlPage) =>
     if (page.schema !== undefined) {
       const existing = new Set(userObjects(raw.sql).map((object) => object.name));
       for (const { name, sql } of page.schema) if (!existing.has(name)) raw.sql.exec(sql);
+      // The scheduler's tables may be among them, with jobs: this instance looks again.
+      forgetAlarmTables(raw);
     }
     if (page.rows !== undefined && page.rows.values.length > 0) {
       const { table, columns, values } = page.rows;

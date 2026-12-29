@@ -617,6 +617,8 @@ const executionObject = <State>(
         deferredDone: (deferredName: string, exit: string) =>
           reportDefects(complete(deferredName, exit)),
         resume: () => reportDefects(wake()),
+        // Upkeep: starting the object is what dropped a finished run's journal.
+        visit: () => Effect.succeed(true),
         // The next run replays with the instance marked interrupted, which
         // fails the workflow and runs its compensations.
         interrupt: () =>

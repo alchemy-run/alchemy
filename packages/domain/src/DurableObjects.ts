@@ -54,6 +54,7 @@ import { AlreadyCancelled, AlreadyExecuted, NotScheduled } from "./Aggregate.ts"
 import * as Backfill from "./Backfill.ts";
 import { type Routed, targetId } from "./CatchUp.ts";
 import { DecisionsUnsupported, DefinitionError } from "./DefinitionError.ts";
+import * as FanOut from "./FanOut.ts";
 import { admitStreamWrite, advanceStreamMeta } from "./InMemory.ts";
 import {
   entryBase,
@@ -411,6 +412,14 @@ export interface PlatformOptions {
    * @default { receipts: "30 days", deliveries: "7 days", cancelled: "7 days" }
    */
   readonly retention?: Retention | false;
+  /**
+   * Visit every object a model already has, once per {@link UPKEEP}: set for
+   * a host whose objects drop storage an earlier release left them as they
+   * start (workerd's Durable Objects). An object nothing calls keeps it until
+   * then.
+   * @default false
+   */
+  readonly upkeep?: boolean;
 }
 
 type AgedKind = keyof Retention;
@@ -1331,6 +1340,85 @@ const directoryObject: (net: Backfill.Network, random: Random) => ObjectImpl = E
     };
   },
 );
+
+// ---------------------------------------------------------------- upkeep
+
+/**
+ * The run that visits every object a model has. A release whose objects have
+ * something new to tidy as they start gives it the next number, and each
+ * model's objects are visited again.
+ */
+const UPKEEP = "upkeep:1";
+
+/** The class of the run's root and relays. */
+const UPKEEP_CLASS = "DomainUpkeep";
+
+/** Subtrees of the directory visited at once: upkeep takes its time, and leaves the account's load to calls. */
+const UPKEEP_WINDOW = 6;
+
+interface UpkeepPass extends FanOut.Pass {
+  readonly deadline: number;
+}
+
+/**
+ * Visits every object the model's directory lists (see `FanOut`): starting
+ * one is what tidies it, so a visit is a call that does nothing. Its root
+ * keeps how far it got; its relays keep nothing.
+ */
+const upkeepObject: (
+  net: Backfill.Network,
+  random: Random,
+  /** Start an object: `true` once it runs this code. */
+  visit: (ref: Backfill.SourceRef) => Effect.Effect<boolean>,
+  relays: () => Namespace,
+) => ObjectImpl = Effect.fn(function* (net, random, visit, relays) {
+  const relay = FanOut.makeRelay<UpkeepPass, Backfill.SourceRef>({
+    label: "upkeep",
+    list: (_, path, after) =>
+      Effect.map(net.node.list(path, after), (page) => ({
+        entries: [
+          ...page.rows.map((ref) => ({ ref })),
+          ...page.children.map((child) => ({ path: child })),
+        ],
+        ...(page.next === undefined ? {} : { next: page.next }),
+      })),
+    handle: (_, ref) => visit(ref),
+    describe: (ref) => `${ref.source}/${ref.id}`,
+    relay: (name, pass, entries) =>
+      callOnce<FanOut.Result>(relays().getByName(`relay:${name}`).relay!(name, pass, entries)),
+  });
+  let run: { readonly run: (id: string) => Effect.Effect<void> } | undefined;
+  const runtime = yield* backfillRuntime(random, (id) => run!.run(id));
+  const root = FanOut.makeRun<{}, UpkeepPass, Backfill.SourceRef>(
+    runtime.storage,
+    runtime.jobs,
+    relay,
+    (entry) =>
+      "path" in entry
+        ? `p:${entry.path}`
+        : `i:${entry.ref.source}/${entry.ref.id}#${entry.ref.generation ?? 0}`,
+    {
+      label: "upkeep",
+      firstPhase: "visit",
+      nextPhase: () => "complete",
+      pass: (_, __, deadline) => ({ deadline }),
+      roots: () => [{ path: "" }],
+      maxWindow: UPKEEP_WINDOW,
+      samePlan: () => true,
+    },
+    { waitMillis: RELAY_ROOT_WAIT_MS, againMillis: 1_000 },
+  );
+  run = root;
+  return {
+    begin: () => reportDefects(root.begin(UPKEEP, {})),
+    progress: () => reportDefects(root.progress(UPKEEP)),
+    relay: (
+      name: string,
+      pass: UpkeepPass,
+      entries: ReadonlyArray<FanOut.Entry<Backfill.SourceRef>>,
+    ) => reportDefects(relay.run(name, pass, entries)),
+  };
+});
 
 /**
  * The object of a consumer's class that scans one source instance for it: one
@@ -4288,15 +4376,24 @@ export const makePlatform = <R>(
       // directory and runs. Models that share a definition never share data.
       const hostFor = Effect.fn(function* (hosted: HostedModel) {
         /** Every class this code declares for the model. */
-        const declared = new Set<string>();
+        const declared = new Map<string, Namespace>();
         const object = (
           name: string,
           impl: ObjectImpl,
           runs?: { readonly kind: string; readonly name: string },
         ) =>
-          Effect.andThen(
-            Effect.sync(() => declared.add(name)),
-            host.declare(hosted, name, bindState(impl), runs),
+          Effect.tap(
+            host.declare(
+              hosted,
+              name,
+              Effect.map(bindState(impl), (methods) => ({
+                ...methods,
+                // Upkeep's visit: the object has started, and tidied its storage as it did.
+                visit: () => Effect.succeed(true),
+              })),
+              runs,
+            ),
+            (namespace) => Effect.sync(() => declared.set(name, namespace)),
           );
         /** The stream classes each projection writes, and each projection's keys' class. */
         const projectionStreams = new Map<string, ReadonlyArray<string>>();
@@ -4474,26 +4571,28 @@ export const makePlatform = <R>(
               ),
           },
         };
+        /** A directory entry's class, and whether it is a source: see `ModelLayout.entry`. */
+        const entryOf: ModelLayout["entry"] = (ref) => {
+          const aggregate = `${ref.source}Aggregate`;
+          if (declared.has(aggregate)) return { name: aggregate, source: true };
+          const view = consumerClass(
+            "view",
+            ref.source,
+            ref.generation ?? viewGenerations.get(ref.source) ?? 0,
+          );
+          if (declared.has(view)) return { name: view, source: true };
+          // Listed objects that aren't sources: policies, streams, projections, saga runs.
+          const projection = /^(.*)Projection$/.exec(ref.source);
+          const other = projection ? projectionClasses.get(projection[1]!) : ref.source;
+          return other !== undefined && declared.has(other)
+            ? { name: other, source: false }
+            : undefined;
+        };
         if (host.layout !== undefined)
           yield* inInit(
             host.layout(hosted, {
               directory: "DomainDirectory",
-              entry: (ref) => {
-                const aggregate = `${ref.source}Aggregate`;
-                if (declared.has(aggregate)) return { name: aggregate, source: true };
-                const view = consumerClass(
-                  "view",
-                  ref.source,
-                  ref.generation ?? viewGenerations.get(ref.source) ?? 0,
-                );
-                if (declared.has(view)) return { name: view, source: true };
-                // Listed objects that aren't sources: policies, streams, projections, saga runs.
-                const projection = /^(.*)Projection$/.exec(ref.source);
-                const other = projection ? projectionClasses.get(projection[1]!) : ref.source;
-                return other !== undefined && declared.has(other)
-                  ? { name: other, source: false }
-                  : undefined;
-              },
+              entry: entryOf,
               consumer: (target) => {
                 if (target.kind === "policy") {
                   const policy = `${target.name}Policy`;
@@ -4507,13 +4606,35 @@ export const makePlatform = <R>(
                 return { keys, run: runClass(keys) };
               },
               streams: (projection) => projectionStreams.get(projection) ?? [],
-              runs: () => [...declared].filter((name) => /(View|Projection)(V\d+)?Run$/.test(name)),
+              runs: () =>
+                [...declared.keys()].filter((name) => /(View|Projection)(V\d+)?Run$/.test(name)),
               scanner: scannerName,
               register: (_, name, id) =>
                 ensureRegistered(net, { source: registryName("Workflow", name), id }),
             }),
           );
         directory = yield* inInit(object("DomainDirectory", directoryObject(net, random)));
+        let upkeep: Namespace | undefined;
+        if (options.upkeep === true) {
+          upkeep = yield* inInit(
+            object(
+              UPKEEP_CLASS,
+              upkeepObject(
+                net,
+                random,
+                (ref) => {
+                  const entry = entryOf(ref);
+                  // A saga's runs: the engine declares their class, not the platform.
+                  const namespace = declared.get(entry?.name ?? "") ?? bound(ref.source);
+                  return namespace === undefined
+                    ? Effect.succeed(true)
+                    : callOnce<boolean>(namespace.getByName(ref.id).visit!());
+                },
+                () => upkeep!,
+              ),
+            ),
+          );
+        }
 
         // A deploy's backfill: the host starts each new consumer's run and waits.
         const deployBackfill =
@@ -4929,14 +5050,21 @@ export const makePlatform = <R>(
                   Effect.suspend(() => {
                     model = targets;
                     planOf = plansOfTarget;
-                    if (backfilled.length === 0) return Effect.void;
+                    if (backfilled.length === 0 && upkeep === undefined) return Effect.void;
                     // Where no deploy-time job runs, the first call starts each run (once).
                     // Each run's root is an object of its own: start them all at once.
                     news = Effect.suspend(() => {
                       const plans = plansOf(backfilled, planOf);
                       return Effect.forEach(
-                        backfilled.filter((target) => plans[target] !== undefined),
-                        (target) => net.run.begin(target, plans[target]!),
+                        [
+                          ...backfilled
+                            .filter((target) => plans[target] !== undefined)
+                            .map((target) => net.run.begin(target, plans[target]!)),
+                          ...(upkeep === undefined
+                            ? []
+                            : [callOnce<unknown>(upkeep.getByName("root").begin!())]),
+                        ],
+                        (begin) => begin,
                         { discard: true, concurrency: "unbounded" },
                       );
                     });

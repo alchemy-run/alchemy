@@ -524,7 +524,7 @@ const cloudflareHost = (
           });
         }),
       };
-      return makePlatform(host, { retention: retention ?? {} });
+      return makePlatform(host, { retention: retention ?? {}, upkeep: true });
     }),
   );
 

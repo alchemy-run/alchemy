@@ -163,7 +163,10 @@ export const layerDurableObjects = (
           objects.declare(cls, Effect.flatten(impl) as unknown as ObjectImpl) as never,
         state: DurableObjectState,
       });
-      return Layer.merge(makePlatform(host, { retention: options.retention ?? {} }), engine).pipe(
+      return Layer.merge(
+        makePlatform(host, { retention: options.retention ?? {}, upkeep: true }),
+        engine,
+      ).pipe(
         // The model's Layer needs it too.
         Layer.provideMerge(SecureRandom.layerWebCrypto),
       );
