@@ -5858,7 +5858,7 @@ fn wanted(ty: &Type) -> Option<String> {
         }
         Type::Bool => "a boolean".to_string(),
         Type::Null => "null".to_string(),
-        Type::Undef => "undefined".to_string(),
+        Type::Undef | Type::Absent => "undefined".to_string(),
         Type::Lit { value } => value.to_string(),
         Type::Decimal => "a BigDecimal".to_string(),
         Type::List { .. } => "a list".to_string(),
@@ -5879,7 +5879,7 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
         (Type::String { .. }, _) => false,
         (Type::Bool, value) => matches!(value, Value::Bool(_)),
         (Type::Null, value) => matches!(value, Value::Null),
-        (Type::Undef, value) => matches!(value, Value::Undef),
+        (Type::Undef | Type::Absent, value) => matches!(value, Value::Undef),
         (Type::Lit { value: wanted }, value) => match (wanted, value) {
             (serde_json::Value::String(wanted), Value::Str(held)) => **wanted == **held,
             (serde_json::Value::Number(wanted), Value::Num(held)) => wanted.as_f64() == Some(*held),

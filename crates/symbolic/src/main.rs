@@ -123,6 +123,9 @@ fn run() {
         .filter(|check| check.lifted.is_none() && !check.helper)
         .count();
     // Which views what comes first makes a difference to: a proof and a search both ask.
+    // Whole numbers added in another order come to the same only while they are exact: which
+    // rules rest on that is found where the rest of what is taken of them is.
+    prove::LENIENT.store(!request.strict, std::sync::atomic::Ordering::Relaxed);
     model.unordered = prove::unordered(&model, &solver_of_request(&request));
     model.telling = prove::telling(&model, &solver_of_request(&request));
     // What a proof settles is settled for every model, not only the ones reached: it is
@@ -212,6 +215,9 @@ fn run() {
             let kept = prove::hold();
             prove::forget();
             prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
+            let (unordered, told) = (model.unordered.clone(), model.telling.clone());
+            model.unordered = prove::unordered(&model, &solver);
+            model.telling = prove::telling(&model, &solver);
             // Less is taken for granted here, so nothing is proved that was not before: what
             // was not is left untried, and so is what the solver gave up on.
             let untried = (0..model.checks.len())
@@ -223,6 +229,7 @@ fn run() {
             let mut sure = vec![false; first + declared];
             assumed = prove::assumed(&model, &solver, &found.0, None);
             placed(&model, found, &mut sure);
+            (model.unordered, model.telling) = (unordered, told);
             let loose = prove::loose();
             prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
             prove::give_back(&kept);
@@ -483,6 +490,15 @@ fn run() {
                 rule.standing = "broken";
                 rule.trace = found.trace.clone();
                 rule.fault = found.fault.clone();
+                // One proved only while whole numbers stay exact is not wrong for being false
+                // past that: what is found is where it stops being so.
+                let large = found
+                    .fault
+                    .as_ref()
+                    .is_some_and(|fault| !prove::small_fault(fault));
+                if given.get(at).copied().unwrap_or(false) && large {
+                    continue;
+                }
                 refuted.push(format!(
                     "{} was proved, and a search breaks it: the proof is wrong. That is a fault of the engine: report it, and change nothing in the model for it",
                     rule.name

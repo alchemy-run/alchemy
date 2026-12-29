@@ -691,7 +691,8 @@ interface Writer {
 /** What a schema says a value is, as far as the engine's proofs read it. */
 type Type =
   /** `decimal` is a `BigDecimal`: a proof reads it as the exact number it is, and its scale. */
-  | { readonly t: "bool" | "null" | "undef" | "decimal" | "any" }
+  /** `absent` is a field that may not be there, which is not one that holds `undefined`. */
+  | { readonly t: "bool" | "null" | "undef" | "absent" | "decimal" | "any" }
   /** A text, and how long its schema holds it to be, as `text.length` counts it. */
   | { readonly t: "string"; readonly min?: number; readonly max?: number }
   /** A list: `of` is what each thing in it is, or anything where its places differ. */
@@ -859,7 +860,7 @@ const typeOf = (ast: unknown): Type => {
                     property.type.context?.isOptional === true
                       ? {
                           t: "union" as const,
-                          of: [{ t: "undef" as const }, typeOf(property.type)],
+                          of: [{ t: "absent" as const }, typeOf(property.type)],
                         }
                       : typeOf(property.type),
                   ],

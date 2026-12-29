@@ -57,6 +57,14 @@ const FOLLOWED: &[(&[&str], &str)] = &[
         "say it of every item, `list.every((item) => …)`, or keep that item in a field of its own as each event is recorded",
     ),
     (
+        &["numbers that may not be whole", "a product of so many numbers"],
+        "keep it in whole numbers, as cents are, with `Schema.Int`, or in a `BigDecimal`: both are added up and multiplied exactly",
+    ),
+    (
+        &["reads the place of an item"],
+        "take the item alone: `(item) => …`, and keep its place in a field of the item where the rule goes by it",
+    ),
+    (
         &[
             ".findIndex(…)",
             ".findLastIndex(…)",
