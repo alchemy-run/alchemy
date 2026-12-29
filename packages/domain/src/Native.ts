@@ -1569,7 +1569,7 @@ const run = (
             reason:
               program === undefined
                 ? `the engine has no program for ${process.platform}-${process.arch}: build one with \`cargo build --release\` in crates/ of github.com/alchemy-run/alchemy, and name it in SYMBOLIC_BINARY`
-                : `${program} is not there: the engine's program`,
+                : `${program} is not there: it is the engine's program, which SYMBOLIC_BINARY or \`binary\` names. Leave both out to use the one that is installed`,
           }),
         ),
       );
@@ -1582,7 +1582,13 @@ const run = (
     child.on("close", () => {
       const line = out.trim().split("\n").at(-1) ?? "";
       if (!line.startsWith("{"))
-        return resume(Effect.fail(new NativeError({ reason: err.trim() || "it gave no report" })));
+        return resume(
+          Effect.fail(
+            new NativeError({
+              reason: `the engine stopped before it gave a report. That is a fault of the engine: report it, and change nothing in the model for it${err.trim() === "" ? "" : `\n${err.trim()}`}`,
+            }),
+          ),
+        );
       const parsed = JSON.parse(line) as Report | { readonly failed: string };
       resume(
         "failed" in parsed

@@ -1150,7 +1150,10 @@ fn field(program: &Program, obj: &Obj, name: &str) -> Value {
 /// A command as a request describes it: its class, and the values to try for each field.
 fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Result<Command, String> {
     let Some(class) = program.names.find(&command.name) else {
-        return Err(format!("{source} declares no command {}", command.name));
+        return Err(format!(
+            "{source} declares no command {}: export its class from there, or from a file it imports",
+            command.name
+        ));
     };
     let Some(declared) = program
         .module
@@ -1488,11 +1491,16 @@ impl Model {
                 .find(name)
                 .and_then(|sym| program.module.classes.get(&sym));
             let Some(expr) = class.and_then(|declared| declared.definition.as_ref()) else {
-                return Err(format!("{} declares no {name}", request.source));
+                return Err(format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ));
             };
             // Only what an engine runs is built: a schema is declared with much it never reads.
             let Expr::Object(fields) = expr else {
-                return Err(format!("{name} is declared with something that is no object"));
+                return Err(format!(
+                    "{name} is declared with something that is no object: write its definition where it is declared, `{{ … }}`"
+                ));
             };
             let read = |key: Sym| {
                 matches!(
@@ -1550,7 +1558,7 @@ impl Model {
             let defined = definition(&requested.name)?;
             let Value::Obj(evolve) = field(&program, &defined, "evolve") else {
                 return Err(format!(
-                    "{} has no evolve written where it is declared",
+                    "{} has no evolve written where it is declared: write `evolve: {{ … }}` in its definition, with a function for each event",
                     requested.name
                 ));
             };
@@ -1609,7 +1617,10 @@ impl Model {
                 .find(name)
                 .and_then(|sym| program.module.layers.get(&sym))
             else {
-                return Err(format!("{} has no {name}.toLayer(...)", request.source));
+                return Err(format!(
+                    "{} has no {name}.toLayer(...): write its handler as one, in the file `source` names or one it imports",
+                    request.source
+                ));
             };
             let built = program
                 .eval(layer, &Env::default(), &mut None)
@@ -1635,7 +1646,10 @@ impl Model {
                 program
                     .names
                     .find(name)
-                    .ok_or_else(|| format!("{} declares no {name}", request.source))
+                    .ok_or_else(|| format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ))
             };
             let name = sym(&requested.name)?;
             let mut handler = handler(&requested.name);
@@ -1696,7 +1710,10 @@ impl Model {
         let mut left: Vec<String> = Vec::new();
         for name in &request.sagas {
             let Some(sym) = program.names.find(name) else {
-                return Err(format!("{} declares no {name}", request.source));
+                return Err(format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ));
             };
             // A saga nothing in the model starts is one an operator starts.
             let started = program
@@ -1740,7 +1757,10 @@ impl Model {
             program
                 .names
                 .find(name)
-                .ok_or_else(|| format!("{} declares no {name}", request.source))
+                .ok_or_else(|| format!(
+                    "{} declares no {name}: pass the file that declares it as `source`, and export it from there",
+                    request.source
+                ))
         };
         let mut decisions = Vec::new();
         for requested in &request.decisions {

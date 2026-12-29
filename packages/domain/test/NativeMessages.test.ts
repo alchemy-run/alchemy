@@ -451,3 +451,31 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
+
+it.effect(
+  "a model that can not be read says what is missing, and where to write it",
+  () =>
+    Effect.gen(function* () {
+      const whole = purse("(_, { amount }) => [new Spent({ amount })]");
+      const file = written("Whole", whole);
+      const module = (yield* Effect.promise(() => import(file.pathname))) as Module;
+      const failed = (source: URL, options: object = {}) =>
+        Native.check(module.Purses, {
+          source,
+          apis: [module.PursesApi],
+          cache: false,
+          ...options,
+        } as never).pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+        );
+      const elsewhere = written("Elsewhere", "export const nothing = 1;");
+      expect(yield* failed(elsewhere)).toMatch(/Elsewhere.* declares no \w+: pass the file/);
+      const bare = written("Bare", whole.replace(/ {2}evolve: \{[\s\S]*?\n {2}\},\n/, ""));
+      expect(yield* failed(bare)).toContain("write `evolve: { … }` in its definition");
+      expect(yield* failed(file, { binary: "/nowhere/symbolic" })).toContain(
+        "Leave both out to use the one that is installed",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
