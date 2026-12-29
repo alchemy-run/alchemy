@@ -153,6 +153,7 @@ const runnerHost = Effect.gen(function* () {
 export const runExternal = (
   definitions: ReadonlyArray<{ readonly name: string; readonly value: unknown }>,
   programSource: string,
+  directory?: string,
 ): Promise<void> =>
   runProcess(
     "Effect Cluster runner",
@@ -161,8 +162,11 @@ export const runExternal = (
       const host = yield* runnerHost;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      // The program ships inside the runner; write it out to run it.
-      const programDir = yield* fs.makeTempDirectoryScoped({ prefix: "cluster-program-" });
+      // Node looks for node_modules above the program file, not in the runner's cwd.
+      const programDir = yield* fs.makeTempDirectoryScoped({
+        directory,
+        prefix: "cluster-program-",
+      });
       const programFile = path.join(programDir, "program.mjs");
       yield* fs.writeFileString(programFile, programSource);
       const programEnv = {
