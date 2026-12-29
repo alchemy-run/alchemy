@@ -673,6 +673,10 @@ struct Given {
     assumed: Vec<usize>,
     /// The relations taken as holding of any two instances, by their place among the model's.
     related: Vec<usize>,
+    /// The rules taken as holding after every event an instance ever recorded, and not only
+    /// after all that one command did, by the place of the aggregate. Nothing where not even
+    /// the schema is taken to hold there.
+    each: Vec<Option<Vec<usize>>>,
     /// Which pair of instances a relation is asked of this time through. Each pair brings an
     /// instance of its own to choose, so all of them at once would be more ways than are followed.
     focus: usize,
@@ -4419,7 +4423,7 @@ impl<'m> Run<'m> {
             return Ok(());
         }
         let mut after = before.clone();
-        for event in &events {
+        for (nth, event) in events.iter().enumerate() {
             let tag = match self.member(event, program.tag)? {
                 S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
                 _ => return Err(gave_up()),
@@ -4432,6 +4436,9 @@ impl<'m> Run<'m> {
                         0,
                     )
                     .map(|after| kept(aggregate.state.as_ref(), after, program))?;
+            }
+            if nth + 1 < events.len() {
+                self.between(aggregate, &before, &after, queries)?;
             }
         }
         // The state it leaves is one the schema allows: every proof here starts from one.
@@ -4512,6 +4519,107 @@ impl<'m> Run<'m> {
             self.relate(&[(aggregate.name, id, before, after)], queries)?;
         }
         Ok(())
+    }
+
+    /// What is taken as holding after every event of an aggregate, asked of a state between
+    /// two that were recorded together.
+    fn between(&mut self, aggregate: &Aggregate, before: &S, state: &S, queries: &mut Vec<Query>) -> P<()> {
+        let model = self.model;
+        let Some(rules) = self.each(aggregate.name) else {
+            return Ok(());
+        };
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
+        let state = self.left(aggregate.name, before, state.clone());
+        let fitted = self.fitted(aggregate.name, &state, state_type)?;
+        self.ask(each_schema(model, aggregate.name), fitted, queries);
+        self.exact(aggregate.name, before, &state, state_type, queries);
+        for at in rules {
+            self.ask_held(
+                each_rule(at),
+                &model.checks[at].rule,
+                vec![state.clone()],
+                queries,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The rules taken as holding after every event of an aggregate, where its schema is.
+    fn each(&self, aggregate: Sym) -> Option<Vec<usize>> {
+        let place = self
+            .model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate)?;
+        self.given.each.get(place)?.clone()
+    }
+
+    /// Whether a state an aggregate is left in is one its schema allows.
+    fn fitted(&mut self, aggregate: Sym, state: &S, ty: &Type) -> P<Truth> {
+        self.lax = loosed(self.model, aggregate);
+        let fitted = self.fitted_to(state, ty);
+        self.lax = false;
+        fitted
+    }
+
+    fn fitted_to(&mut self, value: &S, ty: &Type) -> P<Truth> {
+        Ok(match self.fits(value, ty)? {
+            Some(goals) if goals.is_empty() => Truth::Known(true),
+            Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
+            None => Truth::Known(false),
+        })
+    }
+
+    /// Take of an event a rewrite made what its schema says. An event is held to it where it is
+    /// made: a rewrite that makes one of anything else throws, and changes nothing. This is not
+    /// taken of what a command records: a command that always throws is to be told of, and a
+    /// rule proved because it does would hide it.
+    fn take_made(&mut self, aggregate: &Aggregate, event: &S) {
+        let class = match event {
+            S::Obj(obj) => obj.class,
+            S::Val(Value::Obj(obj)) => obj.class,
+            _ => None,
+        };
+        let shape = class.and_then(|class| aggregate.events.iter().find(|(of, ..)| *of == class));
+        let Some((_, _, shape)) = shape else { return };
+        // A field left out may be one its class has a value of its own for.
+        if let Type::Struct { fields, .. } = shape {
+            let whole = fields.keys().all(|name| {
+                self.member(event, self.program.names.met(name))
+                    .is_ok_and(|field| !matches!(field, S::Val(Value::Undef)))
+            });
+            if !whole {
+                return;
+            }
+        }
+        match self.fitted_to(event, shape) {
+            Ok(Truth::Term(term)) => self.path.push(term),
+            Ok(Truth::Known(false)) => self.path.push("false".to_string()),
+            Ok(Truth::Known(true)) | Err(_) => {}
+        }
+    }
+
+    /// Take something to hold on this way: whether it can.
+    fn take(&mut self, held: Truth) -> bool {
+        match held {
+            Truth::Known(known) => known,
+            Truth::Term(term) => {
+                self.path.push(term);
+                true
+            }
+        }
+    }
+
+    /// Take these rules to hold of a state: whether they can.
+    fn take_rules(&mut self, rules: &[usize], state: &S) -> P<bool> {
+        for at in rules {
+            let held = self.held_before(&self.model.checks[*at].rule, vec![state.clone()])?;
+            let held = self.truth(&held);
+            if !self.take(held) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// One instance as a relation is given it.
@@ -7649,7 +7757,15 @@ impl Run<'_> {
                 world
             }
             (Some((by, false, fields)), _) => {
-                let after = self.replaced(&before, state_type, fields)?;
+                // Whatever wrote it, a state is one the rules proved of the aggregate allow.
+                let trusted = trusted && !loosed(model, aggregate.name);
+                let after = self.replaced(&before, state_type, fields, trusted)?;
+                if trusted {
+                    let proved = self.given.assumed.clone();
+                    if !self.assumed_of(aggregate.name, &after, &proved)? {
+                        return Ok(());
+                    }
+                }
                 self.rewritten = Some(by);
                 let world = self.world(&[(aggregate.name, id, Some(after), true, Vec::new())], &[""]);
                 self.rewritten = None;
@@ -11834,8 +11950,9 @@ impl Run<'_> {
         })
     }
 
-    /// A state with these of its fields made anything their schema's kind allows.
-    fn replaced(&mut self, state: &S, state_type: &Type, changed: &[Sym]) -> P<S> {
+    /// A state with these of its fields made anything: anything their schema allows where
+    /// what is left is known to be held to it, and anything of their kind where it is not.
+    fn replaced(&mut self, state: &S, state_type: &Type, changed: &[Sym], checked: bool) -> P<S> {
         let program = self.program;
         let known = shape(program, state_type, state).ok_or_else(gave_up)?;
         let mut fields = self.fields(state).ok_or_else(gave_up)?;
@@ -11844,10 +11961,201 @@ impl Run<'_> {
                 continue;
             }
             let ty = known.get(program.names.text(*key)).ok_or_else(gave_up)?;
-            // What a rewrite leaves was held against nothing: only its kind is known.
-            *value = self.any(ty, "rewritten", false)?;
+            *value = self.any(ty, "rewritten", checked)?;
         }
         Ok(S::Obj(Arc::new(SObj { class: None, fields })))
+    }
+
+    /// Any event of this class an instance could have recorded.
+    fn recorded(&mut self, event: &(Sym, Sym, Type)) -> P<S> {
+        let (class, _, ty) = event;
+        let given = self.any(ty, "event", true)?;
+        self.construct(*class, Some(given))
+    }
+
+    /// The time an event was recorded at: a rewrite leaves it as it was.
+    fn recorded_at(&mut self) -> S {
+        let now = self.name("at");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        S::Obj(Arc::new(SObj {
+            class: Some(self.program.given),
+            fields: vec![(self.program.names.met("at"), moment(self.program, now))],
+        }))
+    }
+
+    /// What a rewrite makes of an event: nothing where it is removed.
+    fn recast(&mut self, rewrite: &crate::model::Rewrite, tag: Sym, was: &S) -> P<Option<S>> {
+        let handler = match rewrite.handlers.get(tag) {
+            None | Some(Value::Undef) => return Ok(Some(was.clone())),
+            Some(handler) => handler,
+        };
+        // The envelope is not something a proof has: a handler that takes it is not run.
+        if matches!(handler, Value::Fn(closure) if closure.function.params.len() > 2) {
+            return Err(gave_up());
+        }
+        let input = match &rewrite.input {
+            Some(input) => self.outside(input, "input")?,
+            None => S::Val(Value::Undef),
+        };
+        match self.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)? {
+            S::Val(Value::Null) => Ok(None),
+            S::Val(Value::Undef) => Err(gave_up()),
+            event => Ok(Some(event)),
+        }
+    }
+
+    /// The state one event leaves of another.
+    fn evolved(&mut self, aggregate: &Aggregate, state: S, event: &S, clock: &S) -> P<S> {
+        let program = self.program;
+        let tag = match self.member(event, program.tag)? {
+            S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or_else(gave_up)?,
+            _ => return Err(gave_up()),
+        };
+        match aggregate.evolve.get(tag) {
+            Some(evolve) => self
+                .call(
+                    &S::Val(evolve.clone()),
+                    vec![state, event.clone(), clock.clone()],
+                    0,
+                )
+                .map(|after| kept(aggregate.state.as_ref(), after, program)),
+            None => Ok(state),
+        }
+    }
+
+    /// The state a rewrite left where another was, as far as `beside` is known to hold of the
+    /// two. Nothing where there can be no such state.
+    fn left_beside(&mut self, aggregate: &Aggregate, was: &S, beside: &Beside) -> P<Option<S>> {
+        let rules = self.each(aggregate.name);
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
+        let is = self.replaced(was, state_type, &beside.fields, rules.is_some())?;
+        let Some(rules) = rules else {
+            return Ok(Some(is));
+        };
+        let is = self.left(aggregate.name, was, is);
+        for (path, least) in &beside.measures {
+            let held = self.measured(path, *least, was, &is);
+            if !self.take(held) {
+                return Ok(None);
+            }
+        }
+        Ok(self.take_rules(&rules, &is)?.then_some(is))
+    }
+
+    /// Whether what is at this place of one state is at least, or at most, what is there in
+    /// another. Where neither holds anything to measure there, it is.
+    fn measured(&self, path: &[Sym], least: bool, was: &S, is: &S) -> Truth {
+        let at = |state: &S| {
+            path.iter()
+                .try_fold(state.clone(), |inner, key| self.member(&inner, *key))
+                .unwrap_or(S::Val(Value::Undef))
+        };
+        let (was, is) = (at(was), at(is));
+        let operator = if least { ">=" } else { "<=" };
+        match (self.numeric(&was), self.numeric(&is)) {
+            (Some((was, whole)), Some((is, other))) => {
+                return Truth::Term(against(operator, (&is, other), (&was, whole)));
+            }
+            (None, None) => {}
+            _ => return Truth::Known(false),
+        }
+        match (self.bigint(&was), self.bigint(&is)) {
+            (Some(was), Some(is)) => return Truth::Term(format!("({operator} {is} {was})")),
+            (None, None) => {}
+            _ => return Truth::Known(false),
+        }
+        let truth = |value: &S| match value {
+            S::Bool(term) => Some(term.clone()),
+            S::Val(Value::Bool(known)) => Some(known.to_string()),
+            _ => None,
+        };
+        match (truth(&was), truth(&is)) {
+            (Some(was), Some(is)) if least => Truth::Term(format!("(=> {was} {is})")),
+            (Some(was), Some(is)) => Truth::Term(format!("(=> {is} {was})")),
+            (None, None) => Truth::Known(true),
+            _ => Truth::Known(false),
+        }
+    }
+
+    /// One way through one event of anything an instance ever recorded, beside what a rewrite
+    /// makes of it: asks whether what holds of the two states before does after.
+    ///
+    /// Nothing is taken of the event but what its schema says, and that the state it left was
+    /// one the rules allow. Which command recorded it, and what it found, is not: a rewrite of
+    /// what another rewrite left is of events no command decided on.
+    fn replayed(
+        &mut self,
+        aggregate: &Aggregate,
+        rewrite: &crate::model::Rewrite,
+        event: &(Sym, Sym, Type),
+        nth: usize,
+        beside: &Beside,
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let model = self.model;
+        let program = self.program;
+        let rules = self.each(aggregate.name).ok_or_else(gave_up)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
+        self.fold = true;
+        let was = self.any(state_type, "state", true)?;
+        let was = self.found(aggregate.name, was);
+        if !self.take_rules(&rules, &was)? {
+            return Ok(());
+        }
+        let Some(is) = self.left_beside(aggregate, &was, beside)? else {
+            return Ok(());
+        };
+        let recorded = self.recorded(event)?;
+        let recast = self.recast(rewrite, event.1, &recorded)?;
+        // One made some other way than by its class was held against no schema.
+        let made = match &recast {
+            None => true,
+            Some(S::Obj(obj)) => obj.class.is_some_and(|class| program.kind(class) == Kind::Event),
+            Some(S::Val(Value::Obj(obj))) => {
+                obj.class.is_some_and(|class| program.kind(class) == Kind::Event)
+            }
+            Some(_) => false,
+        };
+        if !made {
+            return Err(gave_up());
+        }
+        if let Some(event) = &recast {
+            self.take_made(aggregate, event);
+        }
+        let clock = self.recorded_at();
+        let then = self.evolved(aggregate, was.clone(), &recorded, &clock)?;
+        let then = self.left(aggregate.name, &was, then);
+        // What was recorded left a state that was allowed.
+        let fitted = self.fitted(aggregate.name, &then, state_type)?;
+        if !self.take(fitted) || !self.take_rules(&rules, &then)? {
+            return Ok(());
+        }
+        let now = match &recast {
+            None => is.clone(),
+            Some(event) => {
+                let now = self.evolved(aggregate, is.clone(), event, &clock)?;
+                self.left(aggregate.name, &is, now)
+            }
+        };
+        let fitted = self.fitted(aggregate.name, &now, state_type)?;
+        self.ask(each_schema(model, aggregate.name), fitted, queries);
+        // A field the rewrite leaves as it was holds what was recorded, which was asked about
+        // where it was recorded.
+        let touched = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: (self.fields(&now).ok_or_else(gave_up)?.into_iter())
+                .filter(|(key, _)| beside.fields.contains(key))
+                .collect(),
+        }));
+        self.exact(aggregate.name, &is, &touched, state_type, queries);
+        for (at, (path, least)) in beside.measures.iter().enumerate() {
+            let held = self.measured(path, *least, &then, &now);
+            self.ask(beside_of(nth, at), held, queries);
+        }
+        for at in rules {
+            self.ask_held(each_rule(at), &model.checks[at].rule, vec![now.clone()], queries)?;
+        }
+        Ok(())
     }
 
     /// One way through one event with a rewrite applied to it, beside the same event as it
@@ -11862,53 +12170,18 @@ impl Run<'_> {
         queries: &mut Vec<Query>,
     ) -> P<()> {
         let program = self.program;
-        let names = &program.names;
         let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
-        let (class, tag, ty) = event;
+        let (_, tag, _) = event;
         let recorded = self.any(state_type, "state", false)?;
-        let rewritten = self.replaced(&recorded, state_type, changed)?;
-        let given = self.any(ty, "event", true)?;
-        let was = self.construct(*class, Some(given))?;
-        let now = self.name("at");
-        self.declared.push(format!("(declare-const {now} Int)"));
-        let clock = || {
-            S::Obj(Arc::new(SObj {
-                class: Some(program.given),
-                fields: vec![(names.met("at"), moment(program, now.clone()))],
-            }))
-        };
-        let is = match rewrite.handlers.get(*tag) {
-            None | Some(Value::Undef) => was.clone(),
-            Some(handler) => {
-                // The envelope is not something a proof has: a handler that takes it is not run.
-                if matches!(handler, Value::Fn(closure) if closure.function.params.len() > 2) {
-                    return Err(gave_up());
-                }
-                let input = match &rewrite.input {
-                    Some(input) => self.outside(input, "input")?,
-                    None => S::Val(Value::Undef),
-                };
-                self.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)?
-            }
-        };
-        let evolved = |run: &mut Self, state: S, event: &S| -> P<S> {
-            let tag = match run.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
-                _ => return Err(gave_up()),
-            };
-            match aggregate.evolve.get(tag) {
-                Some(evolve) => run
-                    .call(&S::Val(evolve.clone()), vec![state, event.clone(), clock()], 0)
-                    .map(|after| kept(aggregate.state.as_ref(), after, program)),
-                None => Ok(state),
-            }
-        };
-        let before = evolved(self, recorded, &was)?;
+        let rewritten = self.replaced(&recorded, state_type, changed, false)?;
+        let was = self.recorded(event)?;
+        let is = self.recast(rewrite, *tag, &was)?;
+        let clock = self.recorded_at();
+        let before = self.evolved(aggregate, recorded, &was, &clock)?;
         let after = match &is {
             // The event is removed: the state is as if it never was.
-            S::Val(Value::Null) => rewritten,
-            S::Val(Value::Undef) => return Err(gave_up()),
-            event => evolved(self, rewritten, event)?,
+            None => rewritten,
+            Some(event) => self.evolved(aggregate, rewritten, event, &clock)?,
         };
         let kind = self.same(
             &self.member(&before, program.tag)?,
@@ -11960,7 +12233,7 @@ impl Run<'_> {
         let now = self.name("at");
         self.declared.push(format!("(declare-const {now} Int)"));
         let mut after = S::Val(aggregate.initial.clone());
-        for event in &events {
+        for (nth, event) in events.iter().enumerate() {
             let tag = match self.member(event, program.tag)? {
                 S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
                 _ => return Err(gave_up()),
@@ -11973,6 +12246,9 @@ impl Run<'_> {
                 after = self
                     .call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)
                     .map(|after| kept(aggregate.state.as_ref(), after, program))?;
+            }
+            if nth + 1 < events.len() {
+                self.between(aggregate, &before, &after, queries)?;
             }
         }
         let after = self.left(aggregate.name, &before, after);
@@ -12017,8 +12293,7 @@ impl Run<'_> {
     fn rewritten(
         &mut self,
         aggregate: &Aggregate,
-        delete: bool,
-        changed: &[Sym],
+        beside: Option<&Beside>,
         assumed: &[usize],
         queries: &mut Vec<Query>,
     ) -> P<()> {
@@ -12035,22 +12310,20 @@ impl Run<'_> {
             }
         }
         // Removed, an instance is where every instance starts.
-        let after = if delete {
-            S::Val(aggregate.initial.clone())
-        } else {
-            self.replaced(&before, state_type, changed)?
+        let after = match beside {
+            None => S::Val(aggregate.initial.clone()),
+            Some(beside) => match self.left_beside(aggregate, &before, beside)? {
+                Some(after) => after,
+                None => return Ok(()),
+            },
         };
         let after = self.left(aggregate.name, &before, after);
-        self.lax = loosed(self.model, aggregate.name);
-        let fitted = self.fits(&after, state_type);
-        self.lax = false;
-        let fitted = match fitted? {
-            Some(goals) if goals.is_empty() => Truth::Known(true),
-            Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
-            None => Truth::Known(false),
-        };
+        let fitted = self.fitted(aggregate.name, &after, state_type)?;
         self.ask(schema_of(model, aggregate.name), fitted, queries);
-        self.exact(aggregate.name, &before, &after, state_type, queries);
+        // Followed event by event, how far each takes a whole number was asked there.
+        if beside.is_none() || self.each(aggregate.name).is_none() {
+            self.exact(aggregate.name, &before, &after, state_type, queries);
+        }
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![after.clone()])?;
             let held = self.truth(&held);
@@ -12058,6 +12331,71 @@ impl Run<'_> {
         }
         self.written(aggregate, before, after, queries)
     }
+}
+
+/// What a rewrite leaves of a state, beside the state it was: the fields it can leave other
+/// than they were, and of what can be measured in those, what is at least what it was
+/// (`true`) or at most that.
+struct Beside {
+    /// The aggregate, and the rewrite, by their places among the model's.
+    of: usize,
+    rewrite: usize,
+    fields: Vec<Sym>,
+    measures: Vec<(Vec<Sym>, bool)>,
+}
+
+/// Everything in these fields of a state that can be measured against what it was, by the
+/// path to it, each both ways: which of them hold is found out by asking.
+fn measures(names: &Names, state: &Type, fields: &[Sym]) -> Vec<(Vec<Sym>, bool)> {
+    fn gather(
+        names: &Names,
+        ty: &Type,
+        only: Option<&[Sym]>,
+        at: &mut Vec<Sym>,
+        out: &mut Vec<(Vec<Sym>, bool)>,
+    ) {
+        match ty {
+            Type::Num { .. } | Type::Big { .. } | Type::Bool => {
+                for least in [true, false] {
+                    if !out.contains(&(at.clone(), least)) {
+                        out.push((at.clone(), least));
+                    }
+                }
+            }
+            Type::Struct { fields, .. } => {
+                for (key, inner) in fields {
+                    let key = names.met(key);
+                    if only.is_none_or(|only| only.contains(&key)) {
+                        at.push(key);
+                        gather(names, inner, None, at, out);
+                        at.pop();
+                    }
+                }
+            }
+            Type::Union { of } => {
+                for inner in of {
+                    gather(names, inner, only, at, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    gather(names, state, Some(fields), &mut Vec::new(), &mut out);
+    out
+}
+
+/// The places of what is asked of every event: that a rule holds after it, that the state is
+/// one the schema allows, and that a measure of what a rewrite leaves holds.
+fn each_rule(at: usize) -> usize {
+    usize::MAX / 32 + at
+}
+fn each_schema(model: &Model, aggregate: Sym) -> usize {
+    let place = model.aggregates.iter().position(|one| one.name == aggregate);
+    usize::MAX / 32 + GROWN + place.unwrap_or(0)
+}
+fn beside_of(nth: usize, at: usize) -> usize {
+    usize::MAX / 32 + (2 + nth) * GROWN + at
 }
 
 /// The fields of an aggregate's state a rewrite can leave other than they were.
@@ -12346,6 +12684,9 @@ impl Run<'_> {
                 after[slot] = self
                     .call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)
                     .map(|after| kept(defined.state.as_ref(), after, program))?;
+            }
+            if writer.is_some() {
+                self.between(defined, &before[slot], &after[slot].clone(), queries)?;
             }
         }
         if let Some((provable, assumed)) = writer {
@@ -14474,7 +14815,8 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
     });
     // What each rewrite can change of its aggregate's state. One that is not read, or not
     // followed, could leave anything.
-    let mut rewrites: Vec<(usize, bool, Vec<Sym>)> = Vec::new();
+    let mut removed: Vec<usize> = Vec::new();
+    let mut besides: Vec<Beside> = Vec::new();
     for unread in &model.unread_rewrites {
         if let Some(at) = place(*unread) {
             note(&format!(
@@ -14494,16 +14836,26 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             provable[at] = false;
         }
     }
-    for rewrite in &model.rewrites {
+    for (nth, rewrite) in model.rewrites.iter().enumerate() {
         let Some(at) = place(rewrite.of).filter(|at| provable[*at]) else {
             continue;
         };
         if rewrite.delete {
-            rewrites.push((at, true, Vec::new()));
+            removed.push(at);
             continue;
         }
         match changed(model, &model.aggregates[at], rewrite, solver) {
-            Ok(fields) => rewrites.push((at, false, fields)),
+            // One that leaves every state as it was leaves every rule holding.
+            Ok(fields) if fields.is_empty() => {}
+            Ok(fields) => besides.push(Beside {
+                of: at,
+                rewrite: nth,
+                measures: match &model.aggregates[at].state {
+                    Some(state) => measures(&model.program.names, state, &fields),
+                    None => Vec::new(),
+                },
+                fields,
+            }),
             Err(_) => {
                 note(&format!(
                     "{} is not followed",
@@ -14576,6 +14928,17 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             })
         })
         .collect();
+    // What holds after every event is asked only where a rewrite is followed event by event:
+    // every rule to begin with, and the ones some event does not keep are left out.
+    let mut each: Vec<Option<Vec<usize>>> = (0..model.aggregates.len())
+        .map(|at| {
+            besides.iter().any(|one| one.of == at).then(|| {
+                let of = model.aggregates[at].name;
+                let mine = assumed.iter().filter(|rule| model.checks[**rule].of == of);
+                mine.copied().collect()
+            })
+        })
+        .collect();
     loop {
         let mut queries = Vec::new();
         let mut changed = false;
@@ -14583,6 +14946,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             provable: provable.clone(),
             assumed: assumed.clone(),
             related: related.clone(),
+            each: each.clone(),
             focus: 0,
             solver: solver.to_string(),
             ..Given::default()
@@ -14619,6 +14983,8 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 .collect();
             match questions(model, aggregate, &given, &mine) {
                 Ok(more) => queries.extend(more),
+                // Asking about each event may be what is not followed: it is left out first.
+                Err(_) if each[at].take().is_some() => changed = true,
                 Err(_) => {
                     note(&format!(
                         "a command of {} is not run",
@@ -14650,8 +15016,41 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 }
             }
         }
-        for (at, delete, fields) in &rewrites {
-            if !provable[*at] || (!delete && fields.is_empty()) {
+        for (nth, beside) in besides.iter().enumerate() {
+            if !provable[beside.of] || each[beside.of].is_none() {
+                continue;
+            }
+            let aggregate = &model.aggregates[beside.of];
+            for event in &aggregate.events {
+                let mut more = Vec::new();
+                let ran = ways(model, &given, &mut more, |run, queries| {
+                    run.replayed(
+                        aggregate,
+                        &model.rewrites[beside.rewrite],
+                        event,
+                        nth,
+                        beside,
+                        queries,
+                    )
+                });
+                if ran.is_err() {
+                    note(&format!(
+                        "{} is not followed event by event",
+                        model.program.names.text(model.rewrites[beside.rewrite].name)
+                    ));
+                    each[beside.of] = None;
+                    changed = true;
+                    break;
+                }
+                queries.extend(more);
+            }
+        }
+        let wrote = removed
+            .iter()
+            .map(|at| (at, None))
+            .chain(besides.iter().map(|beside| (&beside.of, Some(beside))));
+        for (at, beside) in wrote {
+            if !provable[*at] {
                 continue;
             }
             let aggregate = &model.aggregates[*at];
@@ -14662,10 +15061,11 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 .collect();
             let mut more = Vec::new();
             let ran = ways(model, &given, &mut more, |run, queries| {
-                run.rewritten(aggregate, *delete, fields, &mine, queries)
+                run.rewritten(aggregate, beside, &mine, queries)
             });
             match ran {
                 Ok(()) => queries.extend(more),
+                Err(_) if each[*at].take().is_some() => changed = true,
                 Err(_) => {
                     why(
                         Whom::Aggregate(*at),
@@ -14698,6 +15098,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             });
             match ran {
                 Ok(()) => queries.extend(more),
+                Err(_) if each[at].take().is_some() => changed = true,
                 Err(_) => {
                     note(&format!(
                         "a compaction of {} is not run",
@@ -14733,6 +15134,12 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             });
             match ran {
                 Ok(()) => queries.extend(more),
+                Err(_) if reads.iter().any(|at| each[*at].is_some()) => {
+                    for at in reads {
+                        each[at] = None;
+                    }
+                    changed = true;
+                }
                 // A writer that is not run could leave anything.
                 Err(_) => {
                     note(&format!("{} is not run", model.program.names.text(decision.name)));
@@ -14824,9 +15231,32 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     changed = true;
                 }
             }
+            for (at, aggregate) in model.aggregates.iter().enumerate() {
+                if each[at].is_some() && !kept(each_schema(model, aggregate.name)) {
+                    each[at] = None;
+                    changed = true;
+                }
+            }
+            for (nth, beside) in besides.iter_mut().enumerate() {
+                if each[beside.of].is_none() {
+                    continue;
+                }
+                let had = beside.measures.len();
+                let mut at = 0;
+                beside.measures.retain(|_| {
+                    at += 1;
+                    kept(beside_of(nth, at - 1))
+                });
+                changed |= beside.measures.len() != had;
+            }
             let before = assumed.len() + related.len();
             assumed.retain(|at| kept(*at));
             related.retain(|at| kept(relation_of(*at)));
+            for rules in each.iter_mut().flatten() {
+                let had = rules.len();
+                rules.retain(|at| assumed.contains(at) && kept(each_rule(*at)));
+                changed |= rules.len() != had;
+            }
             changed |= assumed.len() + related.len() != before;
             if !changed {
                 let taken = assumed.clone();

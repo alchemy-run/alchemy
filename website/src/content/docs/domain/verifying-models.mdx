@@ -314,11 +314,22 @@ Assumed
 
 **Checked** is what a rule gets when it is neither proved nor broken: it held in every model the search reached. The search stops when nothing new is left to reach, or at `limit`, and the report says which. A checked rule says why it isn't proved and what would change that: see [Refine the model from its report](#refine-the-model-from-its-report).
 
-**It did not run** names code the engine could not run: a handler written with something it has no model for, or a field read of `null`, which throws. The report says nothing of that code, so the verification fails on it. A rule it could not run is named there too, and is never reported as checked. What the options leave out on purpose, such as what an operator runs, is listed under **Assumed** instead. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
+**It did not run** names code the engine could not run: a handler written with something it has no model for, a field read of `null`, which throws, or an event made of values its schema refuses, which throws too. The report says nothing of that code, so the verification fails on it. A rule it could not run is named there too, and is never reported as checked. What the options leave out on purpose, such as what an operator runs, is listed under **Assumed** instead. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
 
 ### What a proof covers
 
-A rule an aggregate declares of itself is proved from any state its rules allow, through every command. A decision is one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. So is a rewrite: the engine finds which fields of the state it can change, and the aggregate's rules have to hold whatever those become. A compaction is a writer in the same way.
+A rule an aggregate declares of itself is proved from any state its rules allow, through every command. A decision is one more writer of each aggregate it records on, and what it declares under `transitions` is proved too. A compaction is a writer in the same way.
+
+So is a rewrite. The proof replays any history beside the one the rewrite leaves, one event at a time:
+
+```typescript title="packages/domain/src/Coffer.history.ts"
+export class DoubleDeposits extends Domain.Rewrite("DoubleDeposits", {
+  of: Coffer,
+  events: { Deposited: (event) => new Deposited({ amount: event.amount * 2 }) },
+}) {}
+```
+
+After every event the doubled balance is at least the recorded one, and the recorded one was never below zero. So `NeverOverdrawn` is proved.
 
 A relation is proved across every command and decision that records on an aggregate it names, and across every rewrite and compaction where an operator can run one.
 

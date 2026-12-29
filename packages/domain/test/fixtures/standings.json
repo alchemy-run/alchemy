@@ -192,8 +192,11 @@
   "Emptied.Emptied": {
     "WhatIsKeptIsTheBalance": "checked (not-followed): the proof is not followed through DoubleDeposits: line 66, `.every(…)` is something only a search runs",
     "SomethingWasWithdrawn": "reached",
-    "Coffer.NeverOverdrawn": "checked (schema-not-kept): a step is not shown to leave a state its schema allows",
-    "Coffer.CountsItsDeposits": "checked (schema-not-kept): a step is not shown to leave a state its schema allows"
+    "Coffer.NeverOverdrawn": "proved, given exact-numbers",
+    "Coffer.CountsItsDeposits": "proved, given exact-numbers",
+    "taken for granted": [
+      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
+    ]
   },
   "Errand.Errands": {
     "NoErrandIsLeftAsked": "checked (not-inductive): Ask is not shown to keep it",
@@ -914,6 +917,30 @@
       "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so"
     ]
   },
+  "Rewritten.Lowered": {
+    "Tab.WithinTheLimit": "proved",
+    "Tab.OwesNoLessThanNothing": "broken",
+    "Tab.ChargesAreCounted": "proved",
+    "taken for granted": [
+      "no instance of Tab records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Rewritten.Unpaid": {
+    "Tab.WithinTheLimit": "broken",
+    "Tab.OwesNoLessThanNothing": "proved",
+    "Tab.ChargesAreCounted": "proved",
+    "taken for granted": [
+      "no instance of Tab records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Rewritten.Metered": {
+    "Meter.CountsUp": "proved, given exact-numbers",
+    "Meter.LateIsCounted": "proved, given exact-numbers",
+    "models reached": 1,
+    "taken for granted": [
+      "the whole numbers Meter holds stay ones JavaScript holds exactly, none past 9007199254740991: Count is not shown to keep them so"
+    ]
+  },
   "Rope.Ropes": {
     "AnEarlySlackIsNeverPulledTaut": "broken",
     "models reached": 321
@@ -966,7 +993,10 @@
     "AHoldingSaysTheBalance": "checked (not-followed): the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
     "ReservesAreTheBalances": "checked (not-followed): the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
     "Coffer.NeverOverdrawn": "broken",
-    "Coffer.CountsItsDeposits": "checked (schema-not-kept): a step is not shown to leave a state its schema allows"
+    "Coffer.CountsItsDeposits": "proved, given exact-numbers",
+    "taken for granted": [
+      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
+    ]
   },
   "Scale.Scale": {
     "ThePansHoldWhatWasLoaded": "proved, given exact-numbers",
@@ -1083,7 +1113,11 @@
   },
   "Strongroom.Burgled": {
     "Coffer.NeverOverdrawn": "broken",
-    "Coffer.CountsItsDeposits": "checked (schema-not-kept): a step is not shown to leave a state its schema allows"
+    "Coffer.CountsItsDeposits": "proved, given exact-numbers",
+    "models reached": 226,
+    "taken for granted": [
+      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
+    ]
   },
   "Tab.Tabs": {
     "Tab.NeverNegative": "proved",

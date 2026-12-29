@@ -1404,7 +1404,19 @@ impl Model {
         names.of("aggregate");
         names.of("state");
         names.of("events");
-        let program = Program::new(names, module);
+        let mut program = Program::new(names, module);
+        for aggregate in &request.aggregates {
+            let events = aggregate.events.iter().map(|one| (&one.name, Some(&one.input)));
+            let commands = aggregate
+                .commands
+                .iter()
+                .map(|one| (&one.name, one.input.as_ref()));
+            for (name, shape) in events.chain(commands) {
+                if let (Some(class), Some(shape)) = (program.names.find(name), shape) {
+                    program.shapes.insert(class, shape.clone());
+                }
+            }
+        }
         let stopped = |stop: Stop, what: &str| match stop {
             Stop::Unread(unread) => program.place(&unread),
             _ => format!("{what} does not build"),
