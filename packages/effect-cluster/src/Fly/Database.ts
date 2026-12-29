@@ -70,20 +70,23 @@ export const Database = (id: string, props: DatabaseProps = {}) =>
         Providers
       >;
       const app = yield* Fly.App(`${id}App`, { network });
+      const passwordSecret = yield* Fly.Secret(`${id}PasswordSecret`, {
+        app,
+        name: "POSTGRES_PASSWORD",
+        value: password.text,
+      });
       const machine = yield* Fly.Machine(`${id}Postgres`, {
         app,
         region: props.region ?? "iad",
         image: props.image ?? "postgres:17-alpine",
         guest: props.guest ?? { cpus: 1, memoryMb: 1024 },
         mounts: [{ path: DATA, sizeGb: props.diskSize ?? 10 }],
-        env: password.text.pipe(
-          Output.map((text) => ({
-            POSTGRES_PASSWORD: Redacted.value(text),
-            POSTGRES_DB: "cluster",
-            // A fresh volume holds `lost+found`: keep the data below it.
-            PGDATA: `${DATA}/pgdata`,
-          })),
-        ) as unknown as Record<string, string>,
+        env: {
+          POSTGRES_DB: "cluster",
+          // A fresh volume holds `lost+found`: keep the data below it.
+          PGDATA: `${DATA}/pgdata`,
+        },
+        minSecretsVersion: passwordSecret.version,
         restart: { policy: "always" },
       });
       return {

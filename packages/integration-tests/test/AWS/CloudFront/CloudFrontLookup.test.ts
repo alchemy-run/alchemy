@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -158,7 +160,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-cache-policy", {
-            value: AWS.CloudFront.CachePolicy.lookup({ name }).cachePolicyId,
+            value: Redacted.make(AWS.CloudFront.CachePolicy.lookup({ name }).cachePolicyId),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -180,8 +182,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-cache-policy-consumer", {
-              value: AWS.CloudFront.CachePolicy.lookup({ cachePolicyId: attrs.cachePolicyId })
-                .cachePolicyId,
+              value: AWS.CloudFront.CachePolicy.lookup({
+                cachePolicyId: attrs.cachePolicyId,
+              }).cachePolicyId.pipe(Output.map(Redacted.make)),
             });
           }),
         ),

@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import { canonicalJson as canonical } from "../internal/Json.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
@@ -271,9 +272,7 @@ const toAttrs = (
 });
 
 const login = (value: DataControllerLogin | undefined) =>
-  value === undefined
-    ? undefined
-    : { username: value.username, password: Redacted.value(value.password) };
+  value === undefined ? undefined : { username: value.username, password: value.password };
 
 const loginDiffers = (
   next: DataControllerLogin | undefined,
@@ -289,7 +288,7 @@ const workspace = (value: DataControllerLogAnalyticsWorkspace | undefined) =>
     ? undefined
     : {
         workspaceId: value.workspaceId,
-        primaryKey: Redacted.value(value.primaryKey),
+        primaryKey: value.primaryKey,
       };
 
 const physicalName = (id: string) =>
@@ -313,7 +312,8 @@ export const DataControllerProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         (news.name !== undefined &&

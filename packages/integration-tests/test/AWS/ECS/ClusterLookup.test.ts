@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as ecs from "@distilled.cloud/aws/ecs";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -89,7 +90,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-cluster", {
-            value: AWS.ECS.Cluster.lookup({ clusterName: name }).clusterArn,
+            value: Redacted.make(AWS.ECS.Cluster.lookup({ clusterName: name }).clusterArn),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -111,7 +112,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-cluster-consumer", {
-              value: AWS.ECS.Cluster.lookup({ clusterName: attrs.clusterName }).clusterArn,
+              value: Redacted.make(
+                AWS.ECS.Cluster.lookup({ clusterName: attrs.clusterName }).clusterArn,
+              ),
             });
           }),
         ),

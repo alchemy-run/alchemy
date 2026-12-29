@@ -46,10 +46,14 @@ import { ServicePrincipal } from "./Entra/ServicePrincipal.ts";
  *   trusts the role's tokens from the AWS account's outbound identity
  *   federation issuer. The host gets a token with `sts:GetWebIdentityToken`;
  *   no secret is created;
- * - any other host (a Cloudflare Worker, a Fly Service, a GKE pod): Alchemy
- *   creates an Entra application, service principal, and client secret for
- *   it, assigns the roles to that service principal, and binds the secret
- *   into the host's env. Cloudflare Workers mint no identity tokens. A Fly
+ * - the host's platform issues OIDC tokens for an audience it declares at
+ *   deploy (a Cloudflare Worker's `oidc_token` binding): the same, with a
+ *   federated identity credential that trusts that host's tokens. The host
+ *   exchanges its token for Azure tokens; no secret is created;
+ * - any other host (a Fly Service, a GKE pod, a Worker under `alchemy
+ *   dev`): Alchemy creates an Entra application, service principal, and
+ *   client secret for it, assigns the roles to that service principal, and
+ *   binds the secret into the host's env. A Fly
  *   Machine's token names the Machine (`<org>:<app>:<machine>`), and a
  *   federated identity credential matches its subject exactly, so it can't
  *   trust every Machine of an App;
@@ -450,6 +454,28 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
         return;
       }
 
+      // The host's platform issues tokens for an audience it declares at
+      // deploy: a Cloudflare Worker adds an `oidc_token` binding. Entra
+      // verifies RS256 signatures only.
+      const oidc =
+        runtime.oidcAudience === undefined
+          ? undefined
+          : yield* runtime.oidcAudience({
+              name: "Azure",
+              audience: ENTRA_TOKEN_EXCHANGE_AUDIENCE,
+              alg: "RS256",
+            });
+      if (oidc !== undefined) {
+        yield* EntraFederatedIdentityCredential(`${id}Federation`, {
+          applicationObjectId: app.objectId,
+          issuer: oidc.issuer,
+          subject: oidc.subject,
+          description: `OIDC tokens of ${host.Type} ${host.LogicalId}`,
+        });
+        yield* runtime.set(FEDERATED_CLIENT_ID_ENV, app.appId);
+        return;
+      }
+
       const secret = yield* EntraApplicationPassword(`${id}Secret`, {
         applicationObjectId: app.objectId,
         displayName: "alchemy",
@@ -538,6 +564,8 @@ const awsWebIdentityToken = Effect.gen(function* () {
  * - in a bundle of a Google-service-account or AWS-role host that {@link Bind}
  *   federated: the host's Google ID token or IAM role token, exchanged at
  *   Microsoft Entra ID (`fromClientAssertion`);
+ * - on a host whose platform issues OIDC tokens (a Cloudflare Worker) that
+ *   {@link Bind} federated: its token, exchanged the same way;
  * - on a host {@link Bind} created a client secret for: that secret
  *   (`fromClientSecret`), read back from the runtime env;
  * - otherwise as-is (the deployer's credentials).
@@ -584,6 +612,26 @@ export const withCredentials: <Op>(operation: Effect.Effect<Op, never, any>) => 
         ),
       );
     }
+    // A host whose platform issues OIDC tokens (a Cloudflare Worker)
+    // exchanges one; `Bind` set the federated client on that path only.
+    const oidcClientId =
+      globalThis.__ALCHEMY_RUNTIME__ && runtime?.oidcToken !== undefined
+        ? yield* runtime.get<string>(FEDERATED_CLIENT_ID_ENV)
+        : undefined;
+    if (runtime?.oidcToken !== undefined && oidcClientId !== undefined) {
+      const credentials = yield* credentialsOf(
+        fromClientAssertion({
+          tenantId: (yield* runtime.get<string>(IDENTITY_ENV.tenantId)) ?? "",
+          clientId: oidcClientId,
+          assertion: runtime.oidcToken(ENTRA_TOKEN_EXCHANGE_AUDIENCE),
+        }),
+      );
+      return yield* (operation as Effect.Effect<Op>).pipe(
+        Effect.provide(
+          Layer.mergeAll(Layer.succeed(Credentials, credentials), FetchHttpClient.layer),
+        ),
+      );
+    }
     const clientId =
       globalThis.__ALCHEMY_RUNTIME__ && runtime !== undefined
         ? yield* runtime.get<string>(IDENTITY_ENV.clientId)
@@ -592,14 +640,12 @@ export const withCredentials: <Op>(operation: Effect.Effect<Op, never, any>) => 
       return yield* operation as Effect.Effect<Op>;
     }
     const tenantId = yield* runtime.get<string>(IDENTITY_ENV.tenantId);
-    const secret = yield* runtime.get<string | Redacted.Redacted<string>>(
-      IDENTITY_ENV.clientSecret,
-    );
+    const secret = yield* runtime.get<Redacted.Redacted<string>>(IDENTITY_ENV.clientSecret);
     const credentials = yield* credentialsOf(
       fromClientSecret({
         tenantId: tenantId ?? "",
         clientId,
-        clientSecret: Redacted.isRedacted(secret) ? secret : Redacted.make(secret ?? ""),
+        clientSecret: secret ?? Redacted.make(""),
         // Data-plane operations take no subscription.
         subscriptionId: "",
       }),

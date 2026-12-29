@@ -61,7 +61,6 @@
     "./Bigtable": "./src/Bigtable/index.ts",
     "./BillingBudgets": "./src/BillingBudgets/index.ts",
     "./BinaryAuthorization": "./src/BinaryAuthorization/index.ts",
-    "./BlockchainNodeEngine": "./src/BlockchainNodeEngine/index.ts",
     "./CertificateManager": "./src/CertificateManager/index.ts",
     "./CES": "./src/CES/index.ts",
     "./ChromeManagement": "./src/ChromeManagement/index.ts",
@@ -99,6 +98,7 @@
     "./DeploymentManager": "./src/DeploymentManager/index.ts",
     "./DeveloperConnect": "./src/DeveloperConnect/index.ts",
     "./Dialogflow": "./src/Dialogflow/index.ts",
+    "./Directory": "./src/Directory/index.ts",
     "./DiscoveryEngine": "./src/DiscoveryEngine/index.ts",
     "./DLP": "./src/DLP/index.ts",
     "./DNS": "./src/DNS/index.ts",
@@ -363,11 +363,6 @@
         "bun": "./src/BinaryAuthorization/index.ts",
         "default": "./lib/BinaryAuthorization/index.js"
       },
-      "./BlockchainNodeEngine": {
-        "types": "./lib/BlockchainNodeEngine/index.d.ts",
-        "bun": "./src/BlockchainNodeEngine/index.ts",
-        "default": "./lib/BlockchainNodeEngine/index.js"
-      },
       "./CertificateManager": {
         "types": "./lib/CertificateManager/index.d.ts",
         "bun": "./src/CertificateManager/index.ts",
@@ -552,6 +547,11 @@
         "types": "./lib/Dialogflow/index.d.ts",
         "bun": "./src/Dialogflow/index.ts",
         "default": "./lib/Dialogflow/index.js"
+      },
+      "./Directory": {
+        "types": "./lib/Directory/index.d.ts",
+        "bun": "./src/Directory/index.ts",
+        "default": "./lib/Directory/index.js"
       },
       "./DiscoveryEngine": {
         "types": "./lib/DiscoveryEngine/index.d.ts",
@@ -999,6 +999,7 @@
         "default": "./lib/Workstations/index.js"
       },
       "./Container/internal/*": null,
+      "./Storage/internal/*": null,
       "./internal/*": null,
       "./*/internal": null,
       "./*": {

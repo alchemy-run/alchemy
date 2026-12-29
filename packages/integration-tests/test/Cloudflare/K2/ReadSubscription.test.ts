@@ -4,7 +4,7 @@ import { makeK2LocalAuth } from "@alchemy.run/cloudflare/K2/K2Http";
 import { makeReadSubscriptionClient } from "@alchemy.run/cloudflare/K2/ReadSubscriptionHttp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import { Action } from "alchemy/Action";
 import { createHostRuntimeContext } from "alchemy/Runtime/Process";
 import { ServerHost } from "alchemy/Runtime/ServerHost";
@@ -235,7 +235,7 @@ test.provider(
         }),
       );
 
-      const subscriptions = yield* k2.listSubscriptions({ streamId: out.streamId });
+      const subscriptions = yield* k2.listDataConsumeSubscriptions({ streamId: out.streamId });
       expect(subscriptions.length).toEqual(1);
       expect(subscriptions[0]?.startAt.type).toEqual("earliest");
 

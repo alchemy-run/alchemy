@@ -34,9 +34,9 @@ import {
 import { ObjectTooLargeError, PackFormatError } from "./PackParser.ts";
 import {
   deflate,
-  inflate,
   inflateEntrySync,
   inflateExactSpan,
+  RESOLVED_ZLIB_LEVEL,
   type InflatedEntry,
 } from "./Zlib.ts";
 
@@ -104,6 +104,14 @@ export const scanPart = (
     /** Resolved content LRU budget for in-buffer delta bases. */
     readonly cacheBytes?: number | undefined;
     /**
+     * Bound on the bytes the in-buffer delta resolutions hand back (fresh
+     * zlib plus content): once spent, further deltas are reported
+     * unresolved for the caller to resolve in bounded batches. A small
+     * delta can rebuild a large object, so without it a 1 MiB chunk of
+     * 200-byte deltas against a 6 MiB file returns gigabytes (DESIGN §22.16).
+     */
+    readonly resolveBudget?: number | undefined;
+    /**
      * `buf` does NOT necessarily start at an entry boundary (a raw chunk of
      * a pack, DESIGN §22.9): find the first boundary with {@link findBoundary}
      * and scan from there. No boundary within the chunk ⇒ no entries.
@@ -154,6 +162,8 @@ export const scanPart = (
       cached += content.length;
     };
 
+    const resolveBudget = options.resolveBudget ?? Number.POSITIVE_INFINITY;
+    let resolvedBytes = 0;
     let pos = startAt;
     let count = 0;
     while (count < options.remaining && pos < buf.length) {
@@ -241,7 +251,12 @@ export const scanPart = (
         });
         remember(offset, oid, type, payload);
       } else {
-        const found = baseOffset !== undefined ? byOffset.get(baseOffset) : byOid.get(baseOid!);
+        const found =
+          resolvedBytes >= resolveBudget
+            ? undefined
+            : baseOffset !== undefined
+              ? byOffset.get(baseOffset)
+              : byOid.get(baseOid!);
         if (found === undefined) {
           unresolved.push({
             offset,
@@ -266,9 +281,10 @@ export const scanPart = (
             });
           }
           const oid = hashObjectSync(found.type, content);
-          const zdata = yield* deflate(content).pipe(
+          const zdata = yield* deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
             Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
           );
+          resolvedBytes += zdata.length + (found.type === 3 ? 0 : content.length);
           entries.push({
             oid,
             type: found.type,
@@ -487,7 +503,7 @@ export const hashBounds = (
         });
       }
       const oid = hashObjectSync(found.type, content);
-      const zdata = yield* deflate(content).pipe(
+      const zdata = yield* deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
         Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
       );
       entries.push({
@@ -592,87 +608,8 @@ export const findBoundary = (
   return undefined;
 };
 
-// ── delta resolution as a job (DESIGN §22.13) ──────────────────────────────
-
-/** One base a batch of delta jobs refers to: zlib bytes, or already-inflated content. */
+/** A delta base held in memory: zlib bytes, or already-inflated content. */
 export interface DeltaBase {
   readonly bytes: Uint8Array;
   readonly isContent: boolean;
 }
-
-/** One delta to apply: its base (by index into the batch's bases) and its zlib bytes. */
-export interface DeltaJob {
-  readonly id: number;
-  readonly type: ObjectType;
-  readonly base: number;
-  readonly delta: Uint8Array;
-}
-
-/** A resolved delta: the object's oid and a fresh deflate; content for non-blobs. */
-export interface DeltaResolved {
-  readonly id: number;
-  readonly oid: Oid;
-  readonly size: number;
-  readonly zdata: Uint8Array;
-  readonly content?: Uint8Array | undefined;
-}
-
-/**
- * Applies a batch of deltas whose bases the caller supplies — the work the
- * receiver would otherwise do itself for every delta whose base lies in
- * another chunk. Pure over its inputs, so a hasher isolate can run it.
- */
-export const resolveDeltas = (
-  bases: ReadonlyArray<DeltaBase>,
-  jobs: ReadonlyArray<DeltaJob>,
-  options: { readonly maxObjectSize: number },
-): Effect.Effect<Array<DeltaResolved>, PackFormatError | ObjectTooLargeError> =>
-  Effect.gen(function* () {
-    const inflated = new Map<number, Uint8Array>();
-    const baseContent = (index: number) =>
-      Effect.gen(function* () {
-        const cached = inflated.get(index);
-        if (cached !== undefined) return cached;
-        const base = bases[index];
-        if (base === undefined) {
-          return yield* PackFormatError.make({
-            reason: `delta base ${index} missing`,
-          });
-        }
-        const content = base.isContent
-          ? base.bytes
-          : yield* inflate(base.bytes).pipe(
-              Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
-            );
-        inflated.set(index, content);
-        return content;
-      });
-    const out: Array<DeltaResolved> = [];
-    for (const job of jobs) {
-      const base = yield* baseContent(job.base);
-      const delta = yield* inflate(job.delta).pipe(
-        Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
-      );
-      const content = yield* applyDelta(base, delta).pipe(
-        Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
-      );
-      if (content.length > options.maxObjectSize) {
-        return yield* ObjectTooLargeError.make({
-          size: content.length,
-          limit: options.maxObjectSize,
-        });
-      }
-      const oid = hashObjectSync(job.type, content);
-      const zdata = yield* deflate(content).pipe(
-        Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
-      );
-      out.push({
-        id: job.id,
-        oid,
-        size: content.length,
-        zdata,
-        content: job.type === 3 ? undefined : content,
-      });
-    }
-    return out;
-  });

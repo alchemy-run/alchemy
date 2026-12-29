@@ -126,7 +126,7 @@ export type DatabaseProps = {
    * Secret Manager, so the `"data-api"` transport stages it in a regional
    * secret for the duration of the deploy and deletes it afterwards.
    */
-  migrationsPassword?: string | Redacted.Redacted<string>;
+  migrationsPassword?: Redacted.Redacted<string>;
 };
 
 export type Database = Resource<

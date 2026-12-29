@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as certificatemanager from "@distilled.cloud/gcp/certificatemanager_v1";
 import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -94,7 +95,7 @@ test.provider(
           const certA = yield* GCP.CertificateManager.Certificate("TlsA", {
             location: "global",
             pemCertificate: CERT_A,
-            pemPrivateKey: KEY_A,
+            pemPrivateKey: Redacted.make(KEY_A),
           });
           const entry = yield* GCP.CertificateManager.CertificateMapEntry("Www", {
             certificateMap: map.name,
@@ -162,7 +163,7 @@ test.provider(
             certificateId: created.certA.certificateId,
             location: "global",
             pemCertificate: CERT_A,
-            pemPrivateKey: KEY_A,
+            pemPrivateKey: Redacted.make(KEY_A),
           });
           const entry = yield* GCP.CertificateManager.CertificateMapEntry("Www", {
             certificateMap: map.name,

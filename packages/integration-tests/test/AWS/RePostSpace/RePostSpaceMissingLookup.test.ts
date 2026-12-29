@@ -1,6 +1,7 @@
 import * as AWS from "@alchemy.run/aws";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { missingName } from "../../lookup.ts";
 import { expectAllMissing } from "../lookup.ts";
 
@@ -17,7 +18,7 @@ test.provider(
       yield* stack.destroy();
       const name = missingName(stack.stage);
       yield* expectAllMissing(stack, {
-        "missing-space": AWS.RePostSpace.Space.lookup({ name: name }).spaceId,
+        "missing-space": AWS.RePostSpace.Space.lookup({ name: Redacted.make(name) }).spaceId,
       });
     }),
   { tags, timeout: 180_000 },

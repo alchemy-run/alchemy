@@ -1,5 +1,6 @@
 import * as Docker from "@alchemy.run/docker";
 import { DockerEnvironment, dockerContextTarget } from "@alchemy.run/docker/Docker";
+import { makeContainerImageSource } from "@alchemy.run/docker/ImageSource";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { inMemoryState, State } from "alchemy/State";
@@ -11,7 +12,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import { authenticatedRegistry, scopedBuildx } from "./Runtime.ts";
+import { authenticatedRegistry, containerBuilder, localRegistry, scopedBuildx } from "./Runtime.ts";
 
 const { test } = Test.make({ providers: Docker.providers(), state: inMemoryState() });
 
@@ -592,9 +593,98 @@ describe(
               }),
             );
             expect(image.repoDigest).toContain(`${registry.host}/builder-app@sha256:`);
-          }),
+          }).pipe(
+            // The test's own scope closes later; without this the scratch
+            // `DOCKER_CONFIG` would leak into the tests that follow.
+            Effect.scoped,
+          ),
         // Mutates `process.env.DOCKER_CONFIG` / `DOCKER_HOST`.
         { exclusive: true, timeout: 180_000 },
+      );
+    }
+
+    // The resolver ECS, Kubernetes, Cloud Run and the other container
+    // platforms build and publish their images with. A builder outside the
+    // engine keeps what it builds out of the local image store, so nothing
+    // is there for a separate `docker push`.
+    for (const [login, authenticated] of [
+      ["the registry's credentials", true],
+      ["the machine's own Docker login", false],
+    ] as const) {
+      test.provider(
+        `the container image source publishes a docker-container build with ${login}`,
+        (stack) =>
+          Effect.gen(function* () {
+            const docker = yield* Docker.Docker;
+            const client = yield* HttpClient.HttpClient;
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const registry = authenticated
+              ? yield* authenticatedRegistry()
+              : yield* localRegistry();
+            const builder = yield* containerBuilder(
+              `alchemy-test-${stack.stage}-${authenticated ? "credentials" : "login"}`,
+            );
+            const root = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-image-source-" });
+            yield* fs.writeFileString(
+              path.join(root, "Dockerfile"),
+              "FROM scratch\nCOPY hello.txt /\n",
+            );
+            yield* fs.writeFileString(path.join(root, "hello.txt"), "hello\n");
+
+            const images = yield* makeContainerImageSource;
+            const image = yield* images
+              .resolve(
+                {
+                  id: "remote-builder",
+                  source: { context: root },
+                  bootstrap: () => "",
+                  session: { note: () => Effect.void },
+                },
+                {
+                  repositoryUri: Effect.succeed(`${registry.host}/remote-builder`),
+                  hasTag: () => Effect.succeed(false),
+                  credentials: Effect.succeed(authenticated ? registry.credentials : undefined),
+                },
+              )
+              .pipe(
+                Effect.provideService(DockerEnvironment, builder),
+                Effect.ensuring(
+                  docker.image.remove(`${registry.host}/remote-builder`, true).pipe(Effect.ignore),
+                ),
+              );
+
+            // Out-of-band: the tag is in the registry, as one image manifest
+            // rather than an index carrying a provenance attestation.
+            const manifest = yield* client
+              .execute(
+                HttpClientRequest.get(
+                  `http://${registry.host}/v2/remote-builder/manifests/${image.codeHash}`,
+                ).pipe(
+                  HttpClientRequest.basicAuth(
+                    registry.credentials.username,
+                    Redacted.value(registry.credentials.password),
+                  ),
+                  HttpClientRequest.setHeader(
+                    "accept",
+                    [
+                      "application/vnd.oci.image.index.v1+json",
+                      "application/vnd.oci.image.manifest.v1+json",
+                      "application/vnd.docker.distribution.manifest.list.v2+json",
+                      "application/vnd.docker.distribution.manifest.v2+json",
+                    ].join(", "),
+                  ),
+                ),
+              )
+              .pipe(
+                Effect.flatMap(HttpClientResponse.filterStatusOk),
+                Effect.flatMap((response) => response.json),
+              );
+            expect((manifest as { mediaType?: string }).mediaType).toMatch(
+              /^application\/vnd\.(oci\.image\.manifest\.v1|docker\.distribution\.manifest\.v2)\+json$/,
+            );
+          }),
+        { timeout: 180_000 },
       );
     }
   },

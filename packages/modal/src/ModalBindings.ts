@@ -212,7 +212,7 @@ const operationContext = Effect.gen(function* () {
   const runtime = yield* CurrentRuntimeContext;
   if (globalThis.__ALCHEMY_RUNTIME__ && runtime !== undefined) {
     const tokenId = yield* runtime.get<string>(TOKEN_ENV.id);
-    const tokenSecret = yield* runtime.get<string | Redacted.Redacted<string>>(TOKEN_ENV.secret);
+    const tokenSecret = yield* runtime.get<Redacted.Redacted<string>>(TOKEN_ENV.secret);
     if (tokenId !== undefined && tokenSecret !== undefined) {
       const serverUrl = yield* runtime.get<string>(TOKEN_ENV.serverUrl);
       return yield* Layer.build(
@@ -220,9 +220,7 @@ const operationContext = Effect.gen(function* () {
           withAuthTokens(
             credentials({
               tokenId: Redacted.make(tokenId),
-              tokenSecret: Redacted.isRedacted(tokenSecret)
-                ? tokenSecret
-                : Redacted.make(tokenSecret),
+              tokenSecret,
               apiBaseUrl: serverUrl,
             }),
           ),
@@ -246,7 +244,7 @@ const operationContext = Effect.gen(function* () {
   // credentials, falling back to `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET`.
   const ambientCredentials = yield* Effect.serviceOption(Credentials);
   const ambientHttp = yield* Effect.serviceOption(HttpClient.HttpClient);
-  const transport = yield* Effect.provide(Effect.service(GrpcTransport), ModalTransport);
+  const transport = yield* GrpcTransport.pipe(Effect.service, Effect.provide(ModalTransport));
   return Context.make(
     Credentials,
     Option.isSome(ambientCredentials)
@@ -308,16 +306,16 @@ export const withRouter =
     Effect.succeed((input: I) => operation(input).pipe(withTaskCommandRouter(access)));
 
 /**
- * {@link withRouter} for a server-streaming router operation: its `.stream`,
- * which emits each message as the router sends it.
+ * {@link withRouter} for a server-streaming router operation: its call is a
+ * stream, which emits each message as the router sends it.
  */
 export const streamRouter =
-  <I, A, E>(operation: { readonly stream: (input: I) => Stream.Stream<A, E, OperationServices> }) =>
+  <I, A, E>(operation: (input: I) => Stream.Stream<A, E, OperationServices>) =>
   (access: RouterAccess): Effect.Effect<(input: I) => Stream.Stream<A, E>> =>
-    Effect.succeed((input: I) => operation.stream(input).pipe(streamTaskCommandRouter(access)));
+    Effect.succeed((input: I) => operation(input).pipe(streamTaskCommandRouter(access)));
 
 /** A task's command router: its URL and JWT, from `sandboxGetCommandRouterAccess`. */
 export interface RouterAccess {
   readonly url: string;
-  readonly jwt: string;
+  readonly jwt: Redacted.Redacted<string>;
 }

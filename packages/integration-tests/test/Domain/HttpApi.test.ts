@@ -247,45 +247,49 @@ interface SendOptions {
   readonly headers?: Record<string, string>;
 }
 
-const execute = (method: "GET" | "POST" | "QUERY", path: string, options: SendOptions) =>
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    let request = HttpClientRequest.make(method)(path).pipe(
-      HttpClientRequest.setHeaders(options.headers ?? {}),
-    );
-    if (options.owner) request = HttpClientRequest.setHeader(request, "x-owner", options.owner);
-    if (options.body !== undefined)
-      request = HttpClientRequest.bodyJsonUnsafe(request, options.body);
-    return yield* client.execute(request);
-  });
+const execute = Effect.fn(function* (
+  method: "GET" | "POST" | "QUERY",
+  path: string,
+  options: SendOptions,
+) {
+  const client = yield* HttpClient.HttpClient;
+  let request = HttpClientRequest.make(method)(path).pipe(
+    HttpClientRequest.setHeaders(options.headers ?? {}),
+  );
+  if (options.owner) request = HttpClientRequest.setHeader(request, "x-owner", options.owner);
+  if (options.body !== undefined) request = HttpClientRequest.bodyJsonUnsafe(request, options.body);
+  return yield* client.execute(request);
+});
 
-const send = (method: "GET" | "POST" | "QUERY", path: string, options: SendOptions = {}) =>
-  Effect.gen(function* () {
-    const response = yield* execute(method, path, options);
-    const text = yield* response.text;
-    return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
-  });
+const send = Effect.fn(function* (
+  method: "GET" | "POST" | "QUERY",
+  path: string,
+  options: SendOptions = {},
+) {
+  const response = yield* execute(method, path, options);
+  const text = yield* response.text;
+  return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
+});
 
 /**
  * Open a live read. The status arrives once the read has its first value, so
  * the read is subscribed when this returns; `take(n)` collects the next `n`
  * SSE events, each with its parsed `data`.
  */
-const listen = (path: string, options: SendOptions = {}) =>
-  Effect.gen(function* () {
-    const response = yield* execute("GET", path, options);
-    const contentType = response.headers["content-type"];
-    const take = (n: number) =>
-      response.stream.pipe(
-        Stream.decodeText,
-        Stream.pipeThroughChannel(Sse.decode()),
-        Stream.take(n),
-        Stream.map((event) => ({ event: event.event, data: JSON.parse(event.data) })),
-        Stream.runCollect,
-        Effect.timeout("5 seconds"),
-      );
-    return { status: response.status, contentType, take };
-  });
+const listen = Effect.fn(function* (path: string, options: SendOptions = {}) {
+  const response = yield* execute("GET", path, options);
+  const contentType = response.headers["content-type"];
+  const take = (n: number) =>
+    response.stream.pipe(
+      Stream.decodeText,
+      Stream.pipeThroughChannel(Sse.decode()),
+      Stream.take(n),
+      Stream.map((event) => ({ event: event.event, data: JSON.parse(event.data) })),
+      Stream.runCollect,
+      Effect.timeout("5 seconds"),
+    );
+  return { status: response.status, contentType, take };
+});
 
 const at = "2026-10-25T12:00:00.000Z";
 

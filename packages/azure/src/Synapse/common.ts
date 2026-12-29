@@ -263,9 +263,6 @@ export const auditingProperties = (fields: AuditingSettingFields) => ({
 });
 
 /** The secret, unwrapped for the wire. */
-export const unwrapSecret = (secret: Redacted.Redacted<string> | undefined) =>
-  secret === undefined ? undefined : Redacted.value(secret);
-
 /** Threat detection settings shared by workspace and SQL pool policies. */
 export interface SecurityAlertPolicyFields {
   /**

@@ -108,11 +108,14 @@ export const profileHub = Effect.fn(function* (options: {
         return { ok: true, message, entries, selected };
       }).pipe(
         Effect.catch((error) =>
-          Effect.map(Ref.get(lastEntries), (entries) => ({
-            ok: false,
-            message: error.message,
-            entries,
-          })),
+          lastEntries.pipe(
+            Ref.get,
+            Effect.map((entries) => ({
+              ok: false,
+              message: error.message,
+              entries,
+            })),
+          ),
         ),
       ),
     runFlow: (action, events) =>

@@ -1,7 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import type { Rpc } from "alchemy/Rpc";
 import { encodeRpcArgs } from "alchemy/RpcArgs";
-import { unpackEnvValue } from "alchemy/RuntimeContext";
+import { readEnvValue } from "alchemy/RuntimeContext";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -23,11 +23,10 @@ export class RpcUnauthorized extends Data.TaggedError("Railway.RpcUnauthorized")
   readonly method: string;
 }> {}
 
-const fromProcessEnv = (key: string): string => {
-  const unpacked = unpackEnvValue<unknown>(process.env[key]);
-  if (typeof unpacked === "string") return unpacked;
-  return "";
-};
+const fromProcessEnv = (key: string): Effect.Effect<string> =>
+  Effect.map(readEnvValue<unknown>(key), (unpacked) =>
+    typeof unpacked === "string" ? unpacked : "",
+  );
 
 type RpcTarget = {
   readonly Type: string;
@@ -129,9 +128,9 @@ const bindRpc = <Shape, Req = never>(
     }
 
     const keys = rpcEnvKeys(logicalIdOf(targetEff));
-    const hostName = fromProcessEnv(keys.host);
-    const port = fromProcessEnv(keys.port);
-    const token = fromProcessEnv(keys.token);
+    const hostName = yield* fromProcessEnv(keys.host);
+    const port = yield* fromProcessEnv(keys.port);
+    const token = yield* fromProcessEnv(keys.token);
     const baseUrl =
       hostName.length > 0
         ? `http://${hostName}:${port.length > 0 ? port : String(DEFAULT_RPC_PORT)}`

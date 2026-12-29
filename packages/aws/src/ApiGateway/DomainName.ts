@@ -3,6 +3,7 @@ import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, tagRecord } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -122,10 +123,6 @@ const DomainNameResource = Resource<DomainName>("AWS.ApiGateway.DomainName");
 
 export { DomainNameResource as DomainName };
 
-/** Unwrap an optional redacted secret for the wire / diff comparison. */
-const redactedValue = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
-
 const retryDomainNameMutation = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,
 ) =>
@@ -177,9 +174,7 @@ export const DomainNameProvider = () =>
           if (news.certificateBody !== olds.certificateBody) {
             return { action: "replace" } as const;
           }
-          if (
-            redactedValue(news.certificatePrivateKey) !== redactedValue(olds.certificatePrivateKey)
-          ) {
+          if (reveal(news.certificatePrivateKey) !== reveal(olds.certificatePrivateKey)) {
             return { action: "replace" } as const;
           }
           if (news.certificateChain !== olds.certificateChain) {
@@ -281,7 +276,7 @@ export const DomainNameProvider = () =>
               domainName: news.domainName,
               certificateName: news.certificateName,
               certificateBody: news.certificateBody,
-              certificatePrivateKey: redactedValue(news.certificatePrivateKey),
+              certificatePrivateKey: reveal(news.certificatePrivateKey),
               certificateChain: news.certificateChain,
               certificateArn: news.certificateArn,
               regionalCertificateName: news.regionalCertificateName,

@@ -214,9 +214,6 @@ const encryptionContext = (scope: SealingScope) => ({
   "alchemy:stage": scope.stage,
 });
 
-const bytes = (value: Uint8Array | Redacted.Redacted<Uint8Array> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Names KMS in the records it seals. */
 export const KMS_STATE_ENCRYPTION_ID = "aws-kms";
 
@@ -245,11 +242,12 @@ export const kmsKeyring = (
         ),
       ),
       Effect.flatMap((result) => {
-        const plaintext = bytes(result.Plaintext);
+        // The data key seals state with local AES, which needs its raw bytes.
+        const plaintext = result.Plaintext;
         return plaintext === undefined || result.CiphertextBlob === undefined
           ? Effect.fail(new StateStoreError({ message: "KMS returned no data key" }))
           : Effect.succeed({
-              plaintext,
+              plaintext: Redacted.value(plaintext),
               wrapped: Buffer.from(result.CiphertextBlob).toString("base64"),
             });
       }),
@@ -268,10 +266,10 @@ export const kmsKeyring = (
       }),
     ).pipe(
       Effect.flatMap((result) => {
-        const plaintext = bytes(result.Plaintext);
+        const plaintext = result.Plaintext;
         return plaintext === undefined
           ? Effect.fail(new StateStoreError({ message: "KMS returned no plaintext" }))
-          : Effect.succeed(plaintext);
+          : plaintext.pipe(Redacted.value, Effect.succeed);
       }),
       Effect.mapError(
         (error) =>

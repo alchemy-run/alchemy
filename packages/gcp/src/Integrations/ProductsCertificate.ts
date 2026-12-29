@@ -37,7 +37,7 @@ export type ProductsCertificateProps = {
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * certificate. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -271,7 +271,11 @@ export const ProductsCertificateProvider = () =>
             displayName,
             description,
             requestorId: news.requestorId,
-            rawCertificate: news.rawCertificate,
+            rawCertificate: news.rawCertificate && {
+              ...news.rawCertificate,
+              encryptedPrivateKey: news.rawCertificate.encryptedPrivateKey,
+              passphrase: news.rawCertificate.passphrase,
+            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(parent, id)));
         current = created ?? (yield* findOwned(parent, id));

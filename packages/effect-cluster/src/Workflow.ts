@@ -406,7 +406,7 @@ const routeOf = (
         .set(sanitizeKey(key), Output.isOutput(value) ? value : Output.literal(value))
         .pipe(Effect.flatMap((bound) => ctx.get<T>(bound)));
     const url = yield* bind<string>(`CLUSTER_WORKFLOW_${name}_GATEWAY`, resource?.gateway);
-    const token = yield* bind<Redacted.Redacted<string> | string>(
+    const token = yield* bind<Redacted.Redacted<string>>(
       `CLUSTER_WORKFLOW_${name}_TOKEN`,
       resource?.token,
     );
@@ -415,7 +415,7 @@ const routeOf = (
     if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRoute(resourceId(name), service);
     return {
       url: url ?? "",
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : Redacted.value(token),
       service,
     } satisfies GatewayTarget;
   });
@@ -511,23 +511,20 @@ export const WorkflowEngine = <
   never,
   Providers
 > =>
-  Layer.merge(
-    Layer.effect(
-      EffectWorkflowEngine.WorkflowEngine,
-      Effect.gen(function* () {
-        const inRuntime = Option.isSome(yield* Effect.serviceOption(RuntimeContext));
-        const routes = new Map<string, GatewayTarget>();
-        for (const { workflow } of runs) {
-          const target = yield* routeOf(workflow._tag, declarations.get(workflow._tag));
-          if (target !== undefined) routes.set(workflow._tag, target);
-        }
-        return makeRemoteEngine((name) => {
-          const target = routes.get(name);
-          return target === undefined ? unrouted(name, inRuntime) : Effect.succeed(target);
-        });
-      }),
-    ),
-    implemented(runs.map(({ workflow }) => workflow._tag)),
+  Effect.gen(function* () {
+    const inRuntime = Option.isSome(yield* Effect.serviceOption(RuntimeContext));
+    const routes = new Map<string, GatewayTarget>();
+    for (const { workflow } of runs) {
+      const target = yield* routeOf(workflow._tag, declarations.get(workflow._tag));
+      if (target !== undefined) routes.set(workflow._tag, target);
+    }
+    return makeRemoteEngine((name) => {
+      const target = routes.get(name);
+      return target === undefined ? unrouted(name, inRuntime) : Effect.succeed(target);
+    });
+  }).pipe(
+    Layer.effect(EffectWorkflowEngine.WorkflowEngine),
+    Layer.merge(implemented(runs.map(({ workflow }) => workflow._tag))),
   ) as Layer.Layer<
     EffectWorkflowEngine.WorkflowEngine | Implemented<Workflows[number]["workflow"]["_tag"]>,
     never,

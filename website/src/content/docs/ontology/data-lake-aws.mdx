@@ -1,0 +1,83 @@
+---
+title: Data lake on AWS
+description: Keep an ontology's data lake on AWS. Write its rows to an Iceberg table of an S3 table bucket, ask Athena what it holds, and describe it in the Glue Data Catalog's business glossary.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+On AWS, an ontology's [data lake](/ontology/data-lake) is an Iceberg table of an S3 table bucket. Athena reads it through the Glue Data Catalog, and the catalog's business glossary says what its words mean.
+
+```typescript
+import * as OntologyAWS from "@alchemy.run/ontology/AWS";
+```
+
+<DAG
+  nodes={[
+    { id: "writer", label: "Lambda", type: "AccountHistory", col: 0, row: 0 },
+    { id: "table", label: "bank.facts", type: "S3 table", col: 1, row: 0 },
+    { id: "athena", label: "Athena", type: "account, overdrawn", col: 2, row: 0 },
+    { id: "reader", label: "Lambda", type: "members(Overdrawn)", col: 2, row: 1 },
+  ]}
+  edges={[
+    { from: "writer", to: "table", label: "PutRows" },
+    { from: "table", to: "athena" },
+    { from: "reader", to: "athena", label: "queries" },
+  ]}
+  caption="One function writes a row per statement. Athena reads the table through the lake's views, for your program and for anything else that speaks SQL."
+/>
+
+## Declare the lake
+
+`OntologyAWS.DataLake` declares everything the lake needs. The table's columns are the lake's own, so there is nothing to choose:
+
+```typescript title="alchemy.run.ts"
+const lake = yield* OntologyAWS.DataLake(BankOntology);
+```
+
+That is an S3 table bucket with a namespace named after the ontology (`bank`) and the table `facts` in it, and what Athena needs to read it: the account's catalog integration, two Glue databases, and a workgroup with a Bucket for its results.
+
+## Write the model's events to it
+
+`OntologyAWS.Writer` is the `Lake.Writer` that puts rows into the table. S3 Tables checks each row against the table's columns and commits them as Iceberg data, usually within a minute.
+
+```typescript title="src/AccountHistory.live.ts"
+export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+  Layer.provide(OntologyAWS.Writer(lake.table)),
+  Layer.provide(AWS.S3Tables.PutRowsHttp),
+);
+```
+
+The function is given `PutRows` on that table only.
+
+## Ask Athena what the lake holds
+
+`OntologyAWS.Athena` is the `Lake.Engine` on Athena. With it, `Lake.EngineStore` answers the ontology's reads with queries Athena runs in the lake's workgroup:
+
+```typescript title="src/BankLake.ts"
+export const BankLake = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Athena(lake)),
+  Layer.provide(AWS.Athena.QueryHttp),
+);
+```
+
+The function is given the workgroup and its results Bucket, read and write on the one table, and create and update of views in the views database.
+
+The store makes the lake's views on first use, so a dashboard asks the same lake in SQL:
+
+```sql
+SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
+```
+
+Athena has no recursion, so an ontology with a transitive property is refused when the store is built. See [Data lake](/ontology/data-lake#what-a-lakes-engine-cannot-answer).
+
+## Know what the lake is made of
+
+Athena reads S3 tables through the Glue Data Catalog. `AWS.S3Tables.CatalogIntegration` turns that on for the account and region; there is one, shared by every stack, and destroying a stack leaves it on.
+
+Athena makes no view that names that catalog directly. So `lake.link` is a Glue database that links to the table's namespace, which is the name queries use, and `lake.views` is the database the views are made in.
+
+To use a table, a workgroup or databases you already have, pass your own to `OntologyAWS.Writer` and `OntologyAWS.Athena`. A table you declare yourself takes `OntologyAWS.columns` as its schema.
+
+## Describe it in the catalog
+
+The Glue Data Catalog that lists the lake's tables also keeps a business glossary. See [AWS Glue](/ontology/glue).

@@ -115,6 +115,16 @@ test.provider(
       const service = `serviceAccount:${out.serviceAccount}`;
       const job = `serviceAccount:${out.jobAccount}`;
 
+      // Cloud Run's robot may act as a Run host's account; the Cloud
+      // Functions robot, absent in projects without that API, is not named.
+      for (const email of [out.serviceAccount, out.jobAccount]) {
+        const actors = (yield* iam.getIamPolicyProjectsServiceAccounts({
+          resource: `projects/${out.project}/serviceAccounts/${email}`,
+        })).bindings?.find((binding) => binding.role === "roles/iam.serviceAccountUser")?.members;
+        expect(actors?.some((member) => member.includes("@serverless-robot-prod."))).toEqual(true);
+        expect(actors?.some((member) => member.includes("@gcf-admin-robot."))).toEqual(false);
+      }
+
       expect(
         membersOf(
           yield* resourcemanager.getIamPolicyProjects({

@@ -10,6 +10,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { waitUntilDeleted } from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName, sanitizeRailwayName } from "./Metadata.ts";
 import { ownedProjects, projectEnvironmentIds } from "./Project.ts";
@@ -240,7 +241,16 @@ const listAgents = (environmentId: string) =>
 
 const cloudAgentCreate = Query.fn(
   (input: { environmentId: string; name: string; variables?: Record<string, string> }) =>
-    agentFields(Railway.cloudAgentCreate({ input })),
+    agentFields(
+      Railway.cloudAgentCreate({
+        input: {
+          environmentId: input.environmentId,
+          name: input.name,
+          // Variables may hold secrets; the API takes them Redacted.
+          ...(input.variables !== undefined ? { variables: Redacted.make(input.variables) } : {}),
+        },
+      }),
+    ),
 );
 
 const cloudAgentSleep = Query.fn((id: string) => agentFields(Railway.cloudAgentSleep({ id })));

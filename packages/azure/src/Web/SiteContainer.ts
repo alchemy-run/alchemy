@@ -4,13 +4,15 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, matchesDesired, reveal, siteWhere } from "./common.ts";
+import { lower, matchesDesired, siteWhere } from "./common.ts";
 
 /** A volume mounted into a site container. */
 export interface SiteContainerVolumeMount {
@@ -76,7 +78,7 @@ export interface SiteContainerProps {
    * Registry password (`UserCredentials`). Azure never returns it, so a
    * change is detected against the previous deploy's value.
    */
-  passwordSecret?: string | Redacted.Redacted<string>;
+  passwordSecret?: Redacted.Redacted<string>;
   /** Client ID of the user-assigned identity used to pull (`UserAssigned`). */
   userManagedIdentityClientId?: string;
   /** Volumes mounted into the container. */
@@ -204,7 +206,8 @@ export const SiteContainerProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.siteName) !== lower(output.siteName) ||
@@ -241,7 +244,7 @@ export const SiteContainerProvider = () =>
       yield* ensureRegistered(subscriptionId, "Microsoft.Web");
       const { resourceGroup, siteName, slot } = news;
       const containerName = news.name ?? output?.containerName ?? (yield* createContainerName(id));
-      const password = reveal(news.passwordSecret);
+      const password = news.passwordSecret;
       const desired = {
         image: news.image,
         isMain: news.isMain,
@@ -269,12 +272,12 @@ export const SiteContainerProvider = () =>
       if (
         observed === undefined ||
         !matchesDesired(desired, observed.properties) ||
-        password !== reveal(olds?.passwordSecret)
+        !sameValue(password, olds?.passwordSecret)
       ) {
         const where = {
           ...siteWhere(subscriptionId, resourceGroup, siteName),
           containerName,
-          properties: { ...desired, passwordSecret: password },
+          properties: { ...desired, passwordSecret: news.passwordSecret },
         };
         observed =
           slot === undefined

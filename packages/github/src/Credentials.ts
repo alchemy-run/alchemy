@@ -46,7 +46,7 @@ export const config = (
  * data-residency host gets the `api.` prefix.
  */
 export const fromToken = (
-  token: string | Redacted.Redacted<string>,
+  token: Redacted.Redacted<string>,
   options?: { readonly baseUrl?: string },
 ) =>
   Layer.succeed(
@@ -54,7 +54,7 @@ export const fromToken = (
     Effect.gen(function* () {
       const baseUrl =
         options?.baseUrl !== undefined ? yield* normalizeGitHubBaseUrl(options.baseUrl) : undefined;
-      return config(typeof token === "string" ? Redacted.make(token) : token, baseUrl);
+      return config(token, baseUrl);
     }).pipe(Effect.orDie),
   );
 

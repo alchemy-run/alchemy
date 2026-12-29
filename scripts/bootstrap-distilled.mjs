@@ -43,11 +43,12 @@ async function git(args, cwd, input) {
 
 // Parallel checkouts (several `git worktree add` at once) run this hook
 // concurrently against the same shared config files. Retry briefly when another
-// hook holds a lock instead of failing the checkout.
-async function gitLocked(args, cwd) {
+// hook holds a lock instead of failing the checkout. `ok` lists other exit
+// statuses that count as success.
+async function gitLocked(args, cwd, ok = []) {
   for (let attempt = 1; ; attempt++) {
     const result = await run("git", args, { cwd });
-    if (result.status === 0) return result.stdout.trim();
+    if (result.status === 0 || ok.includes(result.status)) return result.stdout.trim();
     const locked = /could not lock|Unable to create '.*\.lock'/.test(result.stderr);
     if (!locked || attempt === 50) {
       process.stderr.write(result.stderr);
@@ -285,7 +286,9 @@ async function isolateWorktreeConfig(mainRoot) {
   if (
     (await tryGit(["config", "--file", config, "--get", "core.worktree"], mainRoot)) !== undefined
   ) {
-    await gitLocked(["config", "--file", config, "--unset-all", "core.worktree"], mainRoot);
+    // Exit 5 means the key is already gone: a concurrent hook removed it
+    // between our read and this write, or while we waited for its lock.
+    await gitLocked(["config", "--file", config, "--unset-all", "core.worktree"], mainRoot, [5]);
   }
 }
 

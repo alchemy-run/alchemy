@@ -238,11 +238,11 @@ export const VersionProvider = () =>
             }
           : undefined,
         deadLetterConfig: configuration.DeadLetterConfig,
+        // Compared by value when deciding whether to publish a new version.
         environment: Object.fromEntries(
-          Object.entries(configuration.Environment?.Variables ?? {}).map(([key, value]) => [
-            key,
-            Redacted.isRedacted(value) ? Redacted.value(value) : value,
-          ]),
+          Object.entries(configuration.Environment?.Variables ?? {}).flatMap(([key, value]) =>
+            value === undefined ? [] : [[key, Redacted.value(value)]],
+          ),
         ),
         kmsKeyArn: configuration.KMSKeyArn,
         tracingConfig: configuration.TracingConfig,

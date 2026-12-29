@@ -4,9 +4,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -76,7 +76,7 @@ const tursoAuth = makeStoredAuthProvider<TursoResolvedCredentials>({
     type: "apiToken",
     apiToken: storedSecret(values.apiToken) ?? Redacted.make(""),
     apiBaseUrl: DEFAULT_API_BASE_URL,
-    organization: storedValueText(values.organization),
+    organization: reveal(values.organization),
     source: { type: source },
   }),
   readEnvironment,

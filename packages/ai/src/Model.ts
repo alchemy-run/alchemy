@@ -14,10 +14,19 @@ const ModelTypeId = "~alchemy/AI/Model" as const;
 export interface ModelOptions {
   /** Tokens of context the model accepts. @default 128000 */
   readonly contextWindow?: number;
-  /** Most tokens one answer may have. @default 8192 */
+  /**
+   * Most tokens one answer may have, its thinking included. Unset, the
+   * harness plans for 8192 and the provider's own limit applies.
+   */
   readonly maxTokens?: number;
   /** Whether the model accepts images. @default false */
   readonly images?: boolean;
+  /**
+   * The LLM's id at its provider. A harness whose agent loop runs at the
+   * provider (Claude Managed Agents on Bedrock) names the model by it. The
+   * provider's own Layer (`AIAWS.Model`, `AIAWS.AnthropicModel`) sets it.
+   */
+  readonly id?: string;
 }
 
 /**

@@ -261,7 +261,7 @@ export const HostnameProvider = () =>
         (news.description !== undefined &&
           (observed.description ?? undefined) !== news.description);
       if (dirty) {
-        observed = yield* web3.patchHostname({
+        observed = yield* web3.editHostname({
           zoneId,
           identifier: observed.id ?? "",
           dnslink: news.dnslink,

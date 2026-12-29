@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { inspect } from "node:util";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import * as R2 from "@alchemy.run/cloudflare/R2";
@@ -6,6 +7,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as wfp from "@distilled.cloud/cloudflare/workers_for_platforms";
+import { TelemetryDebug } from "@distilled.cloud/core/telemetry-debug";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Command from "alchemy/Command";
@@ -15,8 +17,11 @@ import type { Plan } from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
 import { State } from "alchemy/State";
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { isResourceState } from "alchemy/State/State";
+import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -26,6 +31,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -231,7 +237,7 @@ describe.concurrent(
           // Verify the workers.dev subdomain is enabled on Cloudflare
           // (rather than just trusting the resource's output attributes).
           expect(worker.url).toBeDefined();
-          const initialSubdomain = yield* workers.getScriptSubdomain({
+          const initialSubdomain = yield* workers.getLegacyScriptSubdomain({
             accountId,
             scriptName: worker.workerName,
           });
@@ -250,7 +256,7 @@ describe.concurrent(
 
           const actualUpdatedWorker = yield* findWorker(updatedWorker.workerName, accountId);
           expect(actualUpdatedWorker?.scriptName).toEqual(updatedWorker.workerName);
-          const actualUpdatedSubdomain = yield* workers.getScriptSubdomain({
+          const actualUpdatedSubdomain = yield* workers.getLegacyScriptSubdomain({
             accountId,
             scriptName: updatedWorker.workerName,
           });
@@ -281,7 +287,7 @@ describe.concurrent(
           // Establish a compatible live deployment before uploading the
           // candidate; a greenfield gradual rollout takes 100% of traffic.
           const stable = yield* stack.deploy(program("stable"));
-          const beforeUpload = yield* workers.listScriptDeployments({
+          const beforeUpload = yield* workers.listDeployments({
             accountId,
             scriptName: stable.workerName,
           });
@@ -291,7 +297,7 @@ describe.concurrent(
           expect(candidate.workerName).toEqual(stable.workerName);
           expect(candidate.versionId).toBeDefined();
           expect(candidate.deploymentId).toBeUndefined();
-          const uploaded = yield* workers.getScriptVersion({
+          const uploaded = yield* workers.getLegacyScriptVersion({
             accountId,
             scriptName: candidate.workerName,
             versionId: candidate.versionId!,
@@ -303,7 +309,7 @@ describe.concurrent(
           expect(unchanged.resources.ReceiptWorker?.action).toBe("unchanged");
           expect(unchanged.resources.ReceiptWorker?.attr.versionId).toEqual(candidate.versionId);
 
-          const afterRead = yield* workers.listScriptDeployments({
+          const afterRead = yield* workers.listDeployments({
             accountId,
             scriptName: candidate.workerName,
           });
@@ -316,7 +322,7 @@ describe.concurrent(
 
           // Change real script settings outside Alchemy. Keeping the upload
           // receipt must not mask genuine drift in the live configuration.
-          yield* workers.createScriptSubdomain({
+          yield* workers.createLegacyScriptSubdomain({
             accountId,
             scriptName: candidate.workerName,
             enabled: true,
@@ -347,7 +353,7 @@ describe.concurrent(
               workersDev: false,
             }),
           );
-          const { deployments } = yield* workers.listScriptDeployments({
+          const { deployments } = yield* workers.listDeployments({
             accountId,
             scriptName: worker.workerName,
           });
@@ -365,6 +371,85 @@ describe.concurrent(
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 120_000 },
+    );
+
+    // Cloudflare measures a Worker's startup CPU on every upload, and the
+    // reading varies between uploads of the same bundle. Each of these
+    // Workers spins forever at startup on half of its uploads, so without a
+    // retry each step deploys all of them only 1 time in 32 or 1024. The
+    // second step uploads versions, the endpoint a gradual rollout uses.
+    test.provider(
+      "retries an upload that exceeds the startup CPU limit",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const namespaceName = scriptName(stack, "cpu-ns");
+          const script = (marker: string) =>
+            [
+              "if (Math.random() < 0.5) for (;;) {}",
+              `export default { fetch() { return new Response(${JSON.stringify(marker)}); } };`,
+            ].join("\n");
+          const ids = ["A", "B", "C", "D", "E"] as const;
+          const program = (marker: string, traffic?: number) =>
+            Effect.gen(function* () {
+              const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace(
+                "StartupCpuNamespace",
+                { name: namespaceName },
+              );
+              return yield* Effect.all({
+                account: Effect.all(
+                  ids.map((id) =>
+                    Cloudflare.Worker(`StartupCpuWorker${id}`, {
+                      script: script(marker),
+                      workersDev: false,
+                      version: traffic === undefined ? undefined : { traffic },
+                    }),
+                  ),
+                ),
+                dispatched: Effect.all(
+                  ids.map((id) =>
+                    Cloudflare.Worker(`StartupCpuTenant${id}`, {
+                      script: script("tenant"),
+                      namespace,
+                    }),
+                  ),
+                ),
+              });
+            });
+
+          const { account, dispatched } = yield* stack.deploy(program("stable"));
+          for (const worker of account) {
+            yield* expectWorkerExists(worker.workerName, accountId);
+          }
+          for (const worker of dispatched) {
+            const { script: uploaded } = yield* wfp.getDispatchNamespaceScript({
+              accountId,
+              dispatchNamespace: namespaceName,
+              scriptName: worker.workerName,
+            });
+            expect(uploaded?.id).toEqual(worker.workerName);
+          }
+
+          const versions = (yield* stack.deploy(program("candidate", 0))).account;
+          for (const worker of versions) {
+            expect(worker.versionId).toBeDefined();
+            const uploaded = yield* workers.getLegacyScriptVersion({
+              accountId,
+              scriptName: worker.workerName,
+              versionId: worker.versionId!,
+            });
+            expect(uploaded.id).toEqual(worker.versionId);
+          }
+
+          yield* stack.destroy();
+          for (const worker of account) {
+            yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+          }
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 180_000 },
     );
 
     // #1827: drift repair rebuilds the bundle from the `main` stored in
@@ -427,7 +512,7 @@ describe.concurrent(
             yield* fs.remove(checkoutA, { recursive: true });
             yield* Effect.sync(() => process.chdir(checkoutB));
 
-            yield* workers.createScriptSubdomain({
+            yield* workers.createLegacyScriptSubdomain({
               accountId,
               scriptName: worker.workerName,
               enabled: false,
@@ -437,7 +522,7 @@ describe.concurrent(
               Effect.provide(stack.state),
             );
             expect(repaired.resources.MovedCheckoutWorker).toMatchObject({ action: "repaired" });
-            const subdomain = yield* workers.getScriptSubdomain({
+            const subdomain = yield* workers.getLegacyScriptSubdomain({
               accountId,
               scriptName: worker.workerName,
             });
@@ -490,7 +575,7 @@ describe.concurrent(
           // Verify the workers.dev subdomain is enabled on Cloudflare
           // (rather than just trusting the resource's output attributes).
           expect(worker.url).toBeDefined();
-          const assetsWorkerSubdomain = yield* workers.getScriptSubdomain({
+          const assetsWorkerSubdomain = yield* workers.getLegacyScriptSubdomain({
             accountId,
             scriptName: worker.workerName,
           });
@@ -818,11 +903,11 @@ describe.concurrent(
           const snapshot = Effect.all(
             [initial.owner, initial.replacement].map((worker) =>
               Effect.all({
-                settings: workers.getScriptScriptAndVersionSetting({
+                settings: workers.getLegacyScriptAndVersionSettings({
                   accountId,
                   scriptName: worker.workerName,
                 }),
-                deployments: workers.listScriptDeployments({
+                deployments: workers.listDeployments({
                   accountId,
                   scriptName: worker.workerName,
                 }),
@@ -1121,8 +1206,8 @@ describe.concurrent(
               Cloudflare.Worker("CyclicOriginal", { main, workersDev: false }),
             );
             const request = { accountId, scriptName: original.workerName };
-            const settings = yield* workers.getScriptScriptAndVersionSetting(request);
-            const deployment = yield* workers.listScriptDeployments(request);
+            const settings = yield* workers.getLegacyScriptAndVersionSettings(request);
+            const deployment = yield* workers.listDeployments(request);
             yield* Effect.gen(function* () {
               const state = yield* yield* State;
               yield* state.delete({ stack: stack.name, stage: stack.stage, fqn: "CyclicOriginal" });
@@ -1166,10 +1251,10 @@ describe.concurrent(
             expect(checkpoint?.status).toBe("creating");
             if (isResourceState(checkpoint)) expect(checkpoint.attr).toBeUndefined();
             // Verify both configuration and active code remain unchanged, not just tags.
-            expect(yield* workers.getScriptScriptAndVersionSetting(request)).toEqual(settings);
-            expect(yield* workers.listScriptDeployments(request)).toEqual(deployment);
+            expect(yield* workers.getLegacyScriptAndVersionSettings(request)).toEqual(settings);
+            expect(yield* workers.listDeployments(request)).toEqual(deployment);
             yield* stack.destroy();
-            expect(yield* workers.listScriptDeployments(request)).toEqual(deployment);
+            expect(yield* workers.listDeployments(request)).toEqual(deployment);
 
             // Restore only the original logical owner so normal stack cleanup removes it.
             yield* stack.deploy(
@@ -1224,7 +1309,7 @@ describe.concurrent(
           const tags = yield* getWorkerTags(adopted.workerName, accountId);
           expect(tags).toContain("alchemy:id:CyclicAdoptDifferent");
           expect(tags).not.toContain("alchemy:id:CyclicAdoptOriginal");
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: adopted.workerName,
           });
@@ -1282,7 +1367,7 @@ export default { fetch() { return new Response("adopted"); } };
           const adopted = yield* stack.deploy(program);
           expect(adopted.workerName).toBe(original.workerName);
           expect(adopted.durableObjectNamespaces.Counter).toBeTruthy();
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: adopted.workerName,
           });
@@ -1357,7 +1442,7 @@ export default { fetch() { return new Response("adopted"); } };
           // An account-level script tagged for `Api`, unknown to state.
           yield* stack.deploy(Cloudflare.Worker("Api", { main, name, workersDev: false }));
           const restore = yield* forget(stack, "Api");
-          const deployments = () => workers.listScriptDeployments({ accountId, scriptName: name });
+          const deployments = () => workers.listDeployments({ accountId, scriptName: name });
           const before = yield* deployments();
 
           // `Api` waits on a Worker whose upload fails, so its create stops
@@ -1525,7 +1610,7 @@ export default { fetch() { return new Response("${version}"); } };
 
           // The premise: Cloudflare's reads give back no service-binding props.
           const at = { accountId, dispatchNamespace: namespaceName, scriptName: name };
-          const settings = yield* wfp.getDispatchNamespaceScriptSetting(at);
+          const settings = yield* wfp.getDispatchNamespaceScriptSettings(at);
           const bindings = yield* wfp.getDispatchNamespaceScriptBinding(at);
           for (const read of [settings.bindings ?? [], bindings.result]) {
             const target = read.find((binding) => binding.name === "TARGET");
@@ -1640,8 +1725,7 @@ export default { fetch() { return new Response("${version}"); } };
           yield* stack.deploy(Cloudflare.Worker("Api", { main, name, workersDev: false }));
           const restore = yield* forget(stack, "Api");
           yield* Effect.gen(function* () {
-            const deployments = () =>
-              workers.listScriptDeployments({ accountId, scriptName: name });
+            const deployments = () => workers.listDeployments({ accountId, scriptName: name });
             const before = yield* deployments();
             // The namespace derives from a new output and doesn't exist, so
             // the dispatch upload fails after precreate wrote its stub.
@@ -1960,13 +2044,13 @@ export default { fetch() { return new Response("${version}"); } };
 
           // Simulate external drift: leave `enabled: true` but turn
           // `previewsEnabled` off out-of-band.
-          yield* workers.createScriptSubdomain({
+          yield* workers.createLegacyScriptSubdomain({
             accountId,
             scriptName: v1.workerName,
             enabled: true,
             previewsEnabled: false,
           });
-          const drifted = yield* workers.getScriptSubdomain({
+          const drifted = yield* workers.getLegacyScriptSubdomain({
             accountId,
             scriptName: v1.workerName,
           });
@@ -2071,7 +2155,7 @@ export default { fetch() { return new Response("${version}"); } };
           // ... and the deploy must apply it to the live script settings.
           const v2 = yield* stack.deploy(program({ flags: ["nodejs_als"], observability: false }));
           expect(v2.workerName).toEqual(v1.workerName);
-          const flagSettings = yield* workers.getScriptScriptAndVersionSetting({
+          const flagSettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: v2.workerName,
           });
@@ -2082,7 +2166,7 @@ export default { fetch() { return new Response("${version}"); } };
           // not from an incidental rebuild.
           const v3 = yield* stack.deploy(program({ flags: ["nodejs_als"], observability: true }));
           expect(v3.hash?.bundle).toEqual(v2.hash?.bundle);
-          const observabilitySettings = yield* workers.getScriptScriptAndVersionSetting({
+          const observabilitySettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: v3.workerName,
           });
@@ -2114,7 +2198,7 @@ export default { fetch() { return new Response("${version}"); } };
           const program = (env: Record<string, Redacted.Redacted<string>>) =>
             Cloudflare.Worker("RemovedSecretWorker", { main, env });
           const secretBindings = (scriptName: string) =>
-            workers.getScriptScriptAndVersionSetting({ accountId, scriptName }).pipe(
+            workers.getLegacyScriptAndVersionSettings({ accountId, scriptName }).pipe(
               Effect.map((settings) =>
                 (settings.bindings ?? [])
                   .filter((binding) => binding.type === "secret_text")
@@ -2127,11 +2211,11 @@ export default { fetch() { return new Response("${version}"); } };
             program({ DROPPED: Redacted.make("dropped"), KEPT: Redacted.make("kept") }),
           );
           expect(yield* secretBindings(v1.workerName)).toEqual(["DROPPED", "KEPT"]);
-          yield* workers.putScriptSecret({
+          yield* workers.updateSecret({
             accountId,
             scriptName: v1.workerName,
             name: "OUTSIDE",
-            text: "set-outside-alchemy",
+            text: Redacted.make("set-outside-alchemy"),
             type: "secret_text",
           });
 
@@ -2164,6 +2248,174 @@ export default { fetch() { return new Response("${version}"); } };
       { tags: ["live"], timeout: 240_000 },
     );
 
+    // #4442: a `Redacted` env value became a `secret_text` binding holding the
+    // plain string, and binding data is persisted in the Worker's state
+    // record, so a `StateEncryption` (which seals only `Redacted` values)
+    // wrote the secret to state in plain text.
+    test.provider(
+      "a Redacted env value is sealed in state and still reaches the Worker",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const secret = "worker-sealed-secret-4442";
+          const program = Cloudflare.Worker("SealedSecretWorker", {
+            script: `export default { fetch(_request, env) { return Response.json({ API_KEY: env.API_KEY, CONFIG: env.CONFIG }); } };`,
+            workersDev: true,
+            env: {
+              API_KEY: Redacted.make(secret),
+              CONFIG: Redacted.make({ token: `${secret}-json` }),
+            },
+          });
+          const worker = yield* stack.deploy(program);
+
+          // The record a `StateEncryption` writes holds neither secret.
+          const address = { stack: stack.name, stage: stack.stage, fqn: "SealedSecretWorker" };
+          const encodeRow = Effect.gen(function* () {
+            const state = yield* yield* State;
+            const row = yield* state.get(address);
+            expect(isResourceState(row)).toBe(true);
+            return yield* makeSealingCodec(yield* StateEncryption).encode(address, row!);
+          }).pipe(
+            Effect.provide(
+              Layer.merge(stack.state, passphraseEncryption({ passphrase: Redacted.make("test") })),
+            ),
+          );
+          const sealed = yield* encodeRow;
+          expect(sealed.includes(worker.workerName)).toBe(true);
+          expect(sealed.includes(secret)).toBe(false);
+
+          // The upload still sends the values: the Worker reads both.
+          const body = yield* requestWorker(HttpClientRequest.get(worker.url!)).pipe(
+            Effect.flatMap((response) => response.json),
+            Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 10 }),
+          );
+          expect(body).toEqual({
+            API_KEY: secret,
+            CONFIG: JSON.stringify({ token: `${secret}-json` }),
+          });
+
+          // Sealing changes nothing a plan compares: a redeploy is a noop.
+          const action = Effect.map(
+            stack.plan(program),
+            (plan) => plan.resources.SealedSecretWorker.action,
+          );
+          expect(yield* action).toBe("noop");
+
+          // A record written before #4516 holds both secrets in plain text.
+          // The next deploy plans an update and rewrites the record.
+          yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            const row = yield* state.get(address);
+            if (!isResourceState(row)) return expect.fail("the Worker has no state record");
+            yield* state.set({
+              ...address,
+              value: {
+                ...row,
+                bindings: row.bindings.map((b) => ({
+                  ...b,
+                  data: {
+                    ...b.data,
+                    bindings: b.data.bindings?.map((item: Record<string, unknown>) =>
+                      item.type === "secret_text" ? { ...item, text: reveal(item.text) } : item,
+                    ),
+                  },
+                })),
+              },
+            });
+          }).pipe(Effect.provide(stack.state));
+          expect((yield* encodeRow).includes(secret)).toBe(true);
+          expect(yield* action).toBe("update");
+          yield* stack.deploy(program);
+          expect((yield* encodeRow).includes(secret)).toBe(false);
+          expect(yield* action).toBe("noop");
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 240_000 },
+    );
+
+    // With `TelemetryDebug`, the SDK logs each call's input. Secrets went into
+    // the upload in plain text, so those lines printed them.
+    test.provider(
+      "debug logs of a Worker and a Preview upload hold no secret",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          yield* stack.destroy();
+
+          const secret = "worker-debug-log-secret";
+          const key = Buffer.from("worker-debug-log-signing-key").toString("base64");
+          const jwkSecret = Buffer.from("worker-debug-log-jwk").toString("base64url");
+          const usages: Array<"sign" | "verify"> = ["sign", "verify"];
+          const algorithm = { name: "HMAC", hash: "SHA-256" };
+          const script = `const data = new TextEncoder().encode("message");
+const sign = async (key) => (await crypto.subtle.sign("HMAC", key, data)).byteLength;
+export default { async fetch(_request, env) { return Response.json({ API_KEY: env.API_KEY, raw: await sign(env.RAW), jwk: await sign(env.JWK) }); } };`;
+          const env = {
+            API_KEY: Redacted.make(secret),
+            RAW: Cloudflare.Workers.SecretKey("RAW", {
+              format: "raw",
+              algorithm,
+              usages,
+              keyBase64: Redacted.make(key),
+            }),
+            JWK: Cloudflare.Workers.SecretKey("JWK", {
+              format: "jwk",
+              algorithm,
+              usages,
+              keyJwk: Redacted.make({ kty: "oct", alg: "HS256", k: jwkSecret }),
+            }),
+          };
+
+          const logged: string[] = [];
+          const logger = Logger.make(({ message }) => {
+            logged.push(inspect(message, { depth: Number.POSITIVE_INFINITY }));
+          });
+          const { parent, preview } = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const parent = yield* Cloudflare.Worker("DebugLogWorker", { script, env });
+                const preview = yield* Cloudflare.Worker("DebugLogPreview", {
+                  script,
+                  env,
+                  preview: { of: parent },
+                });
+                return { parent, preview };
+              }),
+            )
+            .pipe(
+              Effect.provideService(MinimumLogLevel, "Debug"),
+              Effect.provide(Layer.mergeAll(TelemetryDebug.layer, Logger.layer([logger]))),
+            );
+
+          // Both uploads were logged with their bindings, and neither value.
+          for (const upload of ["UpdateLegacyScript", "CreatePreviewDeployment"]) {
+            const call = logged.find((line) => line.includes(`call Cloudflare.${upload}`));
+            expect(call).toContain("API_KEY");
+          }
+          for (const value of [secret, key, jwkSecret]) {
+            expect(logged.some((line) => line.includes(value))).toBe(false);
+          }
+
+          // Both still received the values.
+          for (const url of [parent.url!, preview.url!]) {
+            const body = yield* requestWorker(HttpClientRequest.get(url)).pipe(
+              Effect.flatMap((response) => response.json),
+              Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 10 }),
+            );
+            expect(body).toEqual({ API_KEY: secret, raw: 32, jwk: 32 });
+          }
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(parent.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 240_000 },
+    );
+
     test.provider(
       "Issues survive code redeploys and can be disabled or removed",
       (stack) =>
@@ -2177,7 +2429,7 @@ export default { fetch() { return new Response("${version}"); } };
             logs: { enabled: true, invocationLogs: true, headSamplingRate: 0, persist: false },
             traces: { enabled: false, headSamplingRate: 0.1, persist: false },
           };
-          let original: workers.GetScriptScriptAndVersionSettingResponse | undefined;
+          let original: workers.GetLegacyScriptAndVersionSettingsResponse | undefined;
           let scriptName = "";
           let tailName = "";
           for (const [issues, version] of [
@@ -2214,7 +2466,7 @@ export default { fetch() { return new Response("${version}"); } };
             if (scriptName) expect(worker.workerName).toBe(scriptName);
             scriptName = worker.workerName;
 
-            const settings = yield* workers.getScriptScriptAndVersionSetting({
+            const settings = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName,
             });
@@ -2244,7 +2496,7 @@ export default { fetch() { return new Response("${version}"); } };
           }
           // Exercise PATCH explicitly: a successful upload can make the fallback unnecessary.
           for (const enabled of [true, false]) {
-            yield* workers.patchScriptSetting({
+            yield* workers.editLegacyScriptSettings({
               accountId,
               scriptName,
               observability: {
@@ -2253,7 +2505,7 @@ export default { fetch() { return new Response("${version}"); } };
                 issues: { enabled },
               },
             });
-            const patched = yield* workers.getScriptScriptAndVersionSetting({
+            const patched = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName,
             });
@@ -2327,7 +2579,7 @@ export default { fetch() { return new Response("${version}"); } };
           const deployed = yield* stack.deploy(program());
 
           // The env tag must have landed as a live service binding.
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: deployed.caller.workerName,
           });
@@ -2394,7 +2646,7 @@ export default { fetch() { return new Response("${version}"); } };
 
           const deployedA = yield* stack.deploy(program("A"));
           const bindingTarget = Effect.fn(function* (callerName: string) {
-            const settings = yield* workers.getScriptScriptAndVersionSetting({
+            const settings = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName: callerName,
             });
@@ -2499,7 +2751,7 @@ export default { fetch() { return new Response("${version}"); } };
             [deployed.a, "B_URL", deployed.b.url],
             [deployed.b, "A_URL", deployed.a.url],
           ] as const) {
-            const settings = yield* workers.getScriptScriptAndVersionSetting({
+            const settings = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName: worker.workerName,
             });
@@ -2566,7 +2818,7 @@ export default { fetch() { return new Response("${version}"); } };
             [deployed.a, deployed.b],
             [deployed.b, deployed.a],
           ] as const) {
-            const settings = yield* workers.getScriptScriptAndVersionSetting({
+            const settings = yield* workers.getLegacyScriptAndVersionSettings({
               accountId,
               scriptName: self.workerName,
             });
@@ -2620,7 +2872,7 @@ export default { fetch() { return new Response("${version}"); } };
           const deployed = yield* stack.deploy(program());
 
           // The resolved text must have landed in the live binding.
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: deployed.host.workerName,
           });
@@ -2677,7 +2929,7 @@ export default { fetch() { return new Response("${version}"); } };
           const deployed = yield* stack.deploy(program("v1"));
 
           // The evaluated value lands as a plain_text binding.
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: deployed.workerName,
           });
@@ -2693,7 +2945,7 @@ export default { fetch() { return new Response("${version}"); } };
 
           // The changed value must actually deploy — and then converge.
           const redeployed = yield* stack.deploy(program("v2"));
-          const updatedSettings = yield* workers.getScriptScriptAndVersionSetting({
+          const updatedSettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: redeployed.workerName,
           });
@@ -3463,7 +3715,7 @@ export default {
 
           // Both the local and the cross-script binding carry the physical
           // class.
-          const hostSettings = yield* workers.getScriptScriptAndVersionSetting({
+          const hostSettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: host.workerName,
           });
@@ -3474,7 +3726,7 @@ export default {
               className: "LensServer",
             }),
           );
-          const readerSettings = yield* workers.getScriptScriptAndVersionSetting({
+          const readerSettings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: reader.workerName,
           });

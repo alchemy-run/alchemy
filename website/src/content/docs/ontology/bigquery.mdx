@@ -1,0 +1,48 @@
+---
+title: BigQuery
+description: Keep an ontology's facts in BigQuery. Rows are streamed into one table of a dataset, and the tables and class views are views BigQuery answers over it.
+---
+
+BigQuery is Google Cloud's data warehouse: tables in a dataset, asked with query jobs. An ontology is kept in it as in any [data warehouse](/ontology/data-warehouse), as one table of statements with views over it.
+
+## Declare the dataset and its table
+
+`OntologyGCP.DataLake` declares a dataset named after the ontology and the table `facts` in it:
+
+```typescript title="alchemy.run.ts"
+import * as OntologyGCP from "@alchemy.run/ontology/GCP";
+
+const lake = yield* OntologyGCP.DataLake(BankOntology, { location: "US" });
+```
+
+## Write the model's events and ask what they mean
+
+`OntologyGCP.Writer` streams the model's events into the table, and `OntologyGCP.BigQuery` answers the ontology's reads with query jobs:
+
+```typescript title="src/BankLake.ts"
+export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+  Layer.provide(OntologyGCP.Writer(lake.table)),
+  Layer.provide(GCP.BigQuery.InsertAllHttp),
+);
+
+export const BankLake = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(OntologyGCP.BigQuery(lake)),
+  Layer.provide(GCP.BigQuery.QueryHttp),
+);
+```
+
+The runtime's service account is given `bigquery.dataEditor` on that dataset and table only, and `bigquery.jobUser` on the project, which is the one place BigQuery grants running a job.
+
+## Keep the table as Iceberg files
+
+With `iceberg: true`, the table's data is kept as Iceberg files in a Cloud Storage bucket the construct declares, so other engines read the same lake. BigQuery reads and writes it as before.
+
+```typescript title="alchemy.run.ts"
+const lake = yield* OntologyGCP.DataLake(BankOntology, { location: "US", iceberg: true });
+```
+
+## Know what BigQuery cannot answer
+
+BigQuery takes a recursive query only at the top of a statement. An ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) is refused when its store is built, with a `NotCompilable` that names the property.
+
+To publish the definitions beside the dataset, see [Google Dataplex](/ontology/dataplex).

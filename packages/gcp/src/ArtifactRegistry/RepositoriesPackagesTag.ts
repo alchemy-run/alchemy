@@ -41,7 +41,7 @@ export type RepositoriesPackagesTagProps = {
   packageId: string;
   /**
    * Region used when `repository` is a bare id.
-   * @default the repository's location, else the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the repository's location, else the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**

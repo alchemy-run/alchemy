@@ -40,7 +40,7 @@ describe.skipIf(process.env.FAST)(
 
               // Weighted pair — same name/type, distinct setIdentifier + weight.
               yield* Record("Blue", {
-                hostedZoneId: zone.id,
+                hostedZoneId: zone.hostedZoneId,
                 name: `api.${zoneName}`,
                 type: "A",
                 ttl: "60 seconds",
@@ -49,7 +49,7 @@ describe.skipIf(process.env.FAST)(
                 weight: 90,
               });
               yield* Record("Green", {
-                hostedZoneId: zone.id,
+                hostedZoneId: zone.hostedZoneId,
                 name: `api.${zoneName}`,
                 type: "A",
                 ttl: "60 seconds",
@@ -60,7 +60,7 @@ describe.skipIf(process.env.FAST)(
 
               // Failover pair — PRIMARY gated on the health check.
               yield* Record("Primary", {
-                hostedZoneId: zone.id,
+                hostedZoneId: zone.hostedZoneId,
                 name: `app.${zoneName}`,
                 type: "A",
                 ttl: "60 seconds",
@@ -70,7 +70,7 @@ describe.skipIf(process.env.FAST)(
                 healthCheckId: check.id,
               });
               yield* Record("Secondary", {
-                hostedZoneId: zone.id,
+                hostedZoneId: zone.hostedZoneId,
                 name: `app.${zoneName}`,
                 type: "A",
                 ttl: "60 seconds",
@@ -79,7 +79,7 @@ describe.skipIf(process.env.FAST)(
                 failover: "SECONDARY",
               });
 
-              return { zoneId: zone.id };
+              return { zoneId: zone.hostedZoneId };
             }),
           );
 

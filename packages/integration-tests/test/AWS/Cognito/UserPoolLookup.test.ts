@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cip from "@distilled.cloud/aws/cognito-identity-provider";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -26,7 +28,7 @@ const TargetStack = Alchemy.Stack(
     return {
       userPoolId: pool.userPoolId.as<string>(),
       userPoolName: pool.userPoolName.as<string>(),
-      clientId: client.clientId.as<string>(),
+      clientId: client.clientId.as<Redacted.Redacted<string>>(),
       clientName: client.clientName.as<string>(),
       identityPoolId: identities.identityPoolId.as<string>(),
       identityPoolName: identities.identityPoolName.as<string>(),
@@ -74,10 +76,10 @@ test.provider(
         () => {
           const byName = AWS.Cognito.UserPoolClient.lookup({ userPoolId, clientName });
           const byId = AWS.Cognito.UserPoolClient.lookup({ userPoolId, clientId });
-          return { id: byName.clientId, name: byId.clientName };
+          return { id: byName.clientId.pipe(Output.map(Redacted.value)), name: byId.clientName };
         },
         {
-          id: clientId,
+          id: Redacted.value(clientId),
           name: clientName,
         },
       );
@@ -117,7 +119,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-user-pool", {
-            value: AWS.Cognito.UserPool.lookup({ userPoolName: name }).userPoolId,
+            value: Redacted.make(AWS.Cognito.UserPool.lookup({ userPoolName: name }).userPoolId),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -139,7 +141,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-user-pool-consumer", {
-              value: AWS.Cognito.UserPool.lookup({ userPoolId: attrs.userPoolId }).userPoolId,
+              value: Redacted.make(
+                AWS.Cognito.UserPool.lookup({ userPoolId: attrs.userPoolId }).userPoolId,
+              ),
             });
           }),
         ),

@@ -247,9 +247,9 @@ export const make = <
   return class extends Tag {
     static readonly Validator = Validator;
     static toLayer<E, R>(build: Effect.Effect<Read.AnyValidate, E, R>) {
-      return Layer.effect(
-        Validator,
-        Effect.map(build, (validate): Read.Implementation => ({ validate })),
+      return build.pipe(
+        Effect.map((validate): Read.Implementation => ({ validate })),
+        Layer.effect(Validator),
       );
     }
     static readonly kind = "Stream" as const;

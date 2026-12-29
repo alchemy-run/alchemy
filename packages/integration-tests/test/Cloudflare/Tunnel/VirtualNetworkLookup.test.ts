@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as networkSdk from "@distilled.cloud/cloudflare/network";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import { expectDeployFails, missingName } from "../../lookup.ts";
@@ -57,7 +57,7 @@ test.provider(
       const out = yield* stack.deploy(program);
       expect(out.nameById).toBe(name);
 
-      const route = yield* zeroTrust.getNetworkRoute({ accountId, routeId: out.routeId });
+      const route = yield* networkSdk.getRouteCidr({ accountId, routeId: out.routeId });
       expect(route.virtualNetworkId).toBe(virtualNetworkId);
 
       // A lookup re-resolves to the same network, so nothing changes.
@@ -66,7 +66,7 @@ test.provider(
 
       // Destroy removes the route and leaves the virtual network alone.
       yield* stack.destroy();
-      const survivor = yield* zeroTrust.getNetworkVirtualNetwork({ accountId, virtualNetworkId });
+      const survivor = yield* networkSdk.getVirtualNetwork({ accountId, virtualNetworkId });
       expect(survivor.name).toBe(name);
       expect(survivor.deletedAt ?? undefined).toBeUndefined();
     }),

@@ -107,7 +107,7 @@ export interface ContainerRegistry {
    */
   username?: string;
   /** Password or access token for pushing. */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
 }
 
 /**

@@ -265,7 +265,7 @@ export const ShareResourceProvider = () =>
       // no account-wide enumeration of its own. Enumerate every share we
       // send (account-scoped), then list each share's resource entries
       // with bounded concurrency, paginating both levels exhaustively.
-      const shares = yield* resourceSharing.listResourceSharings
+      const shares = yield* resourceSharing.listResourceSharing
         .pages({ accountId, kind: "sent" })
         .pipe(
           Stream.runCollect,

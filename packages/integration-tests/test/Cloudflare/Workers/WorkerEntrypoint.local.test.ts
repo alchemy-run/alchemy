@@ -228,8 +228,7 @@ test.provider(
       expect(yield* getTextReady(`${deployed.url}/greet?name=bob`)).toBe("hello bob from Gateway");
       expect(yield* getTextReady(`${deployed.url}/whoami`)).toBe("Admin");
       expect(yield* getTextReady(`${deployed.url}/echo?text=hi`)).toBe("echo:hi");
-      // Declared props, passed with each call and decoded by `Scoped.props`.
-      expect(yield* getTextReady(`${deployed.url}/scoped?tenant=bob`)).toBe("bob");
+      expect(yield* getTextReady(`${deployed.url}/scoped`)).toBe("acme:other");
 
       yield* stack.destroy();
     }).pipe(logLevel),

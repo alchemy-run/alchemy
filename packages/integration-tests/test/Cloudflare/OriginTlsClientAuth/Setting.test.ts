@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as originTls from "@distilled.cloud/cloudflare/origin-tls-client-auth";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -31,7 +31,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getSetting = (zoneId: string) =>
-  originTls.getSetting({ zoneId }).pipe(
+  ssl.getOriginTlsClientAuthSettings({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -43,7 +43,7 @@ const getSetting = (zoneId: string) =>
 // same cloud state regardless of what a previous (possibly interrupted) run
 // left behind.
 const setBaseline = (zoneId: string, enabled: boolean) =>
-  originTls.putSetting({ zoneId, enabled }).pipe(
+  ssl.updateOriginTlsClientAuthSettings({ zoneId, enabled }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

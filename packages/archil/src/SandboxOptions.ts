@@ -1,4 +1,5 @@
 import type * as archil from "@distilled.cloud/archil";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -163,9 +164,6 @@ export interface SandboxEndpoint {
   hostname: string;
 }
 
-const secretValue = (value: string | Redacted.Redacted<string>) =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 /** The wire shape of an egress policy. */
 export const toEgressPolicy = (egress: SandboxEgress): archil.SandboxEgressPolicy => ({
   default: egress.default,
@@ -177,7 +175,7 @@ export const toEgressPolicy = (egress: SandboxEgress): archil.SandboxEgressPolic
           transform: entry.headers
             ? {
                 headers: Object.fromEntries(
-                  Object.entries(entry.headers).map(([k, v]) => [k, secretValue(v)]),
+                  Object.entries(entry.headers).map(([k, v]) => [k, reveal(v)]),
                 ),
               }
             : undefined,
@@ -205,7 +203,7 @@ export const splitArchilEgress = (egress: archil.SandboxEgressPolicy | undefined
 export const toEnv = (env: Record<string, string | Redacted.Redacted<string>> | undefined) =>
   env === undefined
     ? undefined
-    : Object.fromEntries(Object.entries(env).map(([k, v]) => [k, secretValue(v)]));
+    : Object.fromEntries(Object.entries(env).map(([k, v]) => [k, reveal(v)]));
 
 /** A comparable form of an egress policy (header values are hashed out). */
 export const egressIdentity = (egress: SandboxEgress | undefined) =>
@@ -220,7 +218,7 @@ export const egressIdentity = (egress: SandboxEgress | undefined) =>
                 ...entry,
                 headers: entry.headers
                   ? Object.fromEntries(
-                      Object.entries(entry.headers).map(([k, v]) => [k, secretValue(v)]),
+                      Object.entries(entry.headers).map(([k, v]) => [k, reveal(v)]),
                     )
                   : undefined,
               },

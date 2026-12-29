@@ -1,3 +1,4 @@
+import * as Redacted from "effect/Redacted";
 // Self-signed test certificates (100-year validity), generated once with
 // `openssl req -x509 -newkey rsa:2048`. DigitalOcean rejects EC keys.
 // The keys protect nothing; they exist only to exercise certificate upload.
@@ -21,7 +22,7 @@ eABSMEjehMgedgvHY2yYRFyJfXY648Z8NShDrbtEsob9YRslWXNC+L8kauW0Wo0g
 NF6n2Mt3nNmlS9sTKApmrX319FKmNK9xDXi0uYv0zoX462WC3G8=
 -----END CERTIFICATE-----
 `,
-  privateKey: `-----BEGIN PRIVATE KEY-----
+  privateKey: Redacted.make(`-----BEGIN PRIVATE KEY-----
 MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDSFRPlSzlTkoe9
 EatMF3kJEZF9Qn3nZZQIlvmQQiQkazG0ZKc8ua5jHi4M5VsHfvrtIQogeABX0+j4
 /GhGoiZ1RwwsVEYlaY8D648NvyQyx0yQuirmWWHdY9NYO2PmRSCZdejzBT3HYO9T
@@ -49,7 +50,7 @@ vtHywlfFHVh5blti7H+sTpyRs8qRU9xEFdWaM9JFNM5uAi84EFbypifd4EhgHg8H
 7m4NsnHlC4P+/DsP9VLmrhxm/6Q1WinCQXg1YVbrgdygiVZGao1D6l+mO2KJeWfS
 WLZn09fRFd0CWJ1f+reiq0wL
 -----END PRIVATE KEY-----
-`,
+`),
 };
 
 export const CERTIFICATE_TWO = {
@@ -71,7 +72,7 @@ Fdl9OV12UDWh8CWtDhIH5BhYXTKSFa67vztdQigkV7OLmS2qMn4ASZGpNkqSpyNU
 Newbu9KGG2OB4yDD3bFmw3niwxpPdjdIrZ9bKiT4UTNzagpN020=
 -----END CERTIFICATE-----
 `,
-  privateKey: `-----BEGIN PRIVATE KEY-----
+  privateKey: Redacted.make(`-----BEGIN PRIVATE KEY-----
 MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQDIkpE5qdC5FgT3
 /h5augwhMdL30rzxFMgwg2rQaQKUspZi/3erFf1QgCTSpOsi+z7Jwcc/er+ncI2r
 iwn/xb0RhhtCQlenYplSdoxWscv2oN//zF1khBMeUj4CDbJsUVlilw0C7DmnrDVK
@@ -99,5 +100,5 @@ cLYcarTSQbf/xCmvkGx4wl5pVJ0ctaFv9+Q3DYdxnb85tLucbm1K/SvqJfUecUf8
 ZfHETUgCM7lDxCDXfezotVMfwyGgci6xbyHe7+19nHt8fUYdeMLtnYeKU04s1zvw
 Ur1S1H2tVFj3H7qFzjiY4faFrw==
 -----END PRIVATE KEY-----
-`,
+`),
 };

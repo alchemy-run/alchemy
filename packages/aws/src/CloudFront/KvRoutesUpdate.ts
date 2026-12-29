@@ -5,12 +5,12 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Credentials } from "../Credentials.ts";
 import type { Providers } from "../Providers.ts";
 import type { Region } from "../Region.ts";
 import {
-  extractValue,
   getKvsEtag,
   isKvsPreconditionFailed,
   cappedKvsRetrySchedule,
@@ -89,7 +89,7 @@ export const KvRoutesUpdateProvider = () =>
           return { routes: [] as string[], chunkNum: 1 };
         }
 
-        const raw = extractValue(res.Value);
+        const raw = Redacted.value(res.Value);
         const parsed = JSON.parse(raw);
 
         if (parsed && typeof parsed === "object" && "parts" in parsed) {
@@ -100,7 +100,7 @@ export const KvRoutesUpdateProvider = () =>
               KvsARN: store,
               Key: `${fullKey}:${i}`,
             });
-            chunks.push(extractValue(chunkRes.Value));
+            chunks.push(Redacted.value(chunkRes.Value));
           }
           return {
             routes: JSON.parse(chunks.join("")) as string[],
@@ -126,12 +126,12 @@ export const KvRoutesUpdateProvider = () =>
           const chunkCount = Math.ceil(serialized.length / CHUNK_SIZE);
           puts.push({
             Key: fullKey,
-            Value: JSON.stringify({ parts: chunkCount }),
+            Value: Redacted.make(JSON.stringify({ parts: chunkCount })),
           });
           for (let i = 0; i < chunkCount; i++) {
             puts.push({
               Key: `${fullKey}:${i}`,
-              Value: serialized.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE),
+              Value: Redacted.make(serialized.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE)),
             });
           }
           if (oldChunkNum > chunkCount) {
@@ -140,7 +140,7 @@ export const KvRoutesUpdateProvider = () =>
             }
           }
         } else {
-          puts.push({ Key: fullKey, Value: serialized });
+          puts.push({ Key: fullKey, Value: Redacted.make(serialized) });
           if (oldChunkNum > 1) {
             for (let i = 0; i < oldChunkNum; i++) {
               deletes.push({ Key: `${fullKey}:${i}` });

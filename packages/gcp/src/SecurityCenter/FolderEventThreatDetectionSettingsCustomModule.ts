@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   defaultEtdConfig,
   encodeDescription,
   etdSettingsParent,
-  fingerprint,
   folderIdOf,
   folderParent,
   hasOwnershipMarker,
@@ -262,7 +262,7 @@ export const FolderEventThreatDetectionSettingsCustomModuleProvider = () =>
 
       const currentName = current.name ?? "";
       const updateMask = updateMaskOf(
-        fingerprint(current.config) !== fingerprint(config) ? "config" : undefined,
+        stablePrunedJson(current.config) !== stablePrunedJson(config) ? "config" : undefined,
         !sameText(current.enablementState, enablementState) ? "enablementState" : undefined,
         !sameText(current.displayName, displayName) ? "displayName" : undefined,
         !sameText(current.description, description) ? "description" : undefined,

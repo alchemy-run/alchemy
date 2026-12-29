@@ -3,6 +3,7 @@ import { Credentials } from "@distilled.cloud/planetscale/Credentials";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -218,9 +219,7 @@ export const PostgresDefaultRoleProvider = () =>
         return yield* Effect.die(`Planetscale did not return a password for Default Role.`);
       }
 
-      const password = Redacted.isRedacted(data.password)
-        ? Redacted.value(data.password)
-        : data.password;
+      const password = reveal(data.password);
 
       const connectionUrl = `postgresql://${data.username}:${password}@${data.access_host_url}:5432/${data.database_name}?sslmode=verify-full`;
       const connectionUrlPooled = `postgresql://${data.username}:${password}@${data.access_host_url}:6432/${data.database_name}?sslmode=verify-full`;

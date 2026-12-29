@@ -83,6 +83,10 @@ describe(
  * #3320: a relative `dockerfile` resolves against `context` (it used to
  * resolve against the working directory and failed with `NotFound`), and an
  * absolute `dockerfile` is used as-is.
+ *
+ * #4473: the build applies the Dockerfile's own `Dockerfile.api.dockerignore`.
+ * The Dockerfile was streamed on stdin, so BuildKit could not find that file
+ * and copied `ignored.txt` into the image anyway.
  */
 describe(
   "local container dockerfile path",
@@ -96,20 +100,39 @@ describe(
   },
   () => {
     test.provider(
-      "resolves a relative dockerfile against context",
+      "resolves a relative dockerfile against context and applies its own .dockerignore",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
-          // The deploy is the assertion: before #3320 it failed resolving the Dockerfile.
+          // Before #3320 the deploy failed resolving the Dockerfile.
           const { worker } = yield* stack.deploy(
             Effect.gen(function* () {
               return { worker: yield* DockerfilePathWorker };
             }),
           );
           expect(worker.url).toMatch(/^http:\/\/localhost:/);
+
+          const client = yield* HttpClient.HttpClient;
+          const read = (path: string) =>
+            client.get(`${worker.url}${path}`).pipe(
+              Effect.flatMap((response) => response.json),
+              Effect.map((body) => body as { status: number; body: string }),
+            );
+          // The container serves its copy of the build context.
+          const index = yield* read("/index.html").pipe(
+            Effect.repeat({
+              schedule: readinessSchedule,
+              until: (result) => result.status === 200,
+              times: 40,
+            }),
+          );
+          expect(index.body.trim()).toBe("served");
+          const ignored = yield* read("/ignored.txt");
+          expect(ignored.status).toBe(404);
+
           yield* stack.destroy();
         }).pipe(logLevel),
-      { timeout: 120_000 },
+      { timeout: TEST_TIMEOUT },
     );
   },
 );

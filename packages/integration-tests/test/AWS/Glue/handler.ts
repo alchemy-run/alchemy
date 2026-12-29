@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import path from "pathe";
@@ -396,9 +397,9 @@ export default GlueTestFunction.make(
               producer: "https://alchemy.run",
               schemaURL: "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/RunEvent",
             });
-          yield* postLineageEvent({ Event: event("START") });
-          yield* postLineageEvent({ Event: event("COMPLETE") });
-          const malformed = yield* postLineageEvent({ Event: "{}" }).pipe(
+          yield* postLineageEvent({ Event: Redacted.make(event("START")) });
+          yield* postLineageEvent({ Event: Redacted.make(event("COMPLETE")) });
+          const malformed = yield* postLineageEvent({ Event: Redacted.make("{}") }).pipe(
             Effect.map(() => "accepted" as const),
             Effect.catchTag("InvalidInputException", (e) => Effect.succeed(e._tag)),
           );

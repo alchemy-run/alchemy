@@ -6,7 +6,6 @@ import type * as resources from "@distilled.cloud/azure/resources";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
-import * as Effect from "effect/Effect";
 import { fromParameterValues, sameId, sameJson, toParameterValues } from "../Resources/Shared.ts";
 import type { PolicySetMember } from "./PolicySetDefinition.ts";
 
@@ -44,5 +43,5 @@ export const sameMembers = (
  */
 export const isWholeExpression = <P extends object>(
   news: Input<P>,
-): news is Output.Output<P, any> | Config.Config<P> | Effect.Effect<P, any, any> =>
-  Output.isOutput(news) || Effect.isEffect(news) || Config.isConfig(news);
+): news is Output.Output<P, any> | Config.Config<P> =>
+  Output.isOutput(news) || Config.isConfig(news);

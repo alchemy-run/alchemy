@@ -29,7 +29,7 @@ export const WriteD1Http = Layer.effect(
         createDatabase: (name, createOptions) =>
           authorize(
             Effect.gen(function* () {
-              const created = yield* d1.createDatabase({
+              const created = yield* d1.createD1({
                 accountId: yield* accountId,
                 name,
                 jurisdiction: createOptions?.jurisdiction,
@@ -41,7 +41,7 @@ export const WriteD1Http = Layer.effect(
         deleteDatabase: (databaseId) =>
           authorize(
             Effect.gen(function* () {
-              yield* d1.deleteDatabase({ accountId: yield* accountId, databaseId });
+              yield* d1.deleteD1({ accountId: yield* accountId, databaseId });
             }).pipe(Effect.catchTag("DatabaseNotFound", () => Effect.void)),
           ),
         cloneDatabase: ({ sourceDatabaseId, targetDatabaseId }) =>

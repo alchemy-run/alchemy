@@ -26,8 +26,8 @@ export type PostgresOrigin = {
  * Used to derive `branch.origin` / `project.origin` from the API
  * response's `connectionUri`.
  */
-export const parsePostgresOrigin = (uri: string): PostgresOrigin => {
-  const url = new URL(uri);
+export const parsePostgresOrigin = (uri: Redacted.Redacted<string>): PostgresOrigin => {
+  const url = new URL(Redacted.value(uri));
   const scheme: PostgresOrigin["scheme"] =
     url.protocol === "postgresql:" ? "postgresql" : "postgres";
   return {

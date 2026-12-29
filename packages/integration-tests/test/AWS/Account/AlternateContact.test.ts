@@ -8,9 +8,6 @@ import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const CONTACT_TYPE = "OPERATIONS" as const;
 
 const captureContact = () =>
@@ -39,10 +36,10 @@ describe.sequential(
             if (original) {
               yield* account.putAlternateContact({
                 AlternateContactType: CONTACT_TYPE,
-                Name: unwrap(original.Name) ?? "",
-                Title: unwrap(original.Title) ?? "",
-                EmailAddress: unwrap(original.EmailAddress) ?? "",
-                PhoneNumber: unwrap(original.PhoneNumber) ?? "",
+                Name: original.Name ?? Redacted.make(""),
+                Title: original.Title ?? Redacted.make(""),
+                EmailAddress: original.EmailAddress ?? Redacted.make(""),
+                PhoneNumber: original.PhoneNumber ?? Redacted.make(""),
               });
             } else {
               yield* account
@@ -56,21 +53,21 @@ describe.sequential(
               Effect.gen(function* () {
                 return yield* AlternateContact("OpsContact", {
                   alternateContactType: CONTACT_TYPE,
-                  name: "Alchemy Test Ops",
-                  title: "On-Call",
-                  emailAddress: "alchemy-test-ops@example.com",
-                  phoneNumber: "+15555550100",
+                  name: Redacted.make("Alchemy Test Ops"),
+                  title: Redacted.make("On-Call"),
+                  emailAddress: Redacted.make("alchemy-test-ops@example.com"),
+                  phoneNumber: Redacted.make("+15555550100"),
                 });
               }),
             );
 
             expect(contact.alternateContactType).toBe(CONTACT_TYPE);
-            expect(contact.emailAddress).toBe("alchemy-test-ops@example.com");
+            expect(Redacted.value(contact.emailAddress)).toBe("alchemy-test-ops@example.com");
 
             // Out-of-band verification.
             const live = yield* captureContact();
-            expect(unwrap(live?.EmailAddress)).toBe("alchemy-test-ops@example.com");
-            expect(unwrap(live?.Name)).toBe("Alchemy Test Ops");
+            expect(live?.EmailAddress?.pipe(Redacted.value)).toBe("alchemy-test-ops@example.com");
+            expect(live?.Name?.pipe(Redacted.value)).toBe("Alchemy Test Ops");
 
             // Destroy removes the contact.
             yield* stack.destroy();
@@ -80,7 +77,9 @@ describe.sequential(
 
           // Confirm restoration matches the captured original.
           const restored = yield* captureContact();
-          expect(unwrap(restored?.EmailAddress)).toBe(unwrap(original?.EmailAddress));
+          expect(restored?.EmailAddress?.pipe(Redacted.value)).toBe(
+            original?.EmailAddress?.pipe(Redacted.value),
+          );
         }),
       { timeout: 120_000 },
     );

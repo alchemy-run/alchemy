@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -55,7 +56,7 @@ export type QueueProps = {
    * Location of the queue (e.g. `us-central1`). Immutable — changing it
    * replaces the queue. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -256,18 +257,6 @@ const sortHeaderOverrides = (
     }))
     .sort((left, right) => (left.header?.key ?? "").localeCompare(right.header?.key ?? ""));
 
-const stable = (value: unknown): string =>
-  JSON.stringify(value, (_key, current) => {
-    if (current && typeof current === "object" && !Array.isArray(current)) {
-      return Object.fromEntries(
-        Object.entries(current as Record<string, unknown>)
-          .filter(([, item]) => item !== undefined)
-          .sort(([a], [b]) => a.localeCompare(b)),
-      );
-    }
-    return current;
-  });
-
 const normalizeDuration = (value: string | undefined) => {
   if (value === undefined) return undefined;
   const match = /^([0-9]+(?:\.[0-9]+)?)s$/.exec(value.trim());
@@ -294,7 +283,7 @@ const overlayChanged = (
   for (const key of Object.keys(desired)) {
     picked[key] = source[key];
   }
-  return stable(normalize(desired)) !== stable(normalize(picked));
+  return stableJson(normalize(desired)) !== stableJson(normalize(picked));
 };
 
 const toRateLimits = (
@@ -351,7 +340,7 @@ const sameHttpTarget = (left: cloudtasks.HttpTarget, right: cloudtasks.HttpTarge
       headerOverrides: sortHeaderOverrides(target.headerOverrides),
     };
   };
-  return stable(normalize(left)) === stable(normalize(right));
+  return stableJson(normalize(left)) === stableJson(normalize(right));
 };
 
 export const QueueProvider = () =>

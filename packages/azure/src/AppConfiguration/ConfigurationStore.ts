@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -373,9 +374,6 @@ const getDeletedStore = (subscriptionId: string, location: string, configStoreNa
     }),
   );
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 /** Primary read-write and read-only connection strings of the store. */
 const listConnectionStrings = (
   subscriptionId: string,
@@ -397,8 +395,8 @@ const listConnectionStrings = (
             const readWrite = keys.find((k) => k.readOnly === false);
             const readOnly = keys.find((k) => k.readOnly === true);
             return {
-              readWrite: redact(readWrite?.connectionString),
-              readOnly: redact(readOnly?.connectionString),
+              readWrite: readWrite?.connectionString,
+              readOnly: readOnly?.connectionString,
             };
           }),
         );
@@ -451,7 +449,8 @@ export const ConfigurationStoreProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       const newRank = SKU_RANK[lower(news.sku ?? "Free") ?? "free"] ?? 0;
       const oldRank = SKU_RANK[lower(output.sku) ?? "free"] ?? 0;
       if (

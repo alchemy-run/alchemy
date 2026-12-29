@@ -133,7 +133,7 @@ export const ScanConfigProvider = () =>
     }),
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* cloudforceOne.listScanConfigs.pages({ accountId }).pipe(
+      return yield* cloudforceOne.listScanConfig.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -178,7 +178,7 @@ export const ScanConfigProvider = () =>
       }
 
       const updated = yield* cloudforceOne
-        .patchScanConfig({
+        .editScanConfig({
           accountId: observed.accountId,
           configId: observed.id,
           ips: news.ips,
@@ -222,7 +222,7 @@ type ObservedScanConfig = {
  */
 const findConfig = (accountId: string, configId: string) =>
   cloudforceOne
-    .listScanConfigs({ accountId })
+    .listScanConfig({ accountId })
     .pipe(
       Effect.map((page): ObservedScanConfig | undefined =>
         page.result.find((c) => c.id === configId),

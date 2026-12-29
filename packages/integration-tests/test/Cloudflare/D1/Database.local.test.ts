@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as Alchemy from "alchemy";
 import { Action } from "alchemy/Action";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -396,6 +397,69 @@ test.provider(
 );
 
 /**
+ * #4846: one `<timestamp>_<name>/migration.sql` selects the directory layout,
+ * which never runs a flat file beside it. The deploy used to succeed and
+ * record the skipped file's hash, so later plans reported no changes.
+ */
+test.provider(
+  "D1 migrations refuse a file the directory layout would skip",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const migrationsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "alchemy-d1-local-mixed-",
+      });
+      const write = Effect.fn(function* (name: string, sql: string) {
+        const file = path.join(migrationsDir, name);
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, sql);
+      });
+      yield* write(
+        "20260101000000_users/migration.sql",
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+      );
+
+      yield* stack.destroy();
+
+      const program = Effect.gen(function* () {
+        const db = yield* Cloudflare.D1.Database("LocalMixedDB", { migrations: migrationsDir });
+        const worker = yield* Cloudflare.Worker("d1-mixed-worker", {
+          main: pathe.resolve(import.meta.dirname, "fixtures/d1-local-worker.ts"),
+          env: { DB: db },
+        });
+        return { db, worker };
+      });
+      yield* stack.deploy(program);
+
+      yield* write("0002_posts.sql", "CREATE TABLE posts (id INTEGER PRIMARY KEY);");
+      const refused = yield* stack.deploy(program).pipe(Effect.sandbox, Effect.flip);
+      expect(String(Cause.squash(refused))).toContain("would never run: 0002_posts.sql.");
+
+      // Moved into the layout, it runs.
+      yield* fs.makeDirectory(path.join(migrationsDir, "20260102000000_posts"));
+      yield* fs.rename(
+        path.join(migrationsDir, "0002_posts.sql"),
+        path.join(migrationsDir, "20260102000000_posts", "migration.sql"),
+      );
+      const { worker } = yield* stack.deploy(program);
+      const applied = (yield* getJsonReady(`${worker.url}/migrations`)) as {
+        migrations: Array<{ name: string }>;
+      };
+      expect(applied.migrations.map((m) => m.name)).toEqual([
+        "20260101000000_users",
+        "20260102000000_posts",
+      ]);
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:d1", "provider:cloudflare:worker", "local"],
+    timeout: 120_000,
+  },
+);
+
+/**
  * `importFiles` apply locally too: an import file is multi-statement SQL,
  * executed through the gateway with the same hash-skip semantics as the
  * cloud import flow. Verified through the worker's binding.
@@ -635,7 +699,7 @@ test.provider(
       // Out-of-band: the rows are visible through the cloud API — the
       // remote-proxied binding really hit the live database.
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const queryDb = yield* d1.queryDatabase;
+      const queryDb = yield* d1.queryD1;
       const result = yield* queryDb({
         accountId,
         databaseId: deployed.db.databaseId,
@@ -649,7 +713,7 @@ test.provider(
       yield* stack.destroy();
 
       // Destroy deleted the real database (stamped live mode).
-      const gone = yield* d1.getDatabase({ accountId, databaseId: deployed.db.databaseId }).pipe(
+      const gone = yield* d1.getD1({ accountId, databaseId: deployed.db.databaseId }).pipe(
         Effect.as(false),
         Effect.catchTag("DatabaseNotFound", () => Effect.succeed(true)),
       );

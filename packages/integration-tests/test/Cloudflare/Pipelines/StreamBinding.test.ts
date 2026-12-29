@@ -125,7 +125,7 @@ test.provider(
       );
 
       const settings = yield* workers
-        .getScriptScriptAndVersionSetting({
+        .getLegacyScriptAndVersionSettings({
           accountId,
           scriptName: worker.workerName,
         })

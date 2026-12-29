@@ -1,4 +1,6 @@
 import type * as firestore from "@distilled.cloud/gcp/firestore_v1";
+import { base64ToBytes } from "alchemy/Util/base64";
+import { Base64 } from "effect/encoding";
 
 /**
  * Codec between plain JavaScript values and Firestore REST `Value`s.
@@ -13,21 +15,6 @@ import type * as firestore from "@distilled.cloud/gcp/firestore_v1";
  * `{ latitude, longitude }`, and `referenceValue` to its resource name.
  */
 
-const toBase64 = (bytes: Uint8Array): string => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (value: string): Uint8Array => {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-};
-
 export const encodeValue = (value: unknown): firestore.Value => {
   if (value === null || value === undefined) return { nullValue: "NULL_VALUE" };
   if (typeof value === "boolean") return { booleanValue: value };
@@ -37,7 +24,7 @@ export const encodeValue = (value: unknown): firestore.Value => {
   }
   if (typeof value === "string") return { stringValue: value };
   if (value instanceof Date) return { timestampValue: value.toISOString() };
-  if (value instanceof Uint8Array) return { bytesValue: toBase64(value) };
+  if (value instanceof Uint8Array) return { bytesValue: Base64.encode(value) };
   if (Array.isArray(value)) {
     return { arrayValue: { values: value.map(encodeValue) } };
   }
@@ -71,7 +58,7 @@ export const decodeValue = (value: firestore.Value): unknown => {
   if (value.doubleValue !== undefined) return decodeDouble(value.doubleValue);
   if (value.stringValue !== undefined) return value.stringValue;
   if (value.timestampValue !== undefined) return new Date(value.timestampValue);
-  if (value.bytesValue !== undefined) return fromBase64(value.bytesValue);
+  if (value.bytesValue !== undefined) return base64ToBytes(value.bytesValue);
   if (value.referenceValue !== undefined) return value.referenceValue;
   if (value.geoPointValue !== undefined) {
     return {

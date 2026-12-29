@@ -162,6 +162,87 @@ layer(localRuntimeLayer, { excludeTestServices: true })("Tail workers", (it) => 
       }),
     { timeout: 90_000 },
   );
+
+  // Forwarded events round-trip through JSON; `Date` and `bigint` values must
+  // arrive as themselves (workers-sdk#15181).
+  it.effect(
+    "keeps Date and bigint values on forwarded tail events",
+    () =>
+      Effect.gen(function* () {
+        const consumer = yield* startTestWorker({
+          ...baseWorker,
+          name: "tails-typed-consumer",
+          modules: [
+            {
+              name: "main.js",
+              type: "ESModule",
+              content: `
+let message;
+export default {
+  fetch() {
+    if (message === undefined) return Response.json(null);
+    const { at, count, nested } = message;
+    return Response.json({
+      at: at instanceof Date ? at.toISOString() : typeof at,
+      count: typeof count === "bigint" ? count.toString() : typeof count,
+      nested,
+    });
+  },
+  tail(items) {
+    for (const item of items) {
+      const event = item.diagnosticsChannelEvents?.[0];
+      if (event) message = event.message;
+    }
+  },
+};
+`,
+            } as const,
+          ],
+        });
+        yield* waitForRegistryEntry({ kind: "worker", scriptName: "tails-typed-consumer" });
+
+        const producer = yield* startTestWorker({
+          ...baseWorker,
+          name: "tails-typed-producer",
+          compatibilityFlags: ["nodejs_compat"],
+          tails: ["tails-typed-consumer"],
+          modules: [
+            {
+              name: "main.js",
+              type: "ESModule",
+              content: `
+import diagnosticsChannel from "node:diagnostics_channel";
+export default {
+  fetch() {
+    diagnosticsChannel.channel("tails-typed").publish({
+      at: new Date(0),
+      count: 9007199254740993n,
+      // A payload key that looks like a serialization tag stays a plain key
+      nested: { ___serialized_date___: "not a date" },
+    });
+    return new Response("published");
+  },
+};
+`,
+            } as const,
+          ],
+        });
+        expect(yield* producer.fetchText("/")).toBe("published");
+
+        const message = yield* poll<{ at: string; count: string; nested: unknown } | null>(
+          consumer,
+          "/",
+          (value) => value !== null,
+          20_000,
+        );
+        expect(message).toEqual({
+          at: "1970-01-01T00:00:00.000Z",
+          count: "9007199254740993",
+          nested: { ___serialized_date___: "not a date" },
+        });
+      }),
+    { timeout: 60_000 },
+  );
 });
 
 // A runtime composed without the registry proxy plugin (`tails` has nothing

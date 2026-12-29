@@ -27,7 +27,7 @@ export default NotificationsContactsTestFunction.make(
   },
   Effect.gen(function* () {
     const contact = yield* NotificationsContacts.EmailContact("BindingsContact", {
-      name: CONTACT_NAME,
+      name: Redacted.make(CONTACT_NAME),
       emailAddress: CONTACT_EMAIL,
       tags: { fixture: "notificationscontacts-bindings" },
     });

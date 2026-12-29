@@ -8,11 +8,12 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
-import { syncDataZoneTags, toTagRecord, unredact } from "./internal.ts";
+import { syncDataZoneTags, toTagRecord } from "./internal.ts";
 
 /**
  * Single sign-on configuration for a DataZone domain via IAM Identity Center.
@@ -224,7 +225,8 @@ export const DomainProvider = () =>
         const summary = Array.from(pages)
           .flatMap((page) => page.items ?? [])
           .find(
-            (s) => unredact(s.name) === name && s.status !== "DELETING" && s.status !== "DELETED",
+            (s) =>
+              Redacted.value(s.name) === name && s.status !== "DELETING" && s.status !== "DELETED",
           );
         return summary?.id;
       });
@@ -322,7 +324,7 @@ export const DomainProvider = () =>
             return summaries.map((s) => ({
               domainId: s.id,
               domainArn: s.arn ?? domainArnOf(region, accountId, s.id),
-              name: unredact(s.name),
+              name: Redacted.value(s.name),
               status: s.status,
               portalUrl: s.portalUrl,
               rootDomainUnitId: undefined as string | undefined,

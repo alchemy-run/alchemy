@@ -4,7 +4,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as memorydb from "@distilled.cloud/aws/memorydb";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -92,9 +94,14 @@ test.provider(
         "missing-user": AWS.MemoryDB.User.lookup({ userName: name }).userArn,
       };
       for (const [id, value] of Object.entries(lookups)) {
-        yield* expectDeployFails(stack.deploy(AWS.SSM.Parameter(id, { value })), [
-          "LookupNotFoundError",
-        ]);
+        yield* expectDeployFails(
+          stack.deploy(
+            AWS.SSM.Parameter(id, {
+              value: Output.interpolate`${value}`.pipe(Output.map(Redacted.make)),
+            }),
+          ),
+          ["LookupNotFoundError"],
+        );
       }
       yield* stack.destroy();
     }),
@@ -117,9 +124,11 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-subnet-group-consumer", {
-              value: AWS.MemoryDB.ParameterGroup.lookup({
-                parameterGroupName: attrs.parameterGroupName,
-              }).parameterGroupName,
+              value: Redacted.make(
+                AWS.MemoryDB.ParameterGroup.lookup({
+                  parameterGroupName: attrs.parameterGroupName,
+                }).parameterGroupName,
+              ),
             });
           }),
         ),

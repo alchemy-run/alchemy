@@ -100,7 +100,7 @@ export class PayFromVersion extends Domain.Decision(PayAtVersion, {
 
 /** What `partsOf` gives is a list of ids: one instance for each. */
 export class PayOut extends Domain.Decision(PayMany, {
-  reads: { from: Account, to: Account },
+  reads: { from: Account, to: Schema.Array(Account) },
   keyOf: (cmd) => ({ from: cmd.from, to: [...partsOf(cmd.to)] }),
   decide: ({ from, to }, cmd) =>
     cmd.amount * to.length > from.state.balance

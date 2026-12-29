@@ -4,7 +4,9 @@ import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
+import * as zones from "@distilled.cloud/cloudflare/zones";
 import * as AdoptPolicy from "alchemy/AdoptPolicy";
+import type * as Plan from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
@@ -55,7 +57,37 @@ const zoneName = process.env.CLOUDFLARE_TEST_RULESET_ZONE_NAME ?? "alchemy-test-
 const unresolvedZoneName =
   process.env.CLOUDFLARE_TEST_RULESET_ZONE_NAME_2 ?? "alchemy-test-unresolved.us";
 const phase = "http_request_firewall_custom";
-type TestRulesetPhase = typeof phase;
+const rateLimitPhase = "http_ratelimit";
+type TestRulesetPhase = typeof phase | typeof rateLimitPhase;
+
+// Global rate limiting is in early access: Cloudflare enables it per account
+// for Advanced Rate Limiting customers. The testing account gets
+// `GlobalRateLimitNotEntitled` ("not entitled to use global replication scope
+// for ratelimiting"). Set this on an entitled account to run the lifecycle.
+const globalRateLimit = !!process.env.CLOUDFLARE_TEST_GLOBAL_RATE_LIMIT;
+
+const rateLimits = (characteristics: string[], requestsPerPeriod = 100) =>
+  Effect.gen(function* () {
+    return yield* Cloudflare.Ruleset.Ruleset("RateLimits", {
+      zone: Cloudflare.Zone.Zone.lookup({ name: zoneName }),
+      phase: rateLimitPhase,
+      rules: [
+        {
+          description: "Alchemy rate limit rule",
+          expression: 'http.request.uri.path eq "/__alchemy_rate_limit__"',
+          action: "block",
+          ratelimit: {
+            characteristics,
+            period: 10,
+            requestsPerPeriod,
+            mitigationTimeout: 10,
+          },
+        },
+      ],
+    });
+  });
+
+const actionOf = (plan: Plan.Plan, fqn: string) => plan.resources[fqn]?.action;
 
 // The CRUD test and the `list` test both manage the same zone+phase entrypoint
 // on `alchemy-test-2.us`; run them serially so they can't clobber each other
@@ -171,15 +203,17 @@ describe.sequential(
 
         // A rule added outside this stack after the deploy. Remove it
         // even when an assertion below fails.
-        const withForeign = yield* rulesets.createRuleForZone({
-          zoneId: deployed.zoneId,
-          rulesetId: deployed.rulesetId,
-          body: {
-            description: "Foreign rule",
-            expression: 'http.request.uri.path eq "/__alchemy_ruleset_foreign__"',
-            action: "block",
-          },
-        });
+        const withForeign = yield* rulesets
+          .createRuleForZone({
+            zoneId: deployed.zoneId,
+            rulesetId: deployed.rulesetId,
+            body: {
+              description: "Foreign rule",
+              expression: 'http.request.uri.path eq "/__alchemy_ruleset_foreign__"',
+              action: "block",
+            },
+          })
+          .pipe(Effect.flatMap(Cloudflare.Ruleset.requireRuleset));
         const foreignId = withForeign.rules.find((r) => r.description === "Foreign rule")?.id;
         expect(foreignId).toBeTruthy();
         yield* Effect.addFinalizer(() =>
@@ -195,7 +229,7 @@ describe.sequential(
         yield* stack.destroy();
 
         // The entrypoint survives with only the foreign rule left in it.
-        const entrypoint = yield* rulesets.getPhasForZone({
+        const entrypoint = yield* rulesets.getEntrypointForZone({
           zoneId: deployed.zoneId,
           rulesetPhase: phase,
         });
@@ -367,6 +401,118 @@ describe.sequential(
       { timeout: 240_000 },
     );
 
+    // `Zone.lookup` re-reads the zone on every plan, so its volatile
+    // attributes (`developmentMode` counts seconds, `modifiedOn`) differ from
+    // the props persisted at the last deploy while the zone id stays the
+    // same. Toggling development mode moves them for real; the ruleset must
+    // still plan a no-op, and a rule change must still plan an update.
+    test.provider("a looked-up zone's changing attributes don't update the ruleset", (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const rule = {
+          description: "Alchemy lookup zone rule",
+          expression: 'http.request.uri.path eq "/__alchemy_ruleset_lookup__"',
+          action: "block",
+        } as const;
+        const program = (rules: Cloudflare.Ruleset.Rule[]) =>
+          Effect.gen(function* () {
+            return yield* Cloudflare.Ruleset.Ruleset("LookupRuleset", {
+              zone: Cloudflare.Zone.Zone.lookup({ name: zoneName }),
+              phase,
+              rules,
+            });
+          });
+
+        const deployed = yield* stack.deploy(program([rule]));
+
+        const developmentMode = (value: "on" | "off") =>
+          zones.editSettings({
+            zoneId: deployed.zoneId,
+            settingId: "development_mode",
+            value,
+          });
+        yield* Effect.addFinalizer(() => developmentMode("off").pipe(Effect.ignore));
+        yield* developmentMode("on");
+
+        expect(actionOf(yield* stack.plan(program([rule])), "LookupRuleset")).toBe("noop");
+        expect(
+          actionOf(
+            yield* stack.plan(program([{ ...rule, action: "managed_challenge" }])),
+            "LookupRuleset",
+          ),
+        ).toBe("update");
+
+        yield* stack.destroy();
+        expect(yield* getPhaseRules(deployed.zoneId, phase)).toEqual([]);
+      }).pipe(logLevel),
+    );
+
+    test.provider("deploys, updates, and deletes a per-data-center rate limiting rule", (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const perColo = ["cf.colo.id", "ip.src"];
+        const { zoneId } = yield* stack.deploy(rateLimits(perColo));
+        const created = yield* getPhaseRules(zoneId, rateLimitPhase);
+        expect(created).toHaveLength(1);
+        expect(created[0]?.ratelimit).toMatchObject({
+          characteristics: perColo,
+          requestsPerPeriod: 100,
+        });
+
+        yield* stack.deploy(rateLimits(perColo, 200));
+        const updated = yield* getPhaseRules(zoneId, rateLimitPhase);
+        expect(updated).toHaveLength(1);
+        expect(updated[0]?.ratelimit?.requestsPerPeriod).toBe(200);
+
+        yield* stack.destroy();
+        expect(yield* getPhaseRules(zoneId, rateLimitPhase)).toEqual([]);
+      }).pipe(logLevel),
+    );
+
+    // Cloudflare's message mentions "ratelimiting", which the SDK used to take
+    // for throttling and retry as `TooManyRequests`.
+    test.provider("an IP rate limit without cf.colo.id fails with a typed error", (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const error = yield* stack.deploy(rateLimits(["ip.src"])).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "InvalidRateLimitCharacteristics" });
+        yield* stack.destroy();
+      }).pipe(logLevel),
+    );
+
+    test.provider.skipIf(globalRateLimit)(
+      "a global rate limit fails with a typed error on a zone without the entitlement",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const error = yield* stack.deploy(rateLimits(["http.host"])).pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "GlobalRateLimitNotEntitled" });
+          yield* stack.destroy();
+        }).pipe(logLevel),
+    );
+
+    test.provider.skipIf(!globalRateLimit)(
+      "moves a rate limiting rule from per-data-center to global counting",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const local = yield* stack.deploy(rateLimits(["cf.colo.id", "http.host"]));
+          const global = yield* stack.deploy(rateLimits(["http.host"]));
+          expect(global.rulesetId).toEqual(local.rulesetId);
+
+          const rules = yield* getPhaseRules(global.zoneId, rateLimitPhase);
+          expect(rules).toHaveLength(1);
+          expect(rules[0]?.ratelimit?.characteristics).toEqual(["http.host"]);
+          expect(actionOf(yield* stack.plan(rateLimits(["http.host"])), "RateLimits")).toBe("noop");
+
+          yield* stack.destroy();
+          expect(yield* getPhaseRules(global.zoneId, rateLimitPhase)).toEqual([]);
+        }).pipe(logLevel),
+    );
+
     // Canonical `list()` test (zone-scoped collection): enumerate every zone via
     // `listAllZones`, list each zone's rulesets, keep the phase entrypoints, and
     // hydrate them. Deploy a ruleset on the standing test zone, then assert it is
@@ -414,7 +560,7 @@ describe.sequential(
 );
 
 const getPhaseRules = Effect.fn(function* (zoneId: string, phase: TestRulesetPhase) {
-  return yield* rulesets.getPhasForZone({ zoneId, rulesetPhase: phase }).pipe(
+  return yield* rulesets.getEntrypointForZone({ zoneId, rulesetPhase: phase }).pipe(
     Effect.map((ruleset) => ruleset.rules ?? []),
     Effect.catchTag("RulesetNotFound", () => Effect.succeed([])),
   );

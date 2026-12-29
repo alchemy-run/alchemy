@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import {
@@ -13,6 +14,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -23,7 +25,6 @@ import {
   sameFingerprint,
   sameName,
   secretFingerprint,
-  unredact,
 } from "./common.ts";
 
 export type AddonType = "SRM" | "VR" | "HCX" | "Arc";
@@ -176,7 +177,8 @@ export const AddonProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (parentChanged(news, output) || !sameName(news.addonType, output.addonType)) {
         return { action: "replace" } as const;
       }
@@ -245,7 +247,7 @@ export const AddonProvider = () =>
           // request, so the arm is asserted rather than built.
           properties: {
             addonType: news.addonType,
-            licenseKey: unredact(news.licenseKey),
+            licenseKey: reveal(news.licenseKey),
             vrsCount: news.vrsCount,
             offer: news.offer,
             vCenter: news.vCenter,

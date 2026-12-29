@@ -148,7 +148,11 @@ export class ConnectorFailed extends Data.TaggedError("ConnectorFailed")<{
   identifier: string;
   state: string;
   reason?: string;
-}> {}
+}> {
+  override get message() {
+    return `Network connector ${this.identifier} is ${this.state}${this.reason ? `: ${this.reason}` : ""}`;
+  }
+}
 
 export const waitForActive = (identifier: string, session: ScopedPlanStatusSession) =>
   Effect.gen(function* () {

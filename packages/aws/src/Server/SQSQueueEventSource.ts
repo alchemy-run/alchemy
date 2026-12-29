@@ -18,8 +18,8 @@ export const SQSQueueEventSource = Layer.effect(
     const ReceiveMessage = yield* SQS.ReceiveMessage;
     const DeleteMessageBatch = yield* SQS.DeleteMessageBatch;
 
-    // Cast below: the service type erases `process`'s requirements, so every
-    // event source implementation casts its client.
+    // Cast below: the service type leaves out the plan-time services this
+    // resolves, so every event source implementation casts its client.
     return Effect.fn(function* <E = never, Req = never>(
       queue: SQS.Queue,
       props: SQS.MessagesProps,
@@ -104,6 +104,8 @@ export const SQSQueueEventSource = Layer.effect(
                   ),
                 ),
               }),
+              // Each batch gets its own scope, as a Lambda invocation does.
+              Effect.scoped,
               Effect.exit,
             );
             if (Exit.isFailure(response)) return;

@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as personalize from "@distilled.cloud/aws/personalize";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -72,19 +73,21 @@ test.provider(
       const created = yield* stack.deploy(
         Effect.gen(function* () {
           const schema = yield* Schema("Interactions", { schema: INTERACTIONS_SCHEMA });
-          const group = yield* DatasetGroup("Group", { tags: { Environment: "test" } });
+          const group = yield* DatasetGroup("Group", {
+            tags: { Environment: Redacted.make("test") },
+          });
           const dataset = yield* Dataset("Dataset", {
             schemaArn: schema.schemaArn,
             datasetGroupArn: group.datasetGroupArn,
             datasetType: "Interactions",
-            tags: { Environment: "test" },
+            tags: { Environment: Redacted.make("test") },
           });
           // Depend on the DATASET's group ARN (not the group's): Personalize
           // rejects creating an event tracker until the group has an
           // Interactions dataset, so the tracker must be sequenced after it.
           const tracker = yield* EventTracker("Tracker", {
             datasetGroupArn: dataset.datasetGroupArn,
-            tags: { Environment: "test" },
+            tags: { Environment: Redacted.make("test") },
           });
           return { schema, group, dataset, tracker };
         }),
@@ -134,17 +137,17 @@ test.provider(
         Effect.gen(function* () {
           const schema = yield* Schema("Interactions", { schema: INTERACTIONS_SCHEMA });
           const group = yield* DatasetGroup("Group", {
-            tags: { Environment: "test", Extra: "yes" },
+            tags: { Environment: Redacted.make("test"), Extra: Redacted.make("yes") },
           });
           const dataset = yield* Dataset("Dataset", {
             schemaArn: schema.schemaArn,
             datasetGroupArn: group.datasetGroupArn,
             datasetType: "Interactions",
-            tags: { Environment: "test" },
+            tags: { Environment: Redacted.make("test") },
           });
           const tracker = yield* EventTracker("Tracker", {
             datasetGroupArn: dataset.datasetGroupArn,
-            tags: { Environment: "test", Extra: "yes" },
+            tags: { Environment: Redacted.make("test"), Extra: Redacted.make("yes") },
           });
           return { schema, group, dataset, tracker };
         }),

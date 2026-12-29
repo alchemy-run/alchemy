@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -21,7 +22,6 @@ import {
   lastSegment,
   normalizeLocation,
   projectOf,
-  stableJson,
   toDisplayName,
   toLabels,
   userLabels,
@@ -31,7 +31,7 @@ import { waitForOperation } from "./operations.ts";
 export type HyperparameterTuningJobProps = {
   /**
    * Vertex AI location. Immutable — changing it replaces the job.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

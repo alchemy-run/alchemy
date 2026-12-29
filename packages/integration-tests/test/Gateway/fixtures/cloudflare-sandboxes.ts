@@ -18,7 +18,9 @@ export class LockedBase extends Cloudflare.Container<LockedBase>()("GatewayLocke
 }) {}
 
 /** Sandboxes with no internet, which keep nothing. */
-const SandboxLive = AICloudflare.Sandboxes(LockedBase, { enableInternet: false, snapshot: false });
+const SandboxLive = AICloudflare.Sandboxes(LockedBase, { enableInternet: false }).pipe(
+  Layer.provide(AI.EphemeralWorkspaces),
+);
 
 /** The Worker's gateway, for `GitHub.PushRepository` alone: the sandboxes stay on the Worker. */
 const GatewayLive = Gateway.only(GitHub.PushRepository).pipe(

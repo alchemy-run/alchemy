@@ -7,9 +7,9 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Region as AwsRegion } from "@distilled.cloud/aws/Region";
 import * as workspaces from "@distilled.cloud/aws/workspaces";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -25,8 +25,7 @@ class PolicyStillExists extends Data.TaggedError("PolicyStillExists")<{ id: stri
 const getPolicy = (policyId: string) =>
   workspaces.batchGetWorkspaceEnforcedPolicy({ PolicyIds: [policyId] }).pipe(inRegion);
 
-const bodyOf = (policy: workspaces.WorkspaceEnforcedPolicy) =>
-  typeof policy.PolicyBody === "string" ? policy.PolicyBody : Redacted.value(policy.PolicyBody);
+const bodyOf = (policy: workspaces.WorkspaceEnforcedPolicy) => reveal(policy.PolicyBody);
 
 const tagsOf = (resourceId: string) =>
   workspaces.describeTags({ ResourceId: resourceId }).pipe(

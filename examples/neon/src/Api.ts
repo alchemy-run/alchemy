@@ -115,8 +115,8 @@ export default class Api extends Neon.Function<Api>()(
             );
           const id = yield* Effect.sync(() => crypto.randomUUID());
           const key = objectKey(owner, id);
-          const url = yield* files.presignPut(key, {
-            contentType: input.contentType,
+          const { url } = yield* files.presignPut(key, {
+            ContentType: input.contentType,
             expiresIn: 120,
           });
           yield* sql`
@@ -134,7 +134,7 @@ export default class Api extends Neon.Function<Api>()(
           if (row.status !== "ready")
             return yield* respond({ error: "This upload is not ready to download." }, 409);
           return yield* respond({
-            url: yield* files.presignGet(row.object_key, { expiresIn: 60 }),
+            url: (yield* files.presignGet(row.object_key, { expiresIn: 60 })).url,
           });
         }
         return yield* respond({ error: "Not found" }, 404);

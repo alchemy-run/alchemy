@@ -23,9 +23,7 @@ const ecrCredentials = Effect.gen(function* () {
   const { authorizationData } = yield* ecr.getAuthorizationToken({});
   const data = authorizationData?.[0];
   const token = data?.authorizationToken;
-  const decoded = atob(
-    token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
-  );
+  const decoded = atob(token === undefined ? "" : Redacted.value(token));
   return {
     server: new URL(data?.proxyEndpoint ?? "https://invalid").host,
     username: "AWS",

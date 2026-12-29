@@ -230,7 +230,7 @@ export const BgpPrefixProvider = () =>
           (observed.autoAdvertiseWithdraw ?? false) !== news.autoAdvertiseWithdraw);
       if (dirty) {
         const patched = yield* addressing
-          .patchPrefixBgpPrefix({
+          .editPrefixBgpPrefix({
             accountId: acct,
             prefixId,
             bgpPrefixId,
@@ -257,7 +257,7 @@ export const BgpPrefixProvider = () =>
       // the state.
       if (output.onDemand.advertised) {
         yield* addressing
-          .patchPrefixBgpPrefix({
+          .editPrefixBgpPrefix({
             accountId: output.accountId,
             prefixId: output.prefixId,
             bgpPrefixId: output.bgpPrefixId,

@@ -164,7 +164,7 @@ export const ImageProvider = () =>
     read: Effect.fn(function* ({ id, olds, output }) {
       const generatedName = olds.name === undefined ? yield* physicalName(id) : undefined;
       const observed = yield* observeOwned(output?.imageId, generatedName);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

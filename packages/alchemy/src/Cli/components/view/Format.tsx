@@ -2,11 +2,17 @@
 /** @jsxImportSource @alchemy.run/sigil */
 import { stripVTControlCharacters } from "node:util";
 import { renderToString } from "@alchemy.run/sigil";
+import type { ReactNode } from "react";
 import type { RenderOptions, TerminalCapabilities, View } from "../types.ts";
 import { CliEnvironment } from "../ui/Environment.tsx";
 import { Text } from "../ui/Typography.tsx";
 
-export const normalizeView = (view: View): View => {
+/**
+ * Turn a View into a node the renderer draws. `View` spells React's node
+ * type out structurally so the public declarations never import `react`;
+ * every value it admits is one React renders.
+ */
+export const normalizeView = (view: View): ReactNode => {
   if (typeof view === "string" || typeof view === "number" || typeof view === "bigint") {
     return <Text>{String(view)}</Text>;
   }
@@ -34,7 +40,7 @@ export const normalizeView = (view: View): View => {
       </Text>
     );
   }
-  return view;
+  return view as ReactNode;
 };
 
 /** Render a layout to a string without a live renderer (help, plain output, snapshots). */

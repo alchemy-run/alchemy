@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as mesh from "@distilled.cloud/cloudflare/mesh";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -20,7 +20,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // Read a WARP Connector tunnel out-of-band, mapping "gone" (TunnelNotFound)
 // and soft-deleted tunnels to undefined.
 const getLiveConnector = (accountId: string, tunnelId: string) =>
-  zeroTrust.getTunnelWarpConnector({ accountId, tunnelId }).pipe(
+  mesh.getNode({ accountId, tunnelId }).pipe(
     Effect.map((t) => (t.deletedAt ? undefined : t)),
     Effect.catchTag("TunnelNotFound", () => Effect.succeed(undefined)),
   );

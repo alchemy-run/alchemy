@@ -7,6 +7,7 @@ import * as emr from "@distilled.cloud/aws/emr-serverless";
 import * as Provider from "alchemy/Provider";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -128,9 +129,10 @@ test.provider.skipIf(!!process.env.FAST)(
         executionRoleArn: role.roleArn,
         jobDriver: {
           sparkSubmit: {
-            entryPoint: "local:///usr/lib/spark/examples/src/main/python/pi.py",
-            sparkSubmitParameters:
+            entryPoint: Redacted.make("local:///usr/lib/spark/examples/src/main/python/pi.py"),
+            sparkSubmitParameters: Redacted.make(
               "--conf spark.executor.cores=1 --conf spark.executor.memory=2g --conf spark.executor.instances=1 --conf spark.driver.cores=1 --conf spark.driver.memory=2g",
+            ),
           },
         },
         executionTimeoutMinutes: 10,

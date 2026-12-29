@@ -30,7 +30,7 @@ export interface SshOptions {
   /** SSH user. @default "root" */
   user?: string;
   /** PKCS8 PEM private key. Defaults to the Server's deploy key. */
-  privateKey?: string | Redacted.Redacted<string>;
+  privateKey?: Redacted.Redacted<string>;
 }
 
 export type SshServices =

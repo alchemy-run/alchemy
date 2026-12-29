@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as calls from "@distilled.cloud/cloudflare/calls";
+import * as calls from "@distilled.cloud/cloudflare/realtime";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -18,7 +18,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // (`Forbidden`, declared in the distilled error union) on the test's
 // own out-of-band verification calls.
 const getApp = (accountId: string, appId: string) =>
-  calls.getSfu({ accountId, appId }).pipe(
+  calls.getSfuApp({ accountId, appId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -150,7 +150,7 @@ test.provider(
       // Delete the app out-of-band. A redeploy with identical props is a
       // planner no-op, so change a prop to force reconcile — it must observe
       // the app as missing and recreate it instead of failing on the 20007.
-      yield* calls.deleteSfu({ accountId, appId: app.appId }).pipe(
+      yield* calls.deleteSfuApp({ accountId, appId: app.appId }).pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
           schedule: Schedule.exponential("500 millis"),

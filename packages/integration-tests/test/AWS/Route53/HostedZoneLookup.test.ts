@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as route53 from "@distilled.cloud/aws/route-53";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { testName } from "../../names.ts";
 import { expectLookupConsumers } from "../lookup.ts";
@@ -23,7 +24,7 @@ const TargetStack = Alchemy.Stack(
       name: `${testName("alchemy-lookup")}.alchemy.`,
     });
     return {
-      id: zone.id.as<string>(),
+      id: zone.hostedZoneId.as<string>(),
       zoneName: zone.name.as<string>(),
     };
   }),
@@ -43,7 +44,7 @@ test.provider(
         () => {
           const byName = AWS.Route53.HostedZone.lookup({ name: zoneName });
           const byId = AWS.Route53.HostedZone.lookup({ id });
-          return { id: byName.id, name: byId.name };
+          return { id: byName.hostedZoneId, name: byId.name };
         },
         {
           id: id,
@@ -65,7 +66,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-hosted-zone", {
-            value: AWS.Route53.HostedZone.lookup({ name: `${name}.alchemy.` }).id,
+            value: Redacted.make(
+              AWS.Route53.HostedZone.lookup({ name: `${name}.alchemy.` }).hostedZoneId,
+            ),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -90,7 +93,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-hosted-zone-consumer", {
-              value: AWS.Route53.HostedZone.lookup({ id: attrs.id }).id,
+              value: Redacted.make(
+                AWS.Route53.HostedZone.lookup({ id: attrs.hostedZoneId }).hostedZoneId,
+              ),
             });
           }),
         ),

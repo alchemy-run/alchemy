@@ -343,7 +343,7 @@ export const DatasetProvider = () =>
       // Datasets are scoped under a gateway and there is no account-wide
       // dataset list, so fan out: enumerate every account gateway, then
       // exhaustively list each gateway's datasets.
-      const gateways = yield* aiGateway.listAiGateways.pages({ accountId }).pipe(
+      const gateways = yield* aiGateway.listGateways.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) => Array.from(chunk).flatMap((page) => page.result ?? [])),
       );

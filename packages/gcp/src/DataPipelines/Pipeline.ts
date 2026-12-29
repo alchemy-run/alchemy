@@ -63,7 +63,7 @@ export type PipelineProps = {
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * pipeline. `US-CENTRAL1` is accepted and normalized to `us-central1`.
    * Data Pipelines is only available in App Engine regions.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**

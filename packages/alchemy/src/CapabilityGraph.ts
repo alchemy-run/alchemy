@@ -42,6 +42,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -179,9 +180,6 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
    *  when two Layers provide the same key. */
   const providersByValue = new WeakMap<object, Frame>();
 
-  const isObject = (value: unknown): value is object =>
-    (typeof value === "object" || typeof value === "function") && value !== null;
-
   /** Term id → the frames built under that name. */
   const named = new Map<string, Set<Frame>>();
   /** A frame, as the one provider of a value. */
@@ -189,7 +187,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
   const NONE: ReadonlySet<Frame> = new Set();
 
   const providersOf = (key: string, value: unknown): ReadonlySet<Frame> => {
-    if (isObject(value)) {
+    if (Predicate.isObjectKeyword(value)) {
       const term = standing.get(value);
       if (term !== undefined) {
         const built = named.get(term);
@@ -294,7 +292,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
       for (const [key, value] of services) {
         // The innermost Layer that produced a value finished first, and is
         // its provider. A Layer that merges others only passes theirs on.
-        if (isObject(value)) {
+        if (Predicate.isObjectKeyword(value)) {
           if (providersByValue.has(value)) continue;
           providersByValue.set(value, frame);
         }
@@ -325,7 +323,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
       hosting.set(`${kind}:${name}`, host);
     },
     stands: (kind, name, value) => {
-      if (isObject(value)) standing.set(value, `${kind}:${name}`);
+      if (Predicate.isObjectKeyword(value)) standing.set(value, `${kind}:${name}`);
     },
     refers: (frame, relation, kind, name) => {
       const reference = { relation, to: `${kind}:${name}` };
@@ -508,8 +506,11 @@ export const framed =
           if (options?.hosted === false) graph.unhosted(frame);
           // What the term's build gives is the term: a lookup that receives it
           // (a tool's handler, through the Layer around it) reaches this frame.
-          return Effect.tap(Effect.provideService(effect, CurrentFrame, frame), (made) =>
-            Effect.sync(() => graph.provides(frame, new Map([[`${kind}:${name}`, made]]))),
+          return effect.pipe(
+            Effect.provideService(CurrentFrame, frame),
+            Effect.tap((made) =>
+              Effect.sync(() => graph.provides(frame, new Map([[`${kind}:${name}`, made]]))),
+            ),
           );
         });
 
@@ -610,9 +611,9 @@ export const observeLayerBuilds = (
     real.getOrElseMemoize(layer, scope, (_, layerScope) =>
       Effect.flatMap(CurrentFrame, (parent) => {
         const frame = graph.frame("Layer", undefined, parent);
-        return Effect.map(
-          Effect.provideService(build(self, layerScope), CurrentFrame, frame),
-          (out) => {
+        return build(self, layerScope).pipe(
+          Effect.provideService(CurrentFrame, frame),
+          Effect.map((out) => {
             const services = out.mapUnsafe;
             graph.provides(frame, services);
             const first = services.keys().next();
@@ -627,21 +628,20 @@ export const observeLayerBuilds = (
                 new Map(made.mapUnsafe).set(
                   key,
                   Layer.fromBuild((memoMap, scope) =>
-                    Effect.tap(
-                      Effect.provideService(
-                        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a Layer of any services: the map is generic over what it builds
-                        Layer.buildWithMemoMap(value, memoMap, scope),
-                        CurrentFrame,
-                        frame,
+                    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a Layer of any services: the map is generic over what it builds
+                    value.pipe(
+                      Layer.buildWithMemoMap(memoMap, scope),
+                      Effect.provideService(CurrentFrame, frame),
+                      Effect.tap((built) =>
+                        Effect.sync(() => graph.provides(frame, built.mapUnsafe)),
                       ),
-                      (built) => Effect.sync(() => graph.provides(frame, built.mapUnsafe)),
                     ),
                   ),
                 ),
               );
             }
             return made;
-          },
+          }),
         );
       }),
     );

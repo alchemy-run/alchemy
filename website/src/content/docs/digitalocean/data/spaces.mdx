@@ -77,6 +77,25 @@ export default class Api extends DigitalOcean.App<Api>()(
 
 `GetObject`, `HeadObject` and `ListObjectsV2` read; `PutObject` and `DeleteObject` write. They work from any runtime: an App, a Function, or a Cloudflare Worker.
 
+## Presign uploads and downloads
+
+`PresignPutObject` hands a browser a URL to upload one object straight to the bucket. It takes S3's `PutObject` fields and signs each one; `headers` holds what the browser must send:
+
+```typescript
+const presignPut = yield* DigitalOcean.Spaces.PresignPutObject(Uploads);
+// …
+const upload = yield* presignPut({
+  Key: "avatars/user-1.png",
+  ContentType: "image/png",
+  ContentLength: size, // any other size is refused
+  IfNoneMatch: "*", // as is an overwrite
+  expiresIn: 300,
+});
+// fetch(upload.url, { method: upload.method, headers: upload.headers, body })
+```
+
+`PresignGetObject` does the same for downloads. Provide `DigitalOcean.Spaces.PresignPutObjectHttp` and `DigitalOcean.Spaces.PresignGetObjectHttp`.
+
 ## Serve it through the CDN
 
 ```typescript

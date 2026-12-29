@@ -23,12 +23,7 @@ import type { Lexicon } from "./Lexicon.ts";
  * // runtime
  * const result = yield* getLexicon();
  * const content = result.Lexicon?.Content;
- * const xml =
- *   content === undefined
- *     ? undefined
- *     : Redacted.isRedacted(content)
- *       ? Redacted.value(content)
- *       : content;
+ * const xml = content === undefined ? undefined : Redacted.value(content);
  * ```
  *
  * @binding

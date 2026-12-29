@@ -2,6 +2,7 @@ import { Query } from "@distilled.cloud/core/query";
 import {
   Railway,
   type Bucket,
+  type EnvironmentConfig,
   type Group,
   type Service,
   type ServiceInstance,
@@ -52,9 +53,50 @@ export const environmentPatchCommit = Query.fn(
   (input: {
     environmentId: string;
     commitMessage: string;
-    patch: unknown;
+    patch: EnvironmentConfig;
     skipDeploys?: boolean;
   }) => Railway.environmentPatchCommit(input),
+);
+
+/**
+ * Create an empty canvas group and return its id. Railway refuses an
+ * {@link environmentPatchCommit} whose `groups` holds a group that doesn't
+ * exist yet; its own CLI creates groups with a change set, as this does.
+ */
+export const createGroup = Query.fn(
+  (input: {
+    environmentId: string;
+    commitMessage: string;
+    group: { name: string; color?: string; icon?: string; isCollapsed: boolean };
+  }) => {
+    const address = `group.${input.group.name}`;
+    const result = Railway.environmentApplyChangeSet({
+      environmentId: input.environmentId,
+      commitMessage: input.commitMessage,
+      waitForCompletion: true,
+      input: {
+        version: 1,
+        changes: [
+          {
+            kind: "resource.create",
+            address,
+            path: `resources.${address}`,
+            summary: input.commitMessage,
+            severity: "safe",
+            deployEffect: "none",
+            resource: { address, type: "group", ...input.group },
+          },
+        ],
+        diagnostics: [],
+        declared: [address],
+      },
+    });
+    return {
+      status: result.status,
+      diagnostics: result.diagnostics,
+      outputs: result.changes.outputs,
+    };
+  },
 );
 
 /**

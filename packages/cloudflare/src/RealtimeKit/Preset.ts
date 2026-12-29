@@ -1,4 +1,4 @@
-import * as realtimeKit from "@distilled.cloud/cloudflare/realtime-kit";
+import * as realtime from "@distilled.cloud/cloudflare/unstable/realtime";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -455,8 +455,8 @@ export const PresetProvider = () =>
         // create races a 500 that actually persisted. Adopt the existing
         // preset by name and converge it to the desired body instead of
         // leaking / failing.
-        const created = yield* realtimeKit
-          .createPreset({ accountId, appId, ...desired })
+        const created = yield* realtime
+          .createKitPreset({ accountId, appId, ...desired })
           .pipe(Effect.catchTag("RealtimeKitPresetExists", () => Effect.undefined));
         if (created) {
           return toAttributes(created.data, accountId, appId);
@@ -465,17 +465,17 @@ export const PresetProvider = () =>
         if (!existing?.id) {
           // Conflict reported but the preset isn't visible yet — let the
           // engine retry the reconcile rather than silently succeeding.
-          return yield* realtimeKit
-            .createPreset({ accountId, appId, ...desired })
+          return yield* realtime
+            .createKitPreset({ accountId, appId, ...desired })
             .pipe(Effect.map((res) => toAttributes(res.data, accountId, appId)));
         }
-        yield* realtimeKit.patchPreset({
+        yield* realtime.editKitPreset({
           accountId,
           appId,
           presetId: existing.id,
           ...desired,
         });
-        const adopted = yield* realtimeKit.getPresetByIdPreset({
+        const adopted = yield* realtime.getKitPreset({
           accountId,
           appId,
           presetId: existing.id,
@@ -489,14 +489,14 @@ export const PresetProvider = () =>
       if (subsetEquals(desired, observed)) {
         return toAttributes(observed, accountId, appId);
       }
-      yield* realtimeKit.patchPreset({
+      yield* realtime.editKitPreset({
         accountId,
         appId,
         presetId: observed.id,
         ...desired,
       });
       // The PATCH response omits the preset id — re-read for fresh state.
-      const fresh = yield* realtimeKit.getPresetByIdPreset({
+      const fresh = yield* realtime.getKitPreset({
         accountId,
         appId,
         presetId: observed.id,
@@ -504,8 +504,8 @@ export const PresetProvider = () =>
       return toAttributes(fresh.data, accountId, appId);
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* realtimeKit
-        .deletePreset({
+      yield* realtime
+        .deleteKitPreset({
           accountId: output.accountId,
           appId: output.appId,
           presetId: output.presetId,
@@ -556,7 +556,7 @@ const LIST_PER_PAGE = 100;
  */
 const listAllApps = (accountId: string) =>
   Effect.gen(function* () {
-    const first = yield* realtimeKit.getApp({
+    const first = yield* realtime.listKitApps({
       accountId,
       pageNo: 1,
       perPage: LIST_PER_PAGE,
@@ -568,8 +568,8 @@ const listAllApps = (accountId: string) =>
     const rest = yield* Effect.forEach(
       Array.from({ length: pages - 1 }, (_, i) => i + 2),
       (pageNo) =>
-        realtimeKit
-          .getApp({ accountId, pageNo, perPage: LIST_PER_PAGE })
+        realtime
+          .listKitApps({ accountId, pageNo, perPage: LIST_PER_PAGE })
           .pipe(
             Effect.map((res) =>
               (res.data ?? []).filter((a): a is NonNullable<typeof a> => a !== null),
@@ -586,7 +586,7 @@ const listAllApps = (accountId: string) =>
  */
 const listAllPresets = (accountId: string, appId: string) =>
   Effect.gen(function* () {
-    const first = yield* realtimeKit.getPreset({
+    const first = yield* realtime.listKitPresets({
       accountId,
       appId,
       pageNo: 1,
@@ -599,22 +599,22 @@ const listAllPresets = (accountId: string, appId: string) =>
     const rest = yield* Effect.forEach(
       Array.from({ length: pages - 1 }, (_, i) => i + 2),
       (pageNo) =>
-        realtimeKit
-          .getPreset({ accountId, appId, pageNo, perPage: LIST_PER_PAGE })
+        realtime
+          .listKitPresets({ accountId, appId, pageNo, perPage: LIST_PER_PAGE })
           .pipe(Effect.map((res) => [...res.data])),
       { concurrency: 10 },
     );
     return [...presets, ...rest.flat()];
   });
 
-type ObservedPreset = realtimeKit.GetPresetByIdPresetResponse["data"];
+type ObservedPreset = realtime.GetKitPresetResponseData;
 
 /**
  * Read a preset by id, mapping "gone" (`RealtimeKitPresetNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getPreset = (accountId: string, appId: string, presetId: string) =>
-  realtimeKit.getPresetByIdPreset({ accountId, appId, presetId }).pipe(
+  realtime.getKitPreset({ accountId, appId, presetId }).pipe(
     Effect.map((res) => res.data),
     Effect.catchTag("RealtimeKitPresetNotFound", () => Effect.undefined),
   );
@@ -624,7 +624,7 @@ const getPreset = (accountId: string, appId: string, presetId: string) =>
  * carry the same name, pick the oldest for determinism.
  */
 const findByName = (accountId: string, appId: string, name: string) =>
-  realtimeKit.getPreset({ accountId, appId, perPage: 100 }).pipe(
+  realtime.listKitPresets({ accountId, appId, perPage: 100 }).pipe(
     Effect.map((list) =>
       [...list.data]
         .filter((p) => p.name === name)

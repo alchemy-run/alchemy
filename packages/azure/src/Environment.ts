@@ -2,7 +2,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { resolveAzureCredentials } from "./Credentials.ts";
+import { DEFAULT_AZURE_LOCATION } from "./AuthProvider.ts";
+import { Credentials, resolveAzureCredentials } from "./Credentials.ts";
 
 /**
  * Overrides the default Azure location (e.g. `westeurope`) for every
@@ -61,5 +62,25 @@ export const environmentFromAuthProvider = () =>
         })),
         Effect.orDie,
       );
+    }),
+  );
+
+/**
+ * Build the `AzureEnvironment` layer from the Azure `Credentials` in context:
+ * their subscription and tenant, and an `Azure.Location` override, else
+ * `eastus`. `Azure.providers()` uses it when the caller provides their own
+ * `Credentials`, so no profile is read.
+ */
+export const environmentFromCredentials = () =>
+  Layer.effect(
+    AzureEnvironment,
+    Effect.gen(function* () {
+      const credentials = yield* Credentials;
+      const override = yield* Effect.serviceOption(Location);
+      return Effect.map(credentials, (config) => ({
+        subscriptionId: config.subscriptionId,
+        tenantId: config.tenantId ?? "",
+        location: Option.getOrElse(override, () => DEFAULT_AZURE_LOCATION),
+      }));
     }),
   );

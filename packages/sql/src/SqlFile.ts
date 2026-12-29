@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { hashesOfRunFiles } from "./Migrations/Utils.ts";
 
 export interface SqlFile {
   id: string;
@@ -48,12 +49,13 @@ export const readSqlFile = (directory: string, name: string) =>
     return file;
   });
 
+/** Content hashes of the files in `migrationsDir` that run as migrations, by relative path. */
 export const hashMigrations = (migrationsDir: string) =>
   listSqlFiles(migrationsDir).pipe(
     Effect.map((files) => {
       const hashes: Record<string, string> = {};
       for (const file of files) hashes[file.id] = file.hash;
-      return hashes;
+      return hashesOfRunFiles(hashes);
     }),
   );
 

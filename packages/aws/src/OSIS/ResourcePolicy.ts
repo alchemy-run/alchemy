@@ -2,6 +2,7 @@ import * as osis from "@distilled.cloud/aws/osis";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
 
@@ -69,25 +70,6 @@ export interface ResourcePolicy extends Resource<
  */
 export const ResourcePolicy = Resource<ResourcePolicy>("AWS.OSIS.ResourcePolicy");
 
-/** Order-insensitive canonical form of a JSON policy document. */
-const canonicalJson = (document: string): string => {
-  const sort = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(sort)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.entries(value as Record<string, unknown>)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, v]) => [k, sort(v)]),
-          )
-        : value;
-  try {
-    return JSON.stringify(sort(JSON.parse(document)));
-  } catch {
-    return document;
-  }
-};
-
 export const ResourcePolicyProvider = () =>
   Provider.effect(
     ResourcePolicy,
@@ -103,7 +85,7 @@ export const ResourcePolicyProvider = () =>
           Effect.map((response) => response.Policy),
           Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
-        return policy === undefined || canonicalJson(policy) === "{}" ? undefined : policy;
+        return policy === undefined || stableJsonDocument(policy) === "{}" ? undefined : policy;
       });
 
       return {
@@ -134,7 +116,10 @@ export const ResourcePolicyProvider = () =>
 
           // 2/3. Ensure + sync — `putResourcePolicy` is a true upsert;
           // call it only when the canonical document drifts.
-          if (observed === undefined || canonicalJson(observed) !== canonicalJson(news!.policy)) {
+          if (
+            observed === undefined ||
+            stableJsonDocument(observed) !== stableJsonDocument(news!.policy)
+          ) {
             yield* osis.putResourcePolicy({
               ResourceArn: resourceArn,
               Policy: news!.policy,

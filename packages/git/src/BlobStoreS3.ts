@@ -220,7 +220,15 @@ export const BlobStoreS3 = (bucket: Parameters<typeof GetObject>[0]): Layer.Laye
               Effect.mapError(s3Error(`list ${prefix}`)),
               Effect.map((page) => {
                 const metas = (page.Contents ?? []).flatMap((object): Array<BlobMeta> =>
-                  object.Key === undefined ? [] : [{ key: object.Key, size: object.Size ?? 0 }],
+                  object.Key === undefined
+                    ? []
+                    : [
+                        {
+                          key: object.Key,
+                          size: object.Size ?? 0,
+                          uploaded: object.LastModified?.getTime(),
+                        },
+                      ],
                 );
                 return [
                   metas,

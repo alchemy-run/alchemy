@@ -2,6 +2,7 @@ import type * as data from "@distilled.cloud/aws/redshift-data";
 import * as Binding from "alchemy/Binding";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
+import type { Cluster } from "../Redshift/Cluster.ts";
 import type { Workgroup } from "../RedshiftServerless/Workgroup.ts";
 
 /**
@@ -16,21 +17,21 @@ export interface StatementsOptions {
   database?: string;
   /**
    * ARN of a Secrets Manager secret holding the database credentials. Omit to
-   * authenticate with the Lambda's IAM identity via
-   * `redshift-serverless:GetCredentials`.
+   * authenticate with the Lambda's IAM identity: `redshift-serverless:GetCredentials`
+   * on a workgroup, `redshift:GetClusterCredentialsWithIAM` on a cluster.
    */
   secretArn?: string;
   /**
-   * Database user to connect as. Only used with secret/temporary-credential
-   * auth flows that require an explicit user.
+   * Database user to connect as. On a provisioned cluster, temporary
+   * credentials are minted for this user with `redshift:GetClusterCredentials`
+   * instead of for the Function's IAM identity.
    */
   dbUser?: string;
 }
 
 /**
- * Fields the binding injects on every request: the workgroup, the pinned
- * database, and the auth fields resolved from {@link StatementsOptions}
- * (cluster-only fields are excluded because this binding targets Serverless).
+ * Fields the binding injects on every request: the workgroup or cluster, the
+ * pinned database, and the auth fields resolved from {@link StatementsOptions}.
  */
 type InjectedFields = "WorkgroupName" | "Database" | "ClusterIdentifier" | "SecretArn" | "DbUser";
 
@@ -199,14 +200,15 @@ export interface StatementsClient {
 
 /**
  * Runtime binding for the Amazon Redshift Data API against a Serverless
- * {@link Workgroup}. Exposes the full Data API surface —
+ * {@link Workgroup} or a provisioned {@link Cluster}. Exposes the full Data API surface —
  * `execute`/`executeBatch`/`describe`/`cancel`/`getResult`/`getResultV2`,
  * the metadata reads (`describeTable`, `listDatabases`, `listSchemas`,
  * `listTables`, `listStatements`) — plus a composite `query` that submits a
  * statement and polls until it finishes.
  *
- * At deploy time it grants the workgroup-scoped Data API actions on the
- * workgroup (plus `redshift-serverless:GetCredentials` for IAM auth) and the
+ * At deploy time it grants the Data API actions on the workgroup or cluster
+ * (plus `redshift-serverless:GetCredentials`, or for a cluster
+ * `redshift:GetClusterCredentialsWithIAM`, for IAM auth) and the
  * statement-scoped actions (`DescribeStatement`, `GetStatementResult`,
  * `GetStatementResultV2`, `CancelStatement`, `ListStatements`) which AWS
  * authorizes per statement owner rather than by ARN. The Data API is
@@ -220,6 +222,13 @@ export interface StatementsClient {
  * const sql = yield* RedshiftData.Statements(workgroup, { database: "dev" });
  * const result = yield* sql.query("SELECT 1 AS n");
  * // result.Records -> [[{ longValue: 1 }]]
+ * ```
+ *
+ * **Example:** Query a Provisioned Cluster
+ * ```typescript
+ * const cluster = yield* Redshift.Cluster("Analytics", { manageMasterPassword: true });
+ * const sql = yield* RedshiftData.Statements(cluster);
+ * const result = yield* sql.query("SELECT 1 AS n");
  * ```
  *
  * **Example:** Run a Batch of Statements in One Transaction
@@ -281,7 +290,7 @@ export interface StatementsClient {
 export interface Statements extends Binding.Service<
   Statements,
   "AWS.RedshiftData.Statements",
-  (workgroup: Workgroup, options?: StatementsOptions) => Effect.Effect<StatementsClient>
+  (target: Workgroup | Cluster, options?: StatementsOptions) => Effect.Effect<StatementsClient>
 > {}
 
 export const Statements = Binding.Service<Statements>("AWS.RedshiftData.Statements");

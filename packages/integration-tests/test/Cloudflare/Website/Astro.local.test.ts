@@ -328,7 +328,7 @@ describe.concurrent(
           // Out-of-band: the write landed in the REAL cloud namespace.
           const { accountId } = yield* yield* CloudflareEnvironment;
           const observed = yield* kv
-            .getNamespaceValue({
+            .getKey({
               accountId,
               namespaceId: liveKv.namespaceId,
               keyName: "remote-key",

@@ -8,15 +8,6 @@ import { expectUrlContains } from "../../Cloudflare/Utils/Http.ts";
 
 const { test } = Test.make({ providers: Fly.providers(), dev: true });
 
-/**
- * SolidStart 2's dev SSR does not run under Bun (`srvx/node` writes
- * `[object Object]`). Body assertions stay gated; identity (localhost,
- * no cloud rows) is asserted unconditionally. Set
- * `ALCHEMY_TEST_SOLIDSTART_DEV_SSR=1` to run the body assertions on a
- * Node-hosted sidecar.
- */
-const runDevSsr = process.env.ALCHEMY_TEST_SOLIDSTART_DEV_SSR === "1";
-
 const fixtureDir = pathe.resolve(import.meta.dirname, "../../AWS/Website/fixtures/solidstart-app");
 const tempRoot = pathe.resolve(import.meta.dirname, "../../../.tmp");
 const fixtureEntries = [".gitignore", "package.json", "vite.config.ts", "src", "public"];
@@ -55,7 +46,7 @@ describe(
       { timeout: 120_000 },
     );
 
-    test.provider.skipIf(!runDevSsr)(
+    test.provider(
       "dev serves SSR home and API routes",
       (stack) =>
         Effect.gen(function* () {

@@ -7,6 +7,7 @@ import { havePropsChanged, isResolved } from "../Diff.ts";
 import * as Provider from "../Provider.ts";
 import { Resource } from "../Resource.ts";
 import { initialCwd } from "../Util/Node.ts";
+import { reveal } from "../Util/Redaction.ts";
 import { sha256, sha256Object } from "../Util/sha256.ts";
 import {
   CommandExecutor,
@@ -129,7 +130,7 @@ const resolveEnv = (env: CommandRunProps["env"]) =>
             (entry): entry is [string, string | Redacted.Redacted<string>] =>
               entry[1] !== undefined,
           )
-          .map(([key, value]) => [key, Redacted.isRedacted(value) ? Redacted.value(value) : value]),
+          .map(([key, value]) => [key, reveal(value)]),
       )
     : undefined;
 

@@ -10,6 +10,7 @@ import { Credentials, fromToken } from "@alchemy.run/github/Credentials";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 
 const normalize = (input: string) => Effect.runSync(normalizeGitHubBaseUrl(input));
@@ -156,7 +157,7 @@ describe("gitHubBaseUrlChanged", { tags: ["unit", "provider:github", "local"] },
       gitHubBaseUrlChanged({ baseUrl: a }, { baseUrl: b }).pipe(
         Effect.provide(
           fromToken(
-            "test-token",
+            Redacted.make("test-token"),
             credsBaseUrl !== undefined ? { baseUrl: credsBaseUrl } : undefined,
           ),
         ),
@@ -207,7 +208,7 @@ describe("withBaseUrl", { tags: ["unit", "provider:github", "local"] }, () => {
         withBaseUrl(resourceBaseUrl),
         Effect.provide(
           fromToken(
-            "test-token",
+            Redacted.make("test-token"),
             credsBaseUrl !== undefined ? { baseUrl: credsBaseUrl } : undefined,
           ),
         ),

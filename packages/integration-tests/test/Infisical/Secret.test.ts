@@ -62,7 +62,7 @@ describe("Secret", { tags: ["provider:infisical", "provider:infisical:secret", "
           environment: props.environment,
           secretName: props.name,
           type: "shared",
-          secretValue: "drifted",
+          secretValue: Redacted.make("drifted"),
         });
         yield* stack.deploy(program({ value: Redacted.make("rotated"), comment: "Token" }));
         expect(valueOf(yield* get(props))).toBe("rotated");
@@ -92,7 +92,7 @@ describe("Secret", { tags: ["provider:infisical", "provider:infisical:secret", "
           environment: props.environment,
           secretName: props.name,
           type: "shared",
-          secretValue: "Handmade value",
+          secretValue: Redacted.make("Handmade value"),
           secretMetadata: [{ key: "managed-by", value: "test-fixture" }],
         });
         const original = yield* get(props);
@@ -152,7 +152,7 @@ describe("Secret", { tags: ["provider:infisical", "provider:infisical:secret", "
           environment: renamed.environment,
           secretName: renamed.name,
           type: "shared",
-          secretValue: "Handmade value",
+          secretValue: Redacted.make("Handmade value"),
         });
         const refused = yield* Effect.exit(stack.deploy(Infisical.Secret("Secret", renamed)));
         assert(Exit.isFailure(refused), "A row made by hand in the stack's place was taken over");
@@ -214,7 +214,7 @@ const find = (props: Infisical.SecretProps) =>
 
 /** Distilled returns the stored value as a `Redacted`. */
 const valueOf = ({ secretValue }: infisical.GetSecretByNameV4ResponseSecret) =>
-  Redacted.isRedacted(secretValue) ? Redacted.value(secretValue) : secretValue;
+  Redacted.value(secretValue);
 
 const metadata = (secret: infisical.GetSecretByNameV4ResponseSecret) =>
   Object.fromEntries((secret.secretMetadata ?? []).map(({ key, value }) => [key, value]));

@@ -1,7 +1,7 @@
 import type * as cf from "@cloudflare/workers-types";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { Worker, WorkerEnvironment } from "./Worker.ts";
 
 export interface HyperdriveProps {
@@ -32,7 +32,7 @@ export interface HyperdriveClient {
   /** Effect resolving to the native binding. */
   raw: Effect.Effect<cf.Hyperdrive, never, RuntimeContext>;
   /** A connection string a database driver takes, valid inside the Worker. */
-  connectionString: Effect.Effect<string, never, RuntimeContext>;
+  connectionString: Effect.Effect<Redacted.Redacted<string>, never, RuntimeContext>;
 }
 
 /**
@@ -61,7 +61,7 @@ export interface HyperdriveClient {
  * return {
  *   fetch: Effect.gen(function* () {
  *     const url = yield* database.connectionString;
- *     // new Client({ connectionString: url })
+ *     // new Client({ connectionString: Redacted.value(url) })
  *     return HttpServerResponse.text("connected");
  *   }),
  * };
@@ -101,6 +101,6 @@ export const Hyperdrive = Effect.fn("Workerd.Hyperdrive")(function* (
   >;
   return {
     raw,
-    connectionString: Effect.map(raw, (binding) => binding.connectionString),
+    connectionString: Effect.map(raw, (binding) => Redacted.make(binding.connectionString)),
   } satisfies HyperdriveClient;
 });

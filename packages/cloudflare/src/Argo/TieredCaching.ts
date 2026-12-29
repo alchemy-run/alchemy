@@ -176,7 +176,7 @@ export const TieredCachingProvider = () =>
       if (toValue(observed.value) === desired) {
         return toAttributes(zoneId, observed, initialValue);
       }
-      const patched = yield* argo.patchTieredCaching({
+      const patched = yield* argo.editTieredCaching({
         zoneId,
         value: desired,
       });
@@ -194,7 +194,7 @@ export const TieredCachingProvider = () =>
       // matches (idempotent re-delete after a crashed run).
       if (toValue(observed.value) === initialValue) return;
       yield* argo
-        .patchTieredCaching({ zoneId, value: initialValue })
+        .editTieredCaching({ zoneId, value: initialValue })
         .pipe(Effect.catchTag("InvalidObjectIdentifier", () => Effect.void));
     }),
   });
@@ -208,7 +208,7 @@ const toValue = (value: string): "on" | "off" => (value === "on" ? "on" : "off")
 
 const toAttributes = (
   zoneId: string,
-  setting: argo.GetTieredCachingResponse | argo.PatchTieredCachingResponse,
+  setting: argo.GetTieredCachingResponse | argo.EditTieredCachingResponse,
   initialValue: "on" | "off",
 ): TieredCachingAttributes => ({
   zoneId,

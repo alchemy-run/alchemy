@@ -13,7 +13,7 @@ export class Desk extends RpcMiddleware.Service<Desk, { provides: Operator }>()(
 
 export class Counted extends Domain.Event("Counted", { by: Schema.Int }) {}
 
-export class Cleared extends Domain.Event("Cleared", {}) {}
+export class Cleared extends Domain.Event("Cleared", { by: Operator.schema }) {}
 
 const Positive = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -32,7 +32,7 @@ export class Clear extends Domain.Command("Clear", {
 /**
  * A counter whose state is always one its invariant allows, and which still
  * does two things it says it never does: `Clear` takes the count down, and
- * anyone may send it.
+ * records who sent it without asking whether they may.
  */
 export class Counter extends Domain.Aggregate("Counter", {
   id: Schema.String,
@@ -43,15 +43,16 @@ export class Counter extends Domain.Aggregate("Counter", {
     NeverGoesDown: ({ before, after }) => after.count >= before.count,
     CountsWhatItWasAsked: ({ before, after, command }) =>
       command._tag !== "Count" || after.count === before.count + command.by,
-    OnlyAnAdminClears: Effect.fn(function* ({ command }) {
-      return command._tag !== "Clear" || (yield* Operator).admin;
-    }),
+    OnlyAnAdminClears: ({ events }) =>
+      events.every((event) => event._tag !== "Cleared" || event.by.admin),
   },
   commands: [Count, Clear],
   keyOf: (cmd) => cmd.id,
   decide: {
     Count: (_, command) => [new Counted({ by: command.by })],
-    Clear: (counter) => (counter.count === 0 ? [] : [new Cleared({})]),
+    Clear: Effect.fn(function* (counter) {
+      return counter.count === 0 ? [] : [new Cleared({ by: yield* Operator })];
+    }),
   },
   evolve: {
     Counted: (counter, event) => ({ count: counter.count + event.by }),

@@ -2,6 +2,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { exec } from "alchemy/Util/exec";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Config from "effect/Config";
+import * as Console from "effect/Console";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -576,6 +577,11 @@ export interface PackOptions {
   readonly since?: string;
   readonly all?: boolean;
   readonly rebuildAllPaths?: ReadonlyArray<string>;
+  /**
+   * Print the name of each package that would be packed, one a line, and
+   * pack nothing: a job that runs before the pack can ask what it will hold.
+   */
+  readonly list?: boolean;
 }
 
 /**
@@ -662,6 +668,10 @@ export const pack = Effect.fn("pack")(function* (options: PackOptions) {
     yield* Effect.logInfo(
       `Selected ${packages.length} package(s) changed since ${since}, including dependents and dependencies.`,
     );
+  }
+  if (options.list) {
+    yield* Console.log(packages.map((pkg) => pkg.name).join("\n"));
+    return undefined;
   }
   const levels = yield* dependencyLevels(dependencies);
 

@@ -25,7 +25,7 @@ export class PlanetscaleConflict extends Data.TaggedError("Planetscale::Conflict
 }> {}
 
 /**
- * Tagged error raised when deleting a database that has deletion
+ * Tagged error raised when deleting a database or branch that has deletion
  * protection enabled. Alchemy never turns protection off on its own:
  * set `deletionProtection: false`, deploy, then delete.
  */
@@ -35,6 +35,7 @@ export class PlanetscaleDeletionProtected extends Data.TaggedError(
   message: string;
   organization: string;
   database: string;
+  branch?: string;
 }> {}
 
 /**
@@ -65,6 +66,43 @@ export const deleteUnprotectedDatabase = Effect.fn(function* (
   yield* ps
     .deleteDatabase({ organization, database })
     .pipe(Effect.catchTag("NotFound", () => Effect.void));
+});
+
+/**
+ * Deletes a branch unless it has deletion protection enabled, in which
+ * case it fails with {@link PlanetscaleDeletionProtected}. A branch that
+ * no longer exists, or is the database's default branch (which cannot be
+ * deleted independently), counts as deleted.
+ */
+export const deleteUnprotectedBranch = Effect.fn(function* (
+  organization: string,
+  database: string,
+  branch: string,
+) {
+  const live = yield* ps
+    .getBranch({ organization, database, branch })
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+  if (!live) return;
+  if (live.deletion_protected) {
+    return yield* new PlanetscaleDeletionProtected({
+      message:
+        `Planetscale branch "${branch}" (database "${database}") has deletion protection enabled. ` +
+        "Set `deletionProtection: false` and deploy before deleting it. " +
+        "If it is the old branch of a replacement, the resource now " +
+        "manages the new branch, so turn protection off on this one in " +
+        "PlanetScale directly, then deploy again.",
+      organization,
+      database,
+      branch,
+    });
+  }
+  yield* ps.deleteBranch({ organization, database, branch }).pipe(
+    Effect.catchTag("NotFound", () => Effect.void),
+    Effect.catchIf(
+      isKnownError("UnprocessableEntity", "The default branch cannot be deleted."),
+      () => Effect.void,
+    ),
+  );
 });
 
 /**

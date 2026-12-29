@@ -1,6 +1,7 @@
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -17,11 +18,10 @@ import {
 
 export type MigrateProps = {
   /**
-   * Postgres connection string of the database to migrate. Accepts the
-   * redacted connection outputs produced by database resources (e.g.
-   * `branch.origin.connectionString`, `database.directConnectionString`).
+   * Postgres connection string of the database to migrate, e.g.
+   * `database.directConnectionString`. Wrap a plain one with `Redacted.make`.
    */
-  url: Redacted.Redacted<string> | string;
+  url: Redacted.Redacted<string>;
   /**
    * The {@link Contract} this database tracks. Passing the contract's output
    * both orders the deploy (plan migrations before applying them) and drives
@@ -89,7 +89,7 @@ export type Migrate = Resource<
  * const branch = yield* Neon.Branch("main", { project });
  *
  * yield* Prisma.Migrate("migrate", {
- *   url: branch.origin.connectionString,
+ *   url: branch.connectionUri,
  *   contract,
  * });
  * ```
@@ -108,7 +108,7 @@ export type Migrate = Resource<
  * **Example:** Pinning an environment to a contract ref
  * ```typescript
  * yield* Prisma.Migrate("migrate", {
- *   url: branch.origin.connectionString,
+ *   url: branch.connectionUri,
  *   contract,
  *   to: "production",
  * });
@@ -118,9 +118,6 @@ export type Migrate = Resource<
  * @category ORM
  */
 export const Migrate = Resource<Migrate>("Prisma.Migrate");
-
-const urlValue = (url: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(url) ? Redacted.value(url) : url;
 
 export const MigrateProvider = () =>
   Provider.effect(
@@ -161,7 +158,8 @@ export const MigrateProvider = () =>
               "migrate",
               "--show",
               "--db",
-              urlValue(olds.url),
+              // State written before `url` became `Redacted` holds a plain string.
+              reveal(olds.url),
               "--config",
               resolveConfig(olds),
             ],
@@ -193,7 +191,7 @@ export const MigrateProvider = () =>
               "db",
               "migrate",
               "--db",
-              urlValue(news.url),
+              Redacted.value(news.url),
               "--config",
               resolveConfig(news),
               ...(news.to ? ["--to", news.to] : []),

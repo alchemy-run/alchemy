@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as aiGateway from "@distilled.cloud/cloudflare/ai-gateway";
+import * as aiGateway from "@distilled.cloud/cloudflare/unstable/ai_gateway";
 import * as Provider from "alchemy/Provider";
 import { poll } from "alchemy/Util/poll";
 import * as Data from "effect/Data";

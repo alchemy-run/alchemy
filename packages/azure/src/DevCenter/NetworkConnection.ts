@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -21,6 +22,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createDevCenterName, sameArm } from "./Common.ts";
@@ -199,9 +201,6 @@ const toAttrs = (
   tags: userTags(observed.tags),
 });
 
-const secret = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
-
 /** Deleting a connection still attached to a dev center fails with a conflict. */
 const whileAttached = {
   while: (e: { readonly _tag: string }) => e._tag === "ResourceConflict",
@@ -237,7 +236,8 @@ export const NetworkConnectionProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameArm(news.resourceGroup, output.resourceGroup) ||
         (news.name !== undefined && !sameArm(news.name, output.networkConnectionName)) ||
@@ -280,7 +280,7 @@ export const NetworkConnectionProvider = () =>
       const label = `network connection ${name}`;
       const get = getNetworkConnection(subscriptionId, resourceGroup, name);
       const stateOf = (observed: Observed) => observed.properties?.provisioningState;
-      const password = secret(news.domainPassword);
+      const password = reveal(news.domainPassword);
 
       // Observe.
       let observed = yield* get;
@@ -298,7 +298,7 @@ export const NetworkConnectionProvider = () =>
             domainName: news.domainName,
             organizationUnit: news.organizationUnit,
             domainUsername: news.domainUsername,
-            domainPassword: password,
+            domainPassword: news.domainPassword,
           },
         });
       }
@@ -326,9 +326,9 @@ export const NetworkConnectionProvider = () =>
       if (
         password !== undefined &&
         olds !== undefined &&
-        secret(olds.domainPassword) !== password
+        reveal(olds.domainPassword) !== password
       ) {
-        changed.domainPassword = password;
+        changed.domainPassword = news.domainPassword;
       }
       const propsChanged = Object.keys(changed).length > 0;
       const tagsChanged = tagsDiffer(observed.tags, tags);

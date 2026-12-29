@@ -10,7 +10,8 @@
     "test/Prisma/ORM/fixtures/psl/generated/contract.json",
     "test/Prisma/ORM/fixtures/variants/generated/contract.json",
     "test/Docker/dockerfile-conformance/cases.json",
-    "test/Docker/dockerfile-conformance/words/expected.json"
+    "test/Docker/dockerfile-conformance/words/expected.json",
+    "test/Pi/fixtures/store-1.5.0.json"
   ],
   "exclude": [
     // Prisma migration packages are self-emitting Node scripts whose
@@ -104,11 +105,13 @@
   "references": [
     { "path": "../alchemy/tsconfig.json" },
     { "path": "../1password/tsconfig.json" },
+    { "path": "../proton-pass/tsconfig.json" },
     { "path": "../sql/tsconfig.json" },
     { "path": "../redis/tsconfig.json" },
     { "path": "../docker/tsconfig.json" },
     { "path": "../kubernetes/tsconfig.json" },
     { "path": "../domain/tsconfig.json" },
+    { "path": "../ontology/tsconfig.json" },
     { "path": "../aws/tsconfig.json" },
     { "path": "../gcp/tsconfig.json" },
     { "path": "../azure/tsconfig.json" },
@@ -138,6 +141,7 @@
     { "path": "../infisical/tsconfig.json" },
     { "path": "../railway/tsconfig.json" },
     { "path": "../fly/tsconfig.json" },
+    { "path": "../discord/tsconfig.json" },
     { "path": "../github/tsconfig.json" },
     { "path": "../stripe/tsconfig.json" },
     { "path": "../polar/tsconfig.json" },

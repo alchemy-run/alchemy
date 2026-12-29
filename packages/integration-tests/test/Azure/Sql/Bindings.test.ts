@@ -16,7 +16,6 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { reveal } from "../secret.ts";
 import SqlFunction, {
   ADMIN_PASSWORD,
   AllowAzure,
@@ -357,7 +356,7 @@ describe("Azure SQL bindings on an Azure Function", { tags: SQL_TAGS }, () => {
           })
           .pipe(Effect.provide(azure));
         const key = keys.keys?.[0]?.value;
-        const storageKey = reveal(key) ?? "";
+        const storageKey = key?.pipe(Redacted.value) ?? "";
         const uri = `https://${storageAccountName}.blob.core.windows.net/${containerName}/app.bacpac`;
         const query = new URLSearchParams({ uri, key: storageKey, password: ADMIN_PASSWORD });
         const body = yield* call(`/export-database?${query}`);

@@ -14,7 +14,7 @@ const { test } = Test.make({ providers: Cloudflare.providers() });
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const getPipeline = (accountId: string, pipelineId: string) =>
-  pipelines.getV1Pipeline({ accountId, pipelineId });
+  pipelines.getPipeline({ accountId, pipelineId });
 
 /**
  * The whole Basin topology in one deploy: a typed stream, a catalog sink

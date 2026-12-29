@@ -34,6 +34,7 @@ export const AIDataAction = {
   assetsRead: `${ACCOUNTS}/AIServices/assets/read`,
   assetsWrite: `${ACCOUNTS}/AIServices/assets/write`,
   assetsDelete: `${ACCOUNTS}/AIServices/assets/delete`,
+  providersInvoke: `${ACCOUNTS}/AIServices/providers/action`,
 
   analyzersAnalyze: `${ACCOUNTS}/MultiModalIntelligence/analyzers:analyze/action`,
   analyzersAnalyzeBinary: `${ACCOUNTS}/MultiModalIntelligence/analyzers:analyzebinary/action`,
@@ -159,6 +160,7 @@ export const AIRole = {
   ProjectAssetsRead: grant("ProjectAssetsRead", D.assetsRead),
   ProjectAssetsWrite: grant("ProjectAssetsWrite", D.assetsWrite),
   ProjectAssetsDelete: grant("ProjectAssetsDelete", D.assetsDelete),
+  ProvidersInvoke: grant("ProvidersInvoke", D.providersInvoke),
 
   ContentAnalyze: grant("ContentAnalyze", D.analyzersAnalyze),
   ContentAnalyzeBinary: grant("ContentAnalyzeBinary", D.analyzersAnalyzeBinary),
@@ -295,7 +297,7 @@ export const AIRole = {
 } as const satisfies Record<string, AIGrant>;
 
 /** Assign `grant` on `scope` to the host, creating its custom role. */
-const GrantAIRole = Effect.gen(function* () {
+export const GrantAIRole = Effect.gen(function* () {
   const bind = yield* AzureBindings.Bind;
   // Roles are deploy-time resources: a host bundle never declares them.
   const AzureRoleDefinition = globalThis.__ALCHEMY_RUNTIME__ ? undefined : yield* RoleDefinition;

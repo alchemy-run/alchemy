@@ -54,7 +54,7 @@ const normalizeDisabled = (zoneId: string) =>
     if (family(observed.status) === "disabled") return;
     // DELETE /dnssec only clears records after signing is already off —
     // deactivation goes through PATCH status:"disabled".
-    yield* dns.patchDnssec({ zoneId, status: "disabled" }).pipe(
+    yield* dns.editDnssec({ zoneId, status: "disabled" }).pipe(
       Effect.retry({
         while: (e) => e._tag === "Forbidden",
         schedule: forbiddenRetrySchedule,
@@ -196,7 +196,7 @@ describe.sequential(
           // band. Cloudflare keeps the zone's key, so the DS record and every
           // other attribute end where they started; only the timestamp moves.
           yield* normalizeDisabled(zoneId);
-          yield* dns.patchDnssec({ zoneId, status: "active" });
+          yield* dns.editDnssec({ zoneId, status: "active" });
           const live = yield* getDnssec(zoneId).pipe(
             Effect.repeat({
               schedule: Schedule.spaced("2 seconds"),

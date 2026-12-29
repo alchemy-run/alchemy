@@ -3,6 +3,7 @@ import * as image from "@distilled.cloud/modal/image";
 import * as mount from "@distilled.cloud/modal/mount";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { BlobOps, MAX_INLINE_BYTES, uploadBlob } from "./Blob.ts";
 import { operations } from "./internal.ts";
 
@@ -142,6 +143,15 @@ const contextMount = Effect.fn(function* (
   return mountId;
 });
 
+/**
+ * The reference `deleteImageName` takes for a published tag. Modal deletes
+ * only an explicit `name:tag`; a bare name is `name:latest`.
+ */
+export const imageReference = (tag: string, environment: string | undefined): string => {
+  const named = /:[^/]*$/.test(tag) ? tag : `${tag}:latest`;
+  return environment ? `${environment}/${named}` : named;
+};
+
 const FINISHED = (status: string | undefined) =>
   status !== undefined && status !== "GENERIC_STATUS_UNSPECIFIED";
 
@@ -196,12 +206,14 @@ export const buildImage = Effect.fn(function* (
   // Each join call streams build logs for up to ~55 s; a build may take many.
   for (let attempt = 0; !FINISHED(result?.status) && attempt < 60; attempt++) {
     if (attempt === 0 && options.note) yield* options.note(`Building image ${imageId}...`);
-    const { items } = yield* ops.joinStreaming({
-      imageId,
-      timeout: 55,
-      lastEntryId,
-      includeLogsForFinished: true,
-    });
+    const items = yield* Stream.runCollect(
+      ops.joinStreaming({
+        imageId,
+        timeout: 55,
+        lastEntryId,
+        includeLogsForFinished: true,
+      }),
+    );
     for (const item of items) {
       if (item.entryId) lastEntryId = item.entryId;
       for (const log of item.taskLogs ?? []) {

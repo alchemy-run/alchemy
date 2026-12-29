@@ -37,7 +37,7 @@ export type RegionInstanceGroupManagerResizeRequestProps = {
   /**
    * Region of the parent managed instance group. Immutable. `US-CENTRAL1`
    * is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**

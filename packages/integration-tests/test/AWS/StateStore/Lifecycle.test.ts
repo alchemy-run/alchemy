@@ -71,7 +71,7 @@ test.provider(
         .ServerSideEncryptionConfiguration?.Rules?.[0];
       expect(rule?.ApplyServerSideEncryptionByDefault?.SSEAlgorithm).toBe("aws:kms");
       const keyId = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
-      expect(Redacted.isRedacted(keyId) ? Redacted.value(keyId) : keyId).toBe(key?.Arn);
+      expect(keyId?.pipe(Redacted.value)).toBe(key?.Arn);
 
       const torn = yield* Alchemist.State.teardown(target).pipe(Effect.provide(alchemist));
       expect(torn.deleted).toEqual([bucket]);

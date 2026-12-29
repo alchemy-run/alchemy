@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import path from "pathe";
@@ -299,7 +300,7 @@ export default LocationTestFunction.make(
 
         if (pathname === "/places/search-text") {
           const result = yield* searchText({
-            Text: "Space Needle, Seattle, WA",
+            Text: Redacted.make("Space Needle, Seattle, WA"),
             BiasPosition: SEATTLE,
             MaxResults: 3,
           });
@@ -322,7 +323,7 @@ export default LocationTestFunction.make(
 
         if (pathname === "/places/suggestions") {
           const result = yield* suggest({
-            Text: "coffee",
+            Text: Redacted.make("coffee"),
             BiasPosition: SEATTLE,
             MaxResults: 5,
           });
@@ -335,7 +336,7 @@ export default LocationTestFunction.make(
         if (pathname === "/places/get-place") {
           // GetPlace needs a PlaceId — resolve one via SearchText first.
           const searched = yield* searchText({
-            Text: "Space Needle, Seattle, WA",
+            Text: Redacted.make("Space Needle, Seattle, WA"),
             BiasPosition: SEATTLE,
             MaxResults: 1,
           });
@@ -411,7 +412,11 @@ export default LocationTestFunction.make(
         }
 
         if (pathname === "/map/tile") {
-          const tile = yield* getTile({ Z: "0", X: "0", Y: "0" });
+          const tile = yield* getTile({
+            Z: Redacted.make("0"),
+            X: Redacted.make("0"),
+            Y: Redacted.make("0"),
+          });
           return yield* HttpServerResponse.json({
             bytes: tile.Blob?.length ?? 0,
             contentType: tile.ContentType,

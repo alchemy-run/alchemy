@@ -2,6 +2,7 @@ import * as boat from "@distilled.cloud/boat-dev/boat";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { BoatUnexpectedResponse, InvalidEnvironmentValue } from "./Errors.ts";
@@ -14,7 +15,7 @@ import type { Providers } from "./Providers.ts";
 export interface EnvironmentSecretFile {
   /** Where it goes, under the home directory: `.npmrc`, `~/.npmrc` or `/home/user/.npmrc`. */
   path: string;
-  contents: string | Redacted.Redacted<string>;
+  contents: Redacted.Redacted<string>;
 }
 
 /** A credential profile, by id. Accepts a `Boat.CredentialProfile`. */
@@ -220,9 +221,6 @@ export interface Environment extends Resource<
  */
 export const Environment = declarable<Environment>()(Resource<Environment>("Boat.Environment"));
 
-const reveal = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /**
  * One `KEY=value` line as Boat reads it: single quotes keep a value
  * verbatim; double quotes are stripped without escapes. A value holding a
@@ -252,7 +250,7 @@ const relativePath = (path: string) => path.replace(/^~\//, "").replace(/^\/home
 const secretFilesOf = (files: EnvironmentProps["secretFiles"]) =>
   (files ?? []).map((file) => ({
     path: relativePath(file.path),
-    contents: reveal(file.contents),
+    contents: Redacted.value(file.contents),
   }));
 
 const listEnvironments = Effect.fn(function* (org: string | undefined) {
@@ -368,7 +366,11 @@ export const EnvironmentProvider = () =>
           if (environment.envContents.trim() !== desired.envContents.trim()) {
             delta.envContents = desired.envContents;
           }
-          if (sortedFiles(environment.secretFiles) !== sortedFiles(desired.secretFiles)) {
+          // With a customer key on, Boat returns the files sealed; resend them.
+          const current = Array.isArray(environment.secretFiles)
+            ? environment.secretFiles
+            : undefined;
+          if (current === undefined || sortedFiles(current) !== sortedFiles(desired.secretFiles)) {
             delta.secretFiles = desired.secretFiles;
           }
           for (const flag of [

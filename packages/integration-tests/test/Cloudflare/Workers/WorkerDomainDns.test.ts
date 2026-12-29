@@ -370,12 +370,12 @@ describe("Cloudflare.Worker domain.dns", { tags }, () => {
                 name: SAAS_HOSTNAME,
                 zoneId,
                 cnameTarget: fallback.origin,
-                dns: AWS.Route53.Adapter({ hostedZoneId: r53Zone.id }),
+                dns: AWS.Route53.Adapter({ hostedZoneId: r53Zone.hostedZoneId }),
               },
             });
             return {
               workerName: worker.workerName,
-              hostedZoneId: r53Zone.id,
+              hostedZoneId: r53Zone.hostedZoneId,
               nameServers: r53Zone.nameServers,
             };
           }),

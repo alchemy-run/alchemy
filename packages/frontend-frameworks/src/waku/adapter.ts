@@ -2,13 +2,23 @@
 // This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 /**
  * Wrangler-free fork of waku's cloudflare adapter
- * (upstream `packages/waku/src/adapters/cloudflare.ts` @ waku 1.0.0-beta.7).
+ * (upstream `packages/waku/src/adapters/cloudflare.ts` @ waku 1.0.0-rc.7).
  *
- * The ONLY functional change: `buildEnhancers` no longer references waku's
- * cloudflare build-enhancer module, which is the sole code path in waku that
- * writes wrangler.jsonc / dist/server/wrangler.json /
- * .wrangler/deploy/config.json. Everything else (Hono app, cloudflare:workers
- * env access, SSG via the preview server) is behavior-identical.
+ * Functional changes from upstream:
+ *
+ * - `buildEnhancers` no longer references waku's cloudflare build-enhancer
+ *   module, which is the sole code path in waku that writes wrangler.jsonc /
+ *   dist/server/wrangler.json / .wrangler/deploy/config.json.
+ * - The static build endpoint keeps the pre-rc.5 loopback gate instead of
+ *   upstream's build token: the token reaches the worker as a var the
+ *   build-enhancer writes into dist/server/wrangler.json, which is gone here.
+ * - Still runs on waku rc.4 (the peer floor): the SSG preview server comes
+ *   from `globalThis.__WAKU_START_PREVIEW_SERVER__` (set by `./Waku.ts`) or
+ *   the build hook's `unstable_startPreviewServer` (rc.5+), and rc.4's
+ *   `notFoundHtml` is still served when waku passes one.
+ *
+ * Everything else (Hono app, cloudflare:workers env access, SSG via the
+ * preview server) is behavior-identical.
  *
  * Built entirely on public `waku/adapter-builders` + `waku/internals` exports.
  *
@@ -18,10 +28,7 @@
 import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { Hono } from "hono/tiny";
-import {
-  unstable_createServerEntryAdapter as createServerEntryAdapter,
-  unstable_startPreviewServer as startPreviewServer,
-} from "waku/adapter-builders";
+import { unstable_createServerEntryAdapter as createServerEntryAdapter } from "waku/adapter-builders";
 import {
   unstable_constants as constants,
   unstable_consumeMultiplexedStream as consumeMultiplexedStream,
@@ -37,6 +44,19 @@ const DEFAULT_BODY_LIMIT_MAX_SIZE = 100 * 1024 * 1024;
 const DO_NOT_BUNDLE = "";
 
 const PRUNABLE_KEY_PREFIX = "\0__prunable__/";
+
+/** The preview server waku's SSG step boots (rc.4's global, rc.5+'s build util). */
+interface PreviewServer {
+  baseUrl: string;
+  middlewares: {
+    use: (
+      fn: (req: unknown, res: unknown, next: (err?: unknown) => void) => void | Promise<void>,
+    ) => void;
+  };
+  close: () => Promise<void>;
+}
+
+const PREVIEW_SERVER_GLOBAL = "__WAKU_START_PREVIEW_SERVER__";
 
 const emptyStream = () =>
   new ReadableStream<Uint8Array>({
@@ -92,104 +112,121 @@ export interface CloudflareAdapterOptions {
  */
 const cloudflareAdapter: ReturnType<
   typeof createServerEntryAdapter<CloudflareAdapterOptions | undefined>
-> = createServerEntryAdapter(
-  (
-    { processRequest, processBuild, unstable_setAllEnv: setAllEnv, config, notFoundHtml },
-    options?: CloudflareAdapterOptions,
-  ) => {
-    const {
-      bodyLimit: bodyLimitOptions,
-      middlewareFns = [],
-      middlewareModules = {},
-      internalPathToBuildStaticFiles = "__waku_internal_build_static_files",
-    } = options || {};
-    const app = new Hono();
-    app.notFound((c) => {
-      if (notFoundHtml) {
-        return c.html(notFoundHtml, 404);
-      }
-      return c.text("404 Not Found", 404);
-    });
-    if (bodyLimitOptions !== false) {
-      app.use(bodyLimit(bodyLimitOptions ?? { maxSize: DEFAULT_BODY_LIMIT_MAX_SIZE }));
-    }
-    for (const middlewareFn of middlewareFns) {
-      app.use(middlewareFn({ app }));
-    }
-    app.use(middlewareRunner(middlewareModules as never, { app }));
-    app.use(rscMiddleware({ processRequest }));
-    const buildOptions = {
-      srcDir: config.srcDir,
-      distDir: config.distDir,
-      DIST_PUBLIC,
-      serverless: !options?.static,
-    };
+> = createServerEntryAdapter((args, options?: CloudflareAdapterOptions) => {
+  const { processRequest, processBuild, unstable_setAllEnv: setAllEnv, config } = args;
+  // waku <= rc.4 renders `public/404.html` for unhandled requests; rc.5+
+  // dropped it and leaves the 404 to Hono's default handler.
+  const { notFoundHtml } = args as { notFoundHtml?: string };
+  const {
+    bodyLimit: bodyLimitOptions,
+    middlewareFns = [],
+    middlewareModules = {},
+    internalPathToBuildStaticFiles = "__waku_internal_build_static_files",
+  } = options || {};
+  const app = new Hono();
+  if (notFoundHtml) {
+    app.notFound((c) => c.html(notFoundHtml, 404));
+  }
+  if (bodyLimitOptions !== false) {
+    app.use(bodyLimit(bodyLimitOptions ?? { maxSize: DEFAULT_BODY_LIMIT_MAX_SIZE }));
+  }
+  for (const middlewareFn of middlewareFns) {
+    app.use(middlewareFn({ app }));
+  }
+  app.use(middlewareRunner(middlewareModules as never, { app }));
+  app.use(rscMiddleware({ processRequest }));
+  const buildOptions = {
+    srcDir: config.srcDir,
+    distDir: config.distDir,
+    DIST_PUBLIC,
+    serverless: !options?.static,
+  };
 
-    const buildBody = () =>
-      produceMultiplexedStream(async (emitFile) => {
-        await processBuild({
-          emitFile,
-          unstable_registerPrunableFile: (srcPath) =>
-            emitFile(PRUNABLE_KEY_PREFIX + srcPath, emptyStream()),
-        });
+  const buildBody = () =>
+    produceMultiplexedStream(async (emitFile) => {
+      await processBuild({
+        emitFile,
+        unstable_registerPrunableFile: (srcPath) =>
+          emitFile(PRUNABLE_KEY_PREFIX + srcPath, emptyStream()),
       });
+    });
 
-    const fetchFn = async (req: Request) => {
-      if (
-        new URL(req.url).pathname === `/${internalPathToBuildStaticFiles}` &&
-        isLoopbackRequest(req) &&
-        !isProductionWorker(req)
-      ) {
-        return new Response(buildBody());
-      }
-      let cloudflareContext;
-      try {
-        cloudflareContext = await import(/* @vite-ignore */ DO_NOT_BUNDLE + "cloudflare:workers");
-      } catch {
-        // Not in a Cloudflare environment
-      }
-      let res: Response | Promise<Response>;
-      if (cloudflareContext) {
-        const { env, waitUntil, passThroughOnException } = cloudflareContext;
-        res = app.fetch(req, env, {
-          waitUntil,
-          passThroughOnException,
-          props: undefined,
-        });
+  const fetchFn = async (req: Request, workerEnv?: Record<string, unknown>) => {
+    if (
+      new URL(req.url).pathname === `/${internalPathToBuildStaticFiles}` &&
+      isLoopbackRequest(req) &&
+      !isProductionWorker(req)
+    ) {
+      return new Response(buildBody());
+    }
+    let cloudflareContext;
+    try {
+      cloudflareContext = await import(/* @vite-ignore */ DO_NOT_BUNDLE + "cloudflare:workers");
+    } catch {
+      // Not in a Cloudflare environment
+    }
+    // disallow_importable_env hides env from the import
+    const env = cloudflareContext && (workerEnv ?? cloudflareContext.env);
+    if (env) {
+      setAllEnv(env);
+    }
+    let res: Response | Promise<Response>;
+    if (cloudflareContext) {
+      const { waitUntil, passThroughOnException } = cloudflareContext;
+      res = app.fetch(req, env, {
+        waitUntil,
+        passThroughOnException,
+        props: undefined,
+      });
+    } else {
+      res = app.fetch(req);
+    }
+    // Workaround https://github.com/cloudflare/workers-sdk/issues/6577
+    // NOTE: must stay the literal `import.meta.env?.PROD` expression — the
+    // bundler replaces it statically; any other access pattern throws
+    // "[module runner] Dynamic access of import.meta.env" in dev.
+    if (import.meta.env?.PROD && !isProductionWorker(req)) {
+      if ("then" in res) {
+        res = res.then((res) => removeGzipEncoding(res));
       } else {
-        res = app.fetch(req);
+        res = removeGzipEncoding(res);
       }
-      // Workaround https://github.com/cloudflare/workers-sdk/issues/6577
-      // NOTE: must stay the literal `import.meta.env?.PROD` expression — the
-      // bundler replaces it statically; any other access pattern throws
-      // "[module runner] Dynamic access of import.meta.env" in dev.
-      if (import.meta.env?.PROD && !isProductionWorker(req)) {
-        if ("then" in res) {
-          res = res.then((res) => removeGzipEncoding(res));
-        } else {
-          res = removeGzipEncoding(res);
-        }
-      }
-      return res;
-    };
+    }
+    return res;
+  };
 
-    return {
-      fetch: fetchFn,
-      build: async (utils) => {
-        const server = await startPreviewServer();
-        // Fallback middleware for the case without a Cloudflare vite plugin
-        // preview server: streams the SSG output directly from Node.
-        server.middlewares.use(async (_req, res, next) => {
-          try {
-            const { Readable } = await import(/* @vite-ignore */ DO_NOT_BUNDLE + "node:stream");
-            Readable.fromWeb(buildBody() as never).pipe(res as never);
-          } catch (err) {
-            next(err);
-          }
-        });
+  return {
+    fetch: fetchFn,
+    build: async (utils) => {
+      // Prefer `./Waku.ts`'s preview server (project root, pinned host and
+      // port); fall back to waku's own (rc.5+). waku rc.4 has only the global.
+      const startPreviewServer =
+        ((globalThis as Record<string, unknown>)[PREVIEW_SERVER_GLOBAL] as
+          | (() => Promise<PreviewServer>)
+          | undefined) ??
+        (utils as { unstable_startPreviewServer?: () => Promise<PreviewServer> })
+          .unstable_startPreviewServer;
+      if (!startPreviewServer) {
+        throw new Error("Preview server is not available.");
+      }
+      const server = await startPreviewServer();
+      // Fallback middleware for the case without a Cloudflare vite plugin
+      // preview server: streams the SSG output directly from Node.
+      server.middlewares.use(async (_req, res, next) => {
+        try {
+          const { Readable } = await import(/* @vite-ignore */ DO_NOT_BUNDLE + "node:stream");
+          Readable.fromWeb(buildBody() as never).pipe(res as never);
+        } catch (err) {
+          next(err);
+        }
+      });
+      try {
         const response = await fetch(server.baseUrl + internalPathToBuildStaticFiles, {
           headers: { connection: "close" },
         });
+        if (!response.ok) {
+          throw new Error(`Static file build request failed with ${response.status}`);
+        }
         await consumeMultiplexedStream(response.body!, async (key, stream) => {
           if (key.startsWith(PRUNABLE_KEY_PREFIX)) {
             utils.unstable_registerPrunableFile(key.slice(PRUNABLE_KEY_PREFIX.length));
@@ -197,23 +234,21 @@ const cloudflareAdapter: ReturnType<
           }
           await utils.emitFile(key, stream);
         });
+      } finally {
         // https://github.com/nodejs/node/issues/56645
         await new Promise((resolve) => setTimeout(resolve, 100));
         await server.close();
-      },
-      buildOptions,
-      // Upstream lists its build-enhancer module here — the ONLY
-      // wrangler-config writer in waku. Dropped: no wrangler files, ever.
-      buildEnhancers: [],
-      defaultExport: {
-        ...options?.handlers,
-        fetch(req: Request, env: Record<string, unknown>) {
-          setAllEnv(env);
-          return fetchFn(req);
-        },
-      },
-    };
-  },
-);
+      }
+    },
+    buildOptions,
+    // Upstream lists its build-enhancer module here — the ONLY
+    // wrangler-config writer in waku. Dropped: no wrangler files, ever.
+    buildEnhancers: [],
+    defaultExport: {
+      ...options?.handlers,
+      fetch: fetchFn,
+    },
+  };
+});
 
 export default cloudflareAdapter;

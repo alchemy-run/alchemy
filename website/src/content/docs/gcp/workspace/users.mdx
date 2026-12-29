@@ -1,0 +1,72 @@
+---
+title: Users & organizational units
+description: Workspace users and the organizational units they sit in — create users, place them in a tree of units, rename them in place, and adopt existing ones.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A **user** is an account in your Workspace: an email address, a name, a password, and the Gmail, Drive and Calendar that come with it. Every user sits in exactly one **organizational unit**, a branch of the account's tree that settings and policies apply to.
+
+## Organizational units
+
+The tree starts at `/`, the account itself. Units nest, and a user in `/Engineering/Interns` gets the settings of `/`, then `/Engineering`, then `/Engineering/Interns`.
+
+<Tree
+  nodes={[
+    { id: "root", label: "example.com", type: "org unit /", icon: "building" },
+    { id: "eng", label: "Engineering", type: "org unit", parent: "root", icon: "folder" },
+    { id: "grace", label: "grace@", type: "user", parent: "root", icon: "user" },
+    { id: "ada", label: "ada@", type: "user", parent: "eng", icon: "user", tone: "accent" },
+    { id: "interns", label: "Interns", type: "org unit", parent: "eng", icon: "folder" },
+    { id: "alan", label: "alan@", type: "user", parent: "interns", icon: "user" },
+  ]}
+  caption="Each user sits in one unit. Ada is in /Engineering; Alan is in /Engineering/Interns and gets the settings of both."
+/>
+
+Declare a unit by its name, and nest it with `parentOrgUnitPath`:
+
+```typescript
+const engineering = yield* GCP.Directory.OrgUnit("Engineering", { name: "Engineering" });
+
+const interns = yield* GCP.Directory.OrgUnit("Interns", {
+  name: "Interns",
+  parentOrgUnitPath: engineering.orgUnitPath,
+});
+```
+
+Renaming a unit or changing its parent moves it in place, and its users move with it. Google refuses to delete a unit that still holds users or units, so remove those first. A Stack that declares them deletes them in the right order.
+
+## Users
+
+A user needs an address on one of your domains, a name, and a first password:
+
+```typescript
+const ada = yield* GCP.Directory.User("Ada", {
+  primaryEmail: "ada@example.com",
+  givenName: "Ada",
+  familyName: "Lovelace",
+  orgUnitPath: engineering.orgUnitPath,
+  password: Redacted.make("correct-horse-battery-staple"),
+  changePasswordAtNextLogin: true,
+});
+```
+
+The password is sent only when the user is created. Alchemy never reads it back or changes it, so a user who changes their password keeps it across deploys. Leave `orgUnitPath` out and Google places the user in `/`.
+
+Changing `primaryEmail` renames the user in place: the mailbox stays, and the old address becomes an alias. Nothing about a user replaces it, so a deploy never deletes a mailbox to change a field.
+
+`isAdmin: true` makes the user a super administrator, and `suspended: true` blocks their sign-in without deleting anything.
+
+## Users that already exist
+
+A user Alchemy didn't create is reported as unowned, and a deploy that declares it stops instead of taking it over. Adopt it to manage it from the Stack:
+
+```typescript
+const admin = yield* GCP.Directory.User("Admin", {
+  primaryEmail: "admin@example.com",
+  givenName: "Grace",
+  familyName: "Hopper",
+}).pipe(adopt(true));
+```
+
+Every prop of the [User](/providers/gcp/directory#user) and [OrgUnit](/providers/gcp/directory#orgunit) is in the API reference.

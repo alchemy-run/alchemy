@@ -23,6 +23,7 @@ import {
   resolveExtraSource,
 } from "alchemy/Util/extraFiles";
 import { sha256, sha256Object } from "alchemy/Util/sha256";
+import { shellQuote } from "alchemy/Util/shell";
 import { zipFiles } from "alchemy/Util/zip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -264,9 +265,6 @@ export const bundleProgram = Effect.fn(function* (
     install: manifest !== undefined,
   } satisfies BundledProgram;
 });
-
-/** Single-quote a value for `sh`. */
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 const envValue = (value: unknown): string => envString(value) ?? "";
 

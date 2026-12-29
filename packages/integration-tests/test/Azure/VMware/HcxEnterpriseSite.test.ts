@@ -2,8 +2,8 @@ import * as Azure from "@alchemy.run/azure";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as vmware from "@distilled.cloud/azure/vmware";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
 import { AVS_TIMEOUT, logLevel, privateCloud, subscription, tags, waitGone } from "./util.ts";
 
@@ -47,9 +47,7 @@ test.provider.skip(
       const observed = yield* get();
       expect(observed.properties?.status).toEqual("Available");
       const activationKey = site.activationKey;
-      expect(
-        Redacted.isRedacted(activationKey) ? Redacted.value(activationKey) : "missing",
-      ).toEqual(observed.properties?.activationKey);
+      expect(reveal(activationKey) ?? "missing").toEqual(observed.properties?.activationKey);
 
       yield* stack.destroy();
       expect(yield* waitGone(get())).toEqual("gone");

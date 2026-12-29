@@ -1,4 +1,5 @@
 import * as cloudcontrol from "@distilled.cloud/aws/cloudcontrol";
+import * as cloudformation from "@distilled.cloud/aws/cloudformation";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource as makeResource } from "alchemy/Resource";
@@ -25,7 +26,10 @@ export interface CloudControlResourceProps {
    * resource type's property schema (e.g. `{ Name, Type, Value }` for
    * `AWS::SSM::Parameter`). Only the keys you specify are managed — on update,
    * a JSON Patch is computed over exactly these keys, so create-only
-   * properties you never change are left untouched.
+   * properties you never change are left untouched. The same patch removes
+   * any property Cloud Control reads back that the type's schema doesn't
+   * declare (fetched with `cloudformation:DescribeType`), such as an Auto
+   * Scaling group's `SuspendedProcesses`.
    */
   desiredState: Record<string, unknown>;
   /**
@@ -98,19 +102,18 @@ class ResourceRequestFailed extends Data.TaggedError("ResourceRequestFailed")<{
   readonly operation: string;
   readonly errorCode: string | undefined;
   readonly statusMessage: string | undefined;
-}> {}
-
-/** Unwrap distilled's sensitive-string decoding to a plain string. */
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
+}> {
+  override get message() {
+    return `${this.operation} ${this.typeName} failed: ${this.errorCode ?? "UnknownError"}: ${this.statusMessage ?? ""}`;
+  }
+}
 
 const parseProperties = (
-  properties: string | Redacted.Redacted<string> | undefined,
+  properties: Redacted.Redacted<string> | undefined,
 ): Record<string, unknown> => {
-  const raw = plain(properties);
-  if (raw === undefined) return {};
+  if (properties === undefined) return {};
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(Redacted.value(properties));
     return parsed !== null && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -168,6 +171,37 @@ const resourcePatch = (
   return patch.length > 0 && UpdateMethod !== undefined
     ? [...patch, ...buildPatch(observed, { UpdateMethod })]
     : patch;
+};
+
+/**
+ * `remove` operations for observed top-level properties the type's schema does
+ * not declare. Cloud Control applies a patch to the state its read handler
+ * returns, and some read handlers return properties the schema doesn't have:
+ * an `AWS::AutoScaling::AutoScalingGroup` reads back with
+ * `SuspendedProcesses: []`, and its update handler rejects any model that
+ * still carries it (`InvalidRequest: Setting SuspendedProcesses is currently
+ * not available`). Removing them in the same patch is accepted.
+ */
+const removeUndeclared = (
+  observed: Record<string, unknown>,
+  declared: ReadonlySet<string>,
+): Array<{ op: "remove"; path: string }> =>
+  Object.keys(observed)
+    .filter((key) => !declared.has(key))
+    .map((key) => ({ op: "remove" as const, path: `/${escapePointer(key)}` }));
+
+/** The top-level property names a CloudFormation resource schema declares. */
+const parseSchemaProperties = (schema: string | undefined): ReadonlySet<string> | undefined => {
+  if (schema === undefined) return undefined;
+  try {
+    const parsed = JSON.parse(schema);
+    const properties = parsed?.properties;
+    return properties !== null && typeof properties === "object"
+      ? new Set(Object.keys(properties))
+      : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 export const CloudControlResourceProvider = () =>
@@ -260,7 +294,7 @@ export const CloudControlResourceProvider = () =>
               TypeName: typeName,
               TypeVersionId: news.typeVersionId,
               RoleArn: news.roleArn,
-              DesiredState: JSON.stringify(news.desiredState),
+              DesiredState: Redacted.make(JSON.stringify(news.desiredState)),
             });
             const settled = yield* waitForRequest(created.ProgressEvent!.RequestToken!, typeName);
             identifier = settled.Identifier!;
@@ -268,18 +302,29 @@ export const CloudControlResourceProvider = () =>
           } else {
             // 3. Sync — patch only the drifted user-specified keys.
             identifier = description.Identifier!;
-            const patch = resourcePatch(
+            const observed = parseProperties(description.Properties);
+            const patch: Array<{ op: string; path: string; value?: unknown }> = resourcePatch(
               typeName,
-              parseProperties(description.Properties),
+              observed,
               news.desiredState,
             );
             if (patch.length > 0) {
+              // Only a real change pays for the schema lookup.
+              const { Schema } = yield* cloudformation.describeType({
+                Type: "RESOURCE",
+                TypeName: typeName,
+                VersionId: news.typeVersionId,
+              });
+              const declared = parseSchemaProperties(Schema);
+              if (declared !== undefined) {
+                patch.push(...removeUndeclared(observed, declared));
+              }
               const updated = yield* cloudcontrol.updateResource({
                 TypeName: typeName,
                 TypeVersionId: news.typeVersionId,
                 RoleArn: news.roleArn,
                 Identifier: identifier,
-                PatchDocument: JSON.stringify(patch),
+                PatchDocument: Redacted.make(JSON.stringify(patch)),
               });
               yield* waitForRequest(updated.ProgressEvent!.RequestToken!, typeName);
               description = yield* getResource(typeName, identifier);

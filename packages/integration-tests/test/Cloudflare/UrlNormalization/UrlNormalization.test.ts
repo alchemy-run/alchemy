@@ -151,7 +151,7 @@ describe.sequential(
         yield* stack.destroy();
         // Start from a non-default state so the deploy has to converge.
         yield* urlNormalization
-          .putUrlNormalization({ zoneId, scope: "none", type: "rfc3986" })
+          .updateUrlNormalization({ zoneId, scope: "none", type: "rfc3986" })
           .pipe(
             Effect.retry({
               while: (e) => e._tag === "Forbidden",

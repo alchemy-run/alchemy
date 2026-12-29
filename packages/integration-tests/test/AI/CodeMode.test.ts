@@ -153,6 +153,42 @@ describe("AI.programBody", { tags: ["unit"] }, () => {
   });
 });
 
+describe("AI.EvalQuickJS", { tags: ["unit"] }, () => {
+  it.live("Pi runs use the shorter of the evaluator cap and the run deadline", () =>
+    Effect.gen(function* () {
+      const evaluator = yield* AI.Eval;
+      if (!evaluator.vm) return yield* Effect.die("expected a QuickJS VM");
+      const sandbox = yield* Effect.acquireRelease(evaluator.vm, (vm) =>
+        Effect.promise(() => vm.close()),
+      );
+      for (const [timeoutMs, expected] of [
+        [undefined, 250],
+        [1000, 250],
+        [100, 100],
+      ] as const) {
+        const result = yield* Effect.promise(
+          () =>
+            sandbox.start("await tools.wait({});", {
+              startedAt: 0,
+              seed: 1,
+              tools: [{ name: "wait" }],
+              onCall: () => {},
+              timeoutMs,
+              signal: AbortSignal.timeout(3000),
+            }).result,
+        );
+        expect(result).toMatchObject({
+          ok: false,
+          error: { kind: "timeout", message: `Execution timed out after ${expected} ms` },
+        });
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(AI.EvalQuickJS({ timeoutMs: 250 }), RuntimeContext.phantom)),
+    ),
+  );
+});
+
 describe("AI.CodeModeAsync", { tags: ["unit"] }, () => {
   it.effect("a module's default export is the result", () =>
     Effect.gen(function* () {

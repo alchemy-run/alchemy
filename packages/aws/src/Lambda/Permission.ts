@@ -69,6 +69,18 @@ export interface PermissionProps {
   sourceArn?: string;
 }
 
+/**
+ * One statement of a Lambda function's resource policy, as Lambda returns it.
+ */
+export interface PermissionStatement {
+  Sid?: string;
+  Effect?: string;
+  Principal?: string | Record<string, string | string[]>;
+  Action?: string | string[];
+  Resource?: string | string[];
+  Condition?: Record<string, Record<string, string | string[]>>;
+}
+
 export interface Permission extends Resource<
   "AWS.Lambda.Permission",
   PermissionProps,
@@ -82,7 +94,7 @@ export interface Permission extends Resource<
      * conditions), as observed. Lets `alchemy drift` detect out-of-band
      * changes and removal.
      */
-    statement?: unknown;
+    statement?: PermissionStatement;
   },
   never,
   Providers
@@ -175,7 +187,7 @@ export const PermissionProvider = () =>
         return yield* Effect.try({
           try: () => {
             const policy = JSON.parse(Policy) as {
-              Statement?: { Sid?: string } | { Sid?: string }[];
+              Statement?: PermissionStatement | PermissionStatement[];
             };
             const statements = Array.isArray(policy.Statement)
               ? policy.Statement
@@ -220,7 +232,7 @@ export const PermissionProvider = () =>
                   const policy = yield* Effect.try({
                     try: () =>
                       JSON.parse(Policy) as {
-                        Statement?: { Sid?: string } | { Sid?: string }[];
+                        Statement?: PermissionStatement | PermissionStatement[];
                       },
                     catch: (cause) =>
                       new InvalidLambdaResourcePolicy({ message: "invalid policy", cause }),

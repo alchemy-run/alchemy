@@ -56,12 +56,12 @@ export const makeHttpSearchIndexClient = (
     ),
     describe: () =>
       local((name) =>
-        vectorize.getIndexInfo({ accountId, indexName: name }).pipe(Effect.map(toIndexInfo)),
+        vectorize.getVectorizeInfo({ accountId, indexName: name }).pipe(Effect.map(toIndexInfo)),
       ),
     query: (vector, options) =>
       local((name) =>
         vectorize
-          .queryIndex({
+          .queryVector({
             accountId,
             indexName: name,
             vector: Array.from(vector),
@@ -81,7 +81,7 @@ export const makeHttpSearchIndexClient = (
     insert: (vectors) =>
       local((name) =>
         vectorize
-          .insertIndex({
+          .insertVector({
             accountId,
             indexName: name,
             body: toNdjsonBlob(vectors),
@@ -91,7 +91,7 @@ export const makeHttpSearchIndexClient = (
     upsert: (vectors) =>
       local((name) =>
         vectorize
-          .upsertIndex({
+          .upsertVector({
             accountId,
             indexName: name,
             body: toNdjsonBlob(vectors),
@@ -101,13 +101,13 @@ export const makeHttpSearchIndexClient = (
     deleteByIds: (ids) =>
       local((name) =>
         vectorize
-          .deleteByIdsIndex({ accountId, indexName: name, ids })
+          .bulkDeleteVectors({ accountId, indexName: name, ids })
           .pipe(Effect.map(toMutation)),
       ),
     getByIds: (ids) =>
       local((name) =>
         vectorize
-          .getByIdsIndex({ accountId, indexName: name, ids })
+          .bulkGetVectors({ accountId, indexName: name, ids })
           .pipe(Effect.map((result) => (result ?? []) as runtime.VectorizeVector[])),
       ),
   } satisfies SearchIndexClient;
@@ -145,7 +145,7 @@ const toMutation = (r: { mutationId?: string | null }): runtime.VectorizeAsyncMu
   mutationId: r.mutationId ?? "",
 });
 
-const toIndexInfo = (r: vectorize.GetIndexInfoResponse): runtime.VectorizeIndexInfo =>
+const toIndexInfo = (r: vectorize.GetVectorizeInfoResponse): runtime.VectorizeIndexInfo =>
   ({
     vectorCount: r.vectorCount ?? 0,
     dimensions: r.dimensions ?? 0,
@@ -153,7 +153,7 @@ const toIndexInfo = (r: vectorize.GetIndexInfoResponse): runtime.VectorizeIndexI
     processedUpToMutation: r.processedUpToMutation ?? undefined,
   }) as unknown as runtime.VectorizeIndexInfo;
 
-const toMatches = (r: vectorize.QueryIndexResponse): runtime.VectorizeMatches =>
+const toMatches = (r: vectorize.QueryVectorResponse): runtime.VectorizeMatches =>
   ({
     count: r.count ?? r.matches?.length ?? 0,
     matches: (r.matches ?? []).map((m) => ({

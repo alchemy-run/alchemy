@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as hci from "@distilled.cloud/azure/azurestackhci";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
 import {
   customLocationId,
@@ -36,12 +37,12 @@ const program = (props: { second: boolean; tags: Record<string, string> }) =>
       ...(props.second
         ? {
             osType: "Linux",
-            imagePath: process.env.AZURE_TEST_HCI_IMAGE_URL!,
+            imagePath: Redacted.make(process.env.AZURE_TEST_HCI_IMAGE_URL!),
             hyperVGeneration: "V1",
           }
         : {
             osType: "Linux",
-            imagePath: process.env.AZURE_TEST_HCI_IMAGE_URL!,
+            imagePath: Redacted.make(process.env.AZURE_TEST_HCI_IMAGE_URL!),
             hyperVGeneration: "V2",
           }),
       tags: props.tags,
@@ -115,7 +116,7 @@ test.provider(
           },
           properties: {
             osType: "Linux",
-            imagePath: "https://example.invalid/probe.vhdx",
+            imagePath: Redacted.make("https://example.invalid/probe.vhdx"),
           },
         })
         .pipe(Effect.flip);

@@ -158,8 +158,8 @@ export class AccessPointNotAvailable extends Data.TaggedError("AccessPointNotAva
 const retryUntilAccessPointAvailable = <E extends { _tag: string }, R>(
   self: Effect.Effect<efs.AccessPointDescription, E, R>,
 ): Effect.Effect<efs.AccessPointDescription, E | AccessPointNotAvailable, R> =>
-  Effect.retry(
-    Effect.flatMap(self, (ap) =>
+  self.pipe(
+    Effect.flatMap((ap) =>
       ap.LifeCycleState === "available"
         ? Effect.succeed(ap)
         : Effect.fail(
@@ -169,10 +169,10 @@ const retryUntilAccessPointAvailable = <E extends { _tag: string }, R>(
             }),
           ),
     ),
-    {
+    Effect.retry({
       while: (e) => e._tag === "AccessPointNotAvailable",
       schedule: Schedule.max([Schedule.fixed("2 seconds"), Schedule.recurs(30)]),
-    },
+    }),
   );
 
 const efsTagsToRecord = (tags: readonly efs.Tag[] | undefined): Record<string, string> =>

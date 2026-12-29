@@ -9,6 +9,7 @@ import * as iam from "@distilled.cloud/aws/iam";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { OtelCollector, waitForWorkSpan, withCollectorUrl } from "../../Utils/Telemetry.ts";
 import NightlyJob, { MARKER } from "./fixtures/nightly-job.ts";
 import TracedJob from "./fixtures/traced-job.ts";
@@ -212,4 +213,20 @@ test.provider.skipIf(!!process.env.FAST)(
     ],
     timeout: 1_200_000,
   },
+);
+
+test.provider.skipIf(!!process.env.FAST)(
+  "Effect-native job definition updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change", import.meta.url),
+        resource: "SourceChangeJob",
+      });
+      expect(updated.jobDefinitionName).toBe(created.jobDefinitionName);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(Effect.asVoid),
+  { tags: ["provider:aws", "provider:aws:batch", "live"], timeout: 600_000 },
 );

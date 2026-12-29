@@ -53,5 +53,43 @@ describe(
         }),
       { timeout: 120_000 },
     );
+
+    test.provider(
+      "forwards assets.notFoundHandling and assets.htmlHandling through targetConfig",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const plan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Website.Astro("Docs", {
+                rootDir: fixtureDir,
+                astro: { output: "static" },
+                assets: {
+                  notFoundHandling: "404-page",
+                  htmlHandling: "drop-trailing-slash",
+                },
+              });
+            }),
+          );
+          const node = plan.resources["Docs/Build"];
+          expect(node?.action).toBe("create");
+          const options =
+            node !== undefined && "props" in node
+              ? (
+                  node.props as {
+                    options?: {
+                      targetConfig?: { notFoundHandling?: string; htmlHandling?: string };
+                    };
+                  }
+                ).options
+              : undefined;
+          expect(options?.targetConfig).toEqual({
+            notFoundHandling: "404-page",
+            htmlHandling: "drop-trailing-slash",
+          });
+        }),
+      { timeout: 60_000 },
+    );
   },
 );

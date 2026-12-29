@@ -73,7 +73,7 @@ describe("finish", () => {
     const names = output.serverModules?.map((module) => module.name) ?? [];
     expect(names[0]).toBe(`server/${NODE_SERVE_ENTRY_FILE_NAME}`);
     const source = String(output.serverModules?.[0]?.content);
-    expect(source).toContain("/health");
+    expect(source).toContain("/__alchemy/health");
     expect(source).toContain("process.env.PORT");
     expect(source).toContain(`from "./${SERVER_ENTRY_FILE_NAME}"`);
     expect(source).toContain("fetchHandler");

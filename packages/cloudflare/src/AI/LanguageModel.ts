@@ -9,7 +9,9 @@ import {
   Response,
   Tool,
 } from "effect/ai";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Sse from "effect/encoding/Sse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -45,7 +47,7 @@ export interface LanguageModelOptions {
   readonly client: LanguageModelClient;
   /** Workers AI model id, e.g. `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. */
   readonly model: string;
-  /** Optional per-call defaults; overridable per request via `providerOptions`. */
+  /** Parameters every call is made with. */
   readonly parameters?: {
     readonly temperature?: number;
     readonly maxTokens?: number;
@@ -56,6 +58,15 @@ export interface LanguageModelOptions {
     readonly presencePenalty?: number;
   };
 }
+
+/**
+ * Parameters for the calls made while it is provided, over the model's own.
+ *
+ * @internal
+ */
+export const CurrentWorkersAiParameters = Context.Reference<
+  NonNullable<LanguageModelOptions["parameters"]>
+>("Cloudflare.AI.CurrentWorkersAiParameters", { defaultValue: () => ({}) });
 
 /**
  * Provide a {@link AiLanguageModel.LanguageModel} layer backed by the supplied
@@ -106,7 +117,12 @@ export const makeLanguageModel = ({
     return yield* AiLanguageModel.make({
       generateText: (options) =>
         Effect.gen(function* () {
-          const body = toRequestBody({ options, parameters, stream: false });
+          const call = yield* CurrentWorkersAiParameters;
+          const body = toRequestBody({
+            options,
+            parameters: { ...parameters, ...call },
+            stream: false,
+          });
           const resp = yield* callRaw(body, "generateText");
           const json = yield* Effect.tryPromise({
             try: () => resp.json() as Promise<Record<string, unknown>>,
@@ -118,7 +134,12 @@ export const makeLanguageModel = ({
         Stream.unwrap(
           Effect.gen(function* () {
             const idGen = yield* IdGenerator.IdGenerator;
-            const body = toRequestBody({ options, parameters, stream: true });
+            const call = yield* CurrentWorkersAiParameters;
+            const body = toRequestBody({
+              options,
+              parameters: { ...parameters, ...call },
+              stream: true,
+            });
             const resp = yield* callRaw(body, "streamText");
             const hasTools = options.tools.length > 0 && options.toolChoice !== "none";
             return parseStreamText(resp, idGen, hasTools, startsInThink);
@@ -184,25 +205,10 @@ interface WorkersAiInputs {
 // Prompt → Workers AI messages (pure, no .push mutation)
 // ---------------------------------------------------------------------------
 
-const uint8ArrayToBase64 = (bytes: Uint8Array): string => {
-  // Keep older Workers and no_nodejs_compat deployments working without a
-  // Node import. The native web API encodes only this view's byte range.
-  const toBase64 = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
-  if (typeof toBase64 === "function") return toBase64.call(bytes);
-
-  let binary = "";
-  const chunkSize = 8192;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-};
-
 const fileToImageUrl = (data: string | Uint8Array | URL, mediaType: string): string => {
   if (data instanceof URL) return data.toString();
   if (data instanceof Uint8Array) {
-    return `data:${mediaType};base64,${uint8ArrayToBase64(data)}`;
+    return `data:${mediaType};base64,${Base64.encode(data)}`;
   }
   if (data.startsWith("data:") || data.startsWith("http")) return data;
   return `data:${mediaType};base64,${data}`;
@@ -436,7 +442,10 @@ const finishMetadata = (
 export const finishNeurons = (part: {
   readonly metadata: Response.FinishPartMetadata;
 }): number | undefined =>
-  Option.getOrUndefined(Option.map(decodeNeurons(part.metadata), (m) => m.cloudflare.neurons));
+  decodeNeurons(part.metadata).pipe(
+    Option.map((m) => m.cloudflare.neurons),
+    Option.getOrUndefined,
+  );
 
 const decodeNeurons = Schema.decodeUnknownOption(
   Schema.Struct({ cloudflare: Schema.Struct({ neurons: Schema.Number }) }),

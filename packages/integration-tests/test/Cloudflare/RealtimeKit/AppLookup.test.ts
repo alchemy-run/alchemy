@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as realtimeKit from "@distilled.cloud/cloudflare/realtime-kit";
+import * as realtime from "@distilled.cloud/cloudflare/unstable/realtime";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import { expectDeployFails, missingName } from "../../lookup.ts";
@@ -57,7 +57,7 @@ test.provider(
       const out = yield* stack.deploy(program);
       expect(out.byIdName).toBe(APP_NAME);
 
-      const live = yield* realtimeKit.getPresetByIdPreset({
+      const live = yield* realtime.getKitPreset({
         accountId,
         appId,
         presetId: out.presetId,

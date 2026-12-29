@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import * as sql from "@distilled.cloud/azure/sql";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
@@ -113,7 +114,7 @@ export const fieldsMatch = (
     if (value === undefined || skip.includes(key)) return true;
     // Secrets compare by value (a bare Redacted has no fields).
     const raw = (observed as Record<string, unknown> | undefined)?.[key];
-    const actual = Redacted.isRedacted(raw) ? Redacted.value(raw) : raw;
+    const actual = reveal(raw);
     if (Redacted.isRedacted(value)) return actual === Redacted.value(value);
     if (typeof value === "string") {
       return typeof actual === "string" && lower(actual) === lower(value);

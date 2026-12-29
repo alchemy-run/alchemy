@@ -3,12 +3,13 @@
  *
  * @module
  */
-import { OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai";
+import { OpenAiClient, type OpenAiLanguageModel } from "@effect/ai-openai";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import { type OpenAIParameters, openaiLanguageModel } from "../internal/openai.ts";
 import type { List } from "../Middleware.ts";
 import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
@@ -29,8 +30,11 @@ export interface ModelOptions extends HarnessOptions {
    * @default OpenAI's own API
    */
   readonly apiUrl?: string;
-  /** Request parameters every call is made with: `temperature, reasoning`, and the rest of OpenAI's. */
-  readonly parameters?: Omit<typeof OpenAiLanguageModel.Config.Service, "model">;
+  /**
+   * Request parameters every call is made with: `temperature, reasoning`, and
+   * the rest of OpenAI's. What you set here wins over what the harness asks for.
+   */
+  readonly parameters?: OpenAIParameters;
 }
 
 /**
@@ -80,12 +84,9 @@ export const Model = <Self, const Ms extends List = List>(
     Effect.gen(function* () {
       // Read here, while the runtime is constructed: that is what binds the secret.
       const key = Redacted.isRedacted(apiKey) ? apiKey : yield* apiKey;
-      return model.layer(
-        OpenAiLanguageModel.layer({ model: id, config: parameters }).pipe(
-          Layer.provide(OpenAiClient.layer({ apiKey: key, apiUrl })),
-          Layer.provide(FetchHttpClient.layer),
-        ),
-        harness,
+      const client = OpenAiClient.layer({ apiKey: key, apiUrl }).pipe(
+        Layer.provide(FetchHttpClient.layer),
       );
+      return model.layer(openaiLanguageModel(id, parameters, client), harness);
     }),
   );

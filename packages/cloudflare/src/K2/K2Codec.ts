@@ -1,5 +1,7 @@
-import type * as k2 from "@distilled.cloud/cloudflare/k2";
+import type * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Schema from "effect/Schema";
 import {
   type ConsumedRecord,
@@ -28,25 +30,6 @@ export const toBytes = (content: Uint8Array | ArrayBuffer | string): Uint8Array 
     : content instanceof Uint8Array
       ? content
       : new Uint8Array(content);
-
-/** Standard (padded) base64, chunked so large payloads don't overflow `apply`. */
-export const toBase64 = (bytes: Uint8Array): string => {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-};
-
-export const fromBase64 = (base64: string): Uint8Array => {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-};
 
 /** Encode untyped records: content to bytes, headers passed through. */
 export const encodeRecords = (records: ReadonlyArray<K2Record>): ReadonlyArray<EncodedRecord> =>
@@ -84,18 +67,20 @@ export const encodeWithSchema =
     );
 
 /** The `produce` request body shape for encoded records. */
-export const toProduceRecords = (records: ReadonlyArray<EncodedRecord>): Array<k2.ProduceRecord> =>
+export const toProduceRecords = (
+  records: ReadonlyArray<EncodedRecord>,
+): Array<k2.K2ProduceRecord> =>
   records.map((record) => ({
-    content: toBase64(record.content),
+    content: Base64.encode(record.content),
     ...(record.headers ? { headers: record.headers } : {}),
   }));
 
 /** Decode the `consume` response records into bytes + headers + timestamp. */
 export const fromConsumedRecords = (
-  records: ReadonlyArray<k2.ConsumedRecord>,
+  records: ReadonlyArray<k2.K2ConsumedRecord>,
 ): ReadonlyArray<ConsumedRecord> =>
   records.map((record) => ({
-    content: fromBase64(record.content),
+    content: base64ToBytes(record.content),
     headers: Object.fromEntries(
       Object.entries(record.headers ?? {}).filter(
         (entry): entry is [string, string] => entry[1] !== undefined,

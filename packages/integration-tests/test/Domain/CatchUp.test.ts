@@ -206,17 +206,15 @@ const platform = () => {
   };
 };
 
-const deposit = (id: string, amount: number) =>
-  Effect.gen(function* () {
-    const accounts = yield* Account;
-    yield* accounts.send(new Deposit({ id: Account.ref(id).id, amount }));
-  });
+const deposit = Effect.fn(function* (id: string, amount: number) {
+  const accounts = yield* Account;
+  yield* accounts.send(new Deposit({ id: Account.ref(id).id, amount }));
+});
 
-const amounts = (id: string) =>
-  Effect.gen(function* () {
-    const view = yield* Deposits;
-    return Option.getOrUndefined(yield* view.get(Account.ref(id)))?.amounts;
-  });
+const amounts = Effect.fn(function* (id: string) {
+  const view = yield* Deposits;
+  return Option.getOrUndefined(yield* view.get(Account.ref(id)))?.amounts;
+});
 
 describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
   it.live(
@@ -355,10 +353,9 @@ describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
         Effect.sync(() => {
           bank.clock.now = hours * HOUR;
         }).pipe(Effect.andThen(effect));
-      const log = (id: string, note: string) =>
-        Effect.gen(function* () {
-          yield* (yield* Journal).send(new Log({ id: Journal.ref(id).id, note }));
-        });
+      const log = Effect.fn(function* (id: string, note: string) {
+        yield* (yield* Journal).send(new Log({ id: Journal.ref(id).id, note }));
+      });
       yield* bank.deploy(
         Before,
         Layer.empty,
@@ -444,11 +441,10 @@ describe("Domain catch-up", { tags: ["unit", "local"] }, () => {
         OnDepositLive,
         Effect.all([deposit("a-1", 1), deposit("a-1", 2)]),
       );
-      const doubled = (id: string) =>
-        Effect.gen(function* () {
-          const view = yield* DoubledDeposits;
-          return Option.getOrUndefined(yield* view.get(Account.ref(id)))?.amounts;
-        });
+      const doubled = Effect.fn(function* (id: string) {
+        const view = yield* DoubledDeposits;
+        return Option.getOrUndefined(yield* view.get(Account.ref(id)))?.amounts;
+      });
       // Redefined but not rebuilt: only new deposits are doubled, after the old state.
       const stale = yield* bank.deploy(
         Redefined,

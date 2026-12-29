@@ -5,8 +5,10 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -157,7 +159,7 @@ export type Key = Resource<
      * Encrypted key string. Empty on `list` (nuke does not need it).
      * Fetch at runtime with {@link GetKeyString}.
      */
-    keyString: string | undefined;
+    keyString: Redacted.Redacted<string> | undefined;
     /** Server-assigned UUID4, stable until delete. */
     uid: string | undefined;
     /** Server checksum of the resource. */
@@ -340,7 +342,11 @@ const restrictionsFingerprint = (restrictions: KeyRestrictions | undefined): str
   });
 };
 
-const toAttrs = (key: apikeys.V2Key, project: string, keyString?: string): Key["Attributes"] => {
+const toAttrs = (
+  key: apikeys.V2Key,
+  project: string,
+  keyString?: Redacted.Redacted<string>,
+): Key["Attributes"] => {
   const name = key.name ?? "";
   const parsed = parseName(name);
   return {
@@ -367,7 +373,7 @@ const getByName = (name: string) =>
 
 const getKeyStringValue = (name: string) =>
   apikeys.getKeyStringProjectsLocationsKeys({ name }).pipe(
-    Effect.map((response) => response.keyString),
+    Effect.map(({ keyString }) => (keyString === undefined ? undefined : toRedacted(keyString))),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
@@ -456,7 +462,12 @@ export const KeyProvider = () =>
       const nextSa = news.serviceAccountEmail ?? previousSa;
       const saChanged = previousSa !== nextSa;
 
-      if (!idChanged && !saChanged) return undefined;
+      if (!idChanged && !saChanged) {
+        // State from earlier versions holds `keyString` as a plain string; reconcile re-reads it.
+        return output?.keyString !== undefined && !Redacted.isRedacted(output.keyString)
+          ? { action: "update" as const }
+          : undefined;
+      }
       return {
         action: "replace" as const,
         deleteFirst: !idChanged && previousId !== undefined && nextId === previousId,

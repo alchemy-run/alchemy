@@ -8,7 +8,9 @@ import { toWireDays } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import { readRolesAnywhereTags, syncRolesAnywhereTags, toWireTags } from "./internal.ts";
 
@@ -83,7 +85,7 @@ export interface TrustAnchorProps {
   /**
    * User-defined tags for the trust anchor.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface TrustAnchor extends Resource<
@@ -281,7 +283,7 @@ export const TrustAnchorProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const name = output?.trustAnchorName ?? (yield* createName(id, news));
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
           const source = yield* desiredSource(news);
           const desiredEnabled = news.enabled ?? true;
           const desiredNotifications = toWireNotificationSettings(news.notificationSettings ?? []);

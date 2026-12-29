@@ -134,16 +134,18 @@ const verifySource = (source: {
 }) =>
   Effect.gen(function* () {
     const { accountId } = source;
-    if (source.variantName)
-      yield* images.getV1Variant({ accountId, variantId: source.variantName });
+    if (source.variantName) yield* images.getVariant({ accountId, variantId: source.variantName });
     else if (source.namespaceId)
       yield* kv.getNamespace({ accountId, namespaceId: source.namespaceId });
     else if (source.bucketName) yield* r2.getBucket({ accountId, bucketName: source.bucketName });
     else if (source.indexName)
-      yield* vectorize.getIndex({ accountId, indexName: source.indexName });
-    else if (source.modelName) yield* ai.getModelSchema({ accountId, model: source.modelName });
+      yield* vectorize.getVectorize({ accountId, indexName: source.indexName });
+    else if (source.modelName) yield* ai.getAiModelSchema({ accountId, model: source.modelName });
     else if (source.workerName)
-      yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName: source.workerName });
+      yield* workers.getLegacyScriptAndVersionSettings({
+        accountId,
+        scriptName: source.workerName,
+      });
     else throw new Error("Unknown source identity");
   });
 
@@ -173,12 +175,12 @@ const triggerEvent = (kind: Kind, accountId: string, name: string) =>
     }
     if (kind === "vectorize") {
       const index = yield* Effect.acquireRelease(
-        vectorize.createIndex({
+        vectorize.createVectorize({
           accountId,
           name: eventName,
           config: { dimensions: 32, metric: "cosine" },
         }),
-        () => vectorize.deleteIndex({ accountId, indexName: eventName }).pipe(Effect.orDie),
+        () => vectorize.deleteVectorize({ accountId, indexName: eventName }).pipe(Effect.orDie),
       );
       yield* Effect.logInfo("Vectorize index created", {
         name: index.name,
@@ -383,7 +385,7 @@ describe.sequential(
                           subscriptionId: referenced.subscription.subscriptionId,
                         }),
                         queue: queues.getQueue({ accountId, queueId: referenced.queue.queueId }),
-                        metrics: queues.getMetricsQueue({
+                        metrics: queues.getMetrics({
                           accountId,
                           queueId: referenced.queue.queueId,
                         }),
@@ -406,7 +408,8 @@ describe.sequential(
             yield* gone(accountId, initial.subscription.subscriptionId);
             yield* verifySource(initial.resource);
             yield* stack.destroy();
-            if (kind === "model") yield* ai.getModelSchema({ accountId, model: "@cf/baai/bge-m3" });
+            if (kind === "model")
+              yield* ai.getAiModelSchema({ accountId, model: "@cf/baai/bge-m3" });
           }).pipe(Effect.scoped, Effect.ensuring(stack.destroy().pipe(Effect.orDie))),
         {
           tags: [
@@ -875,12 +878,12 @@ for (const change of ["replacement", "update", "paused-update"] as const) {
         const create = (name: string) =>
           Effect.gen(function* () {
             const index = yield* Effect.acquireRelease(
-              vectorize.createIndex({
+              vectorize.createVectorize({
                 accountId,
                 name,
                 config: { dimensions: 32, metric: "cosine" },
               }),
-              () => vectorize.deleteIndex({ accountId, indexName: name }).pipe(cleanup),
+              () => vectorize.deleteVectorize({ accountId, indexName: name }).pipe(cleanup),
             );
             yield* Effect.logInfo(`Native ${change} create`, {
               elapsedMs: (yield* Clock.currentTimeMillis) - start,
@@ -959,14 +962,14 @@ for (const change of ["replacement", "update", "paused-update"] as const) {
         });
         const current = yield* Effect.gen(function* () {
           if (change === "paused-update") {
-            yield* queues.patchSubscription({ accountId, subscriptionId: old.id, enabled: false });
+            yield* queues.editSubscription({ accountId, subscriptionId: old.id, enabled: false });
             const paused = yield* observe(old.id, "disabled");
             expect(paused.enabled).toBe(false);
             expect(paused.destination.queueId).toBe(a);
             yield* create(`vec-${a}-disabled`);
             yield* pull(a);
             yield* pull(b);
-            yield* queues.patchSubscription({
+            yield* queues.editSubscription({
               accountId,
               subscriptionId: old.id,
               destination: { type: "queues.queue", queueId: b },
@@ -974,7 +977,7 @@ for (const change of ["replacement", "update", "paused-update"] as const) {
             const moved = yield* observe(old.id, "destination-updated-while-disabled");
             expect(moved.enabled).toBe(false);
             expect(moved.destination.queueId).toBe(b);
-            const resumed = yield* queues.patchSubscription({
+            const resumed = yield* queues.editSubscription({
               accountId,
               subscriptionId: old.id,
               enabled: true,
@@ -983,7 +986,7 @@ for (const change of ["replacement", "update", "paused-update"] as const) {
             return resumed;
           }
           if (change === "update") {
-            const updated = yield* queues.patchSubscription({
+            const updated = yield* queues.editSubscription({
               accountId,
               subscriptionId: old.id,
               destination: { type: "queues.queue", queueId: b },

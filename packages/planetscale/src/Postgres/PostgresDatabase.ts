@@ -30,6 +30,13 @@ import {
   type PostgresClusterSize,
 } from "./PostgresClusterSize.ts";
 import { runPostgresImports, runPostgresMigrations } from "./PostgresMigrations.ts";
+import {
+  fetchPostgresParameters,
+  parametersDrifted,
+  syncPostgresParameters,
+  type ObservedPostgresParameters,
+  type PostgresParameters,
+} from "./PostgresParameters.ts";
 
 /**
  * Properties for creating or updating a PostgreSQL PlanetScale database.
@@ -59,6 +66,19 @@ export interface PostgresDatabaseProps extends BaseDatabaseProps {
    * @default "x86"
    */
   arch?: "x86" | "arm";
+
+  /**
+   * Cluster configuration parameters for the database's default branch,
+   * grouped by namespace (`pgconf`, `pgbouncer`, `patroni`).
+   *
+   * The branch converges to exactly this set: declared parameters take the
+   * declared value, and every other changeable parameter is reset to
+   * PlanetScale's default, including ones changed outside Alchemy.
+   * Omitting `parameters` resets all of them. Changes apply in place
+   * through a change request; some (e.g. `max_connections`) restart the
+   * cluster.
+   */
+  parameters?: PostgresParameters;
 }
 
 /**
@@ -67,6 +87,12 @@ export interface PostgresDatabaseProps extends BaseDatabaseProps {
 export interface PostgresDatabaseAttributes extends BaseDatabaseAttributes {
   /** PostgreSQL CPU architecture. */
   arch: "x86" | "arm";
+  /**
+   * Live cluster parameters of the default branch, grouped by namespace:
+   * each declared parameter's value, plus any other parameter that differs
+   * from its default.
+   */
+  parameters?: ObservedPostgresParameters;
 }
 
 /**
@@ -140,6 +166,30 @@ export interface PostgresDatabaseLookup {
 /**
  * A PlanetScale Postgres database.
  *
+ * ### Cluster parameters
+ * Pass `parameters` to configure PostgreSQL (`pgconf`), local PgBouncer
+ * (`pgbouncer`), or Patroni (`patroni`) settings on the default branch. The
+ * branch converges to exactly what you declare: removing a parameter, or
+ * changing one outside Alchemy, resets it to PlanetScale's default on the
+ * next deploy.
+ *
+ * **Example:** Tune PostgreSQL and PgBouncer parameters
+ * ```typescript
+ * const db = yield* Planetscale.PostgresDatabase("MyDb", {
+ *   clusterSize: "PS_10",
+ *   parameters: {
+ *     pgconf: {
+ *       max_connections: 200,
+ *       work_mem: "16MB",
+ *       jit: true,
+ *     },
+ *     pgbouncer: {
+ *       default_pool_size: 50,
+ *     },
+ *   },
+ * });
+ * ```
+ *
  * ### Looking up an existing Postgres database
  * `PostgresDatabase.lookup` references a Postgres database Alchemy doesn't manage (created in
  * the PlanetScale dashboard or by another stack). It is read during
@@ -203,6 +253,9 @@ const readPostgresDatabase = Effect.fn(function* ({
 
   const arch = toPostgresClusterArch(branch!.cluster_architecture);
   const clusterSize = branch!.cluster_name;
+  const parameters = !branch!.ready
+    ? output?.parameters
+    : yield* fetchPostgresParameters(organization, data.name, defaultBranch, olds?.parameters);
 
   return {
     id: data.id,
@@ -221,6 +274,7 @@ const readPostgresDatabase = Effect.fn(function* ({
     importHashes: output?.importHashes ?? {},
     clusterSize,
     arch,
+    parameters,
     requireApprovalForDeploy: data.require_approval_for_deploy ?? false,
     restrictBranchRegion: data.restrict_branch_region ?? false,
     productionBranchWebConsole: data.production_branch_web_console ?? false,
@@ -270,6 +324,11 @@ export const PostgresDatabaseProvider = () =>
         if (!recordsEqual(newHashes, output?.importHashes ?? {})) {
           return { action: "update", stables } as const;
         }
+      }
+
+      // Parameters that drifted from `parameters` while the props stayed the same.
+      if (parametersDrifted(output?.parameters, news.parameters)) {
+        return { action: "update", stables } as const;
       }
 
       // Remaining prop changes (rename, settings, clusterSize, …) are
@@ -398,6 +457,16 @@ export const PostgresDatabaseProvider = () =>
         news.clusterSize,
       );
 
+      // Converge cluster parameters on the default branch before
+      // migrations, which may need them.
+      const parameters = yield* syncPostgresParameters({
+        organization,
+        database: updated.name,
+        branch,
+        declared: news.parameters,
+        session,
+      });
+
       const migrationTarget = {
         organization,
         database: updated.name,
@@ -434,6 +503,7 @@ export const PostgresDatabaseProvider = () =>
         ...migrationsAttrs({ input: migrationsInput, run: migrations, output }),
         importHashes,
         arch: news.arch ?? output?.arch ?? "x86",
+        parameters,
         requireApprovalForDeploy: updated.require_approval_for_deploy ?? false,
         restrictBranchRegion: updated.restrict_branch_region ?? false,
         productionBranchWebConsole: updated.production_branch_web_console ?? false,

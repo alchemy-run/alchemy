@@ -11,7 +11,7 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 
 const { test } = Test.make({
-  providers: GCP.providers().pipe(Layer.provideMerge(GCP.Region("us-east4"))),
+  providers: GCP.providers().pipe(Layer.provideMerge(GCP.region("us-east4"))),
 });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
@@ -56,7 +56,7 @@ const resolvedRegion = (layer: Layer.Layer<GcpEnvironment>) =>
   GcpEnvironment.use((env) => Effect.map(env, (e) => e.region)).pipe(Effect.provide(layer));
 
 test(
-  "the credential's region is the default; GCP.Region overrides it",
+  "the credential's region is the default; GCP.region overrides it",
   Effect.gen(function* () {
     expect(
       yield* resolvedRegion(
@@ -70,7 +70,7 @@ test(
       yield* resolvedRegion(
         fromCredentials().pipe(
           Layer.provide(credentialWithRegion("asia-east1")),
-          Layer.provide(GCP.Region("europe-west1")),
+          Layer.provide(GCP.region("europe-west1")),
         ),
       ),
     ).toEqual("europe-west1");
@@ -79,7 +79,7 @@ test(
 );
 
 test.provider(
-  "a stack-level GCP.Region sets the default region; regional secrets reach their endpoint",
+  "a stack-level GCP.region sets the default region; regional secrets reach their endpoint",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -115,7 +115,7 @@ test.provider(
 const withoutOverride = Test.make({ providers: GCP.providers() });
 
 withoutOverride.test.provider(
-  "without GCP.Region, the credential's region is the default",
+  "without GCP.region, the credential's region is the default",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();

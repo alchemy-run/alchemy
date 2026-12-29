@@ -79,7 +79,7 @@ describe("finish", () => {
     );
     expect(output.serverModules?.[0]?.name).toBe(`server/${NODE_SERVE_ENTRY_FILE_NAME}`);
     const source = String(output.serverModules?.[0]?.content);
-    expect(source).toContain("/health");
+    expect(source).toContain("/__alchemy/health");
     expect(source).toContain("process.env.PORT");
     expect(source).toContain(`import { handler } from "./index.mjs"`);
     expect(source).not.toContain("aws-lambda");

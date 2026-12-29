@@ -3,6 +3,7 @@ import * as CredentialBroker from "@alchemy.run/aws/CredentialBroker";
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -55,7 +56,8 @@ export default CredentialBrokerTestFunction.make(
             // The token endpoint lives on the user pool's domain.
             userPoolId: domain.userPoolId,
             clientAuthenticationConfiguration: {
-              clientId: client.clientId,
+              // The credential provider takes the app client ID as a plain string.
+              clientId: client.clientId.pipe(Output.map(Redacted.value)),
               clientSecret: {
                 clientSecret: client.clientSecret.as<Redacted.Redacted<string>>(),
               },
@@ -136,7 +138,7 @@ export default CredentialBrokerTestFunction.make(
           const { accessToken, expiresAt } = result.success;
           return yield* HttpServerResponse.json({
             redacted: accessToken !== undefined && Redacted.isRedacted(accessToken),
-            accessToken: accessToken === undefined ? undefined : Redacted.value(accessToken),
+            accessToken: reveal(accessToken),
             expiresAt: expiresAt?.toISOString(),
           });
         }

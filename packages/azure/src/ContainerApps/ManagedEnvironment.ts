@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -29,7 +30,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   toIdentity,
   type ContainerAppsIdentity,
@@ -63,7 +63,7 @@ export interface ManagedEnvironmentLogs {
     /** Workspace ID (`customerId`) of the Log Analytics workspace. */
     customerId: string;
     /** Primary shared key of the workspace. */
-    sharedKey: string | Redacted.Redacted<string>;
+    sharedKey: Redacted.Redacted<string>;
   };
 }
 
@@ -449,7 +449,7 @@ const mutableProperties = (
               ? undefined
               : {
                   customerId: props.appLogsConfiguration.logAnalyticsConfiguration.customerId,
-                  sharedKey: reveal(props.appLogsConfiguration.logAnalyticsConfiguration.sharedKey),
+                  sharedKey: props.appLogsConfiguration.logAnalyticsConfiguration.sharedKey,
                 },
         },
   peerAuthentication:
@@ -520,7 +520,8 @@ export const ManagedEnvironmentProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         (news.name !== undefined && news.name !== output.environmentName) ||

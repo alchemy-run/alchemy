@@ -1,6 +1,7 @@
-import { RuntimeContext } from "alchemy/RuntimeContext";
-import * as Effect from "effect/Effect";
 import { deflateSync, inflateSync } from "node:zlib";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
 /**
  * The delta-compressed clone bundle (DESIGN §22.19).
  *
@@ -22,10 +23,17 @@ import { deflateSync, inflateSync } from "node:zlib";
  * blob store, coalesced. Memory is bounded: one chunk of stored bytes
  * ({@link CHUNK_BYTES}), the window, and one upload part.
  */
-import { BlobStoreError, type BlobMultipart, type BlobStoreShape, type UploadedPart } from "../BlobStore.ts";
+import {
+  BlobStoreError,
+  type BlobMultipart,
+  type BlobStoreShape,
+  type UploadedPart,
+} from "../BlobStore.ts";
 import { encodeDelta, makeDeltaIndex, type DeltaIndex } from "../Protocol/DeltaEncode.ts";
 import { encodeTypeSize, makeSha1, type PackEntryType } from "../Protocol/ObjectCodec.ts";
+import { sidebandFramedLength, sidebandRechunk } from "../Protocol/Sideband.ts";
 import { StoreError } from "../Protocol/Store.ts";
+import { bundleSidebandKey } from "../Store/Keys.ts";
 import { encodeBundleMembers, type BundleInfo, type BundleRef } from "./Bundle.ts";
 
 /** The internal route the Repo DO calls (through the self binding) to build a bundle. */
@@ -170,7 +178,12 @@ const readChunk = (
         whole.push(entry);
       }
     }
-    const ranges: Array<{ key: string; start: number; end: number; members: Array<BundlePlanEntry> }> = [];
+    const ranges: Array<{
+      key: string;
+      start: number;
+      end: number;
+      members: Array<BundlePlanEntry>;
+    }> = [];
     for (const [key, list] of byKey) {
       list.sort((a, b) => a.offset! - b.offset!);
       let current: (typeof ranges)[number] | undefined;
@@ -193,7 +206,9 @@ const readChunk = (
     const read = (key: string, range?: { offset: number; length: number }) =>
       deps.blobs.get(key, range).pipe(
         Effect.flatMap((body) =>
-          body === null ? Effect.fail(new BlobStoreError({ reason: `missing ${key}` })) : body.bytes,
+          body === null
+            ? Effect.fail(new BlobStoreError({ reason: `missing ${key}` }))
+            : body.bytes,
         ),
         Effect.mapError((error) => storeError(`read ${key}: ${error.reason}`)),
       );
@@ -239,7 +254,11 @@ export interface DeltaBundleStats {
 export const buildDeltaBundle = (
   plan: BundlePlan,
   deps: DeltaBundleDeps,
-): Effect.Effect<{ readonly info: BundleInfo; readonly stats: DeltaBundleStats }, StoreError, RuntimeContext> =>
+): Effect.Effect<
+  { readonly info: BundleInfo; readonly stats: DeltaBundleStats },
+  StoreError,
+  RuntimeContext
+> =>
   Effect.gen(function* () {
     // git's pack-objects order: type, then name, then size descending.
     const order = plan.entries
@@ -342,11 +361,22 @@ export const buildDeltaBundle = (
         at = end;
       }
       return yield* writer.finish;
-    }).pipe(Effect.mapError((error) => (error._tag === "StoreError" ? error : storeError(error.reason))));
-
-    const size = yield* body.pipe(
-      Effect.tapError(() => upload.abort.pipe(Effect.ignore)),
+    }).pipe(
+      Effect.mapError((error) => (error._tag === "StoreError" ? error : storeError(error.reason))),
     );
+
+    const size = yield* body.pipe(Effect.tapError(() => upload.abort.pipe(Effect.ignore)));
+    // The pre-framed twin (Keys.ts `bundleSidebandKey`): a delta pack's
+    // bytes are only known once written, so it is framed from a read back.
+    const pack = yield* deps.blobs
+      .get(plan.key)
+      .pipe(Effect.mapError((error) => storeError(`read ${plan.key}: ${error.reason}`)));
+    if (pack === null) return yield* storeError(`read ${plan.key}: missing`);
+    yield* deps.blobs
+      .put(bundleSidebandKey(plan.repoId, plan.refsHash), pack.stream.pipe(sidebandRechunk(1)), {
+        contentLength: sidebandFramedLength(size),
+      })
+      .pipe(Effect.mapError((error) => storeError(`sideband twin: ${error.reason}`)));
     yield* deps.blobs
       .put(plan.key.replace(/\.pack$/, ".oids"), encodeBundleMembers(plan.entries))
       .pipe(Effect.mapError((error) => storeError(`members: ${error.reason}`)));
@@ -357,7 +387,7 @@ export const buildDeltaBundle = (
         objectCount: order.length,
         size,
         refs: plan.refs,
-        createdAt: Date.now(),
+        createdAt: yield* Clock.currentTimeMillis,
       },
       stats: { objects: order.length, deltas, bytes: size },
     };

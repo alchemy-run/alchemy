@@ -26,7 +26,7 @@ export interface GcpEnvironmentShape {
   project: string;
   /**
    * Default region for regional resources created without an explicit
-   * location: a `GCP.Region` override, else the profile / environment
+   * location: a `GCP.region` override, else the profile / environment
    * region, else `us-central1`.
    */
   region: string;

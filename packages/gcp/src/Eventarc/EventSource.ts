@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { Input } from "alchemy/Input";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import type * as Effect from "effect/Effect";
 import type { EventFilter } from "./Trigger.ts";
 
@@ -44,8 +45,9 @@ export interface EventarcEventSourceProps {
    */
   location?: string;
   /**
-   * Payload encoding for events that support more than one, e.g.
-   * `application/json` or `application/protobuf` for Firestore events.
+   * Payload encoding, for event types that support more than one.
+   * Firestore events support only `application/protobuf`: Eventarc rejects
+   * `application/json` for them.
    * @default `application/protobuf` for Firestore events, otherwise the
    * event type's default
    */
@@ -58,7 +60,7 @@ export type EventarcEventSourceService = <Req = never>(
   id: string,
   props: EventarcEventSourceProps,
   process: (event: CloudEvent) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source routing Eventarc events — Cloud Storage, Audit Log
@@ -110,5 +112,5 @@ export const consumeEvents = <Req = never>(
   id: string,
   props: EventarcEventSourceProps,
   process: (event: CloudEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, EventarcEventSource> =>
+): Effect.Effect<void, never, EventarcEventSource | HandlerRequirements<Req>> =>
   EventarcEventSource.use((source) => source(id, props, process));

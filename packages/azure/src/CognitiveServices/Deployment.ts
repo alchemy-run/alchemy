@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import {
   desiredTags,
@@ -10,19 +11,28 @@ import {
   ignoreNotFound,
   isOwned,
   orUndefinedIfNotFound,
+  provisioningFailed,
   tagsDiffer,
   userTags,
   waitForProvisioned,
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { ACCOUNT_BUDGET, createChildName, sameArm, whileAccountBusy } from "./Common.ts";
+import {
+  ACCOUNT_BUDGET,
+  containsValue,
+  createChildName,
+  DEPLOYMENT_BUDGET,
+  sameArm,
+  whileAccountBusy,
+} from "./Common.ts";
 
 export interface DeploymentModel {
   /**
-   * Model format, e.g. `OpenAI`, `Microsoft`, `Meta`.
+   * Model format, e.g. `OpenAI`, `Anthropic`, `Microsoft`, `Meta`.
    *
    * :::caution
    * Changing it replaces the deployment.
@@ -59,6 +69,24 @@ export interface DeploymentSku {
   capacity?: number;
 }
 
+export interface ModelProviderData {
+  /** Legal name of the organization that uses the model. */
+  organizationName: string;
+  /** The organization's two-letter ISO country code, e.g. `US`. */
+  countryCode: string;
+  /** The organization's industry. */
+  industry:
+    | "technology"
+    | "finance"
+    | "healthcare"
+    | "education"
+    | "retail"
+    | "manufacturing"
+    | "government"
+    | "media"
+    | "other";
+}
+
 export interface DeploymentProps {
   /**
    * Resource group of the account.
@@ -89,6 +117,16 @@ export interface DeploymentProps {
   name?: string;
   /** Model to deploy. */
   model: DeploymentModel;
+  /**
+   * The organization that uses the model. Required for Anthropic's models
+   * (`model.format: "Anthropic"`), and sent to Anthropic.
+   *
+   * :::caution
+   * Deploying with it accepts Anthropic's Marketplace terms on the
+   * organization's behalf.
+   * :::
+   */
+  modelProviderData?: ModelProviderData;
   /**
    * Deployment type and capacity.
    * @default { name: "GlobalStandard", capacity: 1 }
@@ -199,6 +237,35 @@ export interface Deployment extends Resource<
  * });
  * ```
  *
+ * ### Deploying Claude
+ * Anthropic asks who is using its models, and Azure refuses a Claude
+ * deployment without `modelProviderData`.
+ *
+ * :::caution[Deploying Claude accepts Anthropic's terms]
+ * Azure accepts Anthropic's Marketplace offer for the organization you name,
+ * with no further prompt. Read the
+ * [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) first,
+ * and give your organization's real details.
+ * :::
+ *
+ * **Example:** Claude Opus 5.5
+ * ```typescript
+ * const account = yield* Azure.CognitiveServices.Account("Foundry", {
+ *   location: "eastus2",
+ * });
+ * const claude = yield* Azure.CognitiveServices.Deployment("Claude", {
+ *   account: account.accountName,
+ *   name: "claude-opus-5-5",
+ *   model: { format: "Anthropic", name: "claude-opus-5-5" },
+ *   sku: { name: "GlobalStandard", capacity: 25 },
+ *   modelProviderData: {
+ *     organizationName: "Contoso Ltd",
+ *     countryCode: "US",
+ *     industry: "retail",
+ *   },
+ * });
+ * ```
+ *
  * ### Capacity and Upgrades
  * **Example:** Raise capacity and pin the model version
  * ```typescript
@@ -261,6 +328,11 @@ export interface Deployment extends Resource<
  */
 export const Deployment = GroupedResource<Deployment>("Azure.CognitiveServices.Deployment");
 
+/** A deployment of one of Anthropic's models has no `modelProviderData`. */
+export class ModelProviderDataRequired extends Data.TaggedError(
+  "Azure.CognitiveServices.ModelProviderDataRequired",
+)<{ readonly model: string; readonly message: string }> {}
+
 const getDeployment = (
   subscriptionId: string,
   resourceGroupName: string,
@@ -312,7 +384,8 @@ export const DeploymentProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameArm(news.resourceGroup, output.resourceGroup) ||
         !sameArm(news.account, output.account) ||
@@ -339,7 +412,7 @@ export const DeploymentProvider = () =>
       return (yield* isOwned(id, observed.tags)) ? attrs : Unowned(attrs);
     }),
 
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       const { subscriptionId } = yield* AzureEnvironment.current;
       yield* ensureRegistered(subscriptionId, "Microsoft.CognitiveServices");
       const { resourceGroup, account } = news;
@@ -359,15 +432,30 @@ export const DeploymentProvider = () =>
       let observed = yield* get;
 
       // Ensure + sync model settings: the PUT is a full upsert (LRO), sent
-      // when the deployment is missing or a model setting differs.
+      // when the deployment is missing, its last one failed, or a model
+      // setting differs.
       const props = observed?.properties;
+      // When Azure doesn't return the provider data, compare what was last sent.
+      const providerData =
+        props?.modelProviderData ??
+        (olds === undefined ? news.modelProviderData : olds.modelProviderData);
       if (
         observed === undefined ||
+        provisioningFailed(props?.provisioningState) ||
         (news.model.version !== undefined && props?.model?.version !== news.model.version) ||
         (news.raiPolicyName !== undefined && props?.raiPolicyName !== news.raiPolicyName) ||
         (news.versionUpgradeOption !== undefined &&
-          props?.versionUpgradeOption !== news.versionUpgradeOption)
+          props?.versionUpgradeOption !== news.versionUpgradeOption) ||
+        (news.modelProviderData !== undefined &&
+          !containsValue({ ...providerData }, { ...news.modelProviderData }))
       ) {
+        // Azure can take minutes to refuse this, as "Internal Server Error".
+        if (sameArm(news.model.format, "Anthropic") && news.modelProviderData === undefined) {
+          return yield* new ModelProviderDataRequired({
+            model: news.model.name,
+            message: `Deploying ${news.model.name} needs \`modelProviderData\`: your organization's legal name, country code and industry. Sending it accepts Anthropic's Marketplace terms on the organization's behalf.`,
+          });
+        }
         yield* cognitiveservices
           .DeploymentsCreateOrUpdate({
             ...where,
@@ -381,6 +469,7 @@ export const DeploymentProvider = () =>
               },
               raiPolicyName: news.raiPolicyName,
               versionUpgradeOption: news.versionUpgradeOption,
+              modelProviderData: news.modelProviderData,
             },
           })
           .pipe(Effect.retry(whileAccountBusy));
@@ -389,7 +478,7 @@ export const DeploymentProvider = () =>
         label,
         get,
         (deployment) => deployment.properties?.provisioningState,
-        ACCOUNT_BUDGET,
+        DEPLOYMENT_BUDGET,
       );
 
       // Sync SKU/capacity and tags with PATCH.

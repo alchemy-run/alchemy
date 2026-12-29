@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as secretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as secretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -170,7 +170,7 @@ test.provider(
 
       // The replaced secret is reclaimed — no orphan left in the store.
       const oldSecret = yield* secretsStore
-        .getStoreSecret({
+        .getSecret({
           accountId: initial.secret.accountId,
           storeId: initial.secret.storeId,
           secretId: initial.secret.secretId,
@@ -223,7 +223,7 @@ test.provider(
       // introduce). A surviving store means a missing secret surfaces as
       // `SecretNotFound`, not `StoreNotFound`.
       const secretAfter = yield* secretsStore
-        .getStoreSecret({
+        .getSecret({
           accountId: deployed.secret.accountId,
           storeId: deployed.secret.storeId,
           secretId: deployed.secret.secretId,

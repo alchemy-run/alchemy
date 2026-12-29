@@ -29,7 +29,7 @@ const getConfiguration = (accountId: string) =>
 // blocks to exist with known values before the stack manages them.
 const seedBaseline = (accountId: string) =>
   zeroTrust
-    .patchGatewayConfiguration({
+    .editGatewayConfiguration({
       accountId,
       settings: {
         activityLog: { enabled: true },

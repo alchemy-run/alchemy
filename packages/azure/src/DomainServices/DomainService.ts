@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -21,6 +22,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -48,12 +50,12 @@ export interface DomainServiceLdapsSettings {
    * returns it, so a change is detected against the previous props.
    * @default none (required when `ldaps` is `Enabled`)
    */
-  pfxCertificate?: string | Redacted.Redacted<string>;
+  pfxCertificate?: Redacted.Redacted<string>;
   /**
    * Password that decrypts `pfxCertificate`. Write-only.
    * @default none
    */
-  pfxCertificatePassword?: string | Redacted.Redacted<string>;
+  pfxCertificatePassword?: Redacted.Redacted<string>;
   /**
    * Allow Secure LDAP access over the internet.
    * @default Azure's default (`Disabled`)
@@ -141,7 +143,7 @@ export interface DomainServiceForestTrust {
    * Trust password. Write-only.
    * @default none
    */
-  trustPassword?: string | Redacted.Redacted<string>;
+  trustPassword?: Redacted.Redacted<string>;
 }
 
 export interface DomainServiceResourceForestSettings {
@@ -375,9 +377,6 @@ type Observed = domainservices.GetDomainServiceResponse;
 
 const lower = (value: string | undefined) => value?.toLowerCase();
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const getDomainService = (
   subscriptionId: string,
   resourceGroupName: string,
@@ -474,7 +473,9 @@ export const DomainServiceProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news))
+        return replaceOnMove(news, output, ["resourceGroup", "location"], { deleteFirst: true });
       const primary = news.replicaSets[0];
       const observedPrimary = output.replicaSets[0];
       const location = news.location ?? primary?.location ?? output.location;
@@ -525,8 +526,8 @@ export const DomainServiceProvider = () =>
           : {
               ldaps: news.ldapsSettings.ldaps,
               externalAccess: news.ldapsSettings.externalAccess,
-              pfxCertificate: reveal(news.ldapsSettings.pfxCertificate),
-              pfxCertificatePassword: reveal(news.ldapsSettings.pfxCertificatePassword),
+              pfxCertificate: news.ldapsSettings.pfxCertificate,
+              pfxCertificatePassword: news.ldapsSettings.pfxCertificatePassword,
             };
       // Azure's own default (tlsV1 Enabled) now fails provisioning.
       const domainSecuritySettings: DomainServiceSecuritySettings = {
@@ -540,7 +541,31 @@ export const DomainServiceProvider = () =>
               resourceForest: news.resourceForestSettings.resourceForest,
               settings: news.resourceForestSettings.settings?.map((trust) => ({
                 ...trust,
-                trustPassword: reveal(trust.trustPassword),
+                trustPassword: trust.trustPassword,
+              })),
+            };
+      // The request bodies: the SDK takes the passwords `Redacted`. The plain
+      // copies above are only for the diff against the previous props.
+      const ldapsBody =
+        ldapsSettings === undefined || news.ldapsSettings === undefined
+          ? undefined
+          : {
+              ...ldapsSettings,
+              // The API takes the PFX certificate as a plain base64 string.
+              pfxCertificate:
+                ldapsSettings.pfxCertificate === undefined
+                  ? undefined
+                  : Redacted.value(ldapsSettings.pfxCertificate),
+              pfxCertificatePassword: news.ldapsSettings.pfxCertificatePassword,
+            };
+      const resourceForestBody =
+        news.resourceForestSettings === undefined
+          ? undefined
+          : {
+              resourceForest: news.resourceForestSettings.resourceForest,
+              settings: news.resourceForestSettings.settings?.map((trust) => ({
+                ...trust,
+                trustPassword: trust.trustPassword,
               })),
             };
       const where = {
@@ -568,10 +593,10 @@ export const DomainServiceProvider = () =>
             domainConfigurationType: news.domainConfigurationType,
             filteredSync: news.filteredSync,
             syncScope: news.syncScope,
-            ldapsSettings,
+            ldapsSettings: ldapsBody,
             domainSecuritySettings,
             notificationSettings: news.notificationSettings,
-            resourceForestSettings,
+            resourceForestSettings: resourceForestBody,
           },
         });
       }
@@ -617,9 +642,11 @@ export const DomainServiceProvider = () =>
         const certificateChanged =
           !created &&
           (olds === undefined ||
-            reveal(olds.ldapsSettings?.pfxCertificate) !== ldapsSettings.pfxCertificate ||
-            reveal(olds.ldapsSettings?.pfxCertificatePassword) !==
-              ldapsSettings.pfxCertificatePassword);
+            !sameValue(olds.ldapsSettings?.pfxCertificate, ldapsSettings.pfxCertificate) ||
+            !sameValue(
+              olds.ldapsSettings?.pfxCertificatePassword,
+              ldapsSettings.pfxCertificatePassword,
+            ));
         if (
           !matches(props.ldapsSettings, {
             ldaps: ldapsSettings.ldaps,
@@ -627,7 +654,7 @@ export const DomainServiceProvider = () =>
           }) ||
           (ldapsSettings.pfxCertificate !== undefined && certificateChanged)
         ) {
-          changed.ldapsSettings = ldapsSettings;
+          changed.ldapsSettings = ldapsBody;
         }
       }
       if (resourceForestSettings !== undefined) {
@@ -648,9 +675,7 @@ export const DomainServiceProvider = () =>
           !created &&
           (olds === undefined ||
             JSON.stringify(
-              (olds.resourceForestSettings?.settings ?? []).map((trust) =>
-                reveal(trust.trustPassword),
-              ),
+              (olds.resourceForestSettings?.settings ?? []).map((trust) => trust.trustPassword),
             ) !==
               JSON.stringify(
                 (resourceForestSettings.settings ?? []).map((trust) => trust.trustPassword),
@@ -662,7 +687,7 @@ export const DomainServiceProvider = () =>
             JSON.stringify((resourceForestSettings.settings ?? []).map(trustKey).sort()) ||
           passwordsChanged
         ) {
-          changed.resourceForestSettings = resourceForestSettings;
+          changed.resourceForestSettings = resourceForestBody;
         }
       }
       const tagsChanged = tagsDiffer(observed.tags, tags);

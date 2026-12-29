@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as b2bi from "@distilled.cloud/aws/b2bi";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -45,8 +46,8 @@ test.provider(
         Profile("Acme", {
           name: "alchemy-b2bi-profile",
           businessName: "Alchemy Test Corp",
-          phone: "+15555550100",
-          email: "edi@alchemy.example",
+          phone: Redacted.make("+15555550100"),
+          email: Redacted.make("edi@alchemy.example"),
         }),
       );
       expect(created.profileId).toMatch(/^p-/);
@@ -63,8 +64,8 @@ test.provider(
         Profile("Acme", {
           name: "alchemy-b2bi-profile",
           businessName: "Alchemy Test Corp",
-          phone: "+15555550100",
-          email: "edi@alchemy.example",
+          phone: Redacted.make("+15555550100"),
+          email: Redacted.make("edi@alchemy.example"),
         }),
       );
       expect(noop.profileId).toBe(created.profileId);
@@ -74,8 +75,8 @@ test.provider(
         Profile("Acme", {
           name: "alchemy-b2bi-profile",
           businessName: "Alchemy Renamed Corp",
-          phone: "+15555550199",
-          email: "edi@alchemy.example",
+          phone: Redacted.make("+15555550199"),
+          email: Redacted.make("edi@alchemy.example"),
         }),
       );
       expect(updated.profileId).toBe(created.profileId);
@@ -89,8 +90,8 @@ test.provider(
         Profile("Acme", {
           name: "alchemy-b2bi-profile",
           businessName: "Alchemy Renamed Corp",
-          phone: "+15555550199",
-          email: "edi@alchemy.example",
+          phone: Redacted.make("+15555550199"),
+          email: Redacted.make("edi@alchemy.example"),
           logging: "DISABLED",
         }),
       );

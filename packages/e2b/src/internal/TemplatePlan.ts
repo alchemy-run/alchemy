@@ -17,6 +17,7 @@
 import * as BuildPlan from "@alchemy.run/docker/BuildPlan";
 import type { ContainerRuntimeSettings } from "@alchemy.run/docker/ContainerRuntime";
 import type { ImageSourceProps } from "@alchemy.run/docker/ImageSource";
+import { shellArg } from "alchemy/Util/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { UnsupportedDockerfileInstruction } from "../Errors.ts";
@@ -70,11 +71,8 @@ export const substitute = (text: string, vars: ReadonlyMap<string, string>): str
     },
   );
 
-const shellQuote = (word: string) =>
-  /^[A-Za-z0-9_\-./=:@%+,]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
-
 /** An exec-form argv as one shell command, for E2B's string steps. */
-export const shellCommand = (argv: ReadonlyArray<string>) => argv.map(shellQuote).join(" ");
+export const shellCommand = (argv: ReadonlyArray<string>) => argv.map(shellArg).join(" ");
 
 /**
  * Lowers a plan's final stage to E2B steps. `args` override `ARG` defaults,

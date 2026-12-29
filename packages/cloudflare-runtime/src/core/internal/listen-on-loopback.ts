@@ -2,8 +2,10 @@ import type * as NodeNet from "node:net";
 import * as Effect from "effect/Effect";
 import { SystemError } from "../RuntimeError.shared.ts";
 
-/** Listen on loopback; the owning scope closes the server, including failed starts. */
-export const listenOnLoopback = Effect.fnUntraced(function* (server: NodeNet.Server) {
+export const listenScoped = Effect.fnUntraced(function* (
+  server: NodeNet.Server,
+  options: NodeNet.ListenOptions,
+) {
   // `close()` only stops accepting; destroy open connections so in-flight
   // requests cannot outlive the scope, and wait until the server has closed.
   const sockets = new Set<NodeNet.Socket>();
@@ -45,9 +47,13 @@ export const listenOnLoopback = Effect.fnUntraced(function* (server: NodeNet.Ser
     };
     server.once("error", onError);
     server.once("listening", onListening);
-    server.listen(0, "127.0.0.1");
+    server.listen(options);
     return Effect.sync(cleanup);
   });
+});
+
+export const listenOnLoopback = Effect.fnUntraced(function* (server: NodeNet.Server) {
+  yield* listenScoped(server, { port: 0, host: "127.0.0.1" });
   const address = server.address();
   if (address === null || typeof address === "string") {
     return yield* SystemError.make({

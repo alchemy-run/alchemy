@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   gibOf,
   lastSegment,
   listAtLocation,
@@ -119,7 +119,7 @@ export type VolumeProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the volume. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -571,7 +571,8 @@ export const VolumeProvider = () =>
             news.kerberosEnabled !== previousKerberos) ||
           (olds?.restoreParameters !== undefined &&
             news.restoreParameters !== undefined &&
-            fingerprint(olds.restoreParameters) !== fingerprint(news.restoreParameters)) ||
+            stablePrunedJson(olds.restoreParameters) !==
+              stablePrunedJson(news.restoreParameters)) ||
           (olds?.largeCapacity !== undefined &&
             news.largeCapacity !== undefined &&
             news.largeCapacity !== olds.largeCapacity) ||
@@ -707,20 +708,23 @@ export const VolumeProvider = () =>
           !sameStringList(current.restrictedActions, news.restrictedActions) &&
           "restrictedActions",
         news.exportPolicy !== undefined &&
-          fingerprint(toExportPolicy(current.exportPolicy)) !== fingerprint(news.exportPolicy) &&
+          stablePrunedJson(toExportPolicy(current.exportPolicy)) !==
+            stablePrunedJson(news.exportPolicy) &&
           "exportPolicy",
         news.snapshotPolicy !== undefined &&
-          fingerprint(toSnapshotPolicy(current.snapshotPolicy)) !==
-            fingerprint(news.snapshotPolicy) &&
+          stablePrunedJson(toSnapshotPolicy(current.snapshotPolicy)) !==
+            stablePrunedJson(news.snapshotPolicy) &&
           "snapshotPolicy",
         news.backupConfig !== undefined &&
-          fingerprint(toBackupConfig(current.backupConfig)) !== fingerprint(backupConfig) &&
+          stablePrunedJson(toBackupConfig(current.backupConfig)) !==
+            stablePrunedJson(backupConfig) &&
           "backupConfig",
         news.tieringPolicy !== undefined &&
-          fingerprint(toTieringPolicy(current.tieringPolicy)) !== fingerprint(news.tieringPolicy) &&
+          stablePrunedJson(toTieringPolicy(current.tieringPolicy)) !==
+            stablePrunedJson(news.tieringPolicy) &&
           "tieringPolicy",
         news.blockDevices !== undefined &&
-          fingerprint(current.blockDevices) !== fingerprint(blockDevices) &&
+          stablePrunedJson(current.blockDevices) !== stablePrunedJson(blockDevices) &&
           "blockDevices",
       ]);
 

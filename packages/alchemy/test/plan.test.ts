@@ -30,7 +30,7 @@ import {
   Resource,
   type ResourceBinding,
 } from "@/Resource";
-import { packEnvValue } from "@/RuntimeContext.ts";
+import { packEnvValueKeepRedacted } from "@/RuntimeContext.ts";
 import * as Stack from "@/Stack";
 import { Stage } from "@/Stage";
 import {
@@ -813,6 +813,36 @@ test(
   { tags: ["unit", "local"] },
 );
 
+test.provider(
+  "every provider diff sees force only for the requesting plan",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const program = Effect.gen(function* () {
+        const target = yield* BindingTarget("Target", { name: "target" });
+        yield* BindingTarget("Consumer", { string: target.string });
+      });
+      yield* stack.deploy(program);
+      for (const force of [true, false]) {
+        const observed: Array<boolean | undefined> = [];
+        const plan = yield* stack.plan(program, force ? { force } : {}).pipe(
+          Effect.provideService(TestResourceHooks, {
+            diff: (id, _bindings, requested) =>
+              Effect.sync(() => {
+                if (id === "Target") observed.push(requested);
+              }),
+          }),
+        );
+        // The consumer also triggers an upstream diff to determine stable outputs.
+        expect(observed.length).toBeGreaterThanOrEqual(2);
+        expect(observed.every((value) => value === force)).toBe(true);
+        expect(plan.resources.Target?.action).toBe(force ? "update" : "noop");
+      }
+      yield* stack.destroy();
+    }),
+  { tags: ["unit", "local"] },
+);
+
 test(
   "force changes noop resources into updates",
   Effect.gen(function* () {
@@ -1119,7 +1149,10 @@ describe("Platform Init-captured config", { tags: ["unit", "local"] }, () => {
         namespace: undefined,
         resourceType: "Test.CapturedConfigHost",
         status: "created",
-        props: { main: "index.ts", env: { CAPTURED_MODE: packEnvValue(Redacted.make(mode)) } },
+        props: {
+          main: "index.ts",
+          env: { CAPTURED_MODE: packEnvValueKeepRedacted(Redacted.make(mode)) },
+        },
         attr: { mode },
         bindings: [],
         downstream: [],

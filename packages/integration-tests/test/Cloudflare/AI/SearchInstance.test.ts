@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -20,7 +20,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // own out-of-band verification calls. Instances are namespace-scoped, so
 // verify through the namespace-scoped read (defaulting to `default`).
 const getInstance = (accountId: string, id: string, namespace = "default") =>
-  aisearch.readNamespaceInstance({ accountId, namespace, id }).pipe(
+  aiSearch.getNamespaceInstance({ accountId, namespace, id }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -219,7 +219,7 @@ test.provider(
       // a planner no-op, so change a mutable prop to force reconcile — it
       // must observe the instance as missing and recreate it instead of
       // failing on a 404.
-      yield* aisearch
+      yield* aiSearch
         .deleteNamespaceInstance({
           accountId,
           namespace: "default",

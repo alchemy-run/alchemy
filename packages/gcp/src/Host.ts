@@ -202,17 +202,24 @@ export const serviceAccountUniqueId = (email: string) =>
   );
 
 /**
- * Let the deploying principal and the serverless robots `actAs` the host
- * service account so Cloud Run / Functions accept it as the runtime
- * identity.
+ * A Google-managed service agent that may run a host as its runtime
+ * account: `serverless-robot-prod` is Cloud Run's, `gcf-admin-robot` is
+ * Cloud Functions'. A service agent exists only once its API is enabled,
+ * and IAM rejects a grant to a missing account, so each host names only
+ * the agents that deploy it.
  */
-const grantActAs = (project: string, email: string) =>
+export type ServiceAgent = "serverless-robot-prod" | "gcf-admin-robot";
+
+/**
+ * Let the deploying principal and the given service agents `actAs` the
+ * host service account so the platform accepts it as the runtime identity.
+ */
+const grantActAs = (project: string, email: string, agents: readonly ServiceAgent[]) =>
   Effect.gen(function* () {
     const number = yield* projectNumber(project);
-    const members = [
-      `serviceAccount:service-${number}@serverless-robot-prod.iam.gserviceaccount.com`,
-      `serviceAccount:service-${number}@gcf-admin-robot.iam.gserviceaccount.com`,
-    ];
+    const members = agents.map(
+      (agent) => `serviceAccount:service-${number}@${agent}.iam.gserviceaccount.com`,
+    );
     const keyFile = yield* Config.option(Config.String("GOOGLE_APPLICATION_CREDENTIALS"));
     if (Option.isSome(keyFile)) {
       const fs = yield* FileSystem.FileSystem;
@@ -247,8 +254,12 @@ export const ensureHostServiceAccount = (options: {
   project: string;
   hostType: string;
   resourceName: string;
-  /** Let Cloud Run / Functions run as the account. @default true */
-  actAs?: boolean;
+  /**
+   * Service agents that may run a host as the account. An empty list
+   * grants no one, for an account no runtime uses.
+   * @default ["serverless-robot-prod"]
+   */
+  actAs?: readonly ServiceAgent[];
 }) => {
   const accountId = hostServiceAccountId(options.hostType, options.resourceName);
   const email = hostServiceAccountEmail(options.project, accountId);
@@ -276,8 +287,9 @@ export const ensureHostServiceAccount = (options: {
           Effect.catchTag("Conflict", () => Effect.succeed(false)),
         );
     }
-    if (options.actAs !== false) {
-      yield* grantActAs(options.project, email);
+    const actAs = options.actAs ?? ["serverless-robot-prod"];
+    if (actAs.length > 0) {
+      yield* grantActAs(options.project, email, actAs);
     }
     return { email, created };
   });

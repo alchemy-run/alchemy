@@ -27,7 +27,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { RepoAlreadyExists, ValidationError } from "./Api.ts";
 import { StoreError } from "./Protocol/Store.ts";
-import { initRegistrySchema, makeSqlClient, type RegistryRepoRow } from "./Store/Sql.ts";
+import {
+  initRegistrySchema,
+  makeSqlClient,
+  RETAIN_FORK_LINEAGE,
+  type RegistryRepoRow,
+} from "./Store/Sql.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ULID
@@ -450,6 +455,7 @@ export const RegistryLive = Registry.make(
           if (row === undefined) {
             return; // idempotent — purge re-runs are expected
           }
+          if (row.fork_of !== null && (yield* sql.first(RETAIN_FORK_LINEAGE, repoId))) return;
           yield* sql.run(`DELETE FROM repos WHERE repo_id = ?`, repoId);
           if (row.fork_of !== null) {
             yield* sql.run(

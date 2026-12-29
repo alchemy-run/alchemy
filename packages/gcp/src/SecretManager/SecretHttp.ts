@@ -1,8 +1,8 @@
 import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as GCPBindings from "../GCPBindings.ts";
 import { grantFor, type BindingIam } from "../HttpBinding.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import type { SecretBindingTarget } from "./BindingHttp.ts";
 import type { ReadSecretClient } from "./ReadSecret.ts";
 import type { WriteSecretClient } from "./WriteSecret.ts";
@@ -42,7 +42,9 @@ export const makeSecretHelpers = Effect.gen(function* () {
         const response = yield* access({
           name: versionName(yield* secretName, version ?? "latest"),
         });
-        const data = revealOptional(response.payload?.data) ?? "";
+        // The payload is base64; the binding returns its bytes.
+        const payload = response.payload?.data;
+        const data = payload === undefined ? "" : Redacted.value(payload);
         return yield* Effect.sync(() => new Uint8Array(Buffer.from(data, "base64")));
       }).pipe(
         // Missing, disabled, and destroyed versions have no readable payload.
@@ -63,10 +65,12 @@ export const makeSecretHelpers = Effect.gen(function* () {
     addVersion: (value) =>
       Effect.gen(function* () {
         const data = yield* Effect.sync(() =>
-          (typeof value === "string"
-            ? Buffer.from(value, "utf8")
-            : Buffer.from(value.buffer, value.byteOffset, value.byteLength)
-          ).toString("base64"),
+          Redacted.make(
+            (typeof value === "string"
+              ? Buffer.from(value, "utf8")
+              : Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+            ).toString("base64"),
+          ),
         );
         const version = yield* addVersion({ payload: { data }, parent: yield* secretName });
         return version.name ?? "";

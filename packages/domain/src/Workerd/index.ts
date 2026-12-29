@@ -34,8 +34,8 @@ export type { Retention } from "../DurableObjects.ts";
  * instance that owns `key`, carrying the subscription. The caller sets the
  * header, overwriting any a client sent, so the instance can trust it.
  */
-const connectTo = (namespace: Namespace, key: string, subscription: Subscription): HttpEffect =>
-  Effect.gen(function* () {
+const connectTo = Effect.fn(
+  function* (namespace: Namespace, key: string, subscription: Subscription) {
     const request = yield* HttpServerRequest;
     const forwarded = request.modify({
       headers: Headers.set(
@@ -46,7 +46,9 @@ const connectTo = (namespace: Namespace, key: string, subscription: Subscription
     });
     const stub = (namespace as unknown as DurableObjectHostNamespace).getByName(key);
     return yield* stub.fetch(forwarded).pipe(Effect.orDie);
-  }) as HttpEffect;
+  },
+  (effect) => effect as HttpEffect,
+);
 
 /** Options for {@link layerDurableObjects}. */
 export interface DurableObjectsOptions {

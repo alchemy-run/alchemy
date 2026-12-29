@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { SpritesCredentialsFromAmbientOrEnv } from "./Credentials.ts";
-import { Exec, type ExecRequest } from "./Exec.ts";
+import { collectExec, Exec, type ExecRequest } from "./Exec.ts";
 import { makeHttpSpriteBinding } from "./SpriteHttp.ts";
 
 /**
@@ -31,15 +31,17 @@ export const ExecHttp = Layer.effect(
       makeClient: (auth, spriteName) =>
         Effect.fn("Fly.Exec")(function* (request: ExecRequest) {
           return yield* auth.authorize(
-            sprites.execCommand({
-              name: yield* spriteName,
-              cmd: request.cmd,
-              path: request.path,
-              stdin: request.stdin,
-              env: request.env,
-              dir: request.dir,
-              body: request.body,
-            }),
+            collectExec(
+              sprites.execCommand({
+                name: yield* spriteName,
+                cmd: request.cmd,
+                path: request.path,
+                stdin: request.stdin,
+                env: request.env,
+                dir: request.dir,
+                body: request.body,
+              }),
+            ),
           );
         }),
     }),

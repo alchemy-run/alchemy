@@ -6,7 +6,9 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import { call, EVENTS, now, seedAccounts, seedOne, serving, settledUsage } from "./bench.ts";
+import BenchV1Feed from "./fixtures/bench/v1-feed.ts";
 import BenchV1 from "./fixtures/bench/v1.ts";
+import BenchV2Feed from "./fixtures/bench/v2-feed.ts";
 import BenchV2Summary from "./fixtures/bench/v2-summary.ts";
 import BenchV2Total from "./fixtures/bench/v2-total.ts";
 import BenchV2 from "./fixtures/bench/v2.ts";
@@ -22,7 +24,10 @@ import BenchV2 from "./fixtures/bench/v2.ts";
  * - depth (`DOMAIN_BENCH_DEPTH`, default 1000): one account with N deposits,
  *   then a summary per account;
  * - bank-wide (`DOMAIN_BENCH_TOTAL`, `<accounts>x<events>`, default 100x100):
- *   accounts with deposits, then one total that every account feeds.
+ *   accounts with deposits, then one total that every account feeds;
+ * - feed (`DOMAIN_BENCH_FEED`, `<accounts>x<events>`, default 100x100): a view
+ *   every account feeds, whose entries' seqs and times disagree, then a total
+ *   over its entries: one source of many rows, taken in seq order.
  *
  * Sizes are comma-separated; an empty variable skips that shape.
  */
@@ -31,15 +36,17 @@ const list = (name: string, fallback: string) =>
   (process.env[name] ?? fallback).split(",").filter((size) => size !== "");
 const widths = list("DOMAIN_BENCH_INSTANCES", "1000").map(Number);
 const depths = list("DOMAIN_BENCH_DEPTH", "1000").map(Number);
-const totals = list("DOMAIN_BENCH_TOTAL", "100x100").map(
-  (size) => size.split("x").map(Number) as [number, number],
-);
+const pairs = (name: string) =>
+  list(name, "100x100").map((size) => size.split("x").map(Number) as [number, number]);
+const totals = pairs("DOMAIN_BENCH_TOTAL");
+const feeds = pairs("DOMAIN_BENCH_FEED");
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Cloudflare.providers(), DomainCloudflare.providers()),
 });
 
-type Next = typeof BenchV2 | typeof BenchV2Summary | typeof BenchV2Total;
+type First = typeof BenchV1 | typeof BenchV1Feed;
+type Next = typeof BenchV2 | typeof BenchV2Summary | typeof BenchV2Total | typeof BenchV2Feed;
 
 /**
  * Deploy accounts, seed them, deploy `next` and wait for its backfill; check
@@ -51,12 +58,13 @@ const run = (
   seed: (url: string) => Effect.Effect<void, unknown, HttpClient.HttpClient>,
   next: Next,
   check: (url: string) => Effect.Effect<void, unknown, HttpClient.HttpClient>,
+  first: First = BenchV1,
 ) =>
   Effect.gen(function* () {
     yield* stack.destroy();
     const { worker } = yield* stack.deploy(
       Effect.gen(function* () {
-        return { worker: yield* BenchV1 };
+        return { worker: yield* first };
       }),
     );
     const url = worker.url!.replace(/\/+$/, "");
@@ -181,6 +189,29 @@ describe.concurrent(
                   total: (accounts * events * (events + 1)) / 2,
                 });
               }),
+          ),
+        { timeout: 7_200_000 },
+      );
+    }
+
+    for (const [accounts, events] of feeds) {
+      test.provider.skipIf(!!process.env.FAST)(
+        `live: backfill of a total over a bank-wide feed of ${accounts} accounts with ${events} events each`,
+        (stack) =>
+          run(
+            stack,
+            { shape: "feed", instances: accounts, events: accounts * events },
+            (url) => seedAccounts(url, accounts, events),
+            BenchV2Feed,
+            (url) =>
+              Effect.gen(function* () {
+                // Every entry of the feed, though their seqs and times disagree.
+                expect(yield* viewOf(url, "bank")).toEqual({
+                  count: accounts * events,
+                  total: (accounts * events * (events + 1)) / 2,
+                });
+              }),
+            BenchV1Feed,
           ),
         { timeout: 7_200_000 },
       );

@@ -83,7 +83,6 @@ import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { DEFAULT_BASE_IMAGE, pushProgramImage } from "../ContainerApps/internal/image.ts";
 import { createRegistryName, getRegistry } from "../ContainerRegistry/Common.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
 import { getCluster } from "./Common.ts";
 import "./KubernetesConnection.ts";
 
@@ -205,14 +204,15 @@ const fromBase64 = (value: string) =>
   Effect.sync(() => Buffer.from(value, "base64").toString("utf8"));
 
 /** Parse the first (and only) cluster and user of a kubeconfig ARM returned base64-encoded. */
-const parseKubeconfig = (encoded: string | undefined, clusterName: string) =>
+const parseKubeconfig = (encoded: Redacted.Redacted<string> | undefined, clusterName: string) =>
   Effect.gen(function* () {
     if (encoded === undefined) {
       return yield* new AksKubeconfigInvalid({
         message: `AKS cluster '${clusterName}' returned no kubeconfig`,
       });
     }
-    const text = yield* fromBase64(encoded);
+    // The kubeconfig is base64 YAML, decoded for its cluster and credentials.
+    const text = yield* encoded.pipe(Redacted.value, fromBase64);
     const parsed = yield* Effect.try({
       try: () => YAML.parse(text) as KubeconfigFile,
       catch: () =>
@@ -433,10 +433,7 @@ export const AksKubernetesAdapter = () =>
               ...where,
               format: "exec",
             });
-            const parsed = yield* parseKubeconfig(
-              reveal(user.kubeconfigs?.[0]?.value),
-              auth.clusterName,
-            );
+            const parsed = yield* parseKubeconfig(user.kubeconfigs?.[0]?.value, auth.clusterName);
             const credentialsContext = yield* Effect.context<Credentials>();
             return {
               endpoint: parsed.endpoint,
@@ -450,10 +447,7 @@ export const AksKubernetesAdapter = () =>
             } satisfies ClusterTransport;
           }
           const admin = yield* cs.ListManagedClusterClusterAdminCredentials(where);
-          const parsed = yield* parseKubeconfig(
-            reveal(admin.kubeconfigs?.[0]?.value),
-            auth.clusterName,
-          );
+          const parsed = yield* parseKubeconfig(admin.kubeconfigs?.[0]?.value, auth.clusterName);
           const certificate = parsed.user?.["client-certificate-data"];
           const key = parsed.user?.["client-key-data"];
           const token = parsed.user?.token;

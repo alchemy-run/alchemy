@@ -1,4 +1,4 @@
-import * as browser from "@distilled.cloud/cloudflare/browser-rendering";
+import * as browserRun from "@distilled.cloud/cloudflare/browser-run";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -77,7 +77,7 @@ export const makeHttpBrowserClient = (auth: BrowserAuth): BrowserClient => {
     ({ accountId: auth.accountId, ...(options as object) }) as never;
 
   const content = (options: unknown) =>
-    run(browser.createContent(req(options))).pipe(
+    run(browserRun.createQuickActionContent(req(options))).pipe(
       Effect.map((result): BrowserContentResult => ({
         success: true,
         result,
@@ -86,7 +86,7 @@ export const makeHttpBrowserClient = (auth: BrowserAuth): BrowserClient => {
     );
 
   const markdown = (options: unknown) =>
-    run(browser.createMarkdown(req(options))).pipe(
+    run(browserRun.createQuickActionMarkdown(req(options))).pipe(
       Effect.map((result): BrowserMarkdownResult => ({
         success: true,
         result,
@@ -95,7 +95,7 @@ export const makeHttpBrowserClient = (auth: BrowserAuth): BrowserClient => {
     );
 
   const links = (options: unknown) =>
-    run(browser.createLink(req(options))).pipe(
+    run(browserRun.createQuickActionLinks(req(options))).pipe(
       Effect.map((result): BrowserLinksResult => ({
         success: true,
         result: [...result],
@@ -104,7 +104,7 @@ export const makeHttpBrowserClient = (auth: BrowserAuth): BrowserClient => {
     );
 
   const json = (options: unknown) =>
-    run(browser.createJson(req(options))).pipe(
+    run(browserRun.createQuickActionJson(req(options))).pipe(
       Effect.map((result): BrowserJsonResult => ({
         success: true,
         result,
@@ -113,7 +113,7 @@ export const makeHttpBrowserClient = (auth: BrowserAuth): BrowserClient => {
     );
 
   const scrape = (options: unknown) =>
-    run(browser.createScrape(req(options))).pipe(
+    run(browserRun.scrapeQuickAction(req(options))).pipe(
       Effect.map((result): BrowserScrapeResult => ({
         success: true,
         result: result.map((item) => ({
@@ -129,7 +129,7 @@ export const makeHttpBrowserClient = (auth: BrowserAuth): BrowserClient => {
     );
 
   const snapshot = (options: unknown) =>
-    run(browser.createSnapshot(req(options))).pipe(
+    run(browserRun.createQuickActionSnapshot(req(options))).pipe(
       Effect.map((result): BrowserSnapshotResult => ({
         success: true,
         result: {

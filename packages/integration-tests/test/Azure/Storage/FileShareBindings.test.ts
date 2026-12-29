@@ -12,10 +12,10 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { reveal } from "../secret.ts";
 import FileShareBindingsFunction, { FileAccount, Shares } from "./fixtures/file-share-function.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -146,7 +146,7 @@ const deployerShare = (key: ShareKey) =>
       signedExpiry,
     });
     return {
-      url: `https://${account}.file.core.windows.net?${reveal(sas.serviceSasToken)}`,
+      url: `https://${account}.file.core.windows.net?${sas.serviceSasToken?.pipe(Redacted.value)}`,
       shareName,
     };
   });

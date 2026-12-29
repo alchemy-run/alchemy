@@ -13,15 +13,10 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import {
-  fingerprint,
-  isContainerAppOwnedByStack,
-  lower,
-  matchesDesired,
-  reveal,
-} from "./common.ts";
+import { fingerprint, isContainerAppOwnedByStack, lower, matchesDesired } from "./common.ts";
 
 /** The source control of a container app is a singleton named `current`. */
 const SOURCE_CONTROL_NAME = "current";
@@ -35,16 +30,16 @@ export interface SourceControlGithubActions {
     /** Registry username. */
     registryUserName?: string;
     /** Registry password. */
-    registryPassword?: string | Redacted.Redacted<string>;
+    registryPassword?: Redacted.Redacted<string>;
   };
   /** Service principal the workflow deploys with. */
   azureCredentials?: {
     /** Client (application) ID. */
-    clientId?: string;
+    clientId?: Redacted.Redacted<string>;
     /** Client secret. */
-    clientSecret?: string | Redacted.Redacted<string>;
+    clientSecret?: Redacted.Redacted<string>;
     /** Tenant ID. */
-    tenantId?: string;
+    tenantId?: Redacted.Redacted<string>;
     /** Subscription ID. */
     subscriptionId?: string;
     /** Kind of auth the workflow uses to deploy. */
@@ -53,7 +48,7 @@ export interface SourceControlGithubActions {
   /** Build context path in the repository. */
   contextPath?: string;
   /** One-time GitHub personal access token used to configure the repository. */
-  githubPersonalAccessToken?: string | Redacted.Redacted<string>;
+  githubPersonalAccessToken?: Redacted.Redacted<string>;
   /** Image name to build. */
   image?: string;
   /** `Image` or `Code`. */
@@ -182,16 +177,19 @@ const toProperties = (props: SourceControlProps): app.SourceControlProperties =>
                 ? undefined
                 : {
                     ...gh.registryInfo,
-                    registryPassword: reveal(gh.registryInfo.registryPassword),
+                    registryPassword: gh.registryInfo.registryPassword,
                   },
             azureCredentials:
               gh.azureCredentials === undefined
                 ? undefined
                 : {
                     ...gh.azureCredentials,
-                    clientSecret: reveal(gh.azureCredentials.clientSecret),
+                    // The SDK marks the client and tenant ids sensitive too.
+                    clientId: gh.azureCredentials.clientId,
+                    tenantId: gh.azureCredentials.tenantId,
+                    clientSecret: gh.azureCredentials.clientSecret,
                   },
-            githubPersonalAccessToken: reveal(gh.githubPersonalAccessToken),
+            githubPersonalAccessToken: gh.githubPersonalAccessToken,
           },
   };
 };
@@ -222,7 +220,8 @@ export const SourceControlProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         news.containerApp !== output.containerApp ||

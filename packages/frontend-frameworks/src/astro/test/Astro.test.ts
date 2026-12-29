@@ -503,8 +503,23 @@ describe("distilledCloudflare astro:build:setup", () => {
     void hook({ vite: viteConfig, target: "server" } as never);
     expect(viteConfig.ssr?.noExternal).toBe(true);
     expect(viteConfig.build?.rolldownOptions?.external).toEqual(["sharp"]);
-    expect(viteConfig.build?.rolldownOptions?.output?.banner).toContain("globalThis.process");
+    for (const name of ["ssr", "prerender"]) {
+      const environment = viteConfig.environments?.[name];
+      expect(environment?.build?.rolldownOptions?.output?.banner).toContain("globalThis.process");
+      expect(environment?.define?.["process.env"]).toBe("process.env");
+    }
+    // The client inherits top-level options: neither the shim nor the
+    // `process.env` define may leak there.
+    expect(viteConfig.build?.rolldownOptions?.output?.banner).toBeUndefined();
+    expect(viteConfig.define?.["process.env"]).toBeUndefined();
     expect(viteConfig.define?.["globalThis.__ASTRO_IMAGES_BINDING_NAME"]).toBe('"IMAGES"');
+
+    const withBanner: Record<string, any> = {
+      build: { rolldownOptions: { output: { banner: "/* user */" } } },
+    };
+    void hook({ vite: withBanner, target: "server" } as never);
+    expect(withBanner.build.rolldownOptions.output.banner).toBe("/* user */");
+    expect(withBanner.environments?.ssr?.build?.rolldownOptions?.output?.banner).toBeUndefined();
 
     const clientConfig: Record<string, any> = {};
     void hook({ vite: clientConfig, target: "client" } as never);

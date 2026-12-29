@@ -10,8 +10,7 @@ import { type KeptKeyOptions, keptReceiptKey, ReceiptKey, ReceiptKeyError } from
 /** What a receipt signing key is bound to: KMS unwraps it for no other use. */
 const CONTEXT = { purpose: "alchemy-domain-receipt-key" };
 
-const plain = (value: Uint8Array | Redacted.Redacted<Uint8Array>) =>
-  new Uint8Array(Redacted.isRedacted(value) ? Redacted.value(value) : value);
+const plain = (value: Redacted.Redacted<Uint8Array>) => new Uint8Array(Redacted.value(value));
 
 const failed = (cause: { readonly message: string }) =>
   ReceiptKeyError.make({ reason: cause.message });
@@ -93,15 +92,14 @@ export const KmsReceiptKey = <E = never, R = never>(
           { key: Uint8Array<ArrayBuffer>; wrapped: Uint8Array<ArrayBuffer> },
           ReceiptKeyError
         >,
-        unwrap: ((wrapped: Uint8Array<ArrayBuffer>) =>
-          Effect.gen(function* () {
-            const opened = yield* decrypt({
-              CiphertextBlob: wrapped,
-              EncryptionContext: CONTEXT,
-            }).pipe(Effect.mapError(failed));
-            if (opened.Plaintext === undefined) return yield* missing();
-            return plain(opened.Plaintext);
-          })) as unknown as (
+        unwrap: Effect.fn(function* (wrapped: Uint8Array<ArrayBuffer>) {
+          const opened = yield* decrypt({
+            CiphertextBlob: wrapped,
+            EncryptionContext: CONTEXT,
+          }).pipe(Effect.mapError(failed));
+          if (opened.Plaintext === undefined) return yield* missing();
+          return plain(opened.Plaintext);
+        }) as unknown as (
           wrapped: Uint8Array<ArrayBuffer>,
         ) => Effect.Effect<Uint8Array<ArrayBuffer>, ReceiptKeyError>,
       });

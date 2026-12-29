@@ -41,7 +41,7 @@ export type BucketsDatasetsLinkProps = {
   /**
    * Bucket location used when `dataset` is a bare id. Immutable —
    * changing it replaces the link.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

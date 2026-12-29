@@ -4,7 +4,6 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as devtestlabs from "@distilled.cloud/azure/devtestlabs";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { reveal } from "../secret.ts";
 import { labUserFixture, logLevel, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
@@ -53,7 +52,7 @@ test.provider(
       const reobserved = yield* get();
       expect(reobserved.name).toEqual(secret.secretName);
       if (reobserved.properties?.value !== undefined) {
-        expect(reveal(reobserved.properties.value)).toEqual("second-value");
+        expect(Redacted.value(reobserved.properties.value)).toEqual("second-value");
       }
 
       yield* stack.destroy();

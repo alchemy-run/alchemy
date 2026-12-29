@@ -1,6 +1,7 @@
 import * as transcoder from "@distilled.cloud/gcp/transcoder_v1";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -131,20 +132,7 @@ export const ownedByAlchemy = (
   labels: Record<string, string | undefined> | null | undefined,
 ) => hasAlchemyLabels(id, tagRecord(labels));
 
-const stable = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(stable);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, item]) => item !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, stable(item)]),
-    );
-  }
-  return value;
-};
-
-export const jsonKey = (value: unknown) => JSON.stringify(stable(value ?? null));
+export const jsonKey = (value: unknown) => stableJson(value);
 
 export const labelsKey = (labels: Record<string, string> | undefined): string =>
   jsonKey(toLabels(labels));

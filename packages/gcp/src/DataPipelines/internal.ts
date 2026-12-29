@@ -1,6 +1,7 @@
 import * as datapipelines from "@distilled.cloud/gcp/datapipelines_v1";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { alchemyLabelKeys, hasAlchemyLabels, stripInternalLabels } from "../Labels.ts";
@@ -28,22 +29,7 @@ export const lastSegment = (value: string) => {
 export const sameText = (left: string | undefined, right: string | undefined) =>
   (left ?? "") === (right ?? "");
 
-// Key-order-insensitive: the API echoes maps (e.g. launch `parameters`) in
-// its own order, which would otherwise read as a workload change.
-const canonical = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(canonical)
-    : value !== null && typeof value === "object"
-      ? Object.fromEntries(
-          Object.entries(value)
-            .filter(([, entry]) => entry !== undefined)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([key, entry]) => [key, canonical(entry)]),
-        )
-      : value;
-
-export const jsonEqual = (left: unknown, right: unknown) =>
-  JSON.stringify(canonical(left ?? null)) === JSON.stringify(canonical(right ?? null));
+export const jsonEqual = (left: unknown, right: unknown) => stableJson(left) === stableJson(right);
 
 export const updateMaskOf = (...fields: Array<string | undefined>) =>
   fields.filter((field): field is string => field !== undefined).join(",");

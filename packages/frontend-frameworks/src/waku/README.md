@@ -106,8 +106,9 @@ Replicates waku's `runBuild` with zero CLI involvement:
 [unstable_combinedPlugins(config), collectorPlugin] }).buildApp()`, with
    `process.env.NODE_ENV` set first (waku's environmentsPlugin bakes it into
    `define`) and `globalThis.__WAKU_START_PREVIEW_SERVER__` set — the SSG
-   step of `buildApp` calls `unstable_startPreviewServer`, which throws
-   without it. The preview server resolves the **same** waku config as the
+   step of `buildApp` boots a preview server; waku rc.4 throws without the
+   global, and on rc.5+ the adapter fork still prefers it over waku's own
+   (it pins the project root, host and port). The preview server resolves the **same** waku config as the
    build (upstream parity: waku's CLI reuses the loaded config's plugin
    instances for both `createBuilder` and `vite.preview`), so the cloudflare
    target's `configurePreviewServer` hook serves the freshly built worker
@@ -115,6 +116,12 @@ Replicates waku's `runBuild` with zero CLI involvement:
    a top-level `import { env } from "cloudflare:workers"` in a page module
    is fine. Waku's adapter registers its Node fallback middleware behind the
    proxy; it only fires for targets without a preview mode.
+   With a user worker entry (`main`), waku rc.5+'s SSG would import that
+   entry in the build process (it reads `<rsc outDir>/index.js`, which the
+   target's plugin gives to the user entry). `makeSsgEntryShimPlugin` swaps
+   `index.js` for a re-export of waku's entry chunk while `buildApp` runs and
+   restores the user entry afterwards, so a `cloudflare:workers` import there
+   never loads outside workerd.
 4. Collect the `BuildOutput` with framework-core's collector, using a
    **post-`buildApp` disk re-read**: waku writes
    `__waku_build_metadata.js` and prunes static-only server chunks _after_
@@ -256,12 +263,28 @@ This matches what upstream's `@cloudflare/vite-plugin` provides via its own
 
 Everything this package touches in waku is `unstable_`-prefixed
 (`unstable_combinedPlugins`, `unstable_resolveConfig`,
-`unstable_createServerEntryAdapter`, `unstable_startPreviewServer`, the
-adapter system itself) and waku is in beta — `waku` is pinned exactly
-(`1.0.0-rc.4`). Treat version bumps as deliberate migrations: re-verify
+`unstable_createServerEntryAdapter`, the build hook's
+`unstable_startPreviewServer`, the adapter system itself) and waku is a
+release candidate. The adapters follow upstream's rc.7 adapters and run on
+rc.4 through rc.7 (feature-detected preview server and `notFoundHtml`). The
+workspace pins `1.0.0-rc.5`: vocs, up to 2.14.1, imports
+`unstable_notFoundPlugin` from `waku/vite-plugins`, which rc.6 removed. Treat version bumps as deliberate migrations: re-verify
 the adapter fork against upstream's `packages/waku/src/adapters/cloudflare.ts`,
 the two-input rsc environment merge, and the preview-server global.
 
 ## Upstream references
 
-- Waku: [`39e868f2638c27de9635c68ebf965e14a4112e9b`](https://github.com/wakujs/waku/tree/39e868f2638c27de9635c68ebf965e14a4112e9b)
+- Waku: [`446235526dd89c632ee3856e5e68f907fcdafb9b`](https://github.com/wakujs/waku/tree/446235526dd89c632ee3856e5e68f907fcdafb9b) (`v1.0.0-rc.7`)
+
+Deliberately not ported from upstream at that commit:
+
+- **The cloudflare static-build token** ([wakujs/waku#2448](https://github.com/wakujs/waku/pull/2448)).
+  Upstream's build-enhancer writes a random `WAKU_INTERNAL_BUILD_TOKEN` var
+  into `dist/server/wrangler.json` for the SSG pass; the fork drops that
+  enhancer, so it keeps the loopback + no-`cf-visitor` gate on
+  `/__waku_internal_build_static_files`.
+- **`INTERNAL_handle` on the AWS server entry** ([wakujs/waku#2457](https://github.com/wakujs/waku/pull/2457)).
+  The AWS fork keeps its own namespaced global, which the generated serve
+  entry reads on every waku version.
+- **The AWS SSG cwd fallback** (`dist/public` or `public`): the framework
+  always builds with `cwd` at the project root.

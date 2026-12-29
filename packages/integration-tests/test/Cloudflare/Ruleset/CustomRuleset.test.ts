@@ -61,6 +61,7 @@ test.provider(
             schedule: forbiddenRetrySchedule,
             times: 8,
           }),
+          Effect.flatMap(Cloudflare.Ruleset.requireRuleset),
           Effect.result,
         );
 
@@ -168,6 +169,7 @@ test.provider(
             schedule: forbiddenRetrySchedule,
             times: 8,
           }),
+          Effect.flatMap(Cloudflare.Ruleset.requireRuleset),
           Effect.result,
         );
 

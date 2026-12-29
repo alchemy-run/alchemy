@@ -1,4 +1,5 @@
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 /**
@@ -30,9 +31,8 @@ import * as Stream from "effect/Stream";
  * {@link MAX_OBJECTS_PER_RUN} objects / {@link MAX_BYTES_PER_RUN} bytes are
  * moved per alarm, and the job reports whether more remain.
  */
-import type { BlobStoreError, BlobStoreShape } from "../BlobStore.ts";
+import { PACK_HEAD_CONCURRENCY, type BlobStoreError, type BlobStoreShape } from "../BlobStore.ts";
 import {
-  concatBytes,
   bytesToHex,
   encodeTypeSize,
   makeSha1,
@@ -42,6 +42,7 @@ import { StoreError } from "../Protocol/Store.ts";
 import { packKey, isWirePackId, packKeyOf } from "../Store/Keys.ts";
 import { LIVE_OBJECTS } from "../Store/ObjectStore.ts";
 import type { SqlClient } from "../Store/Sql.ts";
+import { queueDeleteSync } from "./Gc.ts";
 
 /** Objects moved per alarm run. */
 export const MAX_OBJECTS_PER_RUN = 2_000;
@@ -284,11 +285,7 @@ export interface MergeOutcome {
   /** Bytes of merged pack written. */
   readonly bytes: number;
   readonly packId: string | undefined;
-  /**
-   * R2 keys of the source packs, now unreferenced. NOT deleted here: an
-   * in-flight read planned before the row flip may still hold spans into
-   * them, so the caller deletes these on a LATER run (grace period).
-   */
+  /** Source pack keys queued for delayed deletion in the row flip. */
   readonly pendingDelete: ReadonlyArray<string>;
   /** More merging remains (input cap hit); re-arm the alarm. */
   readonly more: boolean;
@@ -316,8 +313,7 @@ const noMerge: MergeOutcome = {
  *
  * Ordering matches {@link runCompactJob}: the merged pack is written
  * before the row flip (a crash between leaves an unreferenced,
- * content-addressed, GC-able pack), and source packs are only deleted by
- * the caller on a later run.
+ * content-addressed, GC-able pack), and GC deletes the source packs later.
  */
 export const runGeometricMergeJob = (options: {
   readonly repoId: string;
@@ -329,25 +325,28 @@ export const runGeometricMergeJob = (options: {
     const maxInput = options.maxInputBytes ?? MAX_MERGE_INPUT_BYTES;
 
     const rows = yield* options.sql.all<{ pack_id: string; n: number }>(
+      // Own packs only: a fork's copied rows name their parent's packs
+      // (`r2_key`), which this repository must not rewrite.
       `SELECT pack_id, COUNT(*) AS n FROM objects
-        WHERE location = 'pack' AND pack_id IS NOT NULL
+        WHERE location = 'pack' AND pack_id IS NOT NULL AND r2_key IS NULL
         GROUP BY pack_id`,
     );
     if (rows.length < 2) return noMerge;
 
     // Exact byte sizes from the store (offsets are absolute file offsets,
     // so the merge math needs real lengths, not row sums).
-    const packs: Array<{ id: string; count: number; size: number }> = [];
-    for (const row of rows) {
-      const meta = yield* runR2(`merge head ${row.pack_id}`)(
-        options.blobs.head(packKeyOf(options.repoId, row.pack_id)),
-      );
-      // A pack R2 lost (or a crash orphaned) cannot be merged; skip it —
-      // reads through it will surface the real error on their own path.
-      if (meta !== null) {
-        packs.push({ id: row.pack_id, count: row.n, size: meta.size });
-      }
-    }
+    const metadata = yield* Effect.forEach(
+      rows,
+      (row) =>
+        options.blobs.head(packKeyOf(options.repoId, row.pack_id)).pipe(
+          runR2(`merge head ${row.pack_id}`),
+          Effect.map((meta) =>
+            meta === null ? null : { id: row.pack_id, count: row.n, size: meta.size },
+          ),
+        ),
+      { concurrency: PACK_HEAD_CONCURRENCY },
+    );
+    const packs = metadata.filter((pack) => pack !== null);
     if (packs.length < 2) return noMerge;
     packs.sort((a, b) => a.size - b.size);
 
@@ -400,7 +399,7 @@ export const runGeometricMergeJob = (options: {
           pack_offset: number;
         }>(
           `SELECT oid, type, size, zsize, pack_offset FROM objects
-             WHERE location = 'pack' AND pack_id = ? ORDER BY pack_offset`,
+             WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL ORDER BY pack_offset`,
           source.id,
         );
         const pieces: Array<Uint8Array> = [];
@@ -459,14 +458,14 @@ export const runGeometricMergeJob = (options: {
 
     // One additive UPDATE per source: new_offset = old_offset + delta
     // (old header and new header are both 12 bytes, so they cancel).
-    let moved = 0;
+    const due = (yield* Clock.currentTimeMillis) + 60_000;
     yield* options.sql
       .transactionSync((raw) => {
         for (const { id, delta } of deltas) {
           raw.exec(
             `UPDATE objects
                 SET pack_id = ?, pack_offset = pack_offset + ?
-              WHERE location = 'pack' AND pack_id = ?`,
+              WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL`,
             packId,
             delta,
             id,
@@ -480,9 +479,17 @@ export const runGeometricMergeJob = (options: {
             oid,
           );
         }
+        for (const source of sources) {
+          queueDeleteSync(raw, {
+            key: packKeyOf(options.repoId, source.id),
+            packId: source.id,
+            size: source.size,
+            due,
+          });
+        }
       })
       .pipe(Effect.asVoid);
-    moved = sources.reduce((sum, source) => sum + source.count, 0);
+    const moved = sources.reduce((sum, source) => sum + source.count, 0);
 
     return {
       packs: sources.length,

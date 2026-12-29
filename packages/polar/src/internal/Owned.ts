@@ -1,3 +1,4 @@
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -37,18 +38,4 @@ export const collectAll = <A, E, R>(items: Stream.Stream<A, E, R>) =>
   );
 
 /** Compare two JSON-shaped values structurally, ignoring key order. */
-export const jsonEqual = (a: unknown, b: unknown): boolean =>
-  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, v]) => v !== undefined)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([k, v]) => [k, canonical(v)]),
-    );
-  }
-  return value;
-};
+export const jsonEqual = (a: unknown, b: unknown): boolean => stableJson(a) === stableJson(b);

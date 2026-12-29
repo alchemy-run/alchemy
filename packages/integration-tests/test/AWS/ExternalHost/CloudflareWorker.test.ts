@@ -24,7 +24,12 @@ const Stack = Alchemy.Stack(
   Effect.gen(function* () {
     const worker = yield* ExternalHostWorker;
     const bucket = yield* Bucket;
-    return { url: worker.url.as<string>(), bucketName: bucket.bucketName };
+    return {
+      url: worker.url.as<string>(),
+      bucketName: bucket.bucketName,
+      workerId: worker.workerId,
+      accountId: worker.accountId,
+    };
   }),
 );
 
@@ -33,7 +38,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 300_000 });
 
 type Body = { ok: boolean; result?: any; error?: string };
 
-// A fresh workers.dev URL, the minted access key and the role's trust policy
+// A fresh workers.dev URL and the role's trust policy
 // take a while to propagate: retry until the route answers `ok`, then report
 // the last answer so a real failure shows its AWS error.
 const call = (route: string) =>
@@ -105,27 +110,28 @@ describe(
     );
 
     test.provider(
-      "the minted key may assume only the Worker's Role",
+      "the Role trusts only the Worker's OIDC tokens",
       (_stack) =>
         Effect.gen(function* () {
           const body = yield* call("/identity");
           expectOk(body);
+          const { workerId, accountId } = yield* stack;
           const roleArn: string = body.result.roleArn;
           const roleName = roleArn.split("/").pop()!;
           const { Role } = yield* iam.getRole({ RoleName: roleName });
           const trust = JSON.parse(decodeURIComponent(Role.AssumeRolePolicyDocument!));
-          const userArn: string = [trust.Statement].flat()[0].Principal.AWS;
-          const userName = userArn.split("/").pop()!;
-          const policy = yield* iam.getUserPolicy({ UserName: userName, PolicyName: "AssumeRole" });
-          const document = JSON.parse(decodeURIComponent(policy.PolicyDocument));
-          const statements = [document.Statement].flat().map((statement) => ({
-            Effect: statement.Effect,
-            Action: [statement.Action].flat(),
-            Resource: [statement.Resource].flat(),
-          }));
-          expect(statements).toEqual([
-            { Effect: "Allow", Action: ["sts:AssumeRole"], Resource: [roleArn] },
-          ]);
+          const issuer = `oidc.cloudflare.com/accounts/${accountId}`;
+          const [statement] = [trust.Statement].flat();
+          expect(statement.Principal.Federated).toMatch(new RegExp(`:oidc-provider/${issuer}$`));
+          expect([statement.Action].flat()).toEqual(["sts:AssumeRoleWithWebIdentity"]);
+          expect(statement.Condition).toEqual({
+            StringEquals: {
+              [`${issuer}:aud`]: "sts.amazonaws.com",
+              [`${issuer}:sub`]: `worker:${workerId}`,
+            },
+          });
+          // No key was created for the Worker.
+          expect(body.result.hasKey).toBe(false);
         }),
       { timeout: 180_000 },
     );

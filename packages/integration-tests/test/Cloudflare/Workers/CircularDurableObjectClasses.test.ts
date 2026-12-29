@@ -117,7 +117,7 @@ test.provider(
 
       const { accountId } = yield* yield* CloudflareEnvironment;
       for (const scriptName of v2.workerNames) {
-        const gone = yield* workers.getScript({ accountId, scriptName }).pipe(
+        const gone = yield* workers.getLegacyScript({ accountId, scriptName }).pipe(
           Effect.as(false),
           Effect.catchTag("WorkerNotFound", () => Effect.succeed(true)),
           Effect.repeat({

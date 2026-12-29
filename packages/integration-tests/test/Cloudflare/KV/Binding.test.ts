@@ -305,7 +305,7 @@ test.provider(
       const base = out.url as string;
       expect((yield* put(base, "drift-key", "before")).status).toBe(200);
 
-      yield* workers.deleteScript({ accountId, scriptName: out.workerName, force: true });
+      yield* workers.deleteLegacyScript({ accountId, scriptName: out.workerName, force: true });
 
       const target = { name: stack.name, stage: stack.stage };
       const detected = yield* Drift.detect(target).pipe(Effect.provide(stack.state));

@@ -76,7 +76,7 @@ export interface QueryLoggingConfig extends Resource<
  * });
  *
  * const logging = yield* QueryLoggingConfig("ZoneQueryLogging", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   cloudWatchLogsLogGroupArn: logGroup.logGroupArn,
  * });
  * ```

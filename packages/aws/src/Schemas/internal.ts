@@ -44,28 +44,3 @@ export const syncSchemasTags = Effect.fn(function* (
     });
   }
 });
-
-/**
- * Canonicalizes a JSON document string for comparison: parses and re-stringifies
- * with recursively sorted object keys so semantically-equal documents compare
- * equal regardless of key order or whitespace. Non-JSON content is returned
- * verbatim.
- */
-export const canonicalJson = (content: string): string => {
-  const sortKeys = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(sortKeys);
-    if (value !== null && typeof value === "object") {
-      return Object.fromEntries(
-        Object.entries(value as Record<string, unknown>)
-          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-          .map(([k, v]) => [k, sortKeys(v)]),
-      );
-    }
-    return value;
-  };
-  try {
-    return JSON.stringify(sortKeys(JSON.parse(content)));
-  } catch {
-    return content;
-  }
-};

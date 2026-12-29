@@ -1,3 +1,4 @@
+import { stableJson } from "alchemy/Util/stable";
 import { alchemyLabelKeys } from "../Labels.ts";
 
 export const lastSegment = (value: string) => {
@@ -67,18 +68,4 @@ export const compactStringMap = (
 export const toEmptyObject = (value: unknown): Record<string, never> | undefined =>
   value === undefined ? undefined : {};
 
-export const jsonEqual = (left: unknown, right: unknown) =>
-  JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
-
-const canonicalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, item]) => item !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, item]) => [key, canonicalize(item)]),
-    );
-  }
-  return value;
-};
+export const jsonEqual = (left: unknown, right: unknown) => stableJson(left) === stableJson(right);

@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { canonical, FAST_BUDGET, NAMESPACE, retryInProgress, sameArm } from "./Common.ts";
@@ -277,7 +278,8 @@ export const ArtifactManifestProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       const sameName = news.name === undefined || news.name === output.artifactManifestName;
       if (
         !sameArm(news.resourceGroup, output.resourceGroup) ||

@@ -5,8 +5,11 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
+import { reveal, toRedacted } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -34,9 +37,10 @@ export type IdentityType = qbusiness.IdentityType;
 export interface ApplicationEncryptionConfiguration {
   /**
    * The identifier of the customer-managed KMS key. Amazon Q Business does
-   * not support asymmetric keys.
+   * not support asymmetric keys. A `KMS.Key`'s `keyId` or `keyArn`; a
+   * `Redacted` value is accepted too.
    */
-  kmsKeyId?: string;
+  kmsKeyId?: string | Redacted.Redacted<string>;
 }
 
 export interface ApplicationProps {
@@ -366,7 +370,10 @@ export const ApplicationProvider = () =>
           if (
             (olds.identityType ?? "AWS_IAM_IDC") !== (news.identityType ?? "AWS_IAM_IDC") ||
             olds.iamIdentityProviderArn !== news.iamIdentityProviderArn ||
-            olds.encryptionConfiguration?.kmsKeyId !== news.encryptionConfiguration?.kmsKeyId ||
+            !sameValue(
+              reveal(olds.encryptionConfiguration?.kmsKeyId),
+              reveal(news.encryptionConfiguration?.kmsKeyId),
+            ) ||
             olds.quickSightConfiguration?.clientNamespace !==
               news.quickSightConfiguration?.clientNamespace ||
             JSON.stringify(olds.clientIdsForOIDC ?? []) !==
@@ -401,7 +408,12 @@ export const ApplicationProvider = () =>
               clientIdsForOIDC: news.clientIdsForOIDC,
               roleArn: news.roleArn,
               description: news.description,
-              encryptionConfiguration: news.encryptionConfiguration,
+              encryptionConfiguration: news.encryptionConfiguration && {
+                kmsKeyId:
+                  news.encryptionConfiguration.kmsKeyId === undefined
+                    ? undefined
+                    : toRedacted(news.encryptionConfiguration.kmsKeyId),
+              },
               attachmentsConfiguration: news.attachmentsConfiguration,
               qAppsConfiguration: news.qAppsConfiguration,
               personalizationConfiguration: news.personalizationConfiguration,

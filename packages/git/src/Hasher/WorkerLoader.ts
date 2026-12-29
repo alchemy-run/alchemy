@@ -30,15 +30,9 @@ import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
-import { hashBounds, resolveDeltas, scanPart } from "../Protocol/PartialScan.ts";
+import { hashBounds, scanPart } from "../Protocol/PartialScan.ts";
 import { Hasher, type HasherShape } from "./Hasher.ts";
-import {
-  decodeDeltaResults,
-  decodeScanResult,
-  encodeDeltaBatch,
-  HASH_ROUTE,
-  HashError,
-} from "./Protocol.ts";
+import { decodeScanResult, HASH_ROUTE, HashError } from "./Protocol.ts";
 import hasherSource from "./WorkerLoaderModule.ts?worker";
 
 /** The runtime allows four concurrent dynamic-worker invocations per request. */
@@ -132,17 +126,6 @@ export const HasherWorkerLoader = (
               console.warn(`[hasher] ${error.reason}; hashing inline`);
               const skip = opts.skip ?? 0;
               return scanPart(skip > 0 ? payload.subarray(skip) : payload, opts);
-            }),
-          ),
-        resolveDeltas: (bases, jobs, opts) =>
-          call(
-            `${HASH_ROUTE}?mode=deltas&max=${opts.maxObjectSize}`,
-            encodeDeltaBatch(bases, jobs),
-          ).pipe(
-            Effect.map(decodeDeltaResults),
-            Effect.catchTag("HashError", (error) => {
-              console.warn(`[hasher] ${error.reason}; resolving inline`);
-              return resolveDeltas(bases, jobs, opts);
             }),
           ),
         hashBoundsPart: (payload, bounds, opts) => hashBounds(payload, bounds, opts),

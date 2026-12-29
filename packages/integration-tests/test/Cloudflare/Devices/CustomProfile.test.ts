@@ -18,7 +18,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // (`Forbidden`, declared in the distilled error union) on the test's
 // own out-of-band verification calls.
 const getProfile = (accountId: string, policyId: string) =>
-  zeroTrust.getDevicePolicyCustom({ accountId, policyId }).pipe(
+  zeroTrust.getDeviceProfileCustom({ accountId, policyId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -88,7 +88,7 @@ test.provider(
 
       // Out-of-band verify the exclude list endpoint.
       const excludes = yield* zeroTrust
-        .getDevicePolicyCustomExclude({ accountId, policyId: profile.policyId })
+        .getDeviceProfileCustomExclude({ accountId, policyId: profile.policyId })
         .pipe(
           Effect.retry({
             while: (e) => e._tag === "Forbidden",

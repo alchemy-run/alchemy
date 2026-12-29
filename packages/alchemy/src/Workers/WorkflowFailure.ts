@@ -15,6 +15,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import { encodeRpcError } from "../Rpc.ts";
+import { withEventScope } from "../Runtime/EventScope.ts";
 
 /** The raw value a native `step.do` rejected with, decoded back into a Cause below. */
 class NativeStepRejection extends Data.TaggedError("NativeStepRejection")<{
@@ -421,17 +422,4 @@ export const withWorkflowScope = <A, E, R>(
   effect: Effect.Effect<A, E, R | Scope.Scope>,
   isEjected: (scope: Scope.Scope) => boolean = () => false,
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope>> =>
-  Effect.uninterruptibleMask((restore) =>
-    Effect.gen(function* () {
-      const scope = yield* Scope.make();
-      const exit = yield* restore(effect.pipe(Effect.provideService(Scope.Scope, scope))).pipe(
-        Effect.exit,
-      );
-      if (!isEjected(scope)) {
-        yield* Scope.close(scope, exit).pipe(
-          Effect.ignoreCause({ log: "Warn", message: "Workflow run scope close failed" }),
-        );
-      }
-      return yield* exit;
-    }),
-  );
+  withEventScope(effect, { label: "Workflow run", isEjected });

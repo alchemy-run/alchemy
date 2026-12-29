@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as netapp from "@distilled.cloud/gcp/netapp_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -67,7 +68,7 @@ test.provider.skipIf(!runLifecycle)(
             dns: "10.0.0.2",
             netBiosPrefix: "netapp",
             username: "admin",
-            password: "NotARealPassword1",
+            password: Redacted.make("NotARealPassword1"),
             description: "alchemy-test-ad",
             labels: { env: "test" },
           });

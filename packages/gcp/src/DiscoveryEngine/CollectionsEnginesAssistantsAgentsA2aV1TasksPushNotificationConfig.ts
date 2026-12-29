@@ -5,8 +5,8 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import { lastSegment, parentBefore, parseResourceName, toResourceId } from "./internal.ts";
 
@@ -34,7 +34,7 @@ export type CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigPr
   /**
    * Token sent with the notification.
    */
-  token?: string;
+  token?: Redacted.Redacted<string>;
   /**
    * Authentication schemes (Basic, Bearer, …).
    */
@@ -42,7 +42,7 @@ export type CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigPr
   /**
    * Authentication credentials.
    */
-  credentials?: string;
+  credentials?: Redacted.Redacted<string>;
 };
 
 export type CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfig = Resource<
@@ -62,7 +62,7 @@ export type CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfig =
     /** Notification callback URL. */
     url: string | undefined;
     /** Token. */
-    token: string | undefined;
+    token: Redacted.Redacted<string> | undefined;
   },
   never,
   Providers
@@ -130,7 +130,7 @@ const toAttrs = (
     parent: parentBefore(name, "pushNotificationConfigs"),
     project: parsed.project || project,
     url: config.pushNotificationConfig?.url,
-    token: revealOptional(config.pushNotificationConfig?.token),
+    token: config.pushNotificationConfig?.token,
   };
 };
 

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import * as CodeArtifact from "@alchemy.run/aws/CodeArtifact";
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import * as S3 from "@alchemy.run/aws/S3";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -128,7 +129,7 @@ export default CodeArtifactTestFunction.make(
           const token = res.authorizationToken;
           return yield* HttpServerResponse.json({
             redacted: Redacted.isRedacted(token),
-            length: (Redacted.isRedacted(token) ? Redacted.value(token) : (token ?? "")).length,
+            length: (reveal(token) ?? "").length,
           });
         }
 

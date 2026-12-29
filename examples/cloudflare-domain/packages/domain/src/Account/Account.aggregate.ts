@@ -96,11 +96,12 @@ export class Account extends Domain.Aggregate("Account", {
       after.balance >= before.balance ||
       command._tag === "WithdrawMoney" ||
       command._tag === "DebitTransfer",
-    OnlyAnAgentChangesTheOwner: Effect.fn(function* ({ before, after }) {
+    OnlyAnAgentChangesTheOwner: ({ before, after, events }) => {
       if (before._tag !== "Open" || after._tag !== "Open") return true;
       if (before.customerId === after.customerId) return true;
-      return (yield* CurrentActor)._tag === "Agent";
-    }),
+      // The event that changes the owner records who did it.
+      return events.some((event) => event._tag === "OwnerChanged" && event.by._tag === "Agent");
+    },
   },
   commands: [
     OpenAccount,

@@ -72,7 +72,7 @@ test.provider(
           }),
         ).toEqual({ action: "replace", deleteFirst: true });
       }
-      for (const news of [Output.literal(props), Effect.succeed(props)]) {
+      for (const news of [Output.literal(props)]) {
         expect(yield* provider.diff!({ ...context, olds: props, news, output: undefined })).toEqual(
           { action: "replace", deleteFirst: true },
         );

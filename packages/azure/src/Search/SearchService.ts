@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -394,9 +395,6 @@ const NO_KEYS: ServiceKeys = {
   queryKey: undefined,
 };
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const toAttrs = (
   resourceGroup: string,
   name: string,
@@ -452,9 +450,14 @@ const readKeys = Effect.fn(function* (
   const admin = yield* search.GetAdminKey(where);
   const query = yield* search.QueryKeysListBySearchService(where);
   return {
-    primaryAdminKey: redact(admin.primaryKey),
-    secondaryAdminKey: redact(admin.secondaryKey),
-    queryKey: redact(query.value?.[0]?.key),
+    // The API returns this secret as a plain string.
+    primaryAdminKey: admin.primaryKey === undefined ? undefined : Redacted.make(admin.primaryKey),
+    // The API returns this secret as a plain string.
+    secondaryAdminKey:
+      admin.secondaryKey === undefined ? undefined : Redacted.make(admin.secondaryKey),
+    // The API returns this secret as a plain string.
+    queryKey:
+      query.value?.[0]?.key === undefined ? undefined : Redacted.make(query.value?.[0]?.key),
   } satisfies ServiceKeys;
 });
 
@@ -574,7 +577,8 @@ export const SearchServiceProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         (news.name !== undefined && news.name !== output.searchServiceName) ||

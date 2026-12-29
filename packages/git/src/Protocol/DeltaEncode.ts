@@ -185,7 +185,9 @@ export const encodeDelta = (
         i++;
         break;
       }
-      h = (Math.imul((h - Math.imul(target[i]!, OUT_FACTOR)) >>> 0, PRIME) + target[i + BLOCK]!) >>> 0;
+      h =
+        (Math.imul((h - Math.imul(target[i]!, OUT_FACTOR)) >>> 0, PRIME) + target[i + BLOCK]!) >>>
+        0;
       i++;
       if (i - pending > 4096 && out.length + (i - pending) > maxSize) return undefined;
     }

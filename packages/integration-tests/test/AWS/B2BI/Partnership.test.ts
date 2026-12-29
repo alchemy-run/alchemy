@@ -6,6 +6,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as b2bi from "@distilled.cloud/aws/b2bi";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -39,8 +40,8 @@ const partnershipProgram = (partnershipName: string) =>
     const profile = yield* Profile("TradingProfile", {
       name: "alchemy-b2bi-pt-profile",
       businessName: "Alchemy Trading Corp",
-      phone: "+15555550100",
-      email: "edi@alchemy.example",
+      phone: Redacted.make("+15555550100"),
+      email: Redacted.make("edi@alchemy.example"),
     });
     const transformer = yield* Transformer("PtTransformer", {
       name: "alchemy-b2bi-pt-transformer",
@@ -79,8 +80,8 @@ const partnershipProgram = (partnershipName: string) =>
     return yield* Partnership("TradingPartner", {
       profileId: profile.profileId,
       name: partnershipName,
-      email: "partner@alchemy.example",
-      phone: "+15555550101",
+      email: Redacted.make("partner@alchemy.example"),
+      phone: Redacted.make("+15555550101"),
       capabilities: [capability.capabilityId],
     });
   });

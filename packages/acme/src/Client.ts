@@ -369,7 +369,7 @@ export interface RevokeRequest {
    * it (RFC 8555 §7.6) so no account is needed; otherwise the ambient
    * account credentials sign.
    */
-  readonly privateKey?: Redacted.Redacted<string> | string | undefined;
+  readonly privateKey?: Redacted.Redacted<string> | undefined;
   readonly reason?: RevocationReason | undefined;
 }
 

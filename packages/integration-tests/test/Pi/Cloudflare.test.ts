@@ -1,5 +1,6 @@
 import * as Boat from "@alchemy.run/boat";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import manifest from "@alchemy.run/pi/package.json" with { type: "json" };
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Alchemy from "alchemy";
@@ -11,6 +12,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import PiApi from "./fixtures/Api.ts";
+import { MATH_SUBMISSION } from "./fixtures/upgrade.ts";
 import PiWrongHarnessApi from "./fixtures/WrongHarness.ts";
 
 const providers = Layer.mergeAll(Cloudflare.providers(), Boat.providers());
@@ -124,12 +126,37 @@ type Message = {
   role: string;
   toolName?: string;
   content: ReadonlyArray<{ type: string; text?: string; name?: string }> | string;
+  usage?: Record<"input" | "cacheRead" | "cacheWrite" | "output" | "totalTokens", number>;
 };
 
 const textOf = (message: Message) =>
   typeof message.content === "string"
     ? message.content
     : message.content.map((part) => part.text ?? "").join("");
+
+test(
+  "Workers AI receives the redeclared tool but not the removed tool",
+  Effect.gen(function* () {
+    const path = `/replay-${crypto.randomUUID()}/invoice`;
+    yield* call(`${path}/create`, { tools: ["add", "save_note"], reviseTools: true });
+    const first = yield* call(`${path}/prompt`, {
+      text: "Reply with just the word ready.",
+      requestId: "invoice-1",
+    });
+    expect(first.status).toBe("done");
+    expect(first.offered.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      "add",
+      "save_note",
+    ]);
+    const result = yield* call(`${path}/prompt`, {
+      text: "Reply with just the word ready again.",
+      requestId: "invoice-2",
+    });
+    expect(result.status).toBe("done");
+    expect(result.offered).toEqual([{ name: "add", description: "Sum the two invoice amounts." }]);
+  }),
+  { tags, timeout: 120_000 },
+);
 
 test(
   "a named conversation runs a tagged tool through Workers AI and keeps its transcript",
@@ -153,6 +180,11 @@ test(
     // The run ended with an answer after the tool result.
     const answer = messages.filter((message) => message.role === "assistant").at(-1)!;
     expect(textOf(answer).length).toBeGreaterThan(0);
+    // Each token the model counted is in one field, and the total is their sum.
+    const { input, cacheRead, cacheWrite, output, totalTokens } = answer.usage!;
+    expect(input + cacheRead).toBeGreaterThan(0);
+    expect(output).toBeGreaterThan(0);
+    expect(totalTokens).toBe(input + cacheRead + cacheWrite + output);
 
     // The same requestId is the same submission: nothing runs twice.
     const retried = yield* call(`/${user}/math/prompt`, {
@@ -342,6 +374,10 @@ test(
       expect(tools.some((used) => used.tool === "write" && !used.isError)).toBe(true);
       expect(tools.some((used) => used.tool === "bash" && !used.isError)).toBe(true);
       expect(file.text).toContain("pi was here");
+      // The daemon the tools ran in is the release of the client that spoke to it.
+      expect(yield* call(`/sandbox/${name}/daemons`)).toEqual([
+        `alchemy-pi-env-${manifest.dependencies["@earendil-works/pi-env"]}`,
+      ]);
 
       // A tool of our own reads the same sandbox through `AI.Sandbox`.
       yield* call(`/sandbox/${name}/prompt`, {
@@ -380,6 +416,153 @@ test(
     }).pipe(Effect.ensuring(Effect.ignore(call(`/sandbox/${name}/kill`, {}))));
   }),
   { tags: [...tags, "provider:boat"], timeout: 300_000 },
+);
+
+test(
+  "a conversation's state is written by a tool, read by a section, and kept when its object is evicted",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/phased/create`, { tools: ["advance"] });
+    // A conversation that never wrote the state has what the declaration starts it with.
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "research" });
+
+    // The model's tool call writes the state of its own conversation.
+    yield* call(`/${user}/phased/prompt`, {
+      text: "The research is done. Advance.",
+      requestId: "phase-1",
+    });
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "draft" });
+    // Another conversation of the same object has a value of its own.
+    yield* call(`/${user}/other/create`, { tools: ["advance"] });
+    expect(yield* call(`/${user}/other/phase`)).toEqual({ phase: "research" });
+
+    // Written from outside, and read by the extension's section before the next request.
+    expect(yield* call(`/${user}/phased/phase`, { phase: "publish" })).toEqual({
+      phase: "publish",
+    });
+    yield* call(`/${user}/phased/prompt`, {
+      text: "Which phase is this conversation in? Reply with only the word.",
+      requestId: "phase-2",
+    });
+    const messages = (yield* call(`/${user}/phased/transcript`)) as ReadonlyArray<Message>;
+    expect(
+      textOf(messages.filter((message) => message.role === "assistant").at(-1)!).toLowerCase(),
+    ).toContain("publish");
+
+    // The state is in the object's storage: a fresh instance reads the same value.
+    yield* call(`/${user}/phased/crash`, {});
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "publish" });
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "an extension's onYield continues a run once, from the conversation's state",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/article/create`, { tools: [], publish: true });
+    yield* call(`/${user}/article/phase`, { phase: "draft" });
+    const input = { text: "Reply with just the word ready.", requestId: "publish-1" };
+    const first = yield* call(`/${user}/article/prompt`, input);
+    expect(first.status).toBe("done");
+    expect(yield* call(`/${user}/article/phase`)).toEqual({ phase: "publish" });
+
+    /** The conversation from its first input: who spoke, and what the user said. */
+    const spoken = Effect.gen(function* () {
+      const messages = (yield* call(`/${user}/article/transcript`)) as ReadonlyArray<Message>;
+      return messages.flatMap((message) =>
+        message.role === "user"
+          ? [`user: ${textOf(message)}`]
+          : message.role === "assistant" && textOf(message).length > 0
+            ? ["answer"]
+            : [],
+      );
+    });
+    // The hook's message starts another round of the same run, and only one.
+    const run = yield* spoken;
+    expect(run.filter((line) => line.startsWith("user:"))).toEqual([
+      "user: Reply with just the word ready.",
+      "user: Now reply with just the word published.",
+    ]);
+    expect(run.at(-1)).toBe("answer");
+
+    // A fresh instance has the same run: the input is not run again.
+    yield* call(`/${user}/article/crash`, {});
+    expect((yield* call(`/${user}/article/prompt`, input)).submission).toBe(first.submission);
+    expect(yield* spoken).toEqual(run);
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "an object with a store written by Pi 1.5.0 keeps its conversations and finishes its runs",
+  Effect.gen(function* () {
+    const user = `upgrade-${crypto.randomUUID()}`;
+    yield* call(`/${user}/store/restore`, {});
+    expect(Object.keys(yield* call(`/${user}/store/list`)).sort()).toEqual([
+      "answering",
+      "calling",
+      "math",
+      "phased",
+    ]);
+
+    // An answered input is found by its request id, and its answer is still there.
+    const math = yield* call(`/${user}/math/prompt`, {
+      text: "What is 2 + 3? Call the add tool, then reply with its sum.",
+      requestId: "math-1",
+    });
+    expect(math).toMatchObject({ submission: MATH_SUBMISSION, status: "done" });
+    const messages = (yield* call(`/${user}/math/transcript`)) as ReadonlyArray<Message>;
+    expect(textOf(messages.at(-1)!)).toBe("The sum is 1005.");
+    expect(yield* call(`/${user}/phased/phase`)).toEqual({ phase: "draft" });
+
+    // One run was cut off while its model answered, the other while its tool ran.
+    for (const name of ["answering", "calling"]) {
+      const { answered } = yield* call(`/${user}/${name}/answered`).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("3 seconds"),
+          until: (result: { answered: boolean }) => result.answered,
+          times: 20,
+        }),
+      );
+      expect({ name, answered }).toEqual({ name, answered: true });
+    }
+    expect(yield* call(`/${user}/calling/results`)).toEqual([
+      { tool: "add", isError: false, text: '{"sum":1042}' },
+    ]);
+
+    // And the conversation goes on.
+    const next = yield* call(`/${user}/math/prompt`, {
+      text: "Reply with just the word ready.",
+      requestId: "math-2",
+    });
+    expect(next.status).toBe("done");
+  }),
+  { tags, timeout: 180_000 },
+);
+
+test(
+  "a fork starts with its parent's state as of the entry it forks from",
+  Effect.gen(function* () {
+    const user = `user-${Date.now()}`;
+    yield* call(`/${user}/trunk/create`, { tools: ["advance"] });
+    yield* call(`/${user}/trunk/prompt`, {
+      text: "The research is done. Advance.",
+      requestId: "fork-1",
+    });
+    expect(yield* call(`/${user}/trunk/phase`)).toEqual({ phase: "draft" });
+
+    // Forked at its newest entry, then the parent moves on.
+    yield* call(`/${user}/trunk/fork`, { as: "branch" });
+    yield* call(`/${user}/trunk/phase`, { phase: "publish" });
+
+    expect(yield* call(`/${user}/branch/phase`)).toEqual({ phase: "draft" });
+    // Each goes its own way from there.
+    yield* call(`/${user}/branch/phase`, { phase: "research" });
+    expect(yield* call(`/${user}/branch/phase`)).toEqual({ phase: "research" });
+    expect(yield* call(`/${user}/trunk/phase`)).toEqual({ phase: "publish" });
+  }),
+  { tags, timeout: 180_000 },
 );
 
 test(

@@ -64,7 +64,7 @@ export interface WebFunctionPermission extends Resource<
      * conditions), as observed. Lets `alchemy drift` detect out-of-band
      * changes.
      */
-    statement?: unknown;
+    statement?: PolicyStatement;
   },
   never,
   Providers

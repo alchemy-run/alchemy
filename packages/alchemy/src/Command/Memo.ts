@@ -144,8 +144,9 @@ const Memo = Effect.gen(function* () {
       gitignore:
         options.exclude === undefined
           ? combineIgnoreRules("gitignore", [
-              parseIgnoreRules([".git"], "gitignore"),
               ...(yield* readGitIgnoreScopes(resolvedCwd)),
+              // Innermost, so no `!` in a `.gitignore` can bring `.git` back.
+              parseIgnoreRules([".git"], "gitignore"),
             ])
           : undefined,
       lockfile: options.lockfile ?? !(options.exclude || options.include),

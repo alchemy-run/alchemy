@@ -1,6 +1,7 @@
 import * as LocalProvider from "alchemy/Local/LocalProvider";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
+import { optionalEnv } from "alchemy/Util/Env";
 import { moduleExtension } from "alchemy/Util/Node";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Deferred from "effect/Deferred";
@@ -83,13 +84,11 @@ export const LocalFunctionProvider = () =>
           const env = yield* functionEnvironment(news, bindings);
           const stack = yield* Stack;
           const stage = yield* Stage;
-          const base = yield* Effect.sync(() =>
-            Object.fromEntries(
-              ["PATH", "HOME", "TMPDIR", "SystemRoot"].flatMap((key) =>
-                process.env[key] ? [[key, process.env[key]!]] : [],
-              ),
-            ),
-          );
+          const base: Record<string, string> = {};
+          for (const key of ["PATH", "HOME", "TMPDIR", "SystemRoot"]) {
+            const value = yield* optionalEnv(key);
+            if (value !== undefined) base[key] = value;
+          }
           const child = yield* spawner.spawn(
             ChildProcess.make(
               command,

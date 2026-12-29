@@ -6,6 +6,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { notServed, type ProcessService, type ProcessTag, type Session } from "./Process.ts";
 import type { SessionEntry, SessionEvent, SessionItem, SessionState } from "./Session.ts";
+import { ThreadStateStore, threadStateKey, threadStateStoreOf } from "./ThreadState.ts";
 
 /** One message a scripted session is answering. */
 export interface Turn {
@@ -28,7 +29,8 @@ export interface Turn {
  * harness, model or sandbox is needed. Deleting a session forgets its items.
  *
  * `answer` is where the test does what a session would have done with its
- * tools: send the commands the prose mentions.
+ * tools: send the commands the prose mentions, and read and write the
+ * session's state (`AI.ThreadState`).
  *
  * **Example:** A Triage that labels every issue a bug
  * ```typescript
@@ -53,14 +55,27 @@ export interface Turn {
  */
 export const scripted = <Service, As, R = never>(
   process: ProcessTag<Service, string, As>,
-  build: Effect.Effect<(turn: Turn) => Effect.Effect<string, never, RuntimeContext>, never, R>,
+  build: Effect.Effect<
+    (turn: Turn) => Effect.Effect<string, never, RuntimeContext | ThreadStateStore>,
+    never,
+    R
+  >,
 ): Layer.Layer<Service, never, R> =>
   Layer.effect(
     process as unknown as Context.Key<Service, ProcessService<any>>,
     Effect.gen(function* () {
       const answer = yield* build;
       const sessions = new Map<string, Session>();
+      // Every session's state, for as long as the Layer lives.
+      const kept = new Map<string, string>();
+      const values = {
+        get: (key: string) => Effect.sync(() => kept.get(key)),
+        put: (key: string, value: string) => Effect.sync(() => void kept.set(key, value)),
+      };
       const make = (key: string): Session => {
+        const store = threadStateStoreOf(values, key);
+        const state = <A>(declared: { readonly in: (store: ThreadStateStore["Service"]) => A }) =>
+          declared.in(store);
         const items: Array<SessionEntry> = [];
         const seen = new Set<string>();
         let working = 0;
@@ -79,7 +94,7 @@ export const scripted = <Service, As, R = never>(
           queued: [],
           ...(working === 0 && items.length > 0 ? { stopReason: "end_turn" as const } : {}),
         });
-        const store = (item: SessionItem) =>
+        const keep = (item: SessionItem) =>
           Effect.suspend(() => {
             const entry = { seq: items.length + 1, item };
             items.push(entry);
@@ -92,14 +107,19 @@ export const scripted = <Service, As, R = never>(
             if (requestId !== undefined) seen.add(requestId);
             working++;
             yield* publish(status());
-            yield* store({ type: "user", text });
+            yield* keep({ type: "user", text });
             const say = (text: string) =>
               Effect.suspend(() => {
                 said = text;
                 return publish({ type: "live", text, tools: [] });
               });
-            const reply = yield* answer({ key, text, say });
-            yield* store({ type: "assistant", text: reply, toolCalls: [] });
+            // `answer` stands in for the session's tools, so it has the session's state.
+            const reply = yield* Effect.provideService(
+              answer({ key, text, say }),
+              ThreadStateStore,
+              store,
+            );
+            yield* keep({ type: "assistant", text: reply, toolCalls: [] });
             if (said !== "") yield* say("");
             working--;
             yield* publish(status());
@@ -112,6 +132,7 @@ export const scripted = <Service, As, R = never>(
             Effect.map(turn(text, options?.requestId), (reply) => ({ text: reply })),
           withdraw: () => Effect.void,
           interrupt: Effect.void,
+          state: state as Session["state"],
           events: (options) =>
             Stream.callback<SessionEvent>((queue) =>
               Effect.acquireRelease(
@@ -169,12 +190,19 @@ export const scripted = <Service, As, R = never>(
             interrupt: Effect.suspend(() => stored(key).interrupt),
             events: (options) => Stream.suspend(() => stored(key).events(options)),
             status: Effect.suspend(() => stored(key).status),
+            state: (declared) => stored(key).state(declared),
             history: (options) => Effect.suspend(() => stored(key).history(options)),
             serve: notServed,
           };
         },
-        delete: (key: string) => Effect.sync(() => void sessions.delete(key)),
+        delete: (key: string) =>
+          Effect.sync(() => {
+            sessions.delete(key);
+            // Its state goes with it: the key opened again starts from `initial`.
+            kept.delete(threadStateKey(key));
+          }),
         "~exists": (key: string) => Effect.sync(() => sessions.has(key)),
+        "~state": (key: string) => Effect.succeed(threadStateStoreOf(values, key)),
       } satisfies ProcessService<any>;
     }),
   );

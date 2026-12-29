@@ -46,9 +46,9 @@ export const serveObjectPool = Effect.fn(function* (
   // A Worker's runtime Config reads its bindings, which don't hold these:
   // the classes read them through a provider of their own.
   const ambient = yield* ConfigProvider.ConfigProvider;
-  const provider = ConfigProvider.orElse(
-    runtimeConfigProvider(ConfigProvider.fromUnknown(env, { preserveEmptyStrings: true })),
-    ambient,
+  const provider = ConfigProvider.fromUnknown(env, { preserveEmptyStrings: true }).pipe(
+    runtimeConfigProvider,
+    ConfigProvider.orElse(ambient),
   );
   // Built in the isolate's own scope: once, and never closed (workerd has
   // no teardown hook). Workflows run on the Durable Object engine.

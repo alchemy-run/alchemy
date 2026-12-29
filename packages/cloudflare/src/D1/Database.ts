@@ -388,7 +388,7 @@ export const ProviderLive = () =>
     // same Attributes shape `read`'s name-lookup branch returns.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* d1.listDatabases.pages({ accountId }).pipe(
+      return yield* d1.listD1.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -416,14 +416,14 @@ export const ProviderLive = () =>
       const databaseId =
         "databaseId" in props
           ? props.databaseId
-          : yield* d1.listDatabases.items({ accountId, name: props.name }).pipe(
+          : yield* d1.listD1.items({ accountId, name: props.name }).pipe(
               Stream.filter((db) => db.name === props.name),
               Stream.runHead,
               Effect.map((match) => Option.getOrUndefined(match)?.uuid ?? undefined),
             );
       if (!databaseId) return undefined;
       const db = yield* d1
-        .getDatabase({ accountId, databaseId })
+        .getD1({ accountId, databaseId })
         .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.undefined));
       if (!db) return undefined;
       return {
@@ -444,29 +444,27 @@ export const ProviderLive = () =>
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if (output?.databaseId) {
-        return yield* d1
-          .getDatabase({ accountId: output.accountId, databaseId: output.databaseId })
-          .pipe(
-            Effect.map((db) => ({
-              databaseId: db.uuid ?? output.databaseId,
-              databaseName: db.name ?? output.databaseName,
-              jurisdiction: output.jurisdiction,
-              // Distilled widened generated string enums to open unions.
-              readReplication: resolveObservedD1ReadReplication(
-                (db.readReplication ?? undefined) as { mode: "auto" | "disabled" } | undefined,
-                output.readReplication,
-              ),
-              accountId: output.accountId,
-              migrationsDir: output.migrationsDir,
-              migrationsTable: output.migrationsTable,
-              migrationsHashes: output.migrationsHashes,
-              importHashes: output.importHashes,
-            })),
-            Effect.catchTag("DatabaseNotFound", () => Effect.undefined),
-          );
+        return yield* d1.getD1({ accountId: output.accountId, databaseId: output.databaseId }).pipe(
+          Effect.map((db) => ({
+            databaseId: db.uuid ?? output.databaseId,
+            databaseName: db.name ?? output.databaseName,
+            jurisdiction: output.jurisdiction,
+            // Distilled widened generated string enums to open unions.
+            readReplication: resolveObservedD1ReadReplication(
+              (db.readReplication ?? undefined) as { mode: "auto" | "disabled" } | undefined,
+              output.readReplication,
+            ),
+            accountId: output.accountId,
+            migrationsDir: output.migrationsDir,
+            migrationsTable: output.migrationsTable,
+            migrationsHashes: output.migrationsHashes,
+            importHashes: output.importHashes,
+          })),
+          Effect.catchTag("DatabaseNotFound", () => Effect.undefined),
+        );
       }
       const name = yield* createDatabaseName(id, olds?.name);
-      const match = yield* d1.listDatabases.items({ accountId, name }).pipe(
+      const match = yield* d1.listD1.items({ accountId, name }).pipe(
         Stream.filter((db) => db.name === name),
         Stream.runHead,
         Effect.map(Option.getOrUndefined),
@@ -506,11 +504,11 @@ export const ProviderLive = () =>
         | undefined;
       if (output?.databaseId) {
         observed = yield* d1
-          .getDatabase({ accountId: acct, databaseId: output.databaseId })
+          .getD1({ accountId: acct, databaseId: output.databaseId })
           .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.undefined));
       }
       if (!observed) {
-        observed = yield* d1.listDatabases.items({ accountId: acct, name }).pipe(
+        observed = yield* d1.listD1.items({ accountId: acct, name }).pipe(
           Stream.filter((db) => db.name === name),
           Stream.runHead,
           Effect.map(Option.getOrUndefined),
@@ -525,7 +523,7 @@ export const ProviderLive = () =>
       const isFirstCreation = !observed;
       if (!observed) {
         const db = yield* d1
-          .createDatabase({
+          .createD1({
             accountId: acct,
             name,
             jurisdiction: jurisdiction !== "default" ? jurisdiction : undefined,
@@ -534,7 +532,7 @@ export const ProviderLive = () =>
           .pipe(
             Effect.catchTag("InvalidProperty", () =>
               Effect.gen(function* () {
-                const match = yield* d1.listDatabases.items({ accountId: acct, name }).pipe(
+                const match = yield* d1.listD1.items({ accountId: acct, name }).pipe(
                   Stream.filter((db) => db.name === name),
                   Stream.runHead,
                   Effect.map(Option.getOrUndefined),
@@ -565,7 +563,7 @@ export const ProviderLive = () =>
           ? desiredReplicationMode !== "disabled"
           : observedReplicationMode !== desiredReplicationMode
       ) {
-        const updated = yield* d1.patchDatabase({
+        const updated = yield* d1.editD1({
           accountId: acct,
           databaseId,
           readReplication: { mode: desiredReplicationMode },
@@ -597,7 +595,7 @@ export const ProviderLive = () =>
             stamped: stampedOf(output),
             withExecutor: (apply) =>
               Effect.gen(function* () {
-                const queryDb = yield* d1.queryDatabase;
+                const queryDb = yield* d1.queryD1;
                 yield* apply(
                   makeD1MigrationExecutor((sql) => queryDb({ accountId: acct, databaseId, sql })),
                 );
@@ -636,7 +634,7 @@ export const ProviderLive = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* d1
-        .deleteDatabase({ accountId: output.accountId, databaseId: output.databaseId })
+        .deleteD1({ accountId: output.accountId, databaseId: output.databaseId })
         .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.void));
     }),
   });
@@ -801,7 +799,7 @@ const resolveCloneSource = (source: CloneSource, accountId: string) =>
     }
     if ("name" in source && source.name) {
       const name = source.name as unknown as string;
-      const match = yield* d1.listDatabases.items({ accountId, name }).pipe(
+      const match = yield* d1.listD1.items({ accountId, name }).pipe(
         Stream.filter((db) => db.name === name),
         Stream.runHead,
         Effect.map(Option.getOrUndefined),

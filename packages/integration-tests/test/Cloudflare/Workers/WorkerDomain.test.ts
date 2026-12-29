@@ -5,7 +5,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
 import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as zones from "@distilled.cloud/cloudflare/zones";
 import * as Drift from "alchemy/Drift";
+import type * as Plan from "alchemy/Plan";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -39,6 +41,9 @@ const ZONED_HOSTNAME = `wd6-${domainSuffix}.${zoneName}`;
 const ZONED_DRIFT_HOSTNAME = `wd7-${domainSuffix}.${zoneName}`;
 const RENAMED_HOSTNAME = `wd8-${domainSuffix}.${zoneName}`;
 const CLAIMED_HOSTNAME = `wd9-${domainSuffix}.${zoneName}`;
+const LOOKUP_HOSTNAME = `wd10-${domainSuffix}.${zoneName}`;
+
+const actionOf = (plan: Plan.Plan, fqn: string) => plan.resources[fqn]?.action;
 
 const resolveZoneId = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
@@ -131,7 +136,7 @@ test.provider(
         // Attach a second hostname to the same script out-of-band — the
         // reconciler never recorded it, so it is unmanaged drift.
         yield* workers
-          .putDomain({
+          .updateDomain({
             accountId,
             hostname: OUT_OF_BAND_HOSTNAME,
             service: worker.workerName,
@@ -258,7 +263,7 @@ test.provider(
 
         // A hostname attached outside Alchemy is still real drift.
         yield* workers
-          .putDomain({
+          .updateDomain({
             accountId,
             hostname: ZONED_DRIFT_HOSTNAME,
             service: worker.workerName,
@@ -304,7 +309,7 @@ test.provider(
 const listRedirectTargets = Effect.fn(function* (zoneId: string, scriptName: string) {
   const prefix = `alchemy:worker:${scriptName}:redirect:`;
   const entrypoint = yield* rulesets
-    .getPhasForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
+    .getEntrypointForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
     .pipe(Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)));
   return Object.fromEntries(
     (entrypoint?.rules ?? []).flatMap((rule) => {
@@ -501,6 +506,65 @@ test.provider(
           }),
         ),
       );
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "provider:cloudflare:zone", "live"],
+    timeout: 300_000,
+  },
+);
+
+// `Zone.lookup` re-reads the zone on every plan, so its volatile attributes
+// (`developmentMode` counts seconds, `modifiedOn`) differ from the props
+// persisted at the last deploy while the zone id stays the same. Toggling
+// development mode moves them for real; the Worker must still plan a no-op,
+// and a real prop change must still plan an update.
+test.provider(
+  "a domain and route on a looked-up zone don't update the worker when the zone's attributes change",
+  (stack) =>
+    Effect.gen(function* () {
+      const zoneId = yield* resolveZoneId;
+      yield* stack.destroy();
+      yield* purgeDomains(LOOKUP_HOSTNAME);
+
+      const program = (workersDev: boolean) =>
+        Effect.gen(function* () {
+          return yield* Cloudflare.Worker("LookupZoneWorker", {
+            main,
+            workersDev,
+            compatibility: { date: "2024-01-01" },
+            domain: {
+              name: LOOKUP_HOSTNAME,
+              zone: Cloudflare.Zone.Zone.lookup({ name: zoneName }),
+            },
+            routes: [
+              {
+                pattern: `${LOOKUP_HOSTNAME}/route/*`,
+                zone: Cloudflare.Zone.Zone.lookup({ name: zoneName }),
+              },
+            ],
+          });
+        });
+
+      yield* Effect.gen(function* () {
+        const worker = yield* stack.deploy(program(false));
+        expect((yield* findAttachment(LOOKUP_HOSTNAME))?.service).toEqual(worker.workerName);
+
+        const developmentMode = (value: "on" | "off") =>
+          zones.editSettings({ zoneId, settingId: "development_mode", value });
+        yield* Effect.addFinalizer(() => developmentMode("off").pipe(Effect.ignore));
+        yield* developmentMode("on");
+
+        expect(actionOf(yield* stack.plan(program(false)), "LookupZoneWorker")).toBe("noop");
+        expect(actionOf(yield* stack.plan(program(true)), "LookupZoneWorker")).toBe("update");
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* stack.destroy().pipe(Effect.ignore);
+            yield* purgeDomains(LOOKUP_HOSTNAME).pipe(Effect.ignore);
+          }),
+        ),
+      );
+      expect(yield* findAttachment(LOOKUP_HOSTNAME)).toBeUndefined();
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:worker", "provider:cloudflare:zone", "live"],

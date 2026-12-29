@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as lambda from "@distilled.cloud/aws/lambda";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -66,7 +67,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-layer-version", {
-            value: AWS.Lambda.LayerVersion.lookup({ layerName: name }).layerVersionArn,
+            value: Redacted.make(
+              AWS.Lambda.LayerVersion.lookup({ layerName: name }).layerVersionArn,
+            ),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -91,7 +94,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-layer-version-consumer", {
-              value: AWS.Lambda.LayerVersion.lookup({ layerName: attrs.layerName }).layerVersionArn,
+              value: Redacted.make(
+                AWS.Lambda.LayerVersion.lookup({ layerName: attrs.layerName }).layerVersionArn,
+              ),
             });
           }),
         ),

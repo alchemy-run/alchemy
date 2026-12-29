@@ -4,6 +4,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, tagRecord } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -102,9 +103,6 @@ const ApiKeyResource = Resource<ApiKey>("AWS.ApiGateway.ApiKey");
 
 export { ApiKeyResource as ApiKey };
 
-const resolvedValue = (value: Redacted.Redacted<string> | undefined) =>
-  value ? Redacted.value(value) : undefined;
-
 const generatedName = (id: string, props: ApiKeyProps) =>
   props.name
     ? Effect.succeed(props.name)
@@ -139,7 +137,7 @@ export const ApiKeyProvider = () =>
           if (
             // API Gateway never returns the key value after create, so rotating
             // a user-supplied value is modeled as replacement instead of patch.
-            resolvedValue(news.value) !== resolvedValue(olds.value) ||
+            reveal(news.value) !== reveal(olds.value) ||
             news.customerId !== olds.customerId
           ) {
             return { action: "replace" } as const;

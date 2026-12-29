@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 /** Test-only password; the test writes it into {@link Password}. */
 export const USER_PASSWORD = "Alchemy-bindings-test-1";
@@ -20,7 +21,7 @@ export const Db = Effect.gen(function* () {
   });
   const user = yield* GCP.SQL.User("AppUser", {
     instance: instance.instanceName,
-    password: USER_PASSWORD,
+    password: Redacted.make(USER_PASSWORD),
   });
   // The Data API only accepts regional secrets in the instance's region.
   const password = yield* GCP.SecretManager.LocationsSecret("AppPassword", {

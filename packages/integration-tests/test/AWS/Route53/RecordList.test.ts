@@ -60,7 +60,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const { id: zoneId } = yield* stack.deploy(zone);
+      const { hostedZoneId: zoneId } = yield* stack.deploy(zone);
 
       // Someone else's TXT value at a name the list also publishes to.
       yield* route53.changeResourceRecordSets({
@@ -84,7 +84,7 @@ test.provider(
         Effect.gen(function* () {
           const z = yield* zone;
           return yield* RecordList("Records", {
-            hostedZoneId: z.id,
+            hostedZoneId: z.hostedZoneId,
             records: [
               {
                 name: CNAME_NAME,
@@ -108,7 +108,7 @@ test.provider(
         Effect.gen(function* () {
           const z = yield* zone;
           return yield* RecordList("Records", {
-            hostedZoneId: z.id,
+            hostedZoneId: z.hostedZoneId,
             records: [
               {
                 name: CNAME_NAME,

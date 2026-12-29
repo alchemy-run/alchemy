@@ -307,7 +307,7 @@ export const DevicePostureIntegrationProvider = () =>
       if (sameObservable) {
         return toAttributes(observed, accountId);
       }
-      const updated = yield* zeroTrust.patchDevicePostureIntegration({
+      const updated = yield* zeroTrust.updateDevicePostureIntegration({
         accountId,
         integrationId: observed.id!,
         name,

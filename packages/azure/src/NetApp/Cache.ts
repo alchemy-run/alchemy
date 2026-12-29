@@ -19,7 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -306,7 +306,7 @@ const toAttrs = (
     t.ipAddress ? [t.ipAddress] : [],
   ),
   clusterPeeringCommand: peering?.clusterPeeringCommand,
-  clusterPeeringPassphrase: peering ? secret(peering.clusterPeeringPassphrase) : undefined,
+  clusterPeeringPassphrase: peering ? peering.clusterPeeringPassphrase : undefined,
   vserverPeeringCommand: peering?.vserverPeeringCommand,
   tags: userTags(cache.tags),
 });
@@ -352,7 +352,8 @@ export const CacheProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       const immutableChanged =
         olds !== undefined &&
         (news.cacheSubnetResourceId.toLowerCase() !== olds.cacheSubnetResourceId?.toLowerCase() ||

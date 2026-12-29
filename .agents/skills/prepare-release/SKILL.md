@@ -51,7 +51,6 @@ git submodule update --init -- submodules/distilled
 pnpm install
 bun --version && node -v                     # must match package.json devEngines (bun 1.3.13, node 24)
 set -a; source .env; set +a                  # pnpm download:env if missing
-aws sso login                                # AWS live + nuke ride the SSO session
 mkdir -p /tmp/release
 pnpm exec tsrs -b                            # REQUIRED before live runs: emits distilled lib/
 ```
@@ -316,11 +315,11 @@ tags, blocked steps). Don't report CI status in place of these results.
 
 ## Pitfalls
 
-- **The SSO session expires mid-run.** An AWS step failing in ~100ms at setup
-  means the token is gone. Run `aws sso login` again. If that needs a human,
-  mark the step `blocked`, go on to the non-AWS steps, and come back to it. A
-  suite that also deploys to another cloud leaks on teardown when that
-  cloud's session expires; rerun the file to clean up.
+- **AWS needs no SSO login.** AWS live runs and nuke use the stored access
+  key in the `testing` profile. Raw `aws` CLI calls default to an SSO profile,
+  so export that key for them instead. A suite that also deploys to another
+  cloud leaks on teardown when that cloud's OAuth session expires; rerun the
+  file to clean up.
 - **Never overlap nuke with a run**, and never start a step's run before its
   nuke has finished.
 - **Steps share one account.** A leak from step 4 shows up in step 5's census

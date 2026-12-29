@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as schemaValidation from "@distilled.cloud/cloudflare/schema-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -28,7 +28,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getSettingOob = (zoneId: string) =>
-  schemaValidation.getSetting({ zoneId }).pipe(
+  apiSecurity.getSchemaValidationSettings({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -39,8 +39,8 @@ const getSettingOob = (zoneId: string) =>
 // Normalize the zone to the Cloudflare default so each run starts from the
 // same cloud state regardless of what a previous run left behind.
 const setBaseline = (zoneId: string) =>
-  schemaValidation
-    .putSetting({
+  apiSecurity
+    .updateSchemaValidationSettings({
       zoneId,
       validationDefaultMitigationAction: "none",
       validationOverrideMitigationAction: null,

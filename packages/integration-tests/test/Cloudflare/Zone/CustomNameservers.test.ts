@@ -3,6 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as customNameservers from "@distilled.cloud/cloudflare/custom-nameservers";
 import * as zones from "@distilled.cloud/cloudflare/zones";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -37,7 +38,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getCustomNs = (zoneId: string) =>
-  zones.getCustomNameserver({ zoneId }).pipe(
+  customNameservers.getZoneCustomNameserverMetadata({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -103,7 +104,7 @@ test.provider(
 
       // The testing account has no account-level custom nameserver set, so
       // enabling ACNS on the zone must fail with the typed gate error.
-      const error = yield* zones.putCustomNameserver({ zoneId, enabled: true }).pipe(
+      const error = yield* zones.updateCustomNameserver({ zoneId, enabled: true }).pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
           schedule: forbiddenRetrySchedule,

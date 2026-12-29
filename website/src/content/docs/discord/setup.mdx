@@ -1,0 +1,44 @@
+---
+title: Setup
+description: Create a Discord application and bot, invite it to a server, and connect its token to alchemy.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Install `@alchemy.run/discord`:
+
+<PackageManagers add="@alchemy.run/discord" />
+
+Then register the provider next to your cloud's. It deploys as one bot, whose token you provide as a Layer:
+
+```typescript title="alchemy.run.ts"
+import * as Discord from "@alchemy.run/discord";
+import * as Config from "effect/Config";
+
+providers: Layer.mergeAll(
+  Cloudflare.providers(),
+  Discord.providers().pipe(
+    Layer.provide(Discord.botToken(Config.Redacted("DISCORD_BOT_TOKEN"))),
+  ),
+),
+```
+
+Leaving out `Discord.botToken(...)` is a type error.
+
+## Create a bot
+
+1. Open the [Developer Portal](https://discord.com/developers/applications) and click **New Application**.
+2. Under **Bot**, click **Reset Token** and copy it. Discord shows it once.
+3. Turn on **Server Members Intent** if you'll list members.
+4. Under **Installation**, add the `bot` and `applications.commands` scopes and the permissions your stack needs (Administrator is simplest for a test server).
+5. Open the install link and add the bot to your server.
+
+## Pass the token
+
+Put the token where your `Config` reads it: `DISCORD_BOT_TOKEN` in a `.env` file locally, a secret in CI. The first Discord call reads it, so a stack that leaves it unset fails only when it deploys a Discord resource.
+
+To deploy each stage as its own bot, give each stage's environment its own `DISCORD_BOT_TOKEN`.
+
+## How hosts call Discord
+
+Discord issues no workload identity and can't mint a second token for a bot. A Worker or Lambda that uses a bot binding (`Discord.SendMessage`, `Discord.GetMember`, ...) gets the deploy's bot token as a secret. Webhook bindings (`Discord.ExecuteWebhook`) bind only the webhook's own token; prefer them for hosts that only post messages.

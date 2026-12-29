@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { runExpensive } from "../gates.ts";
 import { basicV2Workspace, logLevel, subscriptionId, tags, untilGone } from "./fixture.ts";
 
@@ -36,7 +37,7 @@ const program = (variant?: Variant) =>
         : yield* Azure.ApiManagement.WorkspaceNamedValue("Entity", {
             ...base,
             name: "alchemy-value",
-            value: `value-${variant}`,
+            value: Redacted.make(`value-${variant}`),
           });
     return { group, service, created };
   });

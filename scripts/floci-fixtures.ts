@@ -675,7 +675,7 @@ const ensureRdsProxySecret = (ledger: Array<Cleanup>) =>
       .createSecret({
         Name: RDS_PROXY_SECRET,
         Description: "Standing DB proxy credentials for the Floci test run",
-        SecretString: JSON.stringify({ username: "alchemy", password }),
+        SecretString: Redacted.make(JSON.stringify({ username: "alchemy", password })),
         Tags: [{ Key: FIXTURE_TAG_KEY, Value: FIXTURE_TAG_VALUE }],
       })
       .pipe(
@@ -1192,14 +1192,15 @@ const ensureDkimVerifiedDomain = (ledger: Array<Cleanup>, zoneId: string, domain
       })
       .pipe(Effect.catchTag("AlreadyExistsException", () => getIdentity));
     const tokens = identity.DkimAttributes?.Tokens ?? [];
-    if (tokens.length === 0) {
-      return yield* fixtureError(`SES identity ${domain} has no DKIM tokens`);
+    const hostedZone = identity.DkimAttributes?.SigningHostedZone;
+    if (tokens.length === 0 || hostedZone === undefined) {
+      return yield* fixtureError(`SES identity ${domain} has no Easy DKIM tokens`);
     }
     yield* upsertCnames(
       zoneId,
       tokens.map((token) => ({
         name: `${token}._domainkey.${domain}`,
-        value: `${token}.dkim.amazonses.com`,
+        value: `${token}.${hostedZone}`,
       })),
     );
     // Floci re-checks the CNAMEs on read with a 5s lookup cache
@@ -1335,7 +1336,7 @@ const ensureQAppsInstance = (ledger: Array<Cleanup>) =>
 const linkWhatsAppBusinessAccount = (ledger: Array<Cleanup>) =>
   Effect.gen(function* () {
     const callback = yield* socialmessaging.associateWhatsAppBusinessAccount({
-      signupCallback: { accessToken: NAME },
+      signupCallback: { accessToken: Redacted.make(NAME) },
     });
     const result = callback.signupCallbackResult;
     const [id, pending] = Object.entries(result?.linkedAccountsWithIncompleteSetup ?? {})[0] ?? [];
@@ -1350,7 +1351,7 @@ const linkWhatsAppBusinessAccount = (ledger: Array<Cleanup>) =>
     yield* socialmessaging.associateWhatsAppBusinessAccount({
       setupFinalization: {
         associateInProgressToken: result.associateInProgressToken,
-        phoneNumbers: [{ id: phoneNumberId, twoFactorPin: "123456" }],
+        phoneNumbers: [{ id: phoneNumberId, twoFactorPin: Redacted.make("123456") }],
       },
     });
     yield* register(ledger, {

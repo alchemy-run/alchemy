@@ -31,7 +31,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getSmartTieredCache = (zoneId: string) =>
-  cache.getSmartTieredCache({ zoneId }).pipe(
+  cache.getSettingsSmartTieredCache({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -43,7 +43,7 @@ const getSmartTieredCache = (zoneId: string) =>
 // same cloud state regardless of what a previous (possibly interrupted)
 // run left behind. Smart Tiered Cache defaults to "off".
 const setBaseline = (zoneId: string, value: "on" | "off") =>
-  cache.patchSmartTieredCache({ zoneId, value }).pipe(
+  cache.editSettingsSmartTieredCache({ zoneId, value }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

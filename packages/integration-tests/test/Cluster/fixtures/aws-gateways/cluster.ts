@@ -30,7 +30,7 @@ export const Private = ClusterAWS.EcsPool("Private", {
 
 export const Edge = ClusterAWS.EcsPool("Edge", {
   replicas: 1,
-  gateway: ClusterAWS.CloudFrontGateway(),
+  gateway: ClusterAWS.CloudFrontGateway({ deregistrationDelay: "1 minute" }),
 }).pipe(Layer.provide(Database));
 
 const zone = process.env.CLOUDFLARE_TEST_DNS_ZONE_NAME ?? "alchemy-test-2.us";
@@ -47,5 +47,6 @@ export const Secure = ClusterAWS.EcsPool("Secure", {
   replicas: 1,
   gateway: ClusterAWS.LoadBalancerGateway({
     domain: { name: SECURE_DOMAIN, dns: Cloudflare.DNS.Adapter() },
+    deregistrationDelay: "0 seconds",
   }),
 }).pipe(Layer.provide(Database));

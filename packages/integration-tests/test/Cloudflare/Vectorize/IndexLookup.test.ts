@@ -67,7 +67,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the index alone.
       yield* stack.destroy();
-      const survivor = yield* vectorize.getIndex({ accountId, indexName: name });
+      const survivor = yield* vectorize.getVectorize({ accountId, indexName: name });
       expect(survivor.name).toBe(name);
     }),
   { tags, timeout: 240_000 },

@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -239,28 +240,6 @@ const retryWhileNotVisible = <A, E extends { readonly _tag: string }, R>(
     schedule: Schedule.max([Schedule.fixed("1 second"), Schedule.recurs(10)]),
   });
 
-/**
- * Canonical JSON for structural comparison: recursively sorts object keys
- * and drops `undefined` members so wire objects with different key orders
- * compare equal.
- * @internal
- */
-const canonical = (value: unknown): string => {
-  const sortKeys = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sortKeys);
-    if (v !== null && typeof v === "object") {
-      return Object.fromEntries(
-        Object.entries(v as Record<string, unknown>)
-          .filter(([, member]) => member !== undefined)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([k, member]) => [k, sortKeys(member)]),
-      );
-    }
-    return v ?? null;
-  };
-  return JSON.stringify(sortKeys(value));
-};
-
 /** @internal */
 const parseParams = (params: string | undefined): Record<string, string> =>
   params === undefined || params === "" ? {} : JSON.parse(params);
@@ -317,18 +296,18 @@ export const ConfigRuleProvider = () =>
       const ruleInSync = (observed: config.ConfigRule, desired: config.ConfigRule): boolean =>
         (observed.Description ?? undefined) === desired.Description &&
         (observed.MaximumExecutionFrequency ?? undefined) === desired.MaximumExecutionFrequency &&
-        canonical(parseParams(observed.InputParameters)) ===
-          canonical(parseParams(desired.InputParameters)) &&
-        canonical(observed.Scope) === canonical(desired.Scope) &&
+        stableJson(parseParams(observed.InputParameters)) ===
+          stableJson(parseParams(desired.InputParameters)) &&
+        stableJson(observed.Scope) === stableJson(desired.Scope) &&
         observed.Source.Owner === desired.Source.Owner &&
         (observed.Source.SourceIdentifier ?? undefined) === desired.Source.SourceIdentifier &&
         (desired.Source.SourceDetails === undefined ||
-          canonical(observed.Source.SourceDetails) === canonical(desired.Source.SourceDetails)) &&
+          stableJson(observed.Source.SourceDetails) === stableJson(desired.Source.SourceDetails)) &&
         (desired.Source.CustomPolicyDetails === undefined ||
-          canonical(observed.Source.CustomPolicyDetails) ===
-            canonical(desired.Source.CustomPolicyDetails)) &&
+          stableJson(observed.Source.CustomPolicyDetails) ===
+            stableJson(desired.Source.CustomPolicyDetails)) &&
         (desired.EvaluationModes === undefined ||
-          canonical(observed.EvaluationModes) === canonical(desired.EvaluationModes));
+          stableJson(observed.EvaluationModes) === stableJson(desired.EvaluationModes));
 
       const observeRule = Effect.fn(function* (ruleName: string) {
         const response = yield* config

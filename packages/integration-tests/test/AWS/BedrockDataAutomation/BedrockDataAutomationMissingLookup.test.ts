@@ -2,6 +2,7 @@ import * as AWS from "@alchemy.run/aws";
 import { AWSEnvironment } from "@alchemy.run/aws/Environment";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { missingName } from "../../lookup.ts";
 import { expectAllMissing } from "../lookup.ts";
 
@@ -19,13 +20,14 @@ test.provider(
       const name = missingName(stack.stage);
       const { accountId, region } = yield* AWSEnvironment.current;
       yield* expectAllMissing(stack, {
-        "missing-blueprint": AWS.BedrockDataAutomation.Blueprint.lookup({ blueprintName: name })
-          .blueprintArn,
+        "missing-blueprint": AWS.BedrockDataAutomation.Blueprint.lookup({
+          blueprintName: Redacted.make(name),
+        }).blueprintArn,
         "missing-data-automation-library": AWS.BedrockDataAutomation.DataAutomationLibrary.lookup({
           libraryArn: `arn:aws:bedrock:${region}:${accountId}:data-automation-library/11111111-1111-4111-8111-111111111111`,
         }).libraryArn,
         "missing-data-automation-project": AWS.BedrockDataAutomation.DataAutomationProject.lookup({
-          projectName: name,
+          projectName: Redacted.make(name),
         }).projectArn,
       });
     }),

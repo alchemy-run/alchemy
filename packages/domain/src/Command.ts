@@ -36,6 +36,23 @@ export interface Any extends Schema.Top {
 export type ContextOf<C extends Any> = Middleware.Provides<C["middleware"]>;
 
 /**
+ * The services every one of these commands' middleware provides: what one
+ * function shared by all of them, an aggregate's `keyOf`, may require.
+ */
+export type SharedContextOf<C extends Any, All = ContextOf<C>> = All extends unknown
+  ? [Lacking<C, All>] extends [never]
+    ? All
+    : never
+  : never;
+
+/** The commands whose middleware does not provide a service. */
+type Lacking<C extends Any, Service> = C extends unknown
+  ? [Service] extends [ContextOf<C>]
+    ? never
+    : C
+  : never;
+
+/**
  * The reply schema declared by a command, as a `Schema.Struct`.
  */
 export type ReplySchema<Reply extends Fields | undefined> = Reply extends Fields

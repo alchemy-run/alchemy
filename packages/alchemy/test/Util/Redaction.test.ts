@@ -8,9 +8,41 @@ import {
   redactJson,
   redactStream,
   redactText,
+  reveal,
+  revealDeep,
 } from "@/Util/Redaction.ts";
 
 const tags = ["unit", "local"];
+
+describe("reveal", () => {
+  test(
+    "unwraps a Redacted value and passes anything else through",
+    () => {
+      expect(reveal(Redacted.make("s3cr3t"))).toBe("s3cr3t");
+      expect(reveal("plain")).toBe("plain");
+      expect(reveal<string | undefined>(undefined)).toBeUndefined();
+    },
+    { tags },
+  );
+});
+
+describe("revealDeep", () => {
+  test(
+    "unwraps Redacted values nested in arrays, plain objects and other Redacted values",
+    () => {
+      const date = new Date(0);
+      expect(
+        revealDeep({
+          token: Redacted.make("s3cr3t"),
+          list: ["plain", Redacted.make("one")],
+          nested: Redacted.make({ inner: Redacted.make("two") }),
+          date,
+        }),
+      ).toEqual({ token: "s3cr3t", list: ["plain", "one"], nested: { inner: "two" }, date });
+    },
+    { tags },
+  );
+});
 
 describe("collectRedactedSecrets", () => {
   test(

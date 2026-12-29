@@ -80,9 +80,9 @@ const program = (props: { branch: string }) =>
           registryPassword: Redacted.make(env("REGISTRY_PASSWORD")),
         },
         azureCredentials: {
-          clientId: env("SP_CLIENT_ID"),
+          clientId: Redacted.make(env("SP_CLIENT_ID")),
           clientSecret: Redacted.make(env("SP_SECRET")),
-          tenantId,
+          tenantId: Redacted.make(tenantId),
           subscriptionId,
         },
         contextPath: "./",

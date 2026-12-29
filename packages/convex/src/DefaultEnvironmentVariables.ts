@@ -2,6 +2,7 @@ import * as management from "@distilled.cloud/convex/management";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { assertTeam } from "./internal/team.ts";
@@ -73,9 +74,6 @@ const split = (key: string) => {
   return { name: key.slice(0, index), deploymentType: key.slice(index + 1) };
 };
 
-const plain = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 export const DefaultEnvironmentVariablesProvider = () =>
   Provider.effect(
     DefaultEnvironmentVariables,
@@ -95,7 +93,7 @@ export const DefaultEnvironmentVariablesProvider = () =>
         const types = news.deploymentTypes ?? DEFAULT_TYPES;
         const desired = new Map(
           Object.entries(news.env).flatMap(([name, value]) =>
-            types.map((type) => [pair(name, type), plain(value)] as const),
+            types.map((type) => [pair(name, type), reveal(value)] as const),
           ),
         );
 

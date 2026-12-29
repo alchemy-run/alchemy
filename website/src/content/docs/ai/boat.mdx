@@ -18,14 +18,16 @@ Run a harness's [sandboxes](/ai/sandboxes) on [Boat](/boat). Each sandbox starts
 `AIBoat.Sandboxes` takes the snapshot every sandbox starts from:
 
 ```typescript title="src/Sandbox.ts"
+import * as AI from "@alchemy.run/ai";
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
+import * as Layer from "effect/Layer";
 
 const Base = Boat.Snapshot("Base", {
   run: ["npm install --global pnpm"],
 });
 
-export const Sandbox = AIBoat.Sandboxes(Base);
+export const Sandbox = AIBoat.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
 The deploy builds the snapshot. See [Snapshots & forks](/boat/sandboxes/snapshots).
@@ -35,18 +37,20 @@ The deploy builds the snapshot. See [Snapshots & forks](/boat/sandboxes/snapshot
 `type` is the size of each sandbox, `"small"` by default. Boat stops a sandbox `autoStop` after its last use, `"10 minutes"` by default:
 
 ```diff lang="typescript" title="src/Sandbox.ts"
+import * as AI from "@alchemy.run/ai";
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
+import * as Layer from "effect/Layer";
 
 const Base = Boat.Snapshot("Base", {
   run: ["npm install --global pnpm"],
 });
 
--export const Sandbox = AIBoat.Sandboxes(Base);
+-export const Sandbox = AIBoat.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 +export const Sandbox = AIBoat.Sandboxes(Base, {
 +  type: "large",
 +  autoStop: "30 minutes",
-+});
++}).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
 The sizes are `"small"`, `"default"`, `"large"` and `"xlarge"`.

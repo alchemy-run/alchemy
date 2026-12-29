@@ -56,5 +56,30 @@ describe(
         }),
       { timeout: 120_000 },
     );
+
+    test.provider(
+      "forwards assets.notFoundHandling through adapter options",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const plan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Website.SvelteKit("Docs", {
+                rootDir: fixtureDir,
+                assets: { notFoundHandling: "404-page" },
+              });
+            }),
+          );
+          const node = plan.resources["Docs/Build"];
+          expect(node?.action).toBe("create");
+          const options =
+            node !== undefined && "props" in node
+              ? (node.props as { options?: { adapter?: { notFoundHandling?: string } } }).options
+              : undefined;
+          expect(options?.adapter).toEqual({ notFoundHandling: "404-page" });
+        }),
+      { timeout: 60_000 },
+    );
   },
 );

@@ -54,7 +54,7 @@ export class Transfer extends Domain.Decision(TransferMoney, {
 ```
 
 - **`reads`** names the aggregates the decision reads, each under a key. It is a value, not a function, so the model checks at type level and when its Layer is built that it hosts every one (`UnknownRead`), and tooling can see which aggregates a decision touches without a command.
-- **`keyOf`** gives the id behind each key, or an array of ids for a key that stands for several instances. It is a pure function of the command, so the set of instances is known before anything is read.
+- **`keyOf`** gives the id behind each key, or an array of ids for a key `reads` declares as `Schema.Array(Aggregate)`. It is a pure function of the command, so the set of instances is known before anything is read.
 - **`decide`** sees every instance's state and version together and returns events, each recorded on one instance with that instance's `record`, or a rejection. It is pure, or an `Effect.fn` that reads only what the command's middleware provides, exactly like an aggregate's `decide`.
 - **A decision has no state.** Each instance folds what is recorded on it with its own `evolve`.
 

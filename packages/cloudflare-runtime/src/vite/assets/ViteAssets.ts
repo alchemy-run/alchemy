@@ -1,5 +1,6 @@
 import * as NodeFs from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import mime from "mime";
@@ -167,6 +168,27 @@ export const ViteAssetsLive = (
   );
 
 /**
+ * Whether `pathname` names a file under `directory` with exactly that casing.
+ * Deployed asset paths are case-sensitive, but macOS and Windows file systems
+ * aren't, so `stat` alone would serve `/About.html` for `/about.html` in dev
+ * only (cloudflare/workers-sdk#17256).
+ */
+const isFileWithExactPath = async (directory: string, pathname: string): Promise<boolean> => {
+  const resolved = NodePath.join(directory, pathname);
+  try {
+    if (!(await NodeFs.stat(resolved)).isFile()) return false;
+    let parent = directory;
+    for (const segment of NodePath.relative(directory, resolved).split(NodePath.sep)) {
+      if (!(await NodeFs.readdir(parent)).includes(segment)) return false;
+      parent = NodePath.join(parent, segment);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
  * Returns the asset key for a pathname (or `null`): any file in Vite's
  * `publicDir`, or an HTML file under the root.
  * Files under Vite's `publicDir` are prefixed with `PUBLIC_DIR_PREFIX` so
@@ -191,25 +213,12 @@ const viteHtmlExistsHandler =
 
     // Vite resolves a disabled `publicDir` to `""`; joining that would read
     // the pathname as an absolute path on the host.
-    const publicDirFilePath = publicDir ? `${publicDir}${pathname}` : undefined;
-    const rootDirFilePath = `${root}${pathname}`;
-
+    if (publicDir && (await isFileWithExactPath(publicDir, pathname))) {
+      return json(`${PUBLIC_DIR_PREFIX}${pathname}`);
+    }
     // Beyond the public dir only HTML resolves: other files under the root are Vite's modules.
-    const candidates = [
-      publicDirFilePath,
-      pathname.endsWith(".html") ? rootDirFilePath : undefined,
-    ].filter((candidate) => candidate !== undefined);
-    for (const resolved of candidates) {
-      try {
-        const stats = await NodeFs.stat(resolved);
-        if (stats.isFile()) {
-          return json(
-            resolved === publicDirFilePath ? `${PUBLIC_DIR_PREFIX}${pathname}` : pathname,
-          );
-        }
-      } catch {
-        // continue
-      }
+    if (pathname.endsWith(".html") && (await isFileWithExactPath(root, pathname))) {
+      return json(pathname);
     }
     return json(null);
   };

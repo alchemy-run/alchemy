@@ -3,6 +3,7 @@ import { CallbackError, type CallbackFactory, Callbacks } from "alchemy/Callback
 import {
   type AlarmCallbackFactory,
   makeDurableObjectCallbackFactory as makeWorkerdCallbackFactory,
+  makeDurableObjectWakeFactory,
 } from "alchemy/Workers/Workerd/AlarmCallback";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -56,6 +57,12 @@ export const DurableObjectCallbacks = Layer.effect(
             (status) => status && { scheduledAt: status.scheduledAt, progress: status.progress },
           ),
       }));
-    return { make };
+    // A Domain outbox, or anything else that finds its own work, wakes on the
+    // alarm with no job row to write, claim and delete.
+    const makeWake = makeDurableObjectWakeFactory(
+      state.raw as unknown as cf.DurableObjectState,
+      DurableObjectState,
+    );
+    return { make, makeWake };
   }),
 );

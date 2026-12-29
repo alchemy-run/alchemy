@@ -65,6 +65,25 @@ export default class Api extends Fly.Service<Api>()(
 ) {}
 ```
 
+## Presign uploads and downloads
+
+`PresignPutObject` hands a browser a URL to upload one object straight to the bucket. It takes S3's `PutObject` fields and signs each one; `headers` holds what the browser must send:
+
+```typescript
+const presignPut = yield* Fly.PresignPutObject(Data);
+// …
+const upload = yield* presignPut({
+  Key: "avatars/user-1.png",
+  ContentType: "image/png",
+  ContentLength: size, // any other size is refused
+  IfNoneMatch: "*", // as is an overwrite
+  expiresIn: 300,
+});
+// fetch(upload.url, { method: upload.method, headers: upload.headers, body })
+```
+
+`PresignGetObject` does the same for downloads. Provide `Fly.PresignPutObjectHttp` and `Fly.PresignGetObjectHttp`.
+
 ## Public access
 
 Buckets are private by default. `public: true` serves objects

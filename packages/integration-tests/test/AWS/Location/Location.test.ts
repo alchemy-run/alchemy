@@ -229,7 +229,7 @@ describe.skipIf(!!process.env.FAST)(
                 restrictions: {
                   allowActions: ["geo:GetMap*"],
                   allowResources: ["arn:aws:geo:*:*:map/*"],
-                  allowReferers: ["https://example.com/*"],
+                  allowReferers: [Redacted.make("https://example.com/*")],
                 },
                 description: "updated key",
               });

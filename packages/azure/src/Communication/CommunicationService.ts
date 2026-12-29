@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -209,9 +210,6 @@ const NO_KEYS: Keys = {
   secondaryConnectionString: undefined,
 };
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const getService = (
   subscriptionId: string,
   resourceGroupName: string,
@@ -238,10 +236,12 @@ const readKeys = Effect.fn(function* (
     communicationServiceName,
   });
   return {
-    primaryKey: redact(keys.primaryKey),
-    secondaryKey: redact(keys.secondaryKey),
-    primaryConnectionString: redact(keys.primaryConnectionString),
-    secondaryConnectionString: redact(keys.secondaryConnectionString),
+    // The API returns this secret as a plain string.
+    primaryKey: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
+    // The API returns this secret as a plain string.
+    secondaryKey: keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+    primaryConnectionString: keys.primaryConnectionString,
+    secondaryConnectionString: keys.secondaryConnectionString,
   } satisfies Keys;
 });
 
@@ -354,7 +354,8 @@ export const CommunicationServiceProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         (news.name !== undefined && lower(news.name) !== lower(output.communicationServiceName)) ||

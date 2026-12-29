@@ -3,10 +3,12 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, isParentOwned, sameName } from "./Common.ts";
@@ -38,7 +40,7 @@ export interface LoggerProps {
    * previously deployed props rather than the cloud.
    * @default no credentials
    */
-  credentials?: Record<string, string | Redacted.Redacted<string>>;
+  credentials?: Record<string, Redacted.Redacted<string>>;
   /**
    * Description of the logger.
    * @default no description
@@ -148,12 +150,7 @@ const revealCredentials = (
 ): Record<string, string> | undefined =>
   credentials === undefined
     ? undefined
-    : Object.fromEntries(
-        Object.entries(credentials).map(([key, value]) => [
-          key,
-          typeof value === "string" ? value : Redacted.value(value),
-        ]),
-      );
+    : Object.fromEntries(Object.entries(credentials).map(([key, value]) => [key, reveal(value)]));
 
 const sameCredentials = (
   a: Record<string, string> | undefined,
@@ -188,7 +185,8 @@ export const LoggerProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.serviceName, output.serviceName) ||
@@ -253,7 +251,12 @@ export const LoggerProvider = () =>
               properties: {
                 loggerType: news.loggerType,
                 description: news.description,
-                credentials,
+                credentials:
+                  news.credentials === undefined
+                    ? undefined
+                    : Object.fromEntries(
+                        Object.entries(news.credentials).map(([key, value]) => [key, value]),
+                      ),
                 isBuffered: news.isBuffered ?? true,
                 resourceId: news.resourceId,
               },

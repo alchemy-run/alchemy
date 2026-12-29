@@ -4,7 +4,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as webAssets from "@distilled.cloud/cloudflare/web-assets";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -39,7 +39,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const findOperation = (zoneId: string, tuple: { method: string; host: string; endpoint: string }) =>
-  apiGateway.listOperations.items({ zoneId, host: [tuple.host], method: [tuple.method] }).pipe(
+  webAssets.listOperations.items({ zoneId, host: [tuple.host], method: [tuple.method] }).pipe(
     Stream.filter(
       (op) =>
         op.method === tuple.method &&
@@ -56,7 +56,7 @@ const findOperation = (zoneId: string, tuple: { method: string; host: string; en
   );
 
 const getOperation = (zoneId: string, operationId: string) =>
-  apiGateway.getOperation({ zoneId, operationId }).pipe(
+  webAssets.getOperation({ zoneId, operationId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -72,7 +72,7 @@ const purgeOperation = (
   findOperation(zoneId, tuple).pipe(
     Effect.flatMap((op) =>
       op
-        ? apiGateway.deleteOperation({ zoneId, operationId: op.operationId }).pipe(
+        ? webAssets.deleteOperation({ zoneId, operationId: op.operationId }).pipe(
             Effect.catchTag("OperationNotFound", () => Effect.void),
             Effect.retry({
               while: (e) => e._tag === "Forbidden",

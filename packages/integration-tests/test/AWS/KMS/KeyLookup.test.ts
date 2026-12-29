@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as kms from "@distilled.cloud/aws/kms";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -88,7 +89,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-key", {
-            value: AWS.KMS.Key.lookup({ keyId: `alias/${name}` }).keyArn,
+            value: Redacted.make(AWS.KMS.Key.lookup({ keyId: `alias/${name}` }).keyArn),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -110,7 +111,7 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-key-consumer", {
-              value: AWS.KMS.Key.lookup({ keyId: attrs.keyId }).keyArn,
+              value: Redacted.make(AWS.KMS.Key.lookup({ keyId: attrs.keyId }).keyArn),
             });
           }),
         ),

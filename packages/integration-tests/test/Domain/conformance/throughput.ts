@@ -57,8 +57,8 @@ const BUDGET_MS = 120_000;
 /** How often the targets are read while they fill. */
 const POLL_MS = 200;
 
-const get = <T>(base: string, path: string) =>
-  Effect.gen(function* () {
+const get = Effect.fn(
+  function* <T>(base: string, path: string) {
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.get(`${base}${path}`);
     if (response.status !== 200) {
@@ -67,7 +67,9 @@ const get = <T>(base: string, path: string) =>
       );
     }
     return (yield* response.json) as T;
-  }).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }));
+  },
+  Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }),
+);
 
 export interface Delivery {
   /** Events every key must end with, summed over the keys. */
@@ -91,65 +93,64 @@ export interface Delivery {
  * then read the shape's target until each key has them all, or `budget` runs
  * out. A `shared` run's instances all feed one key, `run` itself.
  */
-export const delivery = (
+export const delivery = Effect.fn(function* (
   base: string,
   shape: Shape,
   run: string,
   instances: number,
   events: number,
   budget = BUDGET_MS,
-) =>
-  Effect.gen(function* () {
-    const ids = Array.from({ length: instances }, (_, index) => `${run}-${index}`);
-    const keys = shape === "shared" ? [run] : ids;
-    const expected = shape === "shared" ? instances * events : events;
-    const start = yield* Clock.currentTimeMillis;
-    yield* Effect.forEach(
-      ids,
-      (id) =>
-        get<{ readonly version: number }>(
-          base,
-          `/throughput/${id}?shape=${shape}&n=${events}&group=${run}`,
-        ).pipe(
-          Effect.filterOrFail(
-            (reply) => reply.version === events,
-            (reply) => new Error(`/throughput/${id} answered ${JSON.stringify(reply)}`),
-          ),
+) {
+  const ids = Array.from({ length: instances }, (_, index) => `${run}-${index}`);
+  const keys = shape === "shared" ? [run] : ids;
+  const expected = shape === "shared" ? instances * events : events;
+  const start = yield* Clock.currentTimeMillis;
+  yield* Effect.forEach(
+    ids,
+    (id) =>
+      get<{ readonly version: number }>(
+        base,
+        `/throughput/${id}?shape=${shape}&n=${events}&group=${run}`,
+      ).pipe(
+        Effect.filterOrFail(
+          (reply) => reply.version === events,
+          (reply) => new Error(`/throughput/${id} answered ${JSON.stringify(reply)}`),
         ),
-      { concurrency: 6 },
-    );
-    const imported = yield* Clock.currentTimeMillis;
-    const have = new Map<string, number>();
-    const read = Effect.suspend(() =>
-      Effect.forEach(
-        keys.filter((key) => (have.get(key) ?? 0) < expected),
-        (key) =>
-          Effect.map(get<{ readonly count: number }>(base, `/count/${key}?shape=${shape}`), (got) =>
-            have.set(key, got.count),
-          ),
-        { concurrency: 6, discard: true },
       ),
-    );
-    const delivered = () => keys.reduce((sum, key) => sum + (have.get(key) ?? 0), 0);
-    yield* read.pipe(
-      Effect.repeat({
-        schedule: Schedule.spaced(`${POLL_MS} millis`),
-        until: () => delivered() === keys.length * expected,
-        times: Math.ceil(budget / POLL_MS),
-      }),
-    );
-    const deliveryMs = Math.max((yield* Clock.currentTimeMillis) - start, 1);
-    const eventsPerSecond = Math.round((delivered() / deliveryMs) * 1000);
-    return {
-      events: keys.length * expected,
-      keys: keys.length,
-      importMs: imported - start,
-      deliveryMs,
-      eventsPerSecond,
-      perKey: Math.round(eventsPerSecond / keys.length),
-      delivered: delivered(),
-    } satisfies Delivery;
-  });
+    { concurrency: 6 },
+  );
+  const imported = yield* Clock.currentTimeMillis;
+  const have = new Map<string, number>();
+  const read = Effect.suspend(() =>
+    Effect.forEach(
+      keys.filter((key) => (have.get(key) ?? 0) < expected),
+      (key) =>
+        Effect.map(get<{ readonly count: number }>(base, `/count/${key}?shape=${shape}`), (got) =>
+          have.set(key, got.count),
+        ),
+      { concurrency: 6, discard: true },
+    ),
+  );
+  const delivered = () => keys.reduce((sum, key) => sum + (have.get(key) ?? 0), 0);
+  yield* read.pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced(`${POLL_MS} millis`),
+      until: () => delivered() === keys.length * expected,
+      times: Math.ceil(budget / POLL_MS),
+    }),
+  );
+  const deliveryMs = Math.max((yield* Clock.currentTimeMillis) - start, 1);
+  const eventsPerSecond = Math.round((delivered() / deliveryMs) * 1000);
+  return {
+    events: keys.length * expected,
+    keys: keys.length,
+    importMs: imported - start,
+    deliveryMs,
+    eventsPerSecond,
+    perKey: Math.round(eventsPerSecond / keys.length),
+    delivered: delivered(),
+  } satisfies Delivery;
+});
 
 /** The cases: a shape, how many instances it imports into, and what the case says. */
 const CASES: ReadonlyArray<{

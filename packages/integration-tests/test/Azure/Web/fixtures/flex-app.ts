@@ -33,8 +33,7 @@ export const flexConnectionString = (resourceGroupName: string, accountName: str
       resourceGroupName,
       accountName,
     });
-    const key = keys?.[0]?.value as string | Redacted.Redacted<string>;
-    const value = Redacted.isRedacted(key) ? Redacted.value(key) : key;
+    const value = keys?.[0]?.value?.pipe(Redacted.value);
     return `DefaultEndpointsProtocol=https;AccountName=${accountName};AccountKey=${value};EndpointSuffix=core.windows.net`;
   });
 

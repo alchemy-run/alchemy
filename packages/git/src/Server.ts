@@ -41,7 +41,6 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { GitApi, InternalApi, RepoCreated } from "./Api.ts";
 import { BlobStore, type BlobStoreError } from "./BlobStore.ts";
-import { StoreError } from "./Protocol/Store.ts";
 import { Engine, EngineLive } from "./Engine.ts";
 import { gitHubCompatRoutes } from "./GitHubCompat.ts";
 import {
@@ -51,16 +50,16 @@ import {
   HASHER_BINDING,
   InternalSecret,
 } from "./Hasher/Hasher.ts";
-import { decodeDeltaBatch, encodeDeltaResults } from "./Hasher/Protocol.ts";
 import * as ReceivePackHttp from "./Http/ReceivePack.ts";
 import { bundleCovers, type BundleInfo } from "./Jobs/Bundle.ts";
 import { buildDeltaBundle, type BundlePlan } from "./Jobs/DeltaBundle.ts";
 import { Operations } from "./Operations.ts";
 import { concatBytes, makeSha1, utf8Decode } from "./Protocol/ObjectCodec.ts";
 import { packHeader } from "./Protocol/PackWriter.ts";
-import { hashBounds, resolveDeltas, scanPart } from "./Protocol/PartialScan.ts";
+import { hashBounds, scanPart } from "./Protocol/PartialScan.ts";
 import { decodePktLines, flushPkt, pktText } from "./Protocol/Pkt.ts";
 import { progressMessage, pumpPackBody, wrapSideband } from "./Protocol/Sideband.ts";
+import { StoreError } from "./Protocol/Store.ts";
 import {
   buildAdvertisement,
   BUNDLE_COUNT_HEADER,
@@ -79,7 +78,9 @@ import { decodeHeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { headKey } from "./Store/Keys.ts";
 
 /** A response body as a web stream, whatever shape the DO stub handed back. */
-const bodyStreamOf = (response: HttpServerResponse.HttpServerResponse): ReadableStream<Uint8Array> => {
+const bodyStreamOf = (
+  response: HttpServerResponse.HttpServerResponse,
+): ReadableStream<Uint8Array> => {
   const body = response.body as
     | { readonly _tag: "Raw"; readonly body: unknown }
     | { readonly _tag: "Uint8Array"; readonly body: Uint8Array }
@@ -93,7 +94,8 @@ const bodyStreamOf = (response: HttpServerResponse.HttpServerResponse): Readable
       break;
     }
     case "Uint8Array":
-      return new Response((body as { readonly body: Uint8Array }).body as unknown as BodyInit).body!;
+      return new Response((body as { readonly body: Uint8Array }).body as unknown as BodyInit)
+        .body!;
     case "Stream":
       return Stream.toReadableStream(
         (body as { readonly stream: Stream.Stream<Uint8Array, unknown> }).stream,
@@ -112,7 +114,11 @@ const splicePack = (
   count: number,
   parts: ReadonlyArray<ReadableStream<Uint8Array>>,
 ): ReadableStream<Uint8Array> => {
-  const { readable, writable } = new IdentityTransformStream();
+  // A JS TransformStream, not an IdentityTransformStream: without side-band
+  // `pumpPackBody` pipes this into its own IdentityTransformStream, and a
+  // pipe between two of them never started (workerd canceled the request
+  // as hung on the first write).
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   void (async () => {
     const writer = writable.getWriter();
     const sha = makeSha1();
@@ -377,22 +383,24 @@ const makeCore = Effect.gen(function* () {
       yield* Effect.promise(() => options.increment.cancel().catch(() => {}));
       return undefined;
     }
-    const entries =
-      object.success.readable ?? Stream.toReadableStream(object.success.stream);
+    const entries = object.success.readable ?? Stream.toReadableStream(object.success.stream);
     const total = options.objectCount + options.extra;
     const pack = splicePack(total, [entries, options.increment]);
     const nak = pktText("NAK");
     const prefix = options.sideband
       ? concatBytes([nak, progressMessage(`Enumerating objects: ${total}, done.`)])
       : nak;
-    return HttpServerResponse.raw(pumpPackBody({ prefix, source: pack, sideband: options.sideband }), {
-      contentType: "application/x-git-upload-pack-result",
-      headers: {
-        "cache-control": "no-cache",
-        "x-git-served-by": "do-bundle:splice",
-        [BUNDLE_HASH_HEADER]: options.refsHash,
+    return HttpServerResponse.raw(
+      pumpPackBody({ prefix, source: pack, sideband: options.sideband }),
+      {
+        contentType: "application/x-git-upload-pack-result",
+        headers: {
+          "cache-control": "no-cache",
+          "x-git-served-by": "do-bundle:splice",
+          [BUNDLE_HASH_HEADER]: options.refsHash,
+        },
       },
-    });
+    );
   });
 
   /**
@@ -528,7 +536,8 @@ const makeCore = Effect.gen(function* () {
         increment: bodyStreamOf(response),
         sideband: response.headers[BUNDLE_SIDEBAND_HEADER] === "1",
       });
-      if (served === undefined) yield* Effect.logWarning(`bundle ${bundleKeyHeader} missing for a splice`);
+      if (served === undefined)
+        yield* Effect.logWarning(`bundle ${bundleKeyHeader} missing for a splice`);
       return served ?? internalError;
     }
     const served = yield* serveBundle({
@@ -570,6 +579,11 @@ const makeCore = Effect.gen(function* () {
         Effect.catchTag("PushDenied", (error) =>
           Effect.succeed(ReceivePackHttp.reject(push, error.reason)),
         ),
+        Effect.catchTags({
+          StoreError: (error) => Effect.succeed(ReceivePackHttp.unpackFailure(push, error.reason)),
+          PackIngestError: (error) =>
+            Effect.succeed(ReceivePackHttp.unpackFailure(push, error.reason)),
+        }),
       );
     }),
   ).pipe(
@@ -581,7 +595,6 @@ const makeCore = Effect.gen(function* () {
           ReceivePackHttp.failure(error.reason),
         ),
       WireProtocolError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
-      PackIngestError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
     }),
   );
 
@@ -690,7 +703,7 @@ const makeCore = Effect.gen(function* () {
     }
     const plan = (yield* request.json) as unknown as BundlePlan;
     const stub = repos.getByName(plan.repoId);
-    const started = Date.now();
+    const started = yield* Clock.currentTimeMillis;
     const built = yield* Effect.result(
       buildDeltaBundle(plan, {
         blobs: workerBlobs,
@@ -711,7 +724,9 @@ const makeCore = Effect.gen(function* () {
               return out;
             }),
             Effect.mapError((error) =>
-              StoreError.make({ reason: `rows: ${"reason" in error ? String(error.reason) : String(error)}` }),
+              StoreError.make({
+                reason: `rows: ${"reason" in error ? String(error.reason) : String(error)}`,
+              }),
             ),
           ),
       }),
@@ -721,7 +736,7 @@ const makeCore = Effect.gen(function* () {
       return HttpServerResponse.text(built.failure.reason, { status: 500 });
     }
     yield* Effect.logInfo(
-      `delta bundle ${plan.key}: ${built.success.stats.objects} objects, ${built.success.stats.deltas} deltas, ${built.success.stats.bytes} bytes in ${Date.now() - started} ms`,
+      `delta bundle ${plan.key}: ${built.success.stats.objects} objects, ${built.success.stats.deltas} deltas, ${built.success.stats.bytes} bytes in ${(yield* Clock.currentTimeMillis) - started} ms`,
     );
     return HttpServerResponse.jsonUnsafe(built.success.info);
   });
@@ -744,21 +759,6 @@ const makeCore = Effect.gen(function* () {
     const t0 = yield* Clock.currentTimeMillis;
     const body = new Uint8Array(yield* request.arrayBuffer);
     const tBody = yield* Clock.currentTimeMillis;
-    if (query.get("mode") === "deltas") {
-      const { bases, jobs } = decodeDeltaBatch(body);
-      const resolved = yield* resolveDeltas(bases, jobs, {
-        maxObjectSize,
-      }).pipe(Effect.result);
-      if (Result.isFailure(resolved)) {
-        return HttpServerResponse.text(
-          `${resolved.failure._tag}: ${"reason" in resolved.failure ? resolved.failure.reason : ""}`,
-          { status: 422 },
-        );
-      }
-      return HttpServerResponse.uint8Array(frame(encodeDeltaResults(resolved.success)), {
-        contentType: "application/octet-stream",
-      });
-    }
     // A requested spill part uploads concurrently with the scan (DESIGN
     // §22.10): this isolate is the writer of the part it verifies.
     const key = query.get("key");

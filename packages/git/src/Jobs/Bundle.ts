@@ -186,7 +186,9 @@ export const runBundleJob = (
   });
 
 /** The sorted 20-byte oids of a bundle's entries (its `.oids` object). */
-export const encodeBundleMembers = (entries: ReadonlyArray<{ readonly oid: string }>): Uint8Array => {
+export const encodeBundleMembers = (
+  entries: ReadonlyArray<{ readonly oid: string }>,
+): Uint8Array => {
   const hex = entries.map((entry) => entry.oid).sort();
   const out = new Uint8Array(hex.length * 20);
   for (let i = 0; i < hex.length; i++) {

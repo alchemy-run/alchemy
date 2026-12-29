@@ -11,6 +11,7 @@ const INFERENCE_PROFILE_GEO_PREFIXES = new Set([
   "apac",
   "jp",
   "au",
+  "in",
   "global",
 ]);
 

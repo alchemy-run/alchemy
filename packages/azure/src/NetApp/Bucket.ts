@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -257,10 +258,7 @@ const toServer = (
     ? undefined
     : {
         fqdn: server.fqdn,
-        certificateObject:
-          withCertificate && server.certificateObject
-            ? Redacted.value(server.certificateObject)
-            : undefined,
+        certificateObject: withCertificate ? server.certificateObject : undefined,
         onCertificateConflictAction: withCertificate
           ? (server.onCertificateConflictAction ?? "Update")
           : undefined,
@@ -276,7 +274,8 @@ export const BucketProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         news.account.toLowerCase() !== output.account.toLowerCase() ||

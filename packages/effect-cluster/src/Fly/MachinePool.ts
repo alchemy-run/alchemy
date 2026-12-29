@@ -78,6 +78,6 @@ export const MachinePool = (id: string, options: MachinePoolOptions = {}) =>
             ...env,
             CLUSTER_LISTEN_HOST: "::",
           })),
-        ) as unknown as Record<string, string>,
+        ),
       }).pipe(Effect.asVoid),
   });

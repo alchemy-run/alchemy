@@ -149,7 +149,7 @@ export const RuleProvider = () =>
       // account-wide rule list. Enumerate every site (paginated), collect
       // their ruleset ids, then fan out the per-ruleset rule list and
       // flatten — the same listRules read path each rule's `read` uses.
-      const sites = yield* rum.listSiteInfos.pages({ accountId }).pipe(
+      const sites = yield* rum.listSiteInfo.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) => Array.from(chunk).flatMap((page) => page.result ?? [])),
       );

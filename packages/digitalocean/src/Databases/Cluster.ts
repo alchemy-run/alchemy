@@ -18,7 +18,6 @@ import {
   withoutAlchemyTags,
 } from "../internal/ownership.ts";
 import { pollUntil, type PollBudget } from "../internal/poll.ts";
-import { toRedactedOrUndefined } from "../internal/redacted.ts";
 import {
   alchemyTagsFor,
   deleteTagsIfUnused,
@@ -257,11 +256,11 @@ export const toClusterAttrs = (
   host: cluster.connection.host,
   port: cluster.connection.port,
   user: cluster.connection.user,
-  password: toRedactedOrUndefined(cluster.connection.password),
+  password: cluster.connection.password,
   database: cluster.connection.database,
-  uri: toRedactedOrUndefined(cluster.connection.uri),
+  uri: cluster.connection.uri,
   privateHost: cluster.private_connection?.host,
-  privateUri: toRedactedOrUndefined(cluster.private_connection?.uri),
+  privateUri: cluster.private_connection?.uri,
   vpcUuid: cluster.private_network_uuid || undefined,
   tags: withoutAlchemyTags(cluster.tags ?? []),
   createdAt: cluster.created_at,

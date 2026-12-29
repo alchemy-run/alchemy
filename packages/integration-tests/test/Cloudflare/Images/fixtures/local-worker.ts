@@ -1,6 +1,6 @@
 // Async (non-Effect) Worker that drives an Images binding the way real users
-// do — `info(...)` and `input(...).transform(...).output(...)` over the
-// request body. Used by Images.local.test.ts both against the local
+// do — `info(...)`, `input(...).transform(...).output(...)` and
+// `hosted.upload(...)` over the request body. Used by Images.local.test.ts both against the local
 // Sharp-backed simulator and (piped through `Alchemy.remote()`) against the real
 // Images service via the remote-bindings proxy.
 import type * as cf from "@cloudflare/workers-types";
@@ -18,6 +18,13 @@ export default {
           request.body as unknown as cf.ReadableStream<Uint8Array>,
         );
         return Response.json(info);
+      }
+      if (url.pathname === "/upload") {
+        // Hosted upload: the result's variant URLs are delivery URLs
+        const image = await env.IMAGES.hosted.upload(await request.arrayBuffer(), {
+          id: url.searchParams.get("id") ?? undefined,
+        });
+        return Response.json(image);
       }
       if (url.pathname === "/transform") {
         let transformer = env.IMAGES.input(

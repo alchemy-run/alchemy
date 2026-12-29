@@ -6,6 +6,7 @@ import * as toolboxProcess from "@distilled.cloud/daytona/process";
 import * as sandboxes from "@distilled.cloud/daytona/sandbox";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Daytona.providers() });
@@ -260,7 +261,7 @@ test.provider(
           Effect.gen(function* () {
             const cache = yield* Daytona.Volume("Cache", {});
             const token = yield* Daytona.Secret("Token", {
-              value: "not-a-token",
+              value: Redacted.make("not-a-token"),
               hosts: [options.secretHost],
             });
             const box = yield* Daytona.Sandbox("Mounted", {
@@ -329,7 +330,10 @@ test.provider(
       const value = "sk-alchemy-not-a-real-key-0000000000000000-zq7w";
       const out = yield* stack.deploy(
         Effect.gen(function* () {
-          const token = yield* Daytona.Secret("Token", { value, hosts: ["api.openai.com"] });
+          const token = yield* Daytona.Secret("Token", {
+            value: Redacted.make(value),
+            hosts: ["api.openai.com"],
+          });
           const box = yield* Daytona.Sandbox("Proxied", { secrets: { API_TOKEN: token } });
           return { token, box };
         }),

@@ -7,6 +7,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import CronTestWorker, { ProvidedServiceCron } from "./fixtures/cron/cron-worker.ts";
+import ShapeCronWorkerLive, { ShapeCronWorker } from "./fixtures/cron/shape-worker.ts";
 
 // `dev: true` runs local providers behind the RPC sidecar proxy by default,
 // matching the process topology of the real `alchemy dev` command.
@@ -109,6 +110,69 @@ test.provider(
       const providedTime = scheduledTime + 1;
       yield* fire(ProvidedServiceCron, providedTime);
       expect(yield* recordedTimes("provided")).toContain(providedTime);
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"],
+    timeout: 180_000,
+  },
+);
+
+/**
+ * A Worker that returns `scheduled` next to `fetch` (and attaches the
+ * schedule with the `crons` prop) runs it on each fire, and `scheduled` is
+ * not an RPC method on the Worker's binding (#414).
+ */
+test.provider(
+  "local worker fires the scheduled() returned on its shape",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const worker = yield* ShapeCronWorker.pipe(Effect.provide(ShapeCronWorkerLive));
+          return { worker };
+        }),
+      );
+      expect(deployed.worker.url).toMatch(/^http:\/\/localhost:\d+$/);
+      expect(deployed.worker.crons).toEqual(["* * * * *"]);
+
+      const url = deployed.worker.url;
+      const client = yield* HttpClient.HttpClient;
+
+      yield* Effect.gen(function* () {
+        const res = yield* client.post(`${url}/reset`);
+        if (res.status !== 200) {
+          return yield* Effect.fail(new WorkerNotReady({ status: res.status }));
+        }
+      }).pipe(Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 10 }));
+
+      const scheduledTime = Date.now();
+      const trigger = yield* client.post(
+        `${url}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent("* * * * *")}&time=${scheduledTime}`,
+      );
+      expect(trigger.status).toBe(200);
+
+      const times = yield* Effect.gen(function* () {
+        const res = yield* client.get(`${url}/times`);
+        if (res.status !== 200) return [];
+        const body = (yield* res.json) as { times?: unknown };
+        return Array.isArray(body.times) ? body.times : [];
+      }).pipe(
+        Effect.catch(() => Effect.succeed([] as unknown[])),
+        Effect.repeat({
+          schedule: Schedule.spaced("500 millis"),
+          until: (times): boolean => times.length > 0,
+          times: 10,
+        }),
+      );
+      expect(times).toContain(scheduledTime);
+
+      const rpc = yield* client.get(`${url}/rpc`);
+      expect(rpc.status).toBe(200);
+      expect(yield* rpc.json).toEqual({ greeting: "hello cron", scheduled: "undefined" });
 
       yield* stack.destroy();
     }).pipe(logLevel),

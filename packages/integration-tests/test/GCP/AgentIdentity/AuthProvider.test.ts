@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as agentidentity from "@distilled.cloud/gcp/agentidentity_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -87,7 +88,7 @@ test.provider.skipIf(!entitled)(
             labels: { env: "test" },
             allowedScopes: ["https://www.googleapis.com/auth/cloud-platform"],
             authProviderTypeParams: {
-              apiKey: { apiKey: "alchemy-test-api-key" },
+              apiKey: { apiKey: Redacted.make("alchemy-test-api-key") },
             },
           });
         }),
@@ -128,7 +129,7 @@ test.provider.skipIf(!entitled)(
               "https://www.googleapis.com/auth/userinfo.email",
             ],
             authProviderTypeParams: {
-              apiKey: { apiKey: "alchemy-test-api-key" },
+              apiKey: { apiKey: Redacted.make("alchemy-test-api-key") },
             },
           });
         }),

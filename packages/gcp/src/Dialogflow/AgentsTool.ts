@@ -3,6 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -14,7 +15,6 @@ import {
   encodeOwnership,
   encodeOwnershipLine,
   expandAgent,
-  fingerprint,
   hasOwnershipMarker,
   internalLabels,
   lastSegment,
@@ -345,10 +345,12 @@ export const AgentsToolProvider = () =>
       const displayChanged = (current.displayName ?? "") !== displayName;
       const descriptionChanged = (current.description ?? "") !== description;
       const functionChanged =
-        fingerprint(functionSpecOf(current.functionSpec)) !== fingerprint(body.functionSpec);
-      const openApiChanged = fingerprint(current.openApiSpec) !== fingerprint(body.openApiSpec);
+        stablePrunedJson(functionSpecOf(current.functionSpec)) !==
+        stablePrunedJson(body.functionSpec);
+      const openApiChanged =
+        stablePrunedJson(current.openApiSpec) !== stablePrunedJson(body.openApiSpec);
       const dataStoreChanged =
-        fingerprint(current.dataStoreSpec) !== fingerprint(body.dataStoreSpec);
+        stablePrunedJson(current.dataStoreSpec) !== stablePrunedJson(body.dataStoreSpec);
 
       if (
         displayChanged ||

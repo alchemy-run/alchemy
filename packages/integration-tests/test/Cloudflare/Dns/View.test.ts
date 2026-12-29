@@ -54,7 +54,7 @@ test.provider.skipIf(internalDnsEntitled)(
       // The testing account lacks the Internal DNS entitlement — the
       // distilled call must fail with the typed tag (code 1029).
       const error = yield* retryForbidden(
-        dns.createSettingAccountView({
+        dns.createView({
           accountId,
           name: testName("alchemy-dns-view-test"),
           zones: [zoneId],
@@ -136,9 +136,7 @@ test.provider.skipIf(!internalDnsEntitled)(
       expect(created.zones).toEqual([zoneId]);
 
       // Out-of-band verify via the SDK.
-      const live = yield* retryForbidden(
-        dns.getSettingAccountView({ accountId, viewId: created.viewId }),
-      );
+      const live = yield* retryForbidden(dns.getView({ accountId, viewId: created.viewId }));
       expect(live.name).toEqual(testName("alchemy-dns-view-test"));
 
       // Rename in place — same physical view.
@@ -154,9 +152,9 @@ test.provider.skipIf(!internalDnsEntitled)(
       yield* stack.destroy();
 
       // A deleted view surfaces as the typed `ViewNotFound` (code 1015).
-      const gone = yield* retryForbidden(
-        dns.getSettingAccountView({ accountId, viewId: created.viewId }),
-      ).pipe(Effect.flip);
+      const gone = yield* retryForbidden(dns.getView({ accountId, viewId: created.viewId })).pipe(
+        Effect.flip,
+      );
       expect(gone._tag).toEqual("ViewNotFound");
 
       // Re-running destroy is idempotent.

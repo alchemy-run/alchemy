@@ -4,6 +4,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -18,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createStorageChildName } from "./StorageOwnership.ts";
@@ -79,7 +81,7 @@ export interface BlobAccessPointConfigurationProps {
    */
   tlsVerification?: "Perform" | "Skip";
   /** S3 access key ID used to sign requests to the data store. */
-  accessKeyId: string;
+  accessKeyId: Redacted.Redacted<string>;
   /** S3 secret access key. Azure never returns it; Alchemy tracks a fingerprint. */
   secretAccessKey: Redacted.Redacted<string>;
   /**
@@ -137,7 +139,7 @@ export interface BlobAccessPointConfiguration extends Resource<
     /** Name of the private endpoint Azure created (Private Link only). */
     privateEndpointName: string | undefined;
     /** S3 access key ID. */
-    accessKeyId: string | undefined;
+    accessKeyId: Redacted.Redacted<string> | undefined;
     /** Signing region. */
     signingRegion: string | undefined;
     /** Signing host override. */
@@ -249,9 +251,6 @@ const sourceOf = (properties: storage.BlobAccessPointConfigurationProperties) =>
   "sourceType" in properties.source ? properties.source : undefined;
 
 /** The plain value of a member the SDK may return as `Redacted`. */
-const plain = (value: string | Redacted.Redacted<string> | undefined) =>
-  value !== undefined && Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const toAttrs = (
   resourceGroup: string,
   storageAccount: string,
@@ -279,7 +278,7 @@ const toAttrs = (
       connection && "privateEndpointName" in connection
         ? connection.privateEndpointName
         : undefined,
-    accessKeyId: plain(source?.auth.accessKeyId),
+    accessKeyId: source?.auth.accessKeyId,
     signingRegion: source?.auth.signingRegion,
     hostOverride: source?.auth.hostOverride,
     lastConnectionTestStatus: p.lastConnectionTestStatus,
@@ -305,7 +304,8 @@ export const BlobAccessPointConfigurationProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       const connectionType = news.privateLink === undefined ? "Endpoint" : "PrivateLink";
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
@@ -410,7 +410,7 @@ export const BlobAccessPointConfigurationProvider = () =>
         const observedAuth = observedSource?.auth;
         const sourceDrift =
           (observedSource?.connection.tlsVerification ?? "Perform") !== tlsVerification ||
-          plain(observedAuth?.accessKeyId) !== news.accessKeyId ||
+          !sameValue(observedAuth?.accessKeyId, news.accessKeyId) ||
           (news.signingRegion !== undefined &&
             observedAuth?.signingRegion !== news.signingRegion) ||
           (news.hostOverride !== undefined && observedAuth?.hostOverride !== news.hostOverride) ||

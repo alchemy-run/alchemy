@@ -117,11 +117,11 @@ export const benchProgram = Effect.gen(function* () {
         // S3 refuses a body of unknown length, so the object is sent whole.
         put: put({ Key: "bench.bin", Body: new Uint8Array(SIZE).fill(7) }).pipe(Effect.as(SIZE)),
         get: Effect.flatMap(get({ Key: "bench.bin" }), (object) => count(object.Body!)),
-        presigned: Effect.flatMap(presign({ key: "bench.bin" }), (signed) =>
-          client.get(signed).pipe(Effect.flatMap((response) => count(response.stream))),
+        presigned: Effect.flatMap(presign({ Key: "bench.bin" }), (signed) =>
+          client.get(signed.url).pipe(Effect.flatMap((response) => count(response.stream))),
         ),
         proxied: Effect.gen(function* () {
-          const signed = new URL(yield* presign({ key: "bench.bin" }));
+          const signed = new URL((yield* presign({ Key: "bench.bin" })).url);
           const origin = yield* remote.origin;
           const response = yield* client.execute(
             HttpClientRequest.get(`${origin.url}${signed.pathname}${signed.search}`).pipe(
@@ -131,11 +131,11 @@ export const benchProgram = Effect.gen(function* () {
           return yield* count(response.stream);
         }),
         // Uploads that skip the binding: straight to S3, and through the proxy.
-        "presigned-put": Effect.flatMap(presignPut({ key: "upload.bin" }), (signed) =>
-          upload(client, signed, {}),
+        "presigned-put": Effect.flatMap(presignPut({ Key: "upload.bin" }), (signed) =>
+          upload(client, signed.url, signed.headers),
         ),
         "proxied-put": Effect.gen(function* () {
-          const signed = new URL(yield* presignPut({ key: "upload.bin" }));
+          const signed = new URL((yield* presignPut({ Key: "upload.bin" })).url);
           const origin = yield* remote.origin;
           return yield* upload(
             client,

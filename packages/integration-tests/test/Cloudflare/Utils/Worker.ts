@@ -26,7 +26,7 @@ export const expectWorkersDevSubdomain = Effect.fn(function* (
   accountId: string,
   expected: boolean,
 ) {
-  const final = yield* workers.getScriptSubdomain({ accountId, scriptName: workerName }).pipe(
+  const final = yield* workers.getLegacyScriptSubdomain({ accountId, scriptName: workerName }).pipe(
     Effect.flatMap((s) =>
       s.enabled === expected
         ? Effect.succeed(s)
@@ -52,7 +52,7 @@ export const expectWorkersDevPreviews = Effect.fn(function* (
   accountId: string,
   expected: { enabled: boolean; previewsEnabled: boolean },
 ) {
-  const final = yield* workers.getScriptSubdomain({ accountId, scriptName: workerName }).pipe(
+  const final = yield* workers.getLegacyScriptSubdomain({ accountId, scriptName: workerName }).pipe(
     Effect.flatMap((s) =>
       s.enabled === expected.enabled && s.previewsEnabled === expected.previewsEnabled
         ? Effect.succeed(s)
@@ -75,7 +75,7 @@ export const findWorker = Effect.fn(function* (workerName: string, accountId: st
     accountId,
     name: workerName,
   });
-  return matches.find((worker) => worker.scriptName === workerName);
+  return matches.result.find((worker) => worker.scriptName === workerName);
 });
 
 /**
@@ -84,7 +84,7 @@ export const findWorker = Effect.fn(function* (workerName: string, accountId: st
  * tags without round-tripping through `searchScript`.
  */
 export const getWorkerTags = Effect.fn(function* (workerName: string, accountId: string) {
-  const settings = yield* workers.getScriptScriptAndVersionSetting({
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({
     accountId,
     scriptName: workerName,
   });
@@ -97,7 +97,7 @@ export const getWorkerTags = Effect.fn(function* (workerName: string, accountId:
  * workers.dev subdomain.
  */
 export const expectWorkerExists = Effect.fn(function* (workerName: string, accountId: string) {
-  const settings = yield* workers.getScriptScriptAndVersionSetting({
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({
     accountId,
     scriptName: workerName,
   });
@@ -113,7 +113,7 @@ export const waitForWorkerToBeDeleted = Effect.fn(function* (
   workerName: string,
   accountId: string,
 ) {
-  yield* workers.getScript({ accountId, scriptName: workerName }).pipe(
+  yield* workers.getLegacyScript({ accountId, scriptName: workerName }).pipe(
     Effect.flatMap(() => Effect.fail(new WorkerStillExists())),
     Effect.retry({
       while: (e): e is WorkerStillExists => e instanceof WorkerStillExists,

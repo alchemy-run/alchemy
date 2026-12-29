@@ -122,6 +122,31 @@ export const mergeKitOptions = (
   }
 };
 
+/**
+ * The Vite plugins an adapter declares on `adapter.vite.plugins` (kit >= 3.0:
+ * an array, or `{ pre, post }`). Kit collects them when `sveltekit()` is
+ * called, so an adapter injected into a project's own config afterwards
+ * needs them added to the inline config instead. The function form of
+ * `adapter.vite` is resolved by kit's config validation, which has already
+ * run by then, so it is not supported here.
+ */
+export const adapterVitePlugins = (adapter: Adapter): Array<ViteModule.Plugin> => {
+  const vite = (adapter as { vite?: unknown }).vite;
+  if (!isPlainObject(vite)) {
+    return [];
+  }
+  const plugins = vite["plugins"];
+  if (Array.isArray(plugins)) {
+    return plugins as Array<ViteModule.Plugin>;
+  }
+  if (isPlainObject(plugins)) {
+    const pre = Array.isArray(plugins["pre"]) ? plugins["pre"] : [];
+    const post = Array.isArray(plugins["post"]) ? plugins["post"] : [];
+    return [...pre, ...post] as Array<ViteModule.Plugin>;
+  }
+  return [];
+};
+
 export interface SvelteKitConfigPluginOptions {
   /** The deploy target's adapter — always wins over a user-declared adapter. */
   readonly adapter: Adapter;

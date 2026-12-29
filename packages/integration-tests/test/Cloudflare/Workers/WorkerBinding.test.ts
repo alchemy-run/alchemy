@@ -36,7 +36,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
       const { accountId } = yield* yield* CloudflareEnvironment;
       for (const url of urls) {
         const deleted = yield* workers
-          .getScript({
+          .getLegacyScript({
             accountId,
             scriptName: new URL(url).hostname.split(".")[0]!,
           })
@@ -225,7 +225,7 @@ test.provider(
       // `bindWorker(Self)` resolves through workerd's `ctx.exports.default`
       // loopback, so the upload carries no service binding naming the
       // Worker's own script.
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: selfWorkerName,
       });
@@ -286,7 +286,7 @@ test.provider(
 
       const { accountId } = yield* yield* CloudflareEnvironment;
       for (const scriptName of deployed.workerNames) {
-        const gone = yield* workers.getScript({ accountId, scriptName }).pipe(
+        const gone = yield* workers.getLegacyScript({ accountId, scriptName }).pipe(
           Effect.as(false),
           Effect.catchTag("WorkerNotFound", () => Effect.succeed(true)),
           Effect.repeat({

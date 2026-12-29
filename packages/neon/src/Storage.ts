@@ -1,6 +1,6 @@
 import * as Credentials from "@distilled.cloud/aws/Credentials";
 import * as Endpoint from "@distilled.cloud/aws/Endpoint";
-import { presignS3Url } from "@distilled.cloud/aws/Presign";
+import * as Presign from "@distilled.cloud/aws/Presign";
 import * as Region from "@distilled.cloud/aws/Region";
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Data from "effect/Data";
@@ -52,6 +52,31 @@ export type StoragePutOptions = Pick<
   | "ContentLanguage"
   | "Metadata"
 >;
+
+/**
+ * Fields of S3's `GetObject` input a presigned download signs, besides the
+ * key, plus `expiresIn`. Query fields (`VersionId`, the `Response*`
+ * overrides) go into the URL; header fields (`Range`, ...) come back in
+ * `headers`, which the downloader must send as they are.
+ */
+export type StoragePresignGetOptions = Omit<
+  Presign.PresignInput<S3.GetObjectRequest>,
+  "Bucket" | "Key"
+>;
+
+/**
+ * Fields of S3's `PutObject` input a presigned upload signs, besides the
+ * key, plus `expiresIn`. `x-amz-*` fields (`Metadata`, ...) go into the URL;
+ * the others (`ContentType`, `ContentLength`, `IfNoneMatch`, ...) come back
+ * in `headers`, which the uploader must send as they are.
+ */
+export type StoragePresignPutOptions = Omit<
+  Presign.PresignInput<S3.PutObjectRequest>,
+  "Bucket" | "Key"
+>;
+
+const presignGetObject = Presign.presignOperation(S3.getObject);
+const presignPutObject = Presign.presignOperation(S3.putObject);
 
 /** Construct clients once; no connections or disposable resources are retained. */
 export const makeStorageClient = Effect.fn(function* (config: StorageConfig, bucket: string) {
@@ -154,11 +179,10 @@ export const makeStorageClient = Effect.fn(function* (config: StorageConfig, buc
           PartNumberMarker: partNumberMarker,
         }),
       ),
-    presign: (
-      key: string,
-      method: "GET" | "PUT",
-      options: { expiresIn?: number; contentType?: string } = {},
-    ) => provide(presignS3Url({ bucket, key, method, ...options })),
+    presignGet: (key: string, options: StoragePresignGetOptions = {}) =>
+      provide(presignGetObject({ ...options, Bucket: bucket, Key: key })),
+    presignPut: (key: string, options: StoragePresignPutOptions = {}) =>
+      provide(presignPutObject({ ...options, Bucket: bucket, Key: key })),
     getTags: () =>
       provide(S3.getBucketTagging({ Bucket: bucket })).pipe(
         Effect.catchTag("NoSuchTagSet", () =>

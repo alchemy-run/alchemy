@@ -51,10 +51,12 @@ const readSandboxDomains = Query.fn((environmentId: string, id: string) =>
   ),
 );
 
-const createSandbox = Query.fn((input: { environmentId: string; idleTimeoutMinutes: number }) => {
-  const sandbox = RailwayApi.sandboxCreate({ input });
-  return { environmentId: sandbox.environmentId, id: sandbox.id };
-});
+const createSandbox = Query.fn(
+  (input: { environmentId: string; destroyAfterIdleMinutes: number }) => {
+    const sandbox = RailwayApi.sandboxCreate({ input });
+    return { environmentId: sandbox.environmentId, id: sandbox.id };
+  },
+);
 
 const destroySandbox = Query.fn((environmentId: string, id: string) =>
   RailwayApi.sandboxDestroy({ environmentId, id }).pipe(
@@ -93,7 +95,10 @@ test.provider(
       );
 
       const result = yield* Effect.result(
-        createSandbox({ environmentId: created.environment.environmentId, idleTimeoutMinutes: 5 }),
+        createSandbox({
+          environmentId: created.environment.environmentId,
+          destroyAfterIdleMinutes: 5,
+        }),
       );
 
       if (Result.isSuccess(result)) {

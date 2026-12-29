@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as observability from "@distilled.cloud/cloudflare/observability";
 import { adopt } from "alchemy/AdoptPolicy";
 import type * as Plan from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
@@ -39,7 +39,7 @@ const NAME_LIST = testName("alchemy-obsdest-list");
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const listDestinations = (accountId: string) =>
-  workers.listObservabilityDestinations.items({ accountId }).pipe(
+  observability.listDestinations.items({ accountId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk)),
     Effect.retry({
@@ -60,8 +60,8 @@ const purgeByName = (accountId: string, name: string) =>
     Effect.flatMap(
       Effect.forEach((d) =>
         d.name === name
-          ? workers
-              .deleteObservabilityDestination({ accountId, slug: d.slug })
+          ? observability
+              .deleteDestination({ accountId, slug: d.slug })
               .pipe(Effect.catch(() => Effect.void))
           : Effect.void,
       ),

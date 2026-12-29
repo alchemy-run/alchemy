@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -28,7 +29,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   toIdentity,
   type ContainerAppsIdentity,
@@ -39,7 +39,7 @@ export interface SessionPoolSecret {
   /** Secret name. */
   name: string;
   /** Secret value. */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
 }
 
 export interface SessionPoolProps {
@@ -203,9 +203,9 @@ const toProperties = (props: SessionPoolProps): app.SessionPoolPropertiesInput =
   scaleConfiguration: props.scaleConfiguration,
   dynamicPoolConfiguration: props.dynamicPoolConfiguration,
   customContainerTemplate: props.customContainerTemplate,
-  secrets: props.secrets?.map((secret) => ({
-    name: secret.name,
-    value: reveal(secret.value),
+  secrets: props.secrets?.map((entry) => ({
+    name: entry.name,
+    value: entry.value,
   })),
   sessionNetworkConfiguration:
     props.sessionNetworkStatus === undefined ? undefined : { status: props.sessionNetworkStatus },
@@ -230,7 +230,9 @@ export const SessionPoolProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news))
+        return replaceOnMove(news, output, ["resourceGroup", "location"], { deleteFirst: true });
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         (news.name !== undefined && news.name !== output.sessionPoolName) ||

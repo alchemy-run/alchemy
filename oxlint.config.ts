@@ -12,10 +12,15 @@ export default defineConfig({
     "packages/alchemy/test/**",
     "packages/integration-tests/test/**",
     "packages/domain/test/**",
+    "packages/symbolic/test/**",
     "packages/alchemy-test/**",
     "examples/**",
     "demos/**",
     "**/fixtures/**",
+    // The library as the engine runs it: written in the engine's own dialect, with names
+    // the engine supplies. `cargo test` holds it to what the engine reads.
+    "crates/symbolic/prelude/**",
+    "crates/symbolic/ports/**",
     "**/*.test.ts",
   ],
   rules: {
@@ -107,6 +112,7 @@ export default defineConfig({
     "effecttsgo/prefer-typed-schema-decoder": "error",
     "effecttsgo/prefer-unsafe-constructor": "error",
     "effecttsgo/process-env-in-effect": "error",
+    "node/no-process-env": "error",
     "effecttsgo/promise-in-effect-success": "error",
     "effecttsgo/provide-layer-succeed-to-provide-service": "error",
     "effecttsgo/race-first-with-sleep-to-timeout": "error",
@@ -192,6 +198,22 @@ export default defineConfig({
       },
     },
     {
+      // Tooling, not library code: scripts, benchmarks, the CLI launcher, test
+      // configs and the website build read their environment directly.
+      files: [
+        "scripts/**",
+        "benchmark/**",
+        "stacks/**",
+        "test/**",
+        "website/**",
+        "packages/*/scripts/**",
+        "packages/*/bench/**",
+        "packages/*/bin/**",
+        "packages/*/vitest.config.ts",
+      ],
+      rules: { "node/no-process-env": "off" },
+    },
+    {
       // Type-erasure boundaries: runtime bridges (Durable Objects, RPC,
       // workflow engines, binding hosts, host bootstraps that load the user's
       // program) and dynamic handler registries move effects across untyped
@@ -238,6 +260,8 @@ export default defineConfig({
         "packages/opencode/src/**",
         "packages/pi/src/**",
         "packages/domain/src/**",
+        // The prover reads code whose errors it does not know: a model's failure is whatever the code fails with.
+        "packages/symbolic/src/**",
         // An object's stub: what a call fails with in transit is the platform's.
         "packages/alchemy/src/Workers/ObjectHost.ts",
         "packages/effect-cluster/src/**",
@@ -260,6 +284,7 @@ export default defineConfig({
       // still marks experimental. There is no stable client to use instead.
       files: [
         "packages/ai/src/McpServer.ts",
+        "packages/ai/src/internal/HostTools.ts",
         "packages/opencode/src/Harness.ts",
         "packages/pi/src/Harness.ts",
         "packages/pi/src/internal/mcp.ts",

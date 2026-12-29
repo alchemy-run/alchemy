@@ -5,9 +5,17 @@ export * from "./Environment.ts";
 export * as AWSBindings from "./AWSBindings.ts";
 export * from "./Providers.ts";
 export * from "./SandboxSigner.ts";
+export {
+  AwsSecretsError,
+  AwsSecretsProvider,
+  Secrets,
+  type AwsSecretsFailure,
+  type AwsSecretsOptions,
+} from "./SecretsProvider.ts";
 export * from "./StateStore/index.ts";
 
 export { Region } from "@distilled.cloud/aws/Region";
+export { region } from "./Region.ts";
 
 export * as AccessAnalyzer from "./AccessAnalyzer/index.ts";
 export * as Account from "./Account/index.ts";

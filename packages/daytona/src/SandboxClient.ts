@@ -8,6 +8,7 @@ import * as lsp from "@distilled.cloud/daytona/lsp";
 import * as port from "@distilled.cloud/daytona/port";
 import * as process from "@distilled.cloud/daytona/process";
 import type { DaytonaOpError } from "@distilled.cloud/daytona/Protocol";
+import * as Pty from "@distilled.cloud/daytona/Pty";
 import * as sandboxes from "@distilled.cloud/daytona/sandbox";
 import * as server from "@distilled.cloud/daytona/server";
 import * as system from "@distilled.cloud/daytona/system";
@@ -15,11 +16,14 @@ import * as telemetry from "@distilled.cloud/daytona/telemetry";
 import * as toolboxStreams from "@distilled.cloud/daytona/Toolbox";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
+import { shellArg } from "alchemy/Util/shell";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
@@ -80,7 +84,7 @@ export type DaytonaError =
   | process.SessionCommandNotFound
   | process.SessionInputNotReady
   | sandboxes.SandboxNotFound
-  | toolboxStreams.PtyError
+  | Pty.PtyError
   | toolboxStreams.ToolboxSocketError
   | HttpClientError.HttpClientError;
 
@@ -147,7 +151,7 @@ export interface PtyConnection extends Sandbox.PtyConnection<DaytonaError> {
   /** Kill the terminal's session. */
   readonly kill: Effect.Effect<void, DaytonaError, RuntimeContext>;
   /** Wait for the shell to exit. */
-  readonly exit: Effect.Effect<toolboxStreams.PtyExit, DaytonaError, RuntimeContext>;
+  readonly exit: Effect.Effect<Pty.PtyExit, DaytonaError, RuntimeContext>;
 }
 
 /** Terminals. */
@@ -172,20 +176,12 @@ export interface SandboxProcessStreams {
    * killed.
    */
   createPty(
-    request: toolboxStreams.CreatePtyRequest,
-  ): Effect.Effect<
-    toolboxStreams.PtyConnection,
-    toolboxStreams.PtyError,
-    RuntimeContext | Scope.Scope
-  >;
+    request: Pty.CreatePtyRequest,
+  ): Effect.Effect<Pty.PtyConnection["Service"], Pty.PtyError, RuntimeContext | Scope.Scope>;
   /** Connect to an existing terminal session. The connection closes with the scope. */
   connectPty(request: {
     readonly sessionId: string;
-  }): Effect.Effect<
-    toolboxStreams.PtyConnection,
-    toolboxStreams.PtyError,
-    RuntimeContext | Scope.Scope
-  >;
+  }): Effect.Effect<Pty.PtyConnection["Service"], Pty.PtyError, RuntimeContext | Scope.Scope>;
   /**
    * Follow a session command's output while it runs, as stdout and
    * stderr pieces. The stream ends when the command exits.
@@ -376,17 +372,17 @@ type Runner = <A, E, R>(
 /** Everything on a handle but its identity. */
 export type SandboxMethods = Omit<DaytonaSandbox, "sandboxId" | "name" | "toolboxProxyUrl">;
 
-/** POSIX single-quote one argument. */
-const quote = (arg: string) =>
-  /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
-
 /** A shell line for a command: a string as is, an argument vector quoted. */
 const shellLine = (command: Command) =>
-  typeof command === "string" ? command : command.map(quote).join(" ");
+  typeof command === "string" ? command : command.map(shellArg).join(" ");
 
 /** Run a shell line without quoting problems: pass it base64-encoded. */
 const viaShell = (line: string) =>
   Effect.sync(() => `sh -c "echo '${Buffer.from(line).toString("base64")}' | base64 -d | sh"`);
+
+/** Open a terminal's connection in the caller's scope. */
+const openPty = <E, R>(connection: Layer.Layer<Pty.PtyConnection, E, R>) =>
+  Effect.map(Layer.build(connection), Context.get(Pty.PtyConnection));
 
 /** A fresh session ID, from WebCrypto (every runtime a handle runs on has it). */
 const newSessionId = (prefix: string) =>
@@ -424,7 +420,7 @@ export const makeSandboxMethods = (
     );
   // Sockets dial with the runtime's global WebSocket (Workers, Node 22+, Bun, Deno).
   const socket = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    toolbox(Effect.provide(effect, Socket.layerWebSocketConstructorGlobal));
+    effect.pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), toolbox);
   const stream = <A, E, R>(body: Stream.Stream<A, E, R>) =>
     Effect.context<Credentials | HttpClient.HttpClient | Socket.WebSocketConstructor>().pipe(
       Effect.map((context) => Stream.provideContext(body, context)),
@@ -447,9 +443,13 @@ export const makeSandboxMethods = (
   const start = Effect.fn(function* (command: Command, options?: ExecOptions) {
     const sessionId = yield* newSessionId("alchemy");
     const env = Object.entries(options?.env ?? {})
-      .map(([key, value]) => `export ${key}=${quote(value)}`)
+      .map(([key, value]) => `export ${key}=${shellArg(value)}`)
       .join("; ");
-    const line = [env, options?.cwd ? `cd ${quote(options.cwd)}` : "", `exec ${shellLine(command)}`]
+    const line = [
+      env,
+      options?.cwd ? `cd ${shellArg(options.cwd)}` : "",
+      `exec ${shellLine(command)}`,
+    ]
       .filter(Boolean)
       .join("; ");
     yield* toolbox(process.createSession({ sessionId }));
@@ -457,7 +457,7 @@ export const makeSandboxMethods = (
     const begun = yield* toolbox(
       process.sessionExecuteCommand({
         sessionId,
-        command: `sh -c ${quote(line)}`,
+        command: `sh -c ${shellArg(line)}`,
         runAsync: true,
         suppressInputEcho: true,
       }),
@@ -513,7 +513,7 @@ export const makeSandboxMethods = (
   };
 
   /** The shared terminal shape over Daytona's connection. */
-  const terminal = (connection: toolboxStreams.PtyConnection): PtyConnection => ({
+  const terminal = (connection: Pty.PtyConnection["Service"]): PtyConnection => ({
     id: connection.sessionId,
     output: connection.output,
     write: connection.write,
@@ -525,18 +525,15 @@ export const makeSandboxMethods = (
   const pty: SandboxPty = {
     open: (options) =>
       Effect.flatMap(options?.id ? Effect.succeed(options.id) : newSessionId("alchemy-pty"), (id) =>
-        socket(
-          toolboxStreams.createPty({
-            id,
-            cols: options?.cols,
-            rows: options?.rows,
-            cwd: options?.cwd,
-            envs: options?.env,
-          }),
-        ).pipe(Effect.map(terminal)),
+        Pty.create({
+          id,
+          cols: options?.cols,
+          rows: options?.rows,
+          cwd: options?.cwd,
+          envs: options?.env,
+        }).pipe(openPty, socket, Effect.map(terminal)),
       ),
-    connect: (sessionId) =>
-      socket(toolboxStreams.connectPty({ sessionId })).pipe(Effect.map(terminal)),
+    connect: (sessionId) => Pty.connect({ sessionId }).pipe(openPty, socket, Effect.map(terminal)),
   };
 
   const getTcpPort = (port: number) =>
@@ -576,8 +573,8 @@ export const makeSandboxMethods = (
     ...scopeModule(pick(sandboxes, SANDBOX_OPERATIONS), fixed, run),
     process: {
       ...scopeModule(process, {}, toolbox),
-      createPty: (request) => socket(toolboxStreams.createPty(request)),
-      connectPty: (request) => socket(toolboxStreams.connectPty(request)),
+      createPty: (request) => Pty.create(request).pipe(openPty, socket),
+      connectPty: (request) => Pty.connect(request).pipe(openPty, socket),
       followSessionCommandLogs: (request) =>
         stream(toolboxStreams.followSessionCommandLogs(request)),
       followEntrypointLogs: () => stream(toolboxStreams.followEntrypointLogs()),

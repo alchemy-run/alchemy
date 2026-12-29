@@ -22,6 +22,16 @@ const pluginDist = NodePath.dirname(fileURLToPath(import.meta.resolve("@cloudfla
 
 const read = (file: string) => NodeFs.readFile(NodePath.join(pluginDist, file), "utf8");
 
+/**
+ * The plugin's own code, every chunk of it. From 2.1 the bundle is split into
+ * hash-named chunks (`cloudflare-environment-<hash>.mjs`, ...), so a constant
+ * is looked up across all of them rather than in `index.mjs`.
+ */
+const readPlugin = async () => {
+  const files = (await NodeFs.readdir(pluginDist)).filter((file) => file.endsWith(".mjs")).sort();
+  return (await Promise.all(files.map(read))).join("\n");
+};
+
 /** The string elements of the array literal assigned to `name`. */
 const arrayLiteral = (source: string, name: string): Array<string> => {
   const match = source.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`));
@@ -39,7 +49,7 @@ describe("ported constants match @cloudflare/vite-plugin", () => {
   });
 
   it("treats the same modules as runtime built-ins", async () => {
-    const plugin = await read("index.mjs");
+    const plugin = await readPlugin();
     const upstream = arrayLiteral(plugin, "cloudflareBuiltInModules");
     // Built-ins upstream has added on `main` after the installed release.
     const ahead = AHEAD_OF_RELEASE_BUILT_IN_MODULES.filter((id) => !upstream.includes(id));
@@ -51,8 +61,8 @@ describe("ported constants match @cloudflare/vite-plugin", () => {
   // must resolve to the same module type here, and every type must exist on
   // both sides.
   it("imports the same additional module types", async () => {
-    const plugin = await read("index.mjs");
-    const block = plugin.match(/var DEFAULT_MODULE_RULES = \[([\s\S]*?)\n\];/)?.[1];
+    const plugin = await readPlugin();
+    const block = plugin.match(/(?:var|const) DEFAULT_MODULE_RULES = \[([\s\S]*?)\n\];/)?.[1];
     expect(block).toBeDefined();
     const upstream = [...block!.matchAll(/type: "(\w+)",\s*globs: \[([^\]]*)\]/g)].flatMap(
       ([, type, globs]) =>
@@ -73,7 +83,7 @@ describe("ported constants match @cloudflare/vite-plugin", () => {
   });
 
   it("recognizes the same Sandbox preview origins", async () => {
-    const plugin = await read("index.mjs");
+    const plugin = await readPlugin();
     const source = plugin.match(/const SANDBOX_ORIGIN_REGEXP = \/(.*)\/(\w*);/);
     expect(source).not.toBeNull();
     expect(SANDBOX_ORIGIN_REGEXP.source).toBe(source![1]);

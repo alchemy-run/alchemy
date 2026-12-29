@@ -217,14 +217,16 @@ const now = DateTime.makeUnsafe(NOW);
 const a1 = Account.ref("a-1");
 
 /** The server's answer to a command: its events, or its rejection, and the state after it. */
-const serve = (command: Domain.Aggregate.CommandOf<typeof Account>, operator = "sam") =>
-  Effect.gen(function* () {
-    const accounts = yield* Account;
-    const result = yield* accounts
-      .send(command, { commandId: `c-${command._tag}` })
-      .pipe(Effect.provideService(Operator, operator), Effect.result);
-    return { result, state: yield* accounts.get(a1) };
-  });
+const serve = Effect.fn(function* (
+  command: Domain.Aggregate.CommandOf<typeof Account>,
+  operator = "sam",
+) {
+  const accounts = yield* Account;
+  const result = yield* accounts
+    .send(command, { commandId: `c-${command._tag}` })
+    .pipe(Effect.provideService(Operator, operator), Effect.result);
+  return { result, state: yield* accounts.get(a1) };
+});
 
 describe("Domain Aggregate.predict", { tags: ["unit", "local"] }, () => {
   it.live("an accepted command: the same events and state as the server", () =>

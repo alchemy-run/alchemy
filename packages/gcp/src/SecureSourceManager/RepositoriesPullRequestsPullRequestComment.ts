@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
@@ -11,7 +12,6 @@ import {
   catchMissing,
   collectPages,
   expandName,
-  fingerprint,
   forEachRepository,
   hasOwnershipMarker,
   nameFromOperation,
@@ -66,7 +66,7 @@ export type RepositoriesPullRequestsPullRequestCommentProps = {
   repository?: string;
   /**
    * Region used when `pullRequest` or `repository` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -356,8 +356,8 @@ export const RepositoriesPullRequestsPullRequestCommentProvider = () =>
         nextParent: expandPullRequest(news.pullRequest, news.repository, env.project, location),
         extra:
           previousKind !== nextKind ||
-          fingerprint(news.code?.position) !==
-            fingerprint(olds?.code?.position ?? output?.code?.position) ||
+          stablePrunedJson(news.code?.position) !==
+            stablePrunedJson(olds?.code?.position ?? output?.code?.position) ||
           !sameText(news.code?.reply, olds?.code?.reply ?? output?.code?.reply) ||
           !sameText(
             news.review?.actionType,

@@ -1,3 +1,4 @@
+import { base64ToBytes } from "alchemy/Util/base64";
 /**
  * The hash event a {@link HasherFunction} answers (DESIGN §22.11): one pack
  * chunk, base64 in a JSON invoke payload (Lambda invokes are JSON; a 4 MiB
@@ -8,6 +9,7 @@
  * receiver inflates it).
  */
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import { scanPart, type ScanResult, type UnresolvedDelta } from "../Protocol/PartialScan.ts";
 import { decodeScanResult, encodeScanResult, HashError, type HashPartOptions } from "./Hasher.ts";
 
@@ -42,18 +44,8 @@ export const encodeHashEvent = (payload: Uint8Array, options: HashPartOptions): 
   max: options.maxObjectSize,
   resync: options.resync === true,
   skip: options.skip ?? 0,
-  payload: toBase64(payload),
+  payload: Base64.encode(payload),
 });
-
-const toBase64 = (bytes: Uint8Array): string =>
-  typeof Buffer !== "undefined"
-    ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")
-    : btoa(String.fromCharCode(...bytes));
-
-export const fromBase64 = (text: string): Uint8Array =>
-  typeof Buffer !== "undefined"
-    ? new Uint8Array(Buffer.from(text, "base64"))
-    : Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
 /**
  * Bounds a scan to `budget` raw bytes: strips non-blob content, then
@@ -99,7 +91,7 @@ export const boundScan = (scan: ScanResult, budget: number): ScanResult => {
 /** Answers one hash event: scan, bound, encode. Pure — the Lambda's body. */
 export const handleHashEvent = (event: HashEvent): Effect.Effect<HashResponse> =>
   Effect.gen(function* () {
-    const payload = fromBase64(event.payload);
+    const payload = base64ToBytes(event.payload);
     const result = yield* scanPart(event.skip > 0 ? payload.subarray(event.skip) : payload, {
       base: event.base,
       remaining: event.remaining,
@@ -113,7 +105,7 @@ export const handleHashEvent = (event: HashEvent): Effect.Effect<HashResponse> =
       };
     }
     return {
-      scan: toBase64(encodeScanResult(boundScan(result.success, RESPONSE_BUDGET_BYTES))),
+      scan: Base64.encode(encodeScanResult(boundScan(result.success, RESPONSE_BUDGET_BYTES))),
     };
   });
 
@@ -121,4 +113,4 @@ export const handleHashEvent = (event: HashEvent): Effect.Effect<HashResponse> =
 export const decodeHashResponse = (response: HashResponse): Effect.Effect<ScanResult, HashError> =>
   "error" in response
     ? Effect.fail(HashError.make({ reason: `lambda hasher: ${response.error}` }))
-    : Effect.succeed(decodeScanResult(fromBase64(response.scan)));
+    : Effect.succeed(decodeScanResult(base64ToBytes(response.scan)));

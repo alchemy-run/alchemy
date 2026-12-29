@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { SecretError } from "../SecretsStore/ReadSecret.ts";
 import type { Secret } from "../SecretsStore/Secret.ts";
 import type { WorkerUploadMetadata } from "../Workers/Worker.ts";
@@ -48,7 +49,7 @@ export interface ScriptUpload {
 }
 
 /** A script's settings, as Cloudflare answers them. */
-export type ScriptSettings = wfp.GetDispatchNamespaceScriptSettingResponse;
+export type ScriptSettings = wfp.GetDispatchNamespaceScriptSettingsResponse;
 
 /** A secret bound to a script. Its value is never read back. */
 export interface ScriptSecret {
@@ -92,12 +93,20 @@ export interface WriteScriptsClient {
   /**
    * Upload a script, or replace the one under that name. Its tags are
    * `metadata.tags`.
+   *
+   * A script that runs over Cloudflare's startup CPU limit fails with
+   * `ScriptStartupCpuLimitExceeded`. Cloudflare's CPU reading varies between
+   * uploads of the same script, so a script near the limit can pass on a retry.
    */
   putScript(
     namespace: string,
     name: string,
     script: ScriptUpload,
-  ): Effect.Effect<ScriptInfo, wfp.PutDispatchNamespaceScriptError | SecretError, RuntimeContext>;
+  ): Effect.Effect<
+    ScriptInfo,
+    wfp.UpdateDispatchNamespaceScriptError | SecretError,
+    RuntimeContext
+  >;
   /** Read a script; `undefined` when the namespace has none with that name. */
   getScript(
     namespace: string,
@@ -155,7 +164,7 @@ export interface WriteScriptsClient {
     name: string,
   ): Effect.Effect<
     ScriptSettings | undefined,
-    | Without<wfp.GetDispatchNamespaceScriptSettingError, "DispatchNamespaceScriptNotFound">
+    | Without<wfp.GetDispatchNamespaceScriptSettingsError, "DispatchNamespaceScriptNotFound">
     | SecretError,
     RuntimeContext
   >;
@@ -172,8 +181,12 @@ export interface WriteScriptsClient {
   putScriptSecret(
     namespace: string,
     name: string,
-    secret: { name: string; text: string },
-  ): Effect.Effect<void, wfp.PutDispatchNamespaceScriptSecretError | SecretError, RuntimeContext>;
+    secret: { name: string; text: Redacted.Redacted<string> },
+  ): Effect.Effect<
+    void,
+    wfp.UpdateDispatchNamespaceScriptSecretError | SecretError,
+    RuntimeContext
+  >;
   /** Remove a secret from a script. A missing secret, or script, succeeds. */
   deleteScriptSecret(
     namespace: string,
@@ -205,7 +218,11 @@ export interface WriteScriptsClient {
     namespace: string,
     name: string,
     tags: string[],
-  ): Effect.Effect<string[], wfp.PutDispatchNamespaceScriptTagError | SecretError, RuntimeContext>;
+  ): Effect.Effect<
+    string[],
+    wfp.UpdateDispatchNamespaceScriptTagError | SecretError,
+    RuntimeContext
+  >;
   /** Remove a tag from a script. A missing tag succeeds. */
   deleteScriptTag(
     namespace: string,
@@ -267,7 +284,7 @@ export interface WriteScriptsClient {
  * ### Manage secrets and tags
  * **Example:** Bind a secret and replace a script's tags
  * ```typescript
- * yield* scripts.putScriptSecret("customers", "acme", { name: "API_KEY", text: "s3cret" });
+ * yield* scripts.putScriptSecret("customers", "acme", { name: "API_KEY", text: Redacted.make("s3cret") });
  * yield* scripts.putScriptTags("customers", "acme", ["plan-pro", "eu"]);
  * ```
  *

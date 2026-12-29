@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -13,7 +14,7 @@ export type ProviderKeyProps = {
   /** The model provider the key belongs to. A change replaces the key. */
   provider: "openai" | "anthropic";
   /** The provider's API key. DigitalOcean checks it on create. Updates in place. */
-  apiKey: string | Redacted.Redacted<string>;
+  apiKey: Redacted.Redacted<string>;
   /**
    * Name. Updates in place.
    *
@@ -61,9 +62,6 @@ export const ProviderKey = Resource<ProviderKey>("DigitalOcean.GenAI.ProviderKey
 
 const physicalName = (id: string) => createPhysicalName({ id, lowercase: true, maxLength: 63 });
 
-const secret = (value: string | Redacted.Redacted<string>) =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 const observe = (provider: ProviderKeyProps["provider"], uuid: string) =>
   provider === "openai"
     ? noneIfNotFound(
@@ -88,21 +86,24 @@ export const ProviderKeyProvider = () =>
     }),
     reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       const name = news.name ?? output?.name ?? (yield* physicalName(id));
-      const apiKey = secret(news.apiKey);
       const observed =
         output === undefined ? Option.none() : yield* observe(news.provider, output.providerKeyId);
       if (Option.isNone(observed) || observed.value === undefined || observed.value.deleted_at) {
         const created =
           news.provider === "openai"
-            ? yield* DO.createGenaiOpenaiApiKey({ name, api_key: apiKey })
-            : yield* DO.createGenaiAnthropicApiKey({ name, api_key: apiKey });
+            ? yield* DO.createGenaiOpenaiApiKey({ name, api_key: news.apiKey })
+            : yield* DO.createGenaiAnthropicApiKey({ name, api_key: news.apiKey });
         return { providerKeyId: created.api_key_info.uuid, provider: news.provider, name };
       }
       // The key itself is write-only; a change is seen against the props.
       const changed =
-        observed.value.name !== name || olds === undefined || secret(olds.apiKey) !== apiKey;
+        observed.value.name !== name || olds === undefined || !sameValue(olds.apiKey, news.apiKey);
       if (changed) {
-        const update = { api_key_uuid: observed.value.uuid, name, api_key: apiKey };
+        const update = {
+          api_key_uuid: observed.value.uuid,
+          name,
+          api_key: news.apiKey,
+        };
         yield* news.provider === "openai"
           ? DO.updateGenaiOpenaiApiKey(update)
           : DO.updateGenaiAnthropicApiKey(update);

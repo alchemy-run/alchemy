@@ -1,3 +1,5 @@
+import type * as Redacted from "effect/Redacted";
+
 export type CredentialType =
   | "CREDENTIAL_TYPE_UNSPECIFIED"
   | "USERNAME_AND_PASSWORD"
@@ -23,14 +25,14 @@ export type UsernameAndPassword = {
   /** Username used to authenticate. */
   username?: string;
   /** Password used to authenticate. */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type AuthToken = {
   /** Token type (`Basic`, `Bearer`, …). */
   type?: string;
   /** Token value. */
-  token?: string;
+  token?: Redacted.Redacted<string>;
 };
 
 export type JwtCredential = {
@@ -39,7 +41,7 @@ export type JwtCredential = {
   /** JWT payload JSON. */
   jwtPayload?: string;
   /** Shared secret used to sign the token. */
-  secret?: string;
+  secret?: Redacted.Redacted<string>;
 };
 
 export type ServiceAccountCredentials = {
@@ -107,9 +109,9 @@ export type ClientCertificate = {
   /** PEM-encoded X.509 certificate, including BEGIN/END lines. */
   sslCertificate?: string;
   /** PEM-encoded private key, including BEGIN/END lines. */
-  encryptedPrivateKey?: string;
+  encryptedPrivateKey?: Redacted.Redacted<string>;
   /** Passphrase if the private key is encrypted. */
-  passphrase?: string;
+  passphrase?: Redacted.Redacted<string>;
 };
 
 export const credentialBody = (
@@ -120,9 +122,18 @@ export const credentialBody = (
     ? undefined
     : {
         credentialType: credential.credentialType ?? defaultType,
-        usernameAndPassword: credential.usernameAndPassword,
-        authToken: credential.authToken,
-        jwt: credential.jwt,
+        usernameAndPassword: credential.usernameAndPassword && {
+          ...credential.usernameAndPassword,
+          password: credential.usernameAndPassword.password,
+        },
+        authToken: credential.authToken && {
+          ...credential.authToken,
+          token: credential.authToken.token,
+        },
+        jwt: credential.jwt && {
+          ...credential.jwt,
+          secret: credential.jwt.secret,
+        },
         serviceAccountCredentials: credential.serviceAccountCredentials,
         oidcToken: credential.oidcToken,
       };

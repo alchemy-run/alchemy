@@ -4,7 +4,7 @@ import {
   type RegistryCredentials,
 } from "@alchemy.run/docker/Docker";
 import { Query } from "@distilled.cloud/core/query";
-import { Fly, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
+import { Fly } from "@distilled.cloud/fly-io/GraphQL";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -160,9 +160,7 @@ export const buildOnRemoteBuilder = Effect.fn(function* (input: RemoteBuildInput
 
 const buildOnce = Effect.fn(function* (input: RemoteBuildInput) {
   const note = input.note ?? ((_message: string) => Effect.void);
-  const { buildId, buildToken: token } = yield* ensureDepotRemoteBuilder(input.appName).pipe(
-    Effect.provide(GraphQLLive),
-  );
+  const { buildId, buildToken: token } = yield* ensureDepotRemoteBuilder(input.appName);
   if (buildId === null || token === null) {
     return yield* new RemoteBuilderError({
       operation: "ensureDepotRemoteBuilder",

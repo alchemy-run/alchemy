@@ -14,6 +14,7 @@ import { Region as AwsRegion } from "@distilled.cloud/aws/Region";
 import * as workspaces from "@distilled.cloud/aws/workspaces";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -75,7 +76,7 @@ describe(
                 region,
                 contextType: "STEERING",
                 targetFilePath: "alchemy-persona-steering.md",
-                body: "# Steering",
+                body: Redacted.make("# Steering"),
               });
               const agentPolicy = yield* AgentEnforcedPolicy("AgentPolicy", {
                 region,

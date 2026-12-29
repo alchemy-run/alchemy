@@ -42,7 +42,7 @@ test.provider.skipIf(entitled)(
       expect(profileError._tag).toEqual("Forbidden");
 
       const entryError = yield* zeroTrust
-        .createDlpEntryCustom({
+        .createDlpEntry({
           accountId,
           enabled: true,
           name: "alchemy-dlp-entry-probe",

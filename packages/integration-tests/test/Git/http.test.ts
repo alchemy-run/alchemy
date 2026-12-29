@@ -37,6 +37,8 @@ const FakeHandlers = Layer.succeed(Git.Handlers, {
     delete: unexpected,
     fork: unexpected,
     compact: unexpected,
+    gc: unexpected,
+    gcStatus: unexpected,
     import: unexpected,
   },
   refs: {
@@ -77,7 +79,7 @@ const FakeHandlers = Layer.succeed(Git.Handlers, {
     mergePull: unexpected,
     pullFiles: unexpected,
   },
-  internal: { hashPart: echoBody },
+  internal: { hashPart: echoBody, buildBundle: echoBody },
 });
 
 const Authentication = HttpRouter.middleware((httpEffect) =>

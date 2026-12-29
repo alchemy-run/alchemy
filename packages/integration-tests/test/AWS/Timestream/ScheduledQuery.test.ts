@@ -9,6 +9,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as TSQ from "@distilled.cloud/aws/timestream-query";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -78,7 +79,9 @@ describe(
               },
             });
             const scheduledQuery = yield* ScheduledQuery("HourlyCount", {
-              queryString: Output.interpolate`SELECT COUNT(*) FROM "${database.databaseName}"."${table.tableName}"`,
+              queryString: Redacted.make(
+                Output.interpolate`SELECT COUNT(*) FROM "${database.databaseName}"."${table.tableName}"`,
+              ),
               scheduleExpression: "rate(1 hour)",
               notificationTopicArn: topic.topicArn,
               executionRoleArn: role.roleArn,

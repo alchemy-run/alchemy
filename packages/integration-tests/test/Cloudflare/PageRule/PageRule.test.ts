@@ -270,9 +270,9 @@ test.provider(
 
       const live = yield* getRule(zoneId, adopted.pageRuleId);
       const cacheLevel = live.actions.find((a) => a.id === "cache_level");
-      expect(cacheLevel?.id === "cache_level" ? cacheLevel.value : undefined).toEqual(
-        "cache_everything",
-      );
+      expect(
+        cacheLevel !== undefined && "value" in cacheLevel ? cacheLevel.value : undefined,
+      ).toEqual("cache_everything");
 
       yield* stack.destroy();
 

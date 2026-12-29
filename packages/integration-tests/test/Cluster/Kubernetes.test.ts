@@ -7,7 +7,7 @@ import * as Core from "@alchemy.run/test/Core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { nodePortUrl } from "../Kubernetes/fixtures/kind.ts";
-import { conformanceTests, waitForReady } from "./conformance.ts";
+import { checkRunnerState, conformanceTests, hostedConfig, waitForReady } from "./conformance.ts";
 import { FRONT_NODE_PORT, Kind } from "./fixtures/kubernetes/cluster.ts";
 import Front, { FRONT_NAME } from "./fixtures/kubernetes/front.ts";
 import { Lives } from "./fixtures/kubernetes/index.ts";
@@ -51,7 +51,7 @@ describe.skipIf(!!process.env.FAST)(
               },
             });
             return { front: front.deploymentName, ports: cluster.ports };
-          }).pipe(Effect.provide(Lives)),
+          }).pipe(Effect.provide(Lives), Effect.provide(hostedConfig)),
         );
         expect(outputs.front).toBe(FRONT_NAME);
         baseUrl = nodePortUrl(outputs.ports, FRONT_NODE_PORT);
@@ -62,7 +62,12 @@ describe.skipIf(!!process.env.FAST)(
 
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 600_000 });
 
-    conformanceTests(test as never, { baseUrl: () => baseUrl, kind: "local" });
+    test(
+      "runner inputs keep hosted configuration and cluster credentials redacted",
+      checkRunnerState(sharedStack, ["DefaultPool"]),
+    );
+
+    conformanceTests(test as never, { stack: sharedStack, baseUrl: () => baseUrl, kind: "local" });
     workflowConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "local" });
     scheduledConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "local" });
   },

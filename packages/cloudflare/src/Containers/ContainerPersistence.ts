@@ -498,7 +498,7 @@ export const makeContainerSnapshots = Effect.fnUntraced(function* (
     exec,
     files,
     save: save(true),
-    suspend: Effect.andThen(cancelSave, gate.withPermits(1)(Effect.andThen(take, stop))),
+    suspend: Effect.andThen(cancelSave, take.pipe(Effect.andThen(stop), gate.withPermits(1))),
     reset: Effect.andThen(
       cancelSave,
       gate.withPermits(1)(

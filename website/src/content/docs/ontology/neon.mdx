@@ -1,0 +1,43 @@
+---
+title: Neon
+description: Keep an ontology's facts in a Neon Postgres branch. The store makes its tables and views there, and each Neon branch keeps its own copy of the facts.
+---
+
+Neon is serverless Postgres with branches. An ontology's [relational store](/ontology/relational-database) runs on it as it is: tables, columns and views in the branch you connect to.
+
+## Declare the database
+
+A Project is a Postgres, and a Branch is a copy of it with its own connection:
+
+```typescript title="alchemy.run.ts"
+const project = yield* Neon.Project("Bank", { region: "aws-us-east-2" });
+const branch = yield* Neon.Branch("Main", { project });
+```
+
+## Provide the store
+
+`Neon.Connect` gives a Worker, a Lambda or a Neon Function the branch's connection string. Hand it to `SQL.PostgresLayer`:
+
+```typescript title="src/BankStore.ts"
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+import * as SQL from "@alchemy.run/sql/Postgres";
+
+const db = yield* Neon.Connect(branch);
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.PostgresLayer({ url: db.connectionString })),
+  Layer.provide(Neon.ConnectHttp),
+);
+```
+
+The connection opens on the first statement of a request and closes when the request settles.
+
+## Give each branch its own facts
+
+A Branch made from another starts with the parent's tables and rows. Point a preview stage at its own Branch, and what it states never reaches production:
+
+```typescript title="alchemy.run.ts"
+const preview = yield* Neon.Branch("Preview", { project, parentBranch: branch });
+```
+
+See [how the ontology is laid out](/ontology/relational-database#know-how-the-ontology-is-laid-out).

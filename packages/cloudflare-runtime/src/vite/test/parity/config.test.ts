@@ -54,6 +54,11 @@ const official = (flags: Array<string>) =>
         entrypoint: "./src/index.ts",
         compatibilityDate: COMPATIBILITY_DATE,
         compatibilityFlags: flags,
+        // v2 emits Worker source maps by default only when observability is
+        // on. Alchemy's plugin can't see the Worker's observability (it is set
+        // on the Worker resource), so it always emits them; compare against
+        // the official plugin's observability-on default. See PARITY.md.
+        observability: { enabled: true },
       },
     }),
   });
@@ -85,7 +90,11 @@ const workerEnvironment = (config: vite.ResolvedConfig) => {
   const optimizeDeps = environment.optimizeDeps;
   const optimizeRolldown = (optimizeDeps.rolldownOptions ?? {}) as {
     platform?: string;
-    resolve?: { conditionNames?: Array<string>; extensions?: Array<string> };
+    resolve?: {
+      conditionNames?: Array<string>;
+      extensions?: Array<string>;
+      mainFields?: Array<string>;
+    };
     transform?: { target?: unknown; define?: Record<string, string> };
   };
   return {
@@ -117,6 +126,7 @@ const workerEnvironment = (config: vite.ResolvedConfig) => {
       platform: optimizeRolldown.platform,
       conditionNames: optimizeRolldown.resolve?.conditionNames,
       extensions: optimizeRolldown.resolve?.extensions,
+      mainFields: optimizeRolldown.resolve?.mainFields,
       target: optimizeRolldown.transform?.target,
       define: optimizeRolldown.transform?.define,
     },

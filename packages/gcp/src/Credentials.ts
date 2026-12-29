@@ -3,6 +3,7 @@ import { Credentials, type Config as CredentialsConfig } from "@distilled.cloud/
 import { GCPCredentialsError } from "@distilled.cloud/gcp/Errors";
 import { lazyCredentials } from "alchemy/Auth/Resolve";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
@@ -23,6 +24,7 @@ export {
   fromAccessToken,
   type Config as CredentialsConfig,
 } from "@distilled.cloud/gcp/Credentials";
+export { fromMetadataServer } from "./MetadataCredentials.ts";
 
 /**
  * Build a `Credentials` layer that resolves GCP credentials via the
@@ -51,10 +53,10 @@ export const fromAuthProvider = () =>
 
 /**
  * GCP credential chain for Effect-native GKE workload pods (and local
- * processes): `GOOGLE_ACCESS_TOKEN`, then
+ * processes, CI runners on GKE): `GOOGLE_ACCESS_TOKEN`, then
  * `GOOGLE_APPLICATION_CREDENTIALS`, then the GCE metadata server
  * (Workload Identity). Minted tokens are cached until shortly before they
- * expire.
+ * expire. Provide it to `GCP.providers()` to deploy without a profile.
  */
 export const fromChain = () =>
   Layer.effect(
@@ -62,6 +64,9 @@ export const fromChain = () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const http = yield* HttpClient.HttpClient;
+      // Read config through the provider this layer is built with, not the
+      // one ambient where a token is first needed (#1842).
+      const configProvider = yield* ConfigProvider.ConfigProvider;
       const cached = yield* cacheCredentials(
         Effect.gen(function* () {
           const envToken = yield* Config.option(Config.String("GOOGLE_ACCESS_TOKEN"));
@@ -123,6 +128,9 @@ export const fromChain = () =>
         }),
       );
       // Distilled `Credentials` is `Effect<Config>` (error `never`).
-      return cached.pipe(Effect.orDie) as Effect.Effect<CredentialsConfig>;
+      return cached.pipe(
+        Effect.orDie,
+        Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+      ) as Effect.Effect<CredentialsConfig>;
     }),
   );

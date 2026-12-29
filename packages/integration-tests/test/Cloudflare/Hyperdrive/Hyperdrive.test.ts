@@ -5,7 +5,7 @@ import * as Neon from "@alchemy.run/neon";
 import { assert, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as hyperdrive from "@distilled.cloud/cloudflare/hyperdrive";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as tunnels from "@distilled.cloud/cloudflare/tunnels";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Output from "alchemy/Output";
@@ -77,7 +77,7 @@ test.provider(
       expect(hd.hyperdriveId).toBeDefined();
       expect(hd.name).toBeDefined();
 
-      const actual = yield* hyperdrive.getConfig({ accountId, hyperdriveId: hd.hyperdriveId });
+      const actual = yield* hyperdrive.getHyperdrive({ accountId, hyperdriveId: hd.hyperdriveId });
       expect(actual.id).toEqual(hd.hyperdriveId);
       assert("host" in actual.origin, "db.origin must have a host");
       expect(actual.origin.host).toEqual(db.origin.host);
@@ -130,7 +130,10 @@ test.provider(
 
       expect(updated.hyperdriveId).toEqual(hd.hyperdriveId);
 
-      const actual = yield* hyperdrive.getConfig({ accountId, hyperdriveId: updated.hyperdriveId });
+      const actual = yield* hyperdrive.getHyperdrive({
+        accountId,
+        hyperdriveId: updated.hyperdriveId,
+      });
       // After PUT with `disabled: true`, caching should reflect the change.
       expect(actual.caching).toBeDefined();
 
@@ -177,7 +180,7 @@ test.provider(
       const unchanged = yield* detectDrift();
       expect(unchanged.resources.DriftHyperdrive?.action).toBe("unchanged");
 
-      yield* hyperdrive.patchConfig({
+      yield* hyperdrive.editHyperdrive({
         accountId,
         hyperdriveId: hd.hyperdriveId,
         caching: { disabled: false },
@@ -193,7 +196,7 @@ test.provider(
       expect(changed.resources.DriftHyperdrive?.attr.originConnectionLimit).toEqual(10);
 
       // A change to enabled caching's settings is drift too.
-      yield* hyperdrive.patchConfig({
+      yield* hyperdrive.editHyperdrive({
         accountId,
         hyperdriveId: hd.hyperdriveId,
         caching: { disabled: false, maxAge: 120 },
@@ -242,28 +245,34 @@ test.provider(
         });
 
       const hd = yield* stack.deploy(program(21600, 5));
-      const before = yield* hyperdrive.getConfig({ accountId, hyperdriveId: hd.hyperdriveId });
+      const before = yield* hyperdrive.getHyperdrive({ accountId, hyperdriveId: hd.hyperdriveId });
 
       const plan = yield* stack.plan(program(3600, 5));
       expect(plan.resources.NoopHyperdrive!.action).toEqual("update");
       yield* stack.deploy(program(3600, 5));
 
-      const unchanged = yield* hyperdrive.getConfig({ accountId, hyperdriveId: hd.hyperdriveId });
+      const unchanged = yield* hyperdrive.getHyperdrive({
+        accountId,
+        hyperdriveId: hd.hyperdriveId,
+      });
       expect(unchanged.modifiedOn).toEqual(before.modifiedOn);
 
       // Drift on a readable field is still corrected.
-      yield* hyperdrive.patchConfig({
+      yield* hyperdrive.editHyperdrive({
         accountId,
         hyperdriveId: hd.hyperdriveId,
         originConnectionLimit: 7,
       });
       yield* stack.deploy(program(21600, 5));
-      const corrected = yield* hyperdrive.getConfig({ accountId, hyperdriveId: hd.hyperdriveId });
+      const corrected = yield* hyperdrive.getHyperdrive({
+        accountId,
+        hyperdriveId: hd.hyperdriveId,
+      });
       expect(corrected.originConnectionLimit).toEqual(5);
 
       // A real change is applied.
       yield* stack.deploy(program(21600, 6));
-      const changed = yield* hyperdrive.getConfig({ accountId, hyperdriveId: hd.hyperdriveId });
+      const changed = yield* hyperdrive.getHyperdrive({ accountId, hyperdriveId: hd.hyperdriveId });
       expect(changed.originConnectionLimit).toEqual(6);
 
       yield* stack.destroy();
@@ -321,7 +330,7 @@ test.provider(
       expect(v2.name).toEqual(nameV2);
       expect(v2.hyperdriveId).not.toEqual(v1.hyperdriveId);
 
-      const actual = yield* hyperdrive.getConfig({ accountId, hyperdriveId: v2.hyperdriveId });
+      const actual = yield* hyperdrive.getHyperdrive({ accountId, hyperdriveId: v2.hyperdriveId });
       expect(actual.name).toEqual(nameV2);
       yield* waitForConfigToBeDeleted(v1.hyperdriveId, accountId);
 
@@ -373,7 +382,7 @@ test.provider.skipIf(!!process.env.FAST)(
       });
       const pinned = yield* stack.deploy(pinnedProgram);
 
-      const before = yield* hyperdrive.getConfig({
+      const before = yield* hyperdrive.getHyperdrive({
         accountId,
         hyperdriveId: pinned.hd.hyperdriveId,
       });
@@ -381,7 +390,7 @@ test.provider.skipIf(!!process.env.FAST)(
       expect(yield* driftOf(stack, "PinnedHyperdrive")).toBe("unchanged");
 
       // An mTLS change made outside Alchemy is drift.
-      yield* hyperdrive.patchConfig({
+      yield* hyperdrive.editHyperdrive({
         accountId,
         hyperdriveId: pinned.hd.hyperdriveId,
         mtls: { caCertificateId: pinned.ca.mtlsCertificateId, sslmode: "verify-full" },
@@ -406,7 +415,10 @@ test.provider.skipIf(!!process.env.FAST)(
       const unpinned = yield* stack.deploy(unpinnedProgram);
       expect(unpinned.hyperdriveId).not.toEqual(pinned.hd.hyperdriveId);
 
-      const after = yield* hyperdrive.getConfig({ accountId, hyperdriveId: unpinned.hyperdriveId });
+      const after = yield* hyperdrive.getHyperdrive({
+        accountId,
+        hyperdriveId: unpinned.hyperdriveId,
+      });
       expect(after.mtls?.caCertificateId ?? undefined).toBeUndefined();
       expect(after.mtls?.sslmode).toEqual("require");
       expect(yield* driftOf(stack, "PinnedHyperdrive")).toBe("unchanged");
@@ -542,7 +554,7 @@ test.provider(
           yield* stack.destroy();
 
           // Neither the deploy nor the destroy touched the configuration.
-          const survived = yield* hyperdrive.getConfig({ accountId, hyperdriveId: created.id });
+          const survived = yield* hyperdrive.getHyperdrive({ accountId, hyperdriveId: created.id });
           expect(survived.id).toEqual(created.id);
           expect(survived.modifiedOn).toEqual(created.modifiedOn);
           return deployed;
@@ -654,7 +666,7 @@ const tunnelConnector = (accountId: string, tunnelId: string, token: string) =>
           await proc.exited;
         }),
     );
-    yield* zeroTrust.getTunnelCloudflared({ accountId, tunnelId }).pipe(
+    yield* tunnels.getTunnel({ accountId, tunnelId }).pipe(
       Effect.flatMap((tunnel) =>
         tunnel.status === "healthy"
           ? Effect.void
@@ -724,7 +736,7 @@ test.provider.skipIf(!cloudflaredBin || !dockerBin)(
               Effect.retry({ schedule: Schedule.spaced("10 seconds"), times: 12 }),
             );
 
-          const actual = yield* hyperdrive.getConfig({
+          const actual = yield* hyperdrive.getHyperdrive({
             accountId,
             hyperdriveId: deployed.connection.hyperdriveId,
           });
@@ -802,7 +814,7 @@ test.provider.skipIf(!cloudflaredBin || !dockerBin)(
             }),
           );
 
-          const actual = yield* hyperdrive.getConfig({
+          const actual = yield* hyperdrive.getHyperdrive({
             accountId,
             hyperdriveId: deployed.connection.hyperdriveId,
           });
@@ -840,7 +852,7 @@ test.provider.skipIf(!cloudflaredBin || !dockerBin)(
 );
 
 const waitForConfigToBeDeleted = Effect.fn(function* (hyperdriveId: string, accountId: string) {
-  yield* hyperdrive.getConfig({ accountId, hyperdriveId }).pipe(
+  yield* hyperdrive.getHyperdrive({ accountId, hyperdriveId }).pipe(
     Effect.flatMap(() => Effect.fail(new ConfigStillExists())),
     Effect.retry({
       while: (e): e is ConfigStillExists => e instanceof ConfigStillExists,

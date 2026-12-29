@@ -23,7 +23,7 @@ export default ServerlessConnectFunction.make(
     const namespace = yield* RedshiftServerless.Namespace("ConnectNamespace", {
       namespaceName: "alchemy-test-rsconn-ns",
       dbName: "dev",
-      adminUsername: "alchemyadmin",
+      adminUsername: Redacted.make("alchemyadmin"),
       manageAdminPassword: true,
     });
     const workgroup = yield* RedshiftServerless.Workgroup("ConnectWorkgroup", {

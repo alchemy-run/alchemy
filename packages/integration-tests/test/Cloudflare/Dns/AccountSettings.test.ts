@@ -21,7 +21,7 @@ const retryForbidden = <A, E extends { _tag: string }, R>(eff: Effect.Effect<A, 
     }),
   );
 
-const getSettings = (accountId: string) => retryForbidden(dns.getSettingAccount({ accountId }));
+const getSettings = (accountId: string) => retryForbidden(dns.getSettingsForAccount({ accountId }));
 
 // Baselines for the (entitlement-free) zone-default fields these tests
 // manage. NOTE: `zoneDefaults.nsTtl`, custom SOA values, and custom zone
@@ -47,7 +47,7 @@ const normalizeBaseline = (accountId: string) =>
       return;
     }
     yield* retryForbidden(
-      dns.patchSettingAccount({
+      dns.editSettingsForAccount({
         accountId,
         zoneDefaults: {
           multiProvider: BASELINE_MULTI_PROVIDER,

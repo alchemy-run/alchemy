@@ -26,7 +26,7 @@ const messagesOf = (event: MQEvent): MQMessage[] =>
 export const BrokerEventSource = Layer.effect(
   MQBrokerEventSource,
   // @ts-expect-error - the impl resolves plan-time services (EventSourceMapping)
-  // whereas BrokerEventSourceService erases the requirement channel to `never`.
+  // whereas BrokerEventSourceService only carries the handler's requirements.
   // @effect-diagnostics-next-line missingEffectContext:off
   Effect.gen(function* () {
     const host = yield* Lambda.eventSourceHost("AWS.Lambda.BrokerEventSource");

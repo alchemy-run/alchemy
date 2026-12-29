@@ -1,5 +1,6 @@
 export * from "./Bundle.ts";
 export * from "./BundleAnalyzerPlugin.ts";
+export * from "./InputSourcemapPlugin.ts";
 export * from "./InstalledPackages.ts";
 export * from "./NamespaceImportPlugin.ts";
 export * from "./PurePlugin.ts";

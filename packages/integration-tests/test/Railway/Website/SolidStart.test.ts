@@ -63,7 +63,10 @@ test.provider(
       expect(deployed.site.service).toBeDefined();
       expect(deployed.site.project).toBeDefined();
 
-      yield* expectUrlContains(`${url!}/health`, "ok", { timeout: "60 seconds", label: "health" });
+      yield* expectUrlContains(`${url!}/__alchemy/health`, "ok", {
+        timeout: "60 seconds",
+        label: "health",
+      });
       yield* expectUrlContains(`${url!}/`, "SOLIDSTART_AWS_PAGE_MARKER", {
         timeout: "180 seconds",
         label: "home page",

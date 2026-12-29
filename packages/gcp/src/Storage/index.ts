@@ -16,6 +16,8 @@ export * from "./PutObject.ts";
 export * from "./PutObjectHttp.ts";
 export * from "./SignGetObjectUrl.ts";
 export * from "./SignGetObjectUrlHttp.ts";
+export * from "./SignPutObjectUrl.ts";
+export * from "./SignPutObjectUrlHttp.ts";
 export * from "./BucketEventSource.ts";
 export * from "./BucketEventSourceLive.ts";
 export * from "./ReadBucket.ts";

@@ -167,3 +167,61 @@ test.provider(
     timeout: 180_000,
   },
 );
+
+/**
+ * A Worker with SPA assets serves its assets ahead of the Worker, but a
+ * video's watch URL is not an asset: opening it in a browser gets the
+ * video, not the SPA shell.
+ */
+test.provider(
+  "watch URLs are served ahead of SPA assets",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const worker = yield* Cloudflare.Worker("stream-spa-worker", {
+            main: fixtureMain,
+            assets: {
+              directory: pathe.resolve(import.meta.dirname, "fixtures/spa"),
+              notFoundHandling: "single-page-application",
+              runWorkerFirst: ["/upload"],
+            },
+            env: { STREAM: Cloudflare.Stream.Stream("STREAM") },
+          });
+          return { url: worker.url.as<string>() };
+        }),
+      );
+
+      const uploadRes = yield* postBytesReady(`${deployed.url}/upload`, TEST_VIDEO_BYTES);
+      const video = (yield* uploadRes.json) as unknown as VideoResponse;
+
+      // A browser navigation, which the SPA fallback answers for any path
+      // that is not an asset
+      const client = yield* HttpClient.HttpClient;
+      const shell = yield* client.get(`${deployed.url}/some/route`, {
+        headers: { "sec-fetch-mode": "navigate" },
+      });
+      expect(yield* shell.text).toContain("SPA shell");
+
+      const watchRes = yield* client.get(video.preview, {
+        headers: { "sec-fetch-mode": "navigate" },
+      });
+      expect(watchRes.status).toBe(200);
+      expect(Array.from(new Uint8Array(yield* watchRes.arrayBuffer))).toEqual(
+        Array.from(TEST_VIDEO_BYTES),
+      );
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:stream",
+      "provider:cloudflare:worker",
+      "local",
+    ],
+    timeout: 180_000,
+  },
+);

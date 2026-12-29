@@ -80,13 +80,28 @@ export interface AstroProps extends FrameworkSiteProps {
  */
 export const Astro = (id: string, props: AstroProps = {}) =>
   resolveAstroOutput({ rootDir: props.rootDir, output: props.astro?.output }).pipe(
-    Effect.flatMap((output) =>
-      frameworkSite(id, props, {
+    Effect.flatMap((output) => {
+      const notFoundHandling =
+        props.assets?.notFoundHandling === "single-page-application"
+          ? "spa"
+          : props.assets?.notFoundHandling;
+      const htmlHandling = props.assets?.htmlHandling;
+      const targetConfig =
+        notFoundHandling !== undefined || htmlHandling !== undefined
+          ? {
+              ...(notFoundHandling !== undefined ? { notFoundHandling } : undefined),
+              ...(htmlHandling !== undefined ? { htmlHandling } : undefined),
+            }
+          : undefined;
+      return frameworkSite(id, props, {
         name: "Astro",
         framework: ASTRO_FRAMEWORK_SPECIFIER,
         target: ASTRO_NODE_TARGET_SPECIFIER,
-        options: { astro: { ...props.astro, output } },
+        options: {
+          astro: { ...props.astro, output },
+          ...(targetConfig !== undefined ? { targetConfig } : undefined),
+        },
         static: output === "static" ? staticConfigFromAssets(props.assets) : undefined,
-      }),
-    ),
+      });
+    }),
   );

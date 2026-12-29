@@ -92,6 +92,15 @@ export interface ServicePoolOptions extends PoolSettings {
  * }).pipe(Layer.provide(Database));
  * ```
  *
+ * ### Reading configuration in a hosted class
+ * Values read during construction stay Redacted in the class, pool and
+ * Railway Service state. Each runner receives the original value through Config.
+ *
+ * **Example:** Read a token before building the entity's handlers
+ * ```typescript
+ * const token = yield* Config.Redacted("API_TOKEN");
+ * ```
+ *
  * @primitive
  */
 export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
@@ -134,6 +143,6 @@ export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
             // addresses, which each runner advertises.
             CLUSTER_LISTEN_HOST: "::",
           })),
-        ) as unknown as Record<string, string>,
+        ),
       }).pipe(Effect.asVoid),
   });

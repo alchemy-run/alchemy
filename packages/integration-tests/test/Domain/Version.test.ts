@@ -182,11 +182,10 @@ const platform = () => {
   };
 };
 
-const send = (command: Deposit | Withdraw) =>
-  Effect.gen(function* () {
-    const accounts = yield* Account;
-    yield* accounts.send(command);
-  });
+const send = Effect.fn(function* (command: Deposit | Withdraw) {
+  const accounts = yield* Account;
+  yield* accounts.send(command);
+});
 
 const history = [
   send(new Deposit({ id: "a-1", amount: 10 })),

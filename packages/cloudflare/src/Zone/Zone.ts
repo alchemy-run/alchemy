@@ -242,7 +242,7 @@ export const ZoneProvider = () =>
     Effect.gen(function* () {
       // const get = yield* zones.getZone;
       // const create = yield* zones.createZone;
-      // const patch = yield* zones.patchZone;
+      // const patch = yield* zones.editZone;
       // const del = yield* zones.deleteZone;
 
       return {
@@ -352,7 +352,7 @@ export const ZoneProvider = () =>
             !stringArrayEq(observed.vanityNameServers ?? [], desiredVanity);
 
           if (needsPatch) {
-            yield* zones.patchZone({
+            yield* zones.editZone({
               zoneId,
               type: desiredType,
               paused: desiredPaused,

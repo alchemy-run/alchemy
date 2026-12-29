@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -17,6 +18,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -226,8 +228,7 @@ const toAttrs = (
   tags: userTags(f.tags),
 });
 
-const passwordOf = (settings: FormulaVmSettings | undefined) =>
-  settings?.password === undefined ? undefined : Redacted.value(settings.password);
+const passwordOf = (settings: FormulaVmSettings | undefined) => reveal(settings?.password);
 
 export const FormulaProvider = () =>
   Provider.succeed(Formula, {
@@ -239,7 +240,8 @@ export const FormulaProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         news.lab.toLowerCase() !== output.lab.toLowerCase() ||
@@ -308,7 +310,9 @@ export const FormulaProvider = () =>
           properties: {
             ...desired,
             formulaContent:
-              content === undefined ? undefined : { properties: { ...content, password } },
+              content === undefined
+                ? undefined
+                : { properties: { ...content, password: news.formulaContent?.password } },
           },
         });
         observed = yield* wait;

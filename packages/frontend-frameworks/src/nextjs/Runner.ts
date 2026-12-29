@@ -42,6 +42,33 @@ export interface RunnerConfig {
   readonly buildCommand?: string | undefined;
 }
 
+/**
+ * The in-memory stand-in for the wrangler config `build()` receives (wrangler's
+ * `Unstable_Config`), holding only the fields the OpenNext build pipeline
+ * reads. It mirrors the worker alchemy deploys:
+ *
+ * - `compatibility_date` — logged and checked for staleness.
+ * - `assets` — `run_worker_first` is compiled into `init.js`; since
+ *   @opennextjs/cloudflare 1.21 `ensureAssetsConfig` also requires
+ *   `html_handling`/`not_found_handling: "none"` alongside it, so public files
+ *   are only served at their exact path (behind the middleware), like Next.js.
+ * - `durable_objects` / `services` — read by 1.21's `ensureQueueConfig`
+ *   (`durable_objects.bindings` unguarded); alchemy always wires the
+ *   `WORKER_SELF_REFERENCE` service binding the DO queue revalidates through.
+ *
+ * Older versions ignore the extra fields.
+ */
+export const makeWranglerConfig = (config: Pick<RunnerConfig, "compatibilityDate">) => ({
+  compatibility_date: config.compatibilityDate,
+  assets: {
+    run_worker_first: true,
+    html_handling: "none",
+    not_found_handling: "none",
+  },
+  durable_objects: { bindings: [] },
+  services: [{ binding: "WORKER_SELF_REFERENCE" }],
+});
+
 const BuildPaths = Schema.Struct({
   openNextDirectory: Schema.String,
   appBuildOutputPath: Schema.String,
@@ -113,6 +140,7 @@ export const runOpenNextBuild = (
             generatedConfigPath:
               configPath === undefined ? path.join(directory, "open-next.config.mjs") : undefined,
             outputPath,
+            wranglerConfig: makeWranglerConfig(config),
           }),
         ],
         {

@@ -22,7 +22,7 @@ const database = yield* Workerd.Hyperdrive("DATABASE", {
 return {
   fetch: Effect.gen(function* () {
     const url = yield* database.connectionString;
-    // new Client({ connectionString: url })
+    // new Client({ connectionString: Redacted.value(url) })
     return HttpServerResponse.text("connected");
   }),
 };

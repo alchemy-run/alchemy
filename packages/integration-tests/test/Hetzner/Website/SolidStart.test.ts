@@ -59,7 +59,7 @@ test.provider(
       expect(deployed.site.service).toBeDefined();
       expect(deployed.site.server).toBeDefined();
 
-      yield* expectUrlContains(`${url!}/health`, "ok", {
+      yield* expectUrlContains(`${url!}/__alchemy/health`, "ok", {
         timeout: "60 seconds",
         label: "health",
       });

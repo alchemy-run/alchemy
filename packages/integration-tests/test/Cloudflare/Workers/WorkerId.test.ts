@@ -25,7 +25,7 @@ const HEX_ID = /^[0-9a-f]{32}$/;
 
 /** The live script's tag straight from the account's script listing. */
 const liveScriptTag = (accountId: string, scriptName: string) =>
-  workers.listScripts.items({ accountId }).pipe(
+  workers.listLegacyScripts.items({ accountId }).pipe(
     Stream.filter((s) => s.id === scriptName),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
