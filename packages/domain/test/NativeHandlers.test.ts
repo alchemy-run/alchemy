@@ -4,6 +4,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Parcels, ParcelsApi } from "./fixtures/Parcel.model.ts";
 
 // What the engine says of a model rests on its reading the model's code as JavaScript runs
 // it. Here every fixture model is searched, the calls of each `decide` and each rule the
@@ -98,3 +99,21 @@ it("a call the code makes something else of is said", () => {
     expect(held.left).toHaveLength(1);
   });
 });
+
+it.effect(
+  "a time an event keeps is the same time to the engine and to the code, in UTC and in a zone",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Parcels, {
+        source: new URL("Parcel.model.ts", dir),
+        apis: [ParcelsApi],
+        proofs: false,
+        samples: 6,
+      });
+      const held = Verify.handlers(Parcels, (report.samples ?? []) as never);
+      expect(held.differs).toEqual([]);
+      expect(held.left).toEqual([]);
+      expect(held.same).toBeGreaterThan(0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);

@@ -98,6 +98,15 @@ const canon = (value: unknown): Held<unknown> => {
     const normal = BigDecimal.normalize(value);
     return Result.succeed({ $decimal: [normal.value.toString(), normal.scale] });
   }
+  // A moment by the time it is at and its zone: what it caches of itself is not compared.
+  if (DateTime.isDateTime(value)) {
+    return Result.succeed({
+      $moment: [
+        value.epochMilliseconds,
+        DateTime.isZoned(value) ? DateTime.zoneToString(value.zone) : "UTC",
+      ],
+    });
+  }
   if (Option.isOption(value)) {
     return Option.isSome(value)
       ? Result.map(canon(value.value), (held) => ({ _tag: "Some", value: held }))

@@ -1185,6 +1185,25 @@ fn library_call(obj: &Obj, names: &Names) -> Option<LibraryCall> {
                 _ => None,
             }
         }
+        // A moment at no time is one neither makes from a number.
+        "DateTime" => {
+            let time = field("epochMilliseconds")?;
+            if !matches!(time, Value::Num(time) if time.is_finite()) {
+                return None;
+            }
+            match field("zone") {
+                None => Some((["DateTime", "makeUnsafe"], Some(vec![time]))),
+                Some(zone) => Some((["DateTime", "makeZonedUnsafe"], {
+                    let options = vec![(names.find("timeZone")?, zone)];
+                    let options = Value::Obj(Arc::new(Obj {
+                        class: None,
+                        fields: options,
+                    }));
+                    Some(vec![time, options])
+                })),
+            }
+        }
+        "TimeZone" => Some((["DateTime", "zoneMakeOffset"], Some(vec![field("offset")?]))),
         _ => None,
     }
 }

@@ -6,6 +6,7 @@
  * each side runs with its own library. Only the kinds both sides make the same way cross.
  */
 import * as BigDecimal from "effect/BigDecimal";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Rational from "effect/Rational";
 
@@ -13,6 +14,11 @@ import * as Rational from "effect/Rational";
 const library: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   BigDecimal: { make: BigDecimal.make },
   Rational: { makeUnsafe: Rational.makeUnsafe },
+  DateTime: {
+    makeUnsafe: DateTime.makeUnsafe,
+    makeZonedUnsafe: DateTime.makeZonedUnsafe,
+    zoneMakeOffset: DateTime.zoneMakeOffset,
+  },
   Duration: {
     millis: Duration.millis,
     nanos: Duration.nanos,
@@ -47,6 +53,21 @@ export const toWire = (value: unknown): unknown => {
         return { $library: ["Duration", "infinity"] };
       case "NegativeInfinity":
         return { $library: ["Duration", "negativeInfinity"] };
+    }
+  }
+  if (DateTime.isTimeZoneOffset(value)) {
+    return { $library: ["DateTime", "zoneMakeOffset"], args: [value.offset] };
+  }
+  // A zone that is named is read from the machine, which the engine does not do.
+  if (DateTime.isDateTime(value) && Number.isFinite(value.epochMilliseconds)) {
+    if (DateTime.isUtc(value)) {
+      return { $library: ["DateTime", "makeUnsafe"], args: [value.epochMilliseconds] };
+    }
+    if (DateTime.isTimeZoneOffset(value.zone)) {
+      return {
+        $library: ["DateTime", "makeZonedUnsafe"],
+        args: [value.epochMilliseconds, { timeZone: toWire(value.zone) }],
+      };
     }
   }
   return value;
