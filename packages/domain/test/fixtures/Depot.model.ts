@@ -21,9 +21,12 @@ export class OpenDepot extends Domain.Command("OpenDepot", {
   rejects: [AlreadyOpen],
 }) {}
 
-/** Held to a pattern, with nothing said of what fits it: no value is made, and it is not sent. */
+/** Held to a pattern no value is found for, with nothing said of what fits it: it is not sent. */
 export class SealDepot extends Domain.Command("SealDepot", {
-  input: { depotId: Schema.String, seal: Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}$/)) },
+  input: {
+    depotId: Schema.String,
+    seal: Schema.String.check(Schema.isPattern(/^(?=.*[0-9])(?=.*[A-F])[0-9A-F]{40}(?<!0)$/)),
+  },
   events: [],
 }) {}
 

@@ -4,6 +4,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Coupons, CouponsApi } from "./fixtures/Coupon.model.ts";
 import { Counters, CountersApi, Watched, WatchedApi } from "./fixtures/Numbered.model.ts";
 import { Postmarks, PostmarksApi } from "./fixtures/Postmark.model.ts";
 
@@ -144,6 +145,30 @@ it.effect(
       const rule = watched.rules.find((one) => one.name === "NeverNumbered");
       expect(rule?.standing).not.toBe("proved");
       expect(JSON.stringify(watched.unread)).toContain(".seq of what a handler is given");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "an input held to a pattern, or to another check the engine makes no value of, is sent",
+  () =>
+    Effect.gen(function* () {
+      // Sent to the real model too, whose schemas refuse what they do not allow.
+      const report = yield* Verify.report(Coupons, {
+        source: new URL("Coupon.model.ts", dir),
+        apis: [CouponsApi],
+        proofs: false,
+        depth: 3,
+        real: {},
+      });
+      expect(report.undone).toEqual([]);
+      expect(Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]))).toEqual({
+        TwoAreIssued: "reached",
+        "Coupon.IsWorthDozens": "checked",
+        "Coupon.UsedOnce": "broken",
+      });
+      const broken = report.rules.find((rule) => rule.name === "Coupon.UsedOnce");
+      expect(broken?.trace?.join(" ")).toMatch(/"code":"C-[0-9]{4}"/);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

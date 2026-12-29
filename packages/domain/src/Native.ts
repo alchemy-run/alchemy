@@ -12,12 +12,13 @@ import { fileURLToPath } from "node:url";
  * engine reads the code from the model's file itself, runs it, and gives one
  * report back. Nothing passes between the two while it runs.
  */
+import * as Arbitrary from "effect/Arbitrary";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type * as SchemaAST from "effect/SchemaAST";
+import * as SchemaAST from "effect/SchemaAST";
 import type * as Api from "./Api.ts";
 import { replacer } from "./internal/Wire.ts";
 import type * as Model from "./Model.ts";
@@ -902,6 +903,28 @@ const typeOf = (ast: unknown): Type => {
   }
 };
 
+/** How many values are made of a schema the engine makes none of: as many as it tries ids. */
+const MADE = 2;
+
+/**
+ * Values of a schema held to a check the engine makes no value of, such as a pattern: made by
+ * effect's own `Arbitrary`, which knows what a check allows. They are the same each time, and
+ * for every field of one schema, so that two commands of one id name one instance. Nothing
+ * where none is found.
+ */
+const madeOf = (ast: SchemaAST.AST): ReadonlyArray<unknown> => {
+  // It throws of a schema it can make nothing of.
+  const made = Effect.try({
+    try: () => Arbitrary.schema(Schema.make(SchemaAST.toType(ast))),
+    catch: (cause) => cause,
+  }).pipe(
+    Effect.flatMap((of) => Arbitrary.sampleEffect(of, { count: 8 * MADE, seed: 1 })),
+    Effect.orElseSucceed((): ReadonlyArray<unknown> => []),
+    Effect.runSync,
+  );
+  return [...new Set(made)].slice(0, MADE);
+};
+
 /** What a schema says of its values, whole: what the engine makes the values to try from. */
 type Shape = { readonly k: string; readonly [key: string]: unknown };
 
@@ -942,6 +965,12 @@ const shapeOf = (ast: unknown): Shape => {
       )
       .findLast((given) => given !== undefined);
   const given = examples !== undefined && examples.length > 0 ? { examples } : {};
+  /** The same shape with values to try, where its checks are ones the engine makes none of. */
+  const filled = (shape: Shape): Shape => {
+    if ("examples" in shape || !("patterns" in shape || "opaque" in shape)) return shape;
+    const made = madeOf(ast as SchemaAST.AST);
+    return made.length === 0 ? shape : { ...shape, examples: made };
+  };
   switch (node?._tag) {
     case "String": {
       let shape: Shape = { k: "string", ...given };
@@ -954,7 +983,7 @@ const shapeOf = (ast: unknown): Shape => {
         else if (id === "effect/schema/isPattern") patterns.push(String(held.source));
         else shape = { ...shape, opaque: true };
       }
-      return patterns.length > 0 ? { ...shape, patterns } : shape;
+      return filled(patterns.length > 0 ? { ...shape, patterns } : shape);
     }
     case "Number": {
       const type = typeOf(ast);
@@ -971,14 +1000,14 @@ const shapeOf = (ast: unknown): Shape => {
         (check) => !known.has(check.annotations?.representation?.id ?? ""),
       );
       const { t: _, ...bounds } = type as { readonly t: string };
-      return { k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+      return filled({ k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) });
     }
     case "BigInt": {
       const { t: _, ...bounds } = typeOf(ast) as { readonly t: string };
       const opaque = (node.checks ?? []).some(
         (check) => !(check.annotations?.representation?.id ?? "").endsWith("BigInt"),
       );
-      return { k: "bigint", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+      return filled({ k: "bigint", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) });
     }
     case "Boolean":
       return { k: "boolean" };
