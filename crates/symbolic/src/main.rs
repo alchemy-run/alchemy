@@ -68,6 +68,7 @@ fn run() {
         .passes
         .iter()
         .flatten()
+        .chain(&request.alone)
         .find(|pass| !prove::PASSES.contains(&pass.as_str()))
     {
         fail(&format!(
@@ -139,11 +140,13 @@ fn run() {
     // The rules the proofs took of the state a command finds: those nobody declared among
     // them are the ones kept.
     let mut taken = Vec::new();
+    // What each way of proving the request names proves by itself.
+    let mut alone: Vec<(String, Vec<bool>)> = Vec::new();
     if request.proofs {
         // What the program is given goes with it, each part after a tab.
         let solver = solver_of_request(&request);
         if let Some(directory) = &request.cache {
-            prove::remember(directory);
+            prove::remember(directory, &request.model);
         }
         prove::LENIENT.store(!request.strict, std::sync::atomic::Ordering::Relaxed);
         // Each rule proved, by its place in a report.
@@ -171,6 +174,8 @@ fn run() {
                 }
             };
         let found = prove::prove(&model, &solver, request.passes.as_deref());
+        // What was had by any way at all, by its place among the checks.
+        let had = found.0.clone();
         solver_of = Some(solver.clone());
         if request.strict || request.exact {
             assumed = prove::assumed(&model, &solver, &found.0, None);
@@ -207,7 +212,14 @@ fn run() {
             let kept = prove::hold();
             prove::forget();
             prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
+            // Less is taken for granted here, so nothing is proved that was not before: what
+            // was not is left untried, and so is what the solver gave up on.
+            let untried = (0..model.checks.len())
+                .filter(|at| !taken.contains(at) && !had.get(*at).copied().unwrap_or(false))
+                .collect();
+            let left = prove::without(untried);
             let found = prove::prove(&model, &solver, request.passes.as_deref());
+            prove::without(left);
             let mut sure = vec![false; first + declared];
             assumed = prove::assumed(&model, &solver, &found.0, None);
             placed(&model, found, &mut sure);
@@ -221,6 +233,16 @@ fn run() {
                 assumed.extend(prove::assumed(&model, &solver, &[], Some(&loose)));
             }
             lap("proved again, of any numbers");
+        }
+        // Each of these ways by itself, of what was asked already where it was.
+        for pass in &request.alone {
+            let kept = prove::hold();
+            prove::forget();
+            let found = prove::prove(&model, &solver, Some(std::slice::from_ref(pass)));
+            prove::give_back(&kept);
+            let mut held = vec![false; first + declared];
+            placed(&model, found, &mut held);
+            alone.push((pass.clone(), held));
         }
     }
     if said {
@@ -608,6 +630,13 @@ fn run() {
         ));
     }
     report.refuted = refuted;
+    report.alone = alone
+        .into_iter()
+        .map(|(pass, held)| {
+            let names = report.rules.iter().zip(held).filter(|(_, held)| *held);
+            (pass, names.map(|(rule, _)| rule.name.clone()).collect())
+        })
+        .collect();
     report.not_run = report.unread.iter().map(|said| feedback::not_run(said)).collect();
     // The built-in search has a view catch up as a step of its own. One written out for a
     // model checker does not, and says what that takes for granted.
@@ -670,15 +699,15 @@ fn solver_of_request(request: &model::Request) -> String {
 /// more multiplies the commands a search sends.
 const MOST_ADDED: usize = 3;
 
-/// Give a search the numbers the proofs' examples named, each for the fields it could be
+/// Give a search the values the proofs' examples named, each for the fields it could be
 /// sent in: ones whose schema lets it through, and that do not try it already. What the
 /// search then sends is said in `tried`, as the rest is.
 fn try_what_proofs_found(
     model: &mut model::Model,
     tried: &mut serde_json::Value,
-    found: Vec<(ir::Sym, Option<String>, f64)>,
+    found: Vec<(ir::Sym, Option<String>, ir::Value)>,
 ) {
-    let mut added: Vec<(String, String, f64)> = Vec::new();
+    let mut added: Vec<(String, String, ir::Value)> = Vec::new();
     let names = &model.program.names;
     let commands = model
         .aggregates
@@ -694,15 +723,7 @@ fn try_what_proofs_found(
         };
         for (name, values) in command.fields.iter_mut() {
             let key = names.text(*name).to_string();
-            let Some(model::Type::Num {
-                int,
-                min,
-                max,
-                xmin,
-                xmax,
-                ..
-            }) = types.get(&key)
-            else {
+            let Some(ty @ (model::Type::Num { .. } | model::Type::String { .. })) = types.get(&key) else {
                 continue;
             };
             let mut more = 0;
@@ -710,26 +731,24 @@ fn try_what_proofs_found(
                 if *class != command.class || field.as_ref().is_some_and(|field| *field != key) {
                     continue;
                 }
-                let fits = (!*int || value.fract() == 0.0)
-                    && min.is_none_or(|bound| *value >= bound)
-                    && max.is_none_or(|bound| *value <= bound)
-                    && xmin.is_none_or(|bound| *value > bound)
-                    && xmax.is_none_or(|bound| *value < bound)
-                    && value.abs() <= 9_007_199_254_740_991.0;
-                let known = values
-                    .iter()
-                    .any(|one| matches!(one, ir::Value::Num(known) if known == value));
-                if !fits || known || more >= MOST_ADDED {
+                let exact = !matches!(value, ir::Value::Num(held) if held.abs() > MOST_EXACT);
+                let fits = exact && eval::allows(ty, value, names) == Some(true);
+                if !fits || values.contains(value) || more >= MOST_ADDED {
                     continue;
                 }
                 more += 1;
-                values.push(ir::Value::Num(*value));
-                added.push((names.text(command.class).to_string(), key.clone(), *value));
+                values.push(value.clone());
+                added.push((names.text(command.class).to_string(), key.clone(), value.clone()));
             }
         }
     }
     if std::env::var_os("SYMBOLIC_SCOPE").is_some() {
-        eprintln!("; tried because a proof's example named it: {added:?}");
+        for (command, field, value) in &added {
+            eprintln!(
+                "; tried because a proof's example named it: {command}.{field} {}",
+                value.shown(names)
+            );
+        }
     }
     // Which of what was tried a solver named: another solver names other numbers.
     if !added.is_empty() {
@@ -756,7 +775,12 @@ fn try_what_proofs_found(
         else {
             continue;
         };
-        if let Some(number) = serde_json::Number::from_f64(value) {
+        if let ir::Value::Str(text) = &value {
+            fields.push(serde_json::Value::String(text.to_string()));
+        }
+        if let ir::Value::Num(value) = value
+            && let Some(number) = serde_json::Number::from_f64(value)
+        {
             // A whole number is written as one: `100`, not `100.0`.
             let written = if value.fract() == 0.0 && value.abs() < 9e15 {
                 serde_json::Value::from(value as i64)

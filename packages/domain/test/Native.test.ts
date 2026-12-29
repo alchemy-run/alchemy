@@ -994,10 +994,11 @@ it.effect(
         CountsItsDeposits: "proved",
       });
       // Deposits taken away leave a balance a withdrawal already drew on: nothing is proved
-      // of what a coffer holds or counts, though one command breaks neither.
+      // of what a coffer holds, though one command does not break it. How many there were is
+      // never less than none, whichever are taken away.
       expect(yield* coffer(Tampering, TamperingApi)).toEqual({
         NeverOverdrawn: "checked",
-        CountsItsDeposits: "checked",
+        CountsItsDeposits: "proved",
       });
     }),
   60_000,
@@ -1042,10 +1043,10 @@ it.effect(
         "Coffer.NeverOverdrawn": "proved",
         "Coffer.CountsItsDeposits": "proved",
       });
-      // Deposits doubled leave a balance that could be anything: nothing is proved of it.
+      // Deposits doubled leave a balance that is at least what it was, and as many of them.
       expect(yield* coffer(Generous)).toEqual({
-        "Coffer.NeverOverdrawn": "checked",
-        "Coffer.CountsItsDeposits": "checked",
+        "Coffer.NeverOverdrawn": "proved",
+        "Coffer.CountsItsDeposits": "proved",
       });
     }),
   60_000,

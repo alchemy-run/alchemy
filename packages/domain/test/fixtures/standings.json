@@ -192,8 +192,11 @@
   "Emptied.Emptied": {
     "WhatIsKeptIsTheBalance": "checked (not-followed): the proof is not followed through DoubleDeposits: line 66, `.every(…)` is something only a search runs",
     "SomethingWasWithdrawn": "reached",
-    "Coffer.NeverOverdrawn": "checked (schema-not-kept): a step is not shown to leave a state its schema allows",
-    "Coffer.CountsItsDeposits": "checked (schema-not-kept): a step is not shown to leave a state its schema allows"
+    "Coffer.NeverOverdrawn": "proved, given exact-numbers",
+    "Coffer.CountsItsDeposits": "proved, given exact-numbers",
+    "taken for granted": [
+      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
+    ]
   },
   "Errand.Errands": {
     "NoErrandIsLeftAsked": "checked (not-inductive): Ask is not shown to keep it",
@@ -240,7 +243,7 @@
     "Face.LeftIsWithinFive": "proved",
     "Face.LeftIsNotBelowNothing": "broken",
     "Face.LabelSaysDial": "proved",
-    "Face.LabelIsShort": "checked (not-followed): the proof is not followed through the rule: line 36, `.length` is something only a search runs",
+    "Face.LabelIsShort": "proved",
     "Face.LabelIsOnlyTheWord": "broken"
   },
   "Fan.Fan": {
@@ -283,7 +286,7 @@
     "models reached": 9
   },
   "Feedback.Letters": {
-    "Letter.AMarkIsShort": "checked (not-followed): the proof is not followed through Stamp: line 183, `.length` is something only a search runs",
+    "Letter.AMarkIsShort": "checked (not-followed): the proof is not followed through Stamp: line 187, `a function(…)` is something only a search runs",
     "models reached": 1,
     "not run": ["Feedback.model.ts:187: the operator **"]
   },
@@ -429,7 +432,7 @@
   },
   "Language.Language": {
     "Page.AnEmptyTextIsFalse": "proved",
-    "Page.ATextOfNoughtIsTrue": "checked (not-followed): the proof is not followed through the rule: line 141, a text written with `${…}` is something only a search runs",
+    "Page.ATextOfNoughtIsTrue": "proved",
     "Page.AnEmptyListIsTrue": "proved",
     "Page.AnObjectIsTrue": "proved",
     "Page.NothingIsFalse": "proved",
@@ -445,9 +448,9 @@
     "Page.NoPlaceIsPastTheEnd": "proved",
     "Page.NoPlaceIsBeforeTheStart": "proved",
     "Page.NoPlaceIsBetweenTwo": "proved",
-    "Page.AChainStopsAtNothing": "checked (not-followed): the proof is not followed through the rule: line 159, `.length` is something only a search runs",
+    "Page.AChainStopsAtNothing": "proved",
     "Page.AConditionalPicksOne": "proved",
-    "Page.AnObjectKeepsTheOrderItWasWrittenIn": "checked (not-followed): the proof is not followed through the rule: line 164, a text written with `${…}` is something only a search runs",
+    "Page.AnObjectKeepsTheOrderItWasWrittenIn": "proved",
     "Page.AnObjectListsItsValuesInOrder": "checked (not-followed): the proof is not followed through the rule: line 165, `Object.values(…)` is something only a search runs",
     "Page.AnObjectListsItsEntriesInOrder": "checked (not-followed): the proof is not followed through the rule: line 167, `Object.entries(…)` is something only a search runs",
     "Page.AnObjectHasAsManyKeysAsNames": "proved",
@@ -473,9 +476,9 @@
     "Page.TheMostOfAList": "checked (not-followed): the proof is not followed through the rule: line 193, `Math.max(…)` is something only a search runs",
     "Page.AListTakenApart": "checked (not-followed): the proof is not followed through the rule: line 194, `firstOf(…)` is something only a search runs",
     "Page.AShortListTakenApart": "proved",
-    "Page.ATextJoins": "checked (not-followed): the proof is not followed through the rule: line 198, `+` is something only a search runs",
+    "Page.ATextJoins": "proved",
     "Page.ATextInATemplate": "proved",
-    "Page.ATextIsAsLongAsItIs": "checked (not-followed): the proof is not followed through the rule: line 200, `.length` is something only a search runs",
+    "Page.ATextIsAsLongAsItIs": "proved",
     "Page.ATextIsOrdered": "proved",
     "Page.ASwitchRunsOnThroughTheNextCase": "proved",
     "Page.ASwitchStopsAtABreak": "proved",
@@ -524,8 +527,8 @@
     "not run": [".commandId of what a handler is given, which the engine does not give one"]
   },
   "Language.Folios": {
-    "Folio.HoldsOnlyWhatItsSchemaSays": "checked (not-followed): the proof is not followed through the rule: line 395, a text written with `${…}` is something only a search runs",
-    "models reached": 4
+    "Folio.HoldsOnlyWhatItsSchemaSays": "proved",
+    "models reached": 1
   },
   "LazyClub.LazyClub": {
     "AMemberIsInTheirSeat": "proved",
@@ -595,77 +598,77 @@
     "models reached": 80
   },
   "Numbers.Numbers": {
-    "Tab.WritesAHugeNumberWithAnExponent": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesALongNumberInFull": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesATinyNumberWithAnExponent": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesASmallNumberInFull": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesTheMostANumberIs": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesTheLeastANumberIs": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesInfinity": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesASumAsItRounds": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesAWholeNumberBare": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesAFraction": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.WritesTheEdge": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.JoinsANumberToText": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.JoinsTextToANumber": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.JoinsNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.JoinsATruth": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.JoinsNothing": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.ZeroIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.ZeroIsNotOtherThanNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.NotANumberIsNotItself": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.NotANumberIsNeverTheSame": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.InfinityIsItself": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.AListHoldsNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.AListHoldsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.AListHoldsAWholeNumber": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.NothingIsLooselyUndefined": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.ANumberIsNotLooselyNothing": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.NotANumberIsNeitherSide": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.InfinityIsPastEverything": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.NegativeZeroIsNotBelowZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.TextIsOrderedByLetter": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.TextIsOrderedByHalves": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.NotANumberIsFalse": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.NegativeZeroIsFalse": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.InfinityIsTrue": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.ASumRounds": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.PastTheEdgeNothingIsAdded": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.ARemainderKeepsTheSignOfWhatIsDivided": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.ARemainderOfAFraction": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.ARemainderByZeroIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.DividingByZeroIsInfinity": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.InfinityLessInfinityIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.NegatingZeroIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.RoundsAHalfUp": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.RoundsANegativeHalfUp": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.RoundsJustUnderAHalfDown": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.RoundsAWholeNumberToItself": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.RoundsToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.CeilsToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.TruncatesToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.FloorsBelowZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.RoundsWhatIsNoNumber": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.TheMostOfNotANumberIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.TheMostOfTheZeroesIsZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.TheLeastOfTheZeroesIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.TheMostOfNothingIsNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.TheSizeOfNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.APlaceBeforeTheFirstHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.APlaceBetweenTwoHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.APlaceThatIsNoNumberHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.APlacePastTheLastHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.APlaceHoldsWhatIsThere": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.APlaceInAText": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.ATextIsAsLongAsItsHalves": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.AListIsAsLongAsItIs": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.AListHandsEachPlace": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.AListKeepsByPlace": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.AListAddsUpFromItsFirst": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
-    "Tab.AListAddsUpItsPlaces": "checked (not-followed): the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesAHugeNumberWithAnExponent": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesALongNumberInFull": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesATinyNumberWithAnExponent": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesASmallNumberInFull": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesTheMostANumberIs": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesTheLeastANumberIs": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesASumAsItRounds": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesAWholeNumberBare": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesAFraction": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.WritesTheEdge": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.JoinsANumberToText": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.JoinsTextToANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.JoinsNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.JoinsATruth": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.JoinsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.ZeroIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.ZeroIsNotOtherThanNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.NotANumberIsNotItself": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.NotANumberIsNeverTheSame": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.InfinityIsItself": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.AListHoldsNegativeZeroAsZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.AListHoldsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.AListHoldsAWholeNumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.NothingIsLooselyUndefined": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.ANumberIsNotLooselyNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.NotANumberIsNeitherSide": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.InfinityIsPastEverything": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.NegativeZeroIsNotBelowZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.TextIsOrderedByLetter": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.TextIsOrderedByHalves": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.NotANumberIsFalse": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.NegativeZeroIsFalse": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.InfinityIsTrue": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.ASumRounds": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.PastTheEdgeNothingIsAdded": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.ARemainderKeepsTheSignOfWhatIsDivided": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.ARemainderOfAFraction": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.ARemainderByZeroIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.DividingByZeroIsInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.InfinityLessInfinityIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.NegatingZeroIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.RoundsAHalfUp": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.RoundsANegativeHalfUp": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.RoundsJustUnderAHalfDown": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.RoundsAWholeNumberToItself": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.RoundsToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.CeilsToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.TruncatesToNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.FloorsBelowZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.RoundsWhatIsNoNumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.TheMostOfNotANumberIsNotANumber": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.TheMostOfTheZeroesIsZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.TheLeastOfTheZeroesIsNegativeZero": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.TheMostOfNothingIsNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.TheSizeOfNegativeInfinity": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.APlaceBeforeTheFirstHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.APlaceBetweenTwoHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.APlaceThatIsNoNumberHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.APlacePastTheLastHoldsNothing": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.APlaceHoldsWhatIsThere": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.APlaceInAText": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.ATextIsAsLongAsItsHalves": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.AListIsAsLongAsItIs": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.AListHandsEachPlace": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.AListKeepsByPlace": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.AListAddsUpFromItsFirst": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
+    "Tab.AListAddsUpItsPlaces": "checked (not-followed): the proof is not followed through FillTab: line 108, a value read by its place, `list[i]` is something only a search runs",
     "Smudge.WritesAHugeNumberInFull": "broken",
     "Smudge.WritesNegativeZero": "broken",
     "Smudge.WritesInfinityShort": "broken",
@@ -914,6 +917,30 @@
       "the whole numbers Pocket holds stay ones JavaScript holds exactly, none past 9007199254740991: FillPocket is not shown to keep them so"
     ]
   },
+  "Rewritten.Lowered": {
+    "Tab.WithinTheLimit": "proved",
+    "Tab.OwesNoLessThanNothing": "broken",
+    "Tab.ChargesAreCounted": "proved",
+    "taken for granted": [
+      "no instance of Tab records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Rewritten.Unpaid": {
+    "Tab.WithinTheLimit": "broken",
+    "Tab.OwesNoLessThanNothing": "proved",
+    "Tab.ChargesAreCounted": "proved",
+    "taken for granted": [
+      "no instance of Tab records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Rewritten.Metered": {
+    "Meter.CountsUp": "proved, given exact-numbers",
+    "Meter.LateIsCounted": "proved, given exact-numbers",
+    "models reached": 1,
+    "taken for granted": [
+      "the whole numbers Meter holds stay ones JavaScript holds exactly, none past 9007199254740991: Count is not shown to keep them so"
+    ]
+  },
   "Rope.Ropes": {
     "AnEarlySlackIsNeverPulledTaut": "broken",
     "models reached": 321
@@ -966,7 +993,10 @@
     "AHoldingSaysTheBalance": "checked (not-followed): the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
     "ReservesAreTheBalances": "checked (not-followed): the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
     "Coffer.NeverOverdrawn": "broken",
-    "Coffer.CountsItsDeposits": "checked (schema-not-kept): a step is not shown to leave a state its schema allows"
+    "Coffer.CountsItsDeposits": "proved, given exact-numbers",
+    "taken for granted": [
+      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
+    ]
   },
   "Scale.Scale": {
     "ThePansHoldWhatWasLoaded": "proved, given exact-numbers",
@@ -1067,7 +1097,7 @@
   "Stride.Strides": {
     "Stride.NeverOnFive": "proved, assuming what the solver found",
     "Stride.NeverBehind": "proved",
-    "Tag.NeverLong": "checked (not-followed): the proof is not followed through the rule: line 43, `.length` is something only a search runs",
+    "Tag.NeverLong": "checked (not-followed): the proof is not followed through the rule: line 43, `/` is something only a search runs",
     "models reached": 4,
     "taken for granted": [
       "no instance of Stride records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
@@ -1083,7 +1113,11 @@
   },
   "Strongroom.Burgled": {
     "Coffer.NeverOverdrawn": "broken",
-    "Coffer.CountsItsDeposits": "checked (schema-not-kept): a step is not shown to leave a state its schema allows"
+    "Coffer.CountsItsDeposits": "proved, given exact-numbers",
+    "models reached": 226,
+    "taken for granted": [
+      "the whole numbers Coffer holds stay ones JavaScript holds exactly, none past 9007199254740991: Deposit is not shown to keep them so"
+    ]
   },
   "Tab.Tabs": {
     "Tab.NeverNegative": "proved",
@@ -1098,6 +1132,44 @@
   "Tally.Tally": {
     "AnOpenRoundScoresTwo": "broken",
     "models reached": 20
+  },
+  "Texts.Texts": {
+    "Tag.IsNamed": "proved",
+    "Tag.NameIsShort": "proved",
+    "Tag.LabelIsShort": "proved",
+    "Tag.LabelIsOfTheName": "proved",
+    "Tag.LabelStartsAsOne": "proved",
+    "Tag.LabelEndsInTheName": "proved",
+    "Tag.LabelHoldsTheName": "proved",
+    "Tag.LabelCutIsTheName": "proved",
+    "Tag.AddedIsWritten": "proved",
+    "Tag.JoinedIsAsLong": "proved",
+    "Tag.CodeIsShort": "proved",
+    "Tag.FirstAndRestAreTheName": "proved",
+    "Tag.FirstIsOne": "proved",
+    "Tag.FirstIsWhatIsThere": "proved",
+    "Tag.TheLastIsCutFromTheEnd": "proved",
+    "Tag.NoLetterWhereThereIsNone": "proved",
+    "Tag.SlugIsOfTheNote": "proved",
+    "Tag.ScaleSaysTheWeight": "proved",
+    "Tag.OneComesFirst": "proved",
+    "Tag.NothingComesBeforeNothing": "proved",
+    "Tag.AFaceIsTwo": "proved",
+    "Tag.AFaceComesFirst": "proved",
+    "Tag.AWrittenNumberIsNoLetter": "proved",
+    "Slip.HasANote": "broken",
+    "Slip.LabelIsNotOfTwo": "broken",
+    "Slip.LabelIsShorter": "broken",
+    "Slip.CodeIsOneDigit": "broken",
+    "Slip.NameIsNotTheNote": "broken",
+    "Slip.AFaceIsOne": "broken",
+    "Slip.AFaceComesLast": "broken",
+    "Slip.AWrittenNumberIsALetter": "broken",
+    "Slip.SlugIsTheNote": "broken",
+    "Slip.ScaleIsShort": "broken",
+    "Slip.TheNoteComesFirst": "broken",
+    "Mark.IsNotBoth": "proved",
+    "Mark.ANumberIsItsLetter": "broken"
   },
   "Ticket.Tickets": {
     "OneTicketPerSeat": "broken",

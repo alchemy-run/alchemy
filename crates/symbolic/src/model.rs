@@ -82,6 +82,10 @@ pub struct Request {
     /// The ways of proving to try, each by its name in `prove::PASSES`: all of them, left
     /// out. For holding each to what it proves by itself.
     pub passes: Option<Vec<String>>,
+    /// Ways of proving to try each by itself as well, once every rule has been: the report
+    /// says which rules each proves. For holding each to that without asking for it apart.
+    #[serde(default)]
+    pub alone: Vec<String>,
     /// How it is found which rules nobody declared a proof leans on. Left out, the solver
     /// says with each answer which it used, and nothing is proved again unless it named
     /// one. `proved` proves everything again with them left out, whatever the solver
@@ -149,7 +153,12 @@ pub struct AnswerShapes {
 #[derive(Deserialize, Clone, PartialEq)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Type {
-    String,
+    /// A text, and how long its schema holds it to be, in the halves of sixteen bits that
+    /// JavaScript counts.
+    String {
+        min: Option<usize>,
+        max: Option<usize>,
+    },
     Bool,
     Null,
     Undef,
@@ -192,6 +201,11 @@ pub enum Type {
     },
     /// Something a proof does not read: nothing is proved of an aggregate that holds one.
     Any,
+}
+
+impl Type {
+    /// Any text at all.
+    pub const TEXT: Type = Type::String { min: None, max: None };
 }
 
 /// The most things tried of one aggregate that nobody wrote: see where they are made.
@@ -812,6 +826,9 @@ pub struct Report {
     /// The rules a proof settled that a search then broke: each stands `broken`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refuted: Vec<String>,
+    /// The rules each way of proving the request names in `alone` proves by itself.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub alone: BTreeMap<String, Vec<String>>,
     /// What a search sends: each command a caller can send with the values tried for each
     /// of its fields, and who sends them.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
@@ -1387,7 +1404,19 @@ impl Model {
         names.of("aggregate");
         names.of("state");
         names.of("events");
-        let program = Program::new(names, module);
+        let mut program = Program::new(names, module);
+        for aggregate in &request.aggregates {
+            let events = aggregate.events.iter().map(|one| (&one.name, Some(&one.input)));
+            let commands = aggregate
+                .commands
+                .iter()
+                .map(|one| (&one.name, one.input.as_ref()));
+            for (name, shape) in events.chain(commands) {
+                if let (Some(class), Some(shape)) = (program.names.find(name), shape) {
+                    program.shapes.insert(class, shape.clone());
+                }
+            }
+        }
         let stopped = |stop: Stop, what: &str| match stop {
             Stop::Unread(unread) => program.place(&unread),
             _ => format!("{what} does not build"),

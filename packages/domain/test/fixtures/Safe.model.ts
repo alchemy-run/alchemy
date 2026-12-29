@@ -90,7 +90,7 @@ export class Careless extends Domain.Model("CarelessSafe", {
   rewrites: [DropDeposits],
 }) {}
 
-/** The same, with a rewrite that only adds money: no proof says so, and no sequence minds. */
+/** The same, with a rewrite that only adds money: what a coffer holds is never less than it was. */
 export class Generous extends Domain.Model("Generous", {
   aggregates: [Coffer],
   views: [Holding],

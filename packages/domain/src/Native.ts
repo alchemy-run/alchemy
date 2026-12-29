@@ -221,6 +221,12 @@ export interface Options {
    */
   readonly passes?: ReadonlyArray<string>;
   /**
+   * Ways of proving to try each by itself as well, by the same names. Which
+   * rules each proves is in {@link Report.alone}, and nothing else of the
+   * report is changed by it: the engine's own tests hold each to what it proves.
+   */
+  readonly alone?: ReadonlyArray<string>;
+  /**
    * How the engine finds which rules nobody declared a proof leans on. Left
    * out, the solver says with each answer which it used, and nothing is
    * proved a second time unless it named one. `"proved"` proves everything
@@ -256,6 +262,7 @@ export interface Options {
    * A directory the solver's answers are kept in, so a question it answered
    * on an earlier run is not asked again. An answer is kept by the question's
    * whole text: a change to the model that changes a question asks it anew.
+   * Each model has a file of its own there.
    * Left out, it is the one `SYMBOLIC_CACHE` names, or
    * `node_modules/.cache/symbolic` where there is a `node_modules`.
    * `false` keeps nothing.
@@ -504,6 +511,8 @@ export interface Report {
    * the engine wrote it, and nothing is proved by it.
    */
   readonly refuted?: ReadonlyArray<string>;
+  /** The rules each way of proving {@link Options.alone} names proves by itself. */
+  readonly alone?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** With `Options.reach`: what a search of everything the callers can send came to. */
   readonly reach?: {
     readonly depth: number;
@@ -640,7 +649,9 @@ interface Writer {
 /** What a schema says a value is, as far as the engine's proofs read it. */
 type Type =
   /** `decimal` is a `BigDecimal`: a proof reads it as the exact number it is, and its scale. */
-  | { readonly t: "string" | "bool" | "null" | "undef" | "decimal" | "any" }
+  | { readonly t: "bool" | "null" | "undef" | "decimal" | "any" }
+  /** A text, and how long its schema holds it to be, as `text.length` counts it. */
+  | { readonly t: "string"; readonly min?: number; readonly max?: number }
   /** A list: `of` is what each thing in it is, or anything where its places differ. */
   | { readonly t: "list"; readonly of: Type }
   | { readonly t: "lit"; readonly value: string | number | boolean | null }
@@ -665,7 +676,7 @@ type Type =
   | { readonly t: "struct"; readonly fields: Readonly<Record<string, Type>> }
   | { readonly t: "union"; readonly of: ReadonlyArray<Type> };
 
-/** A check on a number, as the schema keeps it. */
+/** A check on a number or a text, as the schema keeps it. */
 interface Check {
   readonly annotations?: {
     readonly representation?: {
@@ -675,6 +686,8 @@ interface Check {
         readonly maximum?: number;
         readonly exclusiveMinimum?: number;
         readonly exclusiveMaximum?: number;
+        readonly minLength?: number;
+        readonly maxLength?: number;
       } | null;
     };
   };
@@ -704,8 +717,24 @@ const typeOf = (ast: unknown): Type => {
       }
     | undefined;
   switch (node?._tag) {
-    case "String":
-      return { t: "string" };
+    case "String": {
+      let min = 0;
+      let max = Infinity;
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        if (id === "effect/schema/isMinLength") min = Math.max(min, payload?.minLength ?? 0);
+        if (id === "effect/schema/isMaxLength") max = Math.min(max, payload?.maxLength ?? Infinity);
+        if (id === "effect/schema/isBetweenLength") {
+          min = Math.max(min, payload?.minimum ?? 0);
+          max = Math.min(max, payload?.maximum ?? Infinity);
+        }
+      }
+      return {
+        t: "string",
+        ...(min > 0 ? { min } : {}),
+        ...(max === Infinity ? {} : { max }),
+      };
+    }
     case "Boolean":
       return { t: "bool" };
     case "Null":
@@ -1371,6 +1400,7 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.samples === undefined ? {} : { samples: options.samples }),
     ...(options.passes === undefined ? {} : { passes: options.passes }),
+    ...(options.alone === undefined ? {} : { alone: options.alone }),
     ...(options.leans === "proved" ? { leans: "proved" } : {}),
     ...(options.exact === true ? { exact: true } : {}),
     ...(options.strict === true ? { strict: true } : {}),

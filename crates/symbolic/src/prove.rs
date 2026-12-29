@@ -673,6 +673,10 @@ struct Given {
     assumed: Vec<usize>,
     /// The relations taken as holding of any two instances, by their place among the model's.
     related: Vec<usize>,
+    /// The rules taken as holding after every event an instance ever recorded, and not only
+    /// after all that one command did, by the place of the aggregate. Nothing where not even
+    /// the schema is taken to hold there.
+    each: Vec<Option<Vec<usize>>>,
     /// Which pair of instances a relation is asked of this time through. Each pair brings an
     /// instance of its own to choose, so all of them at once would be more ways than are followed.
     focus: usize,
@@ -705,8 +709,65 @@ fn relation_of(at: usize) -> usize {
     usize::MAX / 2 + at
 }
 
-fn text(value: &str) -> String {
-    format!("\"{}\"", value.replace('"', "\"\""))
+/// A text as the solver reads it: each half of sixteen bits a letter of its own, as
+/// JavaScript has a text. How long it is, what is at a place in it and which of two comes
+/// first are then the same to both. One the solver would read as something else than itself
+/// is written by its number.
+pub fn text(value: &str) -> String {
+    let mut written = String::with_capacity(value.len() + 2);
+    written.push('"');
+    for half in value.encode_utf16() {
+        match u8::try_from(half) {
+            Ok(b'"') => written.push_str("\"\""),
+            Ok(plain @ b' '..=b'~') if plain != b'\\' => written.push(plain as char),
+            _ => written.push_str(&format!("\\u{{{half:x}}}")),
+        }
+    }
+    written.push('"');
+    written
+}
+
+/// What a text written for the solver, or by it, says: `text` read back, given what is
+/// between the quotes. Half a letter alone is no text here, and is read as a mark.
+pub fn untext(written: &str) -> String {
+    let mut halves: Vec<u16> = Vec::with_capacity(written.len());
+    let mut rest = written;
+    while let Some(first) = rest.chars().next() {
+        let coded = rest
+            .strip_prefix("\\u")
+            .and_then(|after| match after.strip_prefix('{') {
+                Some(braced) => {
+                    let (hex, after) = braced.split_once('}')?;
+                    Some((u32::from_str_radix(hex, 16).ok()?, after))
+                }
+                None => Some((u32::from_str_radix(after.get(..4)?, 16).ok()?, after.get(4..)?)),
+            });
+        if let Some((code, after)) = coded {
+            match u16::try_from(code) {
+                Ok(half) => halves.push(half),
+                Err(_) => {
+                    let letter = char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER);
+                    halves.extend(letter.encode_utf16(&mut [0; 2]).iter());
+                }
+            }
+            rest = after;
+            continue;
+        }
+        halves.extend(first.encode_utf16(&mut [0; 2]).iter());
+        let doubled = first == '"' && rest.starts_with("\"\"");
+        rest = &rest[first.len_utf8() + usize::from(doubled)..];
+    }
+    String::from_utf16_lossy(&halves)
+}
+
+/// What a schema says of how long a text is, of the term that stands for it.
+fn lengths(term: &str, min: &Option<usize>, max: &Option<usize>) -> Vec<String> {
+    let least = min.filter(|least| *least > 0);
+    let least = least.map(|least| format!("(>= (str.len {term}) {least})"));
+    least
+        .into_iter()
+        .chain(max.map(|most| format!("(<= (str.len {term}) {most})")))
+        .collect()
 }
 
 /// A number as the solver reads it, and whether it is whole.
@@ -1050,9 +1111,12 @@ impl<'m> Run<'m> {
     /// number is known of it: a state is what `evolve` gave, which nothing held against one.
     fn any(&mut self, ty: &Type, hint: &str, checked: bool) -> P<S> {
         Ok(match ty {
-            Type::String => {
+            Type::String { min, max } => {
                 let name = self.name(hint);
                 self.declared.push(format!("(declare-const {name} String)"));
+                if checked {
+                    self.path.extend(lengths(&name, min, max));
+                }
                 S::Str(name)
             }
             Type::Bool => {
@@ -1487,6 +1551,27 @@ impl<'m> Run<'m> {
         if matches!(left, S::Big(_)) || matches!(right, S::Big(_)) {
             return self.wholes(operator, &left, &right);
         }
+        // Of a text and anything, `+` writes the other after it or before it; and which of two
+        // texts comes first goes by their halves, one after the other.
+        let is_text = |value: &S| matches!(value, S::Str(_) | S::Val(Value::Str(_)));
+        if operator == Binary::Add && (is_text(&left) || is_text(&right)) {
+            return self.joined(&[left, right]);
+        }
+        if is_text(&left)
+            && is_text(&right)
+            && let Some(written) = match operator {
+                Binary::Lt | Binary::Gt => Some("str.<"),
+                Binary::Le | Binary::Ge => Some("str.<="),
+                _ => None,
+            }
+        {
+            let (a, b) = match operator {
+                Binary::Lt | Binary::Le => (&left, &right),
+                _ => (&right, &left),
+            };
+            let (a, b) = (self.worded_text(a)?, self.worded_text(b)?);
+            return Ok(S::Bool(format!("({written} {a} {b})")));
+        }
         match operator {
             Binary::Eq => self.equal(&left, &right),
             Binary::Ne => Ok(match self.equal(&left, &right)? {
@@ -1531,6 +1616,181 @@ impl<'m> Run<'m> {
             // Dividing rounds, and by nothing gives a number that is none to the solver.
             Binary::Div => Err(gave_up()),
         }
+    }
+
+    /// Something JavaScript makes a text of that the solver has no word for. What it makes is
+    /// not known, but it is the same each time it is made of the same: a function nothing
+    /// else is said of. One said of what is known is worked out, and is not said here.
+    fn made_text(&mut self, how: &str, from: &str, of: &str) -> String {
+        let declared = format!("(declare-fun {how} ({from}) String)");
+        if !self.declared.contains(&declared) {
+            self.declared.push(declared);
+        }
+        format!("({how} {of})")
+    }
+
+    /// A value as the text it is where it is written into one: a text, a truth, or a whole
+    /// number, which is written as its digits. How any other number is written is known only
+    /// where the number is.
+    fn worded_text(&mut self, value: &S) -> P<String> {
+        Ok(match value {
+            S::Num(term, false) => self.made_text("written!as", "Real", term),
+            S::Str(term) => term.clone(),
+            S::Bool(term) => format!("(ite {term} \"true\" \"false\")"),
+            S::Num(term, true) | S::Big(term) => {
+                format!("(ite (< {term} 0) (str.++ \"-\" (int.to.str (- {term}))) (int.to.str {term}))")
+            }
+            value => text(
+                &self
+                    .whole(value)
+                    .and_then(|known| known.text())
+                    .ok_or_else(gave_up)?,
+            ),
+        })
+    }
+
+    /// Values written one after the other, as one text: what is known of them side by side
+    /// is one text that is known.
+    fn joined(&mut self, values: &[S]) -> P<S> {
+        let mut parts: Vec<String> = Vec::new();
+        let mut known = String::new();
+        for value in values {
+            if let Some(whole) = self.whole(value) {
+                known.push_str(&whole.text().ok_or_else(gave_up)?);
+                continue;
+            }
+            if !known.is_empty() {
+                parts.push(text(&std::mem::take(&mut known)));
+            }
+            parts.push(self.worded_text(value)?);
+        }
+        if parts.is_empty() {
+            return Ok(S::Val(Value::str(&known)));
+        }
+        if !known.is_empty() {
+            parts.push(text(&known));
+        }
+        Ok(S::Str(if parts.len() == 1 {
+            parts.remove(0)
+        } else {
+            format!("(str.++ {})", parts.join(" "))
+        }))
+    }
+
+    /// A place in a text, where it is a whole number.
+    fn place_in(&self, given: &S) -> P<String> {
+        match self.numeric(given) {
+            Some((term, true)) => Ok(term),
+            _ => Err(gave_up()),
+        }
+    }
+
+    /// A place in a text `long` halves long, held to it: none before its start, and none
+    /// past its end. Below nothing it counts from the end, where `ended` says it does. Which
+    /// of those a place that is known is, is not left for the solver to say.
+    fn held_place(&self, given: &S, long: &str, ended: bool) -> P<String> {
+        let at = self.place_in(given)?;
+        let below = if ended {
+            format!("(+ {long} {at})")
+        } else {
+            "0".to_string()
+        };
+        let up_to = |at: &str| format!("(ite (> {at} {long}) {long} {at})");
+        let from_end = |at: &str| {
+            if ended {
+                format!("(ite (< {at} 0) 0 {at})")
+            } else {
+                at.to_string()
+            }
+        };
+        Ok(match given {
+            S::Val(Value::Num(0.0)) => "0".to_string(),
+            S::Val(Value::Num(known)) if *known > 0.0 => up_to(&at),
+            S::Val(Value::Num(_)) => from_end(&below),
+            _ => format!("(ite (< {at} 0) {} {})", from_end(&below), up_to(&at)),
+        })
+    }
+
+    /// `text[at]`: what is at a place, and nothing where the text does not reach it.
+    fn letter(&mut self, held: &str, at: &S) -> P<S> {
+        let Some((at, true)) = self.numeric(at) else {
+            return Err(gave_up());
+        };
+        Ok(
+            if self.branch(format!("(and (<= 0 {at}) (< {at} (str.len {held})))")) {
+                S::Str(format!("(str.at {held} {at})"))
+            } else {
+                S::Val(Value::Undef)
+            },
+        )
+    }
+
+    /// What a text is asked, where it or what it is given is one the solver knows. Each says
+    /// what JavaScript does of halves of sixteen bits, which is what a text is to the solver.
+    /// Nothing, where it is a method that is not followed.
+    fn asked_of_text(&mut self, held: &S, name: Sym, args: &[S]) -> P<Option<S>> {
+        let method = self.program.names.text(name);
+        // JavaScript makes a text of anything else it is asked about: that is not followed.
+        let other = |run: &mut Self, at: usize| match args.get(at) {
+            Some(other @ (S::Str(_) | S::Val(Value::Str(_)))) => run.worded_text(other),
+            _ => Err(gave_up()),
+        };
+        let held = self.worded_text(held)?;
+        let long = format!("(str.len {held})");
+        // From one place up to another: nothing where the second is not past the first.
+        let cut = |from: &str, to: &str| S::Str(format!("(str.substr {held} {from} (- {to} {from}))"));
+        // The place given, or the text's start, or its end.
+        let start = S::Val(Value::Num(0.0));
+        let from = args.first().unwrap_or(&start);
+        let to = args.get(1).filter(|to| !matches!(to, S::Val(Value::Undef)));
+        Ok(Some(match (method, args.len()) {
+            ("startsWith", 1) => S::Bool(format!("(str.prefixof {} {held})", other(self, 0)?)),
+            ("endsWith", 1) => S::Bool(format!("(str.suffixof {} {held})", other(self, 0)?)),
+            ("includes", 1) => S::Bool(format!("(str.contains {held} {})", other(self, 0)?)),
+            ("indexOf", 1) => S::Num(format!("(str.indexof {held} {} 0)", other(self, 0)?), true),
+            ("indexOf", 2) => {
+                let from = self.held_place(&args[1], &long, false)?;
+                S::Num(format!("(str.indexof {held} {} {from})", other(self, 0)?), true)
+            }
+            // A place below nothing counts from the end.
+            ("slice", 0..=2) => {
+                let to = to.map(|to| self.held_place(to, &long, true)).transpose()?;
+                cut(&self.held_place(from, &long, true)?, &to.unwrap_or(long))
+            }
+            // A place below nothing is the start, and the two are taken in order.
+            ("substring", 0..=2) => {
+                let from = self.held_place(from, &long, false)?;
+                match to.map(|to| self.held_place(to, &long, false)).transpose()? {
+                    None => cut(&from, &long),
+                    Some(to) => cut(
+                        &format!("(ite (< {to} {from}) {to} {from})"),
+                        &format!("(ite (< {to} {from}) {from} {to})"),
+                    ),
+                }
+            }
+            ("charAt", 0..=1) => S::Str(format!("(str.at {held} {})", self.place_in(from)?)),
+            ("at", 0..=1) => {
+                let at = self.place_in(from)?;
+                let ended = format!("(+ {long} {at})");
+                let at = match from {
+                    S::Val(Value::Num(known)) if *known < 0.0 => ended,
+                    S::Val(_) => at,
+                    _ => format!("(ite (< {at} 0) {ended} {at})"),
+                };
+                return self.letter(&held, &S::Num(at, true)).map(Some);
+            }
+            ("concat", _) => {
+                let mut parts = vec![S::Str(held.clone())];
+                parts.extend(args.iter().cloned());
+                self.joined(&parts)?
+            }
+            ("toString", 0) => S::Str(held.clone()),
+            // How long it is after is not known either: a letter can have more in upper case.
+            ("trim" | "trimStart" | "trimEnd" | "toLowerCase" | "toUpperCase", 0) => {
+                S::Str(self.made_text(&format!("text!{method}"), "String", &held))
+            }
+            _ => return Ok(None),
+        }))
     }
 
     /// `left <operator> right`, where one of them is a `bigint` the solver knows: a whole
@@ -1650,6 +1910,9 @@ impl<'m> Run<'m> {
                 .map_err(|_| No::Unproved),
             S::Arr(items) if self.program.names.text(key) == "length" => {
                 Ok(S::Val(Value::Num(items.len() as f64)))
+            }
+            S::Str(term) if self.program.names.text(key) == "length" => {
+                Ok(S::Num(format!("(str.len {term})"), true))
             }
             _ => Err(gave_up()),
         }
@@ -1794,6 +2057,10 @@ impl<'m> Run<'m> {
                         self.apply(&closure.function, &scope, args)
                     }
                     Value::Lib(inner) => match &**inner {
+                        // `String(value)`: the text it is where it is written into one.
+                        Lib::Module(module) if self.program.names.text(*module) == "global:String" => {
+                            self.joined(args.get(..1).unwrap_or_default())
+                        }
                         // `runs.start(target, input)`: keyed by the target, or by its id.
                         Lib::Start(saga) => {
                             let mut args = args.into_iter();
@@ -1996,11 +2263,8 @@ impl<'m> Run<'m> {
                             match args.as_slice() {
                                 [S::Obj(obj)] if utc(obj) => match obj.get(millis) {
                                     Some(S::Num(time, true)) => {
-                                        let declared = "(declare-fun day!of (Int) String)".to_string();
-                                        if !self.declared.contains(&declared) {
-                                            self.declared.push(declared);
-                                        }
-                                        Ok(S::Str(format!("(day!of {time})")))
+                                        let time = time.clone();
+                                        Ok(S::Str(self.made_text("day!of", "Int", &time)))
                                     }
                                     _ => Err(gave_up()),
                                 },
@@ -3419,6 +3683,22 @@ impl<'m> Run<'m> {
                             }
                             return Ok(S::Val(Value::Undef));
                         }
+                        // `join(between)`: each written, and nothing for one that is not there.
+                        if let ("join", [] | [S::Val(Value::Str(_)) | S::Str(_)]) =
+                            (method, values.as_slice())
+                        {
+                            let between = values.first().cloned().unwrap_or(S::Val(Value::str(",")));
+                            let mut parts = Vec::with_capacity(items.len() * 2);
+                            for (at, item) in items.iter().enumerate() {
+                                if at > 0 {
+                                    parts.push(between.clone());
+                                }
+                                if !matches!(item, S::Val(Value::Null | Value::Undef)) {
+                                    parts.push(item.clone());
+                                }
+                            }
+                            return self.joined(&parts);
+                        }
                         // `includes(value)`: it is one of them.
                         if let ("includes", [wanted]) = (method, values.as_slice()) {
                             let mut terms = Vec::new();
@@ -3437,17 +3717,13 @@ impl<'m> Run<'m> {
                             });
                         }
                     }
-                    // Whether a text that is a name for one begins with, ends with or holds a
-                    // text that is known. A known text is whole letters, so where it lies in
-                    // the other is the same counted in letters as in halves of sixteen bits.
-                    if let (S::Str(held), [S::Val(Value::Str(part))]) = (&object, values.as_slice()) {
-                        let part = text(part);
-                        match self.program.names.text(*name) {
-                            "startsWith" => return Ok(S::Bool(format!("(str.prefixof {part} {held})"))),
-                            "endsWith" => return Ok(S::Bool(format!("(str.suffixof {part} {held})"))),
-                            "includes" => return Ok(S::Bool(format!("(str.contains {held} {part})"))),
-                            _ => {}
-                        }
+                    // A text the solver knows, or one that is known asked about one it knows.
+                    if matches!(object, S::Str(_) | S::Val(Value::Str(_)))
+                        && (matches!(object, S::Str(_))
+                            || values.iter().any(|value| self.whole(value).is_none()))
+                        && let Some(made) = self.asked_of_text(&object, *name, &values)?
+                    {
+                        return Ok(made);
                     }
                     if let S::Eff(effect) = &object
                         && let (SEff::Handle(saga, key), "signal") =
@@ -3611,6 +3887,7 @@ impl<'m> Run<'m> {
                         };
                     }
                     S::List(list) => return self.placed(&list.clone(), &index),
+                    S::Str(held) => return self.letter(held, &index),
                     _ => return Err(gave_up()),
                 };
                 match index {
@@ -3628,41 +3905,14 @@ impl<'m> Run<'m> {
             // which is written as its digits. Any other number is written as JavaScript
             // writes it only where it is known.
             Expr::Template(texts, values) => {
-                let mut parts: Vec<String> = Vec::new();
-                let mut known = Some(String::new());
-                let mut put = |part: Result<String, String>, parts: &mut Vec<String>| match part {
-                    Ok(written) => {
-                        if let Some(known) = known.as_mut() {
-                            known.push_str(&written);
-                        }
-                        if !written.is_empty() {
-                            parts.push(text(&written));
-                        }
-                    }
-                    Err(term) => {
-                        known = None;
-                        parts.push(term);
-                    }
-                };
+                let mut parts = Vec::with_capacity(texts.len() + values.len());
                 for (at, written) in texts.iter().enumerate() {
-                    put(Ok(written.to_string()), &mut parts);
-                    let Some(value) = values.get(at) else { continue };
-                    let part = match self.expr(value, scope)? {
-                        S::Val(value) => Ok(value.text().ok_or_else(gave_up)?),
-                        S::Str(term) => Err(term),
-                        S::Bool(term) => Err(format!("(ite {term} \"true\" \"false\")")),
-                        S::Num(term, true) | S::Big(term) => Err(format!(
-                            "(ite (< {term} 0) (str.++ \"-\" (int.to.str (- {term}))) (int.to.str {term}))"
-                        )),
-                        _ => return Err(gave_up()),
-                    };
-                    put(part, &mut parts);
+                    parts.push(S::Val(Value::Str(written.clone())));
+                    if let Some(value) = values.get(at) {
+                        parts.push(self.expr(value, scope)?);
+                    }
                 }
-                Ok(match known {
-                    Some(known) => S::Val(Value::str(&known)),
-                    None if parts.len() == 1 => S::Str(parts.remove(0)),
-                    None => S::Str(format!("(str.++ {})", parts.join(" "))),
-                })
+                self.joined(&parts)
             }
             Expr::Yield(inner) => {
                 let effect = self.expr(inner, scope)?;
@@ -3953,8 +4203,13 @@ impl<'m> Run<'m> {
                 }
                 Ok(Some(goals))
             }
-            Type::String => match value {
-                S::Str(_) | S::Val(Value::Str(_)) => yes,
+            Type::String { min, max } => match value {
+                S::Str(term) => Ok(Some(lengths(term, min, max))),
+                S::Val(known @ Value::Str(_))
+                    if crate::eval::allows(ty, known, &self.program.names) == Some(true) =>
+                {
+                    yes
+                }
                 _ => no,
             },
             Type::Bool => match value {
@@ -4168,7 +4423,7 @@ impl<'m> Run<'m> {
             return Ok(());
         }
         let mut after = before.clone();
-        for event in &events {
+        for (nth, event) in events.iter().enumerate() {
             let tag = match self.member(event, program.tag)? {
                 S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
                 _ => return Err(gave_up()),
@@ -4181,6 +4436,9 @@ impl<'m> Run<'m> {
                         0,
                     )
                     .map(|after| kept(aggregate.state.as_ref(), after, program))?;
+            }
+            if nth + 1 < events.len() {
+                self.between(aggregate, &before, &after, queries)?;
             }
         }
         // The state it leaves is one the schema allows: every proof here starts from one.
@@ -4261,6 +4519,107 @@ impl<'m> Run<'m> {
             self.relate(&[(aggregate.name, id, before, after)], queries)?;
         }
         Ok(())
+    }
+
+    /// What is taken as holding after every event of an aggregate, asked of a state between
+    /// two that were recorded together.
+    fn between(&mut self, aggregate: &Aggregate, before: &S, state: &S, queries: &mut Vec<Query>) -> P<()> {
+        let model = self.model;
+        let Some(rules) = self.each(aggregate.name) else {
+            return Ok(());
+        };
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
+        let state = self.left(aggregate.name, before, state.clone());
+        let fitted = self.fitted(aggregate.name, &state, state_type)?;
+        self.ask(each_schema(model, aggregate.name), fitted, queries);
+        self.exact(aggregate.name, before, &state, state_type, queries);
+        for at in rules {
+            self.ask_held(
+                each_rule(at),
+                &model.checks[at].rule,
+                vec![state.clone()],
+                queries,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The rules taken as holding after every event of an aggregate, where its schema is.
+    fn each(&self, aggregate: Sym) -> Option<Vec<usize>> {
+        let place = self
+            .model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate)?;
+        self.given.each.get(place)?.clone()
+    }
+
+    /// Whether a state an aggregate is left in is one its schema allows.
+    fn fitted(&mut self, aggregate: Sym, state: &S, ty: &Type) -> P<Truth> {
+        self.lax = loosed(self.model, aggregate);
+        let fitted = self.fitted_to(state, ty);
+        self.lax = false;
+        fitted
+    }
+
+    fn fitted_to(&mut self, value: &S, ty: &Type) -> P<Truth> {
+        Ok(match self.fits(value, ty)? {
+            Some(goals) if goals.is_empty() => Truth::Known(true),
+            Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
+            None => Truth::Known(false),
+        })
+    }
+
+    /// Take of an event a rewrite made what its schema says. An event is held to it where it is
+    /// made: a rewrite that makes one of anything else throws, and changes nothing. This is not
+    /// taken of what a command records: a command that always throws is to be told of, and a
+    /// rule proved because it does would hide it.
+    fn take_made(&mut self, aggregate: &Aggregate, event: &S) {
+        let class = match event {
+            S::Obj(obj) => obj.class,
+            S::Val(Value::Obj(obj)) => obj.class,
+            _ => None,
+        };
+        let shape = class.and_then(|class| aggregate.events.iter().find(|(of, ..)| *of == class));
+        let Some((_, _, shape)) = shape else { return };
+        // A field left out may be one its class has a value of its own for.
+        if let Type::Struct { fields, .. } = shape {
+            let whole = fields.keys().all(|name| {
+                self.member(event, self.program.names.met(name))
+                    .is_ok_and(|field| !matches!(field, S::Val(Value::Undef)))
+            });
+            if !whole {
+                return;
+            }
+        }
+        match self.fitted_to(event, shape) {
+            Ok(Truth::Term(term)) => self.path.push(term),
+            Ok(Truth::Known(false)) => self.path.push("false".to_string()),
+            Ok(Truth::Known(true)) | Err(_) => {}
+        }
+    }
+
+    /// Take something to hold on this way: whether it can.
+    fn take(&mut self, held: Truth) -> bool {
+        match held {
+            Truth::Known(known) => known,
+            Truth::Term(term) => {
+                self.path.push(term);
+                true
+            }
+        }
+    }
+
+    /// Take these rules to hold of a state: whether they can.
+    fn take_rules(&mut self, rules: &[usize], state: &S) -> P<bool> {
+        for at in rules {
+            let held = self.held_before(&self.model.checks[*at].rule, vec![state.clone()])?;
+            let held = self.truth(&held);
+            if !self.take(held) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// One instance as a relation is given it.
@@ -4927,7 +5286,15 @@ impl Run<'_> {
             fn ways(&mut self, ty: &Type, at: &str) -> Option<Ways> {
                 let one = |value: S| Some(vec![(value, Vec::new())]);
                 match ty {
-                    Type::String => one(S::Str(self.slot(at, "String"))),
+                    Type::String { min, max } => {
+                        let name = self.slot(at, "String");
+                        let facts = if self.checked {
+                            lengths(&name, min, max)
+                        } else {
+                            Vec::new()
+                        };
+                        Some(vec![(S::Str(name), facts)])
+                    }
                     Type::Bool => one(S::Bool(self.slot(at, "Bool"))),
                     Type::Null => one(S::Val(Value::Null)),
                     Type::Undef => one(S::Val(Value::Undef)),
@@ -7390,7 +7757,15 @@ impl Run<'_> {
                 world
             }
             (Some((by, false, fields)), _) => {
-                let after = self.replaced(&before, state_type, fields)?;
+                // Whatever wrote it, a state is one the rules proved of the aggregate allow.
+                let trusted = trusted && !loosed(model, aggregate.name);
+                let after = self.replaced(&before, state_type, fields, trusted)?;
+                if trusted {
+                    let proved = self.given.assumed.clone();
+                    if !self.assumed_of(aggregate.name, &after, &proved)? {
+                        return Ok(());
+                    }
+                }
                 self.rewritten = Some(by);
                 let world = self.world(&[(aggregate.name, id, Some(after), true, Vec::new())], &[""]);
                 self.rewritten = None;
@@ -9128,7 +9503,7 @@ fn stays_since(
     };
     // Only what is a text, a truth or a number is compared: each to one of its own sort.
     let sort = |ty: &Type| match ty {
-        Type::String => Some(0),
+        Type::String { .. } => Some(0),
         Type::Bool => Some(1),
         Type::Num { .. } => Some(2),
         _ => None,
@@ -11575,8 +11950,9 @@ impl Run<'_> {
         })
     }
 
-    /// A state with these of its fields made anything their schema's kind allows.
-    fn replaced(&mut self, state: &S, state_type: &Type, changed: &[Sym]) -> P<S> {
+    /// A state with these of its fields made anything: anything their schema allows where
+    /// what is left is known to be held to it, and anything of their kind where it is not.
+    fn replaced(&mut self, state: &S, state_type: &Type, changed: &[Sym], checked: bool) -> P<S> {
         let program = self.program;
         let known = shape(program, state_type, state).ok_or_else(gave_up)?;
         let mut fields = self.fields(state).ok_or_else(gave_up)?;
@@ -11585,10 +11961,201 @@ impl Run<'_> {
                 continue;
             }
             let ty = known.get(program.names.text(*key)).ok_or_else(gave_up)?;
-            // What a rewrite leaves was held against nothing: only its kind is known.
-            *value = self.any(ty, "rewritten", false)?;
+            *value = self.any(ty, "rewritten", checked)?;
         }
         Ok(S::Obj(Arc::new(SObj { class: None, fields })))
+    }
+
+    /// Any event of this class an instance could have recorded.
+    fn recorded(&mut self, event: &(Sym, Sym, Type)) -> P<S> {
+        let (class, _, ty) = event;
+        let given = self.any(ty, "event", true)?;
+        self.construct(*class, Some(given))
+    }
+
+    /// The time an event was recorded at: a rewrite leaves it as it was.
+    fn recorded_at(&mut self) -> S {
+        let now = self.name("at");
+        self.declared.push(format!("(declare-const {now} Int)"));
+        S::Obj(Arc::new(SObj {
+            class: Some(self.program.given),
+            fields: vec![(self.program.names.met("at"), moment(self.program, now))],
+        }))
+    }
+
+    /// What a rewrite makes of an event: nothing where it is removed.
+    fn recast(&mut self, rewrite: &crate::model::Rewrite, tag: Sym, was: &S) -> P<Option<S>> {
+        let handler = match rewrite.handlers.get(tag) {
+            None | Some(Value::Undef) => return Ok(Some(was.clone())),
+            Some(handler) => handler,
+        };
+        // The envelope is not something a proof has: a handler that takes it is not run.
+        if matches!(handler, Value::Fn(closure) if closure.function.params.len() > 2) {
+            return Err(gave_up());
+        }
+        let input = match &rewrite.input {
+            Some(input) => self.outside(input, "input")?,
+            None => S::Val(Value::Undef),
+        };
+        match self.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)? {
+            S::Val(Value::Null) => Ok(None),
+            S::Val(Value::Undef) => Err(gave_up()),
+            event => Ok(Some(event)),
+        }
+    }
+
+    /// The state one event leaves of another.
+    fn evolved(&mut self, aggregate: &Aggregate, state: S, event: &S, clock: &S) -> P<S> {
+        let program = self.program;
+        let tag = match self.member(event, program.tag)? {
+            S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or_else(gave_up)?,
+            _ => return Err(gave_up()),
+        };
+        match aggregate.evolve.get(tag) {
+            Some(evolve) => self
+                .call(
+                    &S::Val(evolve.clone()),
+                    vec![state, event.clone(), clock.clone()],
+                    0,
+                )
+                .map(|after| kept(aggregate.state.as_ref(), after, program)),
+            None => Ok(state),
+        }
+    }
+
+    /// The state a rewrite left where another was, as far as `beside` is known to hold of the
+    /// two. Nothing where there can be no such state.
+    fn left_beside(&mut self, aggregate: &Aggregate, was: &S, beside: &Beside) -> P<Option<S>> {
+        let rules = self.each(aggregate.name);
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
+        let is = self.replaced(was, state_type, &beside.fields, rules.is_some())?;
+        let Some(rules) = rules else {
+            return Ok(Some(is));
+        };
+        let is = self.left(aggregate.name, was, is);
+        for (path, least) in &beside.measures {
+            let held = self.measured(path, *least, was, &is);
+            if !self.take(held) {
+                return Ok(None);
+            }
+        }
+        Ok(self.take_rules(&rules, &is)?.then_some(is))
+    }
+
+    /// Whether what is at this place of one state is at least, or at most, what is there in
+    /// another. Where neither holds anything to measure there, it is.
+    fn measured(&self, path: &[Sym], least: bool, was: &S, is: &S) -> Truth {
+        let at = |state: &S| {
+            path.iter()
+                .try_fold(state.clone(), |inner, key| self.member(&inner, *key))
+                .unwrap_or(S::Val(Value::Undef))
+        };
+        let (was, is) = (at(was), at(is));
+        let operator = if least { ">=" } else { "<=" };
+        match (self.numeric(&was), self.numeric(&is)) {
+            (Some((was, whole)), Some((is, other))) => {
+                return Truth::Term(against(operator, (&is, other), (&was, whole)));
+            }
+            (None, None) => {}
+            _ => return Truth::Known(false),
+        }
+        match (self.bigint(&was), self.bigint(&is)) {
+            (Some(was), Some(is)) => return Truth::Term(format!("({operator} {is} {was})")),
+            (None, None) => {}
+            _ => return Truth::Known(false),
+        }
+        let truth = |value: &S| match value {
+            S::Bool(term) => Some(term.clone()),
+            S::Val(Value::Bool(known)) => Some(known.to_string()),
+            _ => None,
+        };
+        match (truth(&was), truth(&is)) {
+            (Some(was), Some(is)) if least => Truth::Term(format!("(=> {was} {is})")),
+            (Some(was), Some(is)) => Truth::Term(format!("(=> {is} {was})")),
+            (None, None) => Truth::Known(true),
+            _ => Truth::Known(false),
+        }
+    }
+
+    /// One way through one event of anything an instance ever recorded, beside what a rewrite
+    /// makes of it: asks whether what holds of the two states before does after.
+    ///
+    /// Nothing is taken of the event but what its schema says, and that the state it left was
+    /// one the rules allow. Which command recorded it, and what it found, is not: a rewrite of
+    /// what another rewrite left is of events no command decided on.
+    fn replayed(
+        &mut self,
+        aggregate: &Aggregate,
+        rewrite: &crate::model::Rewrite,
+        event: &(Sym, Sym, Type),
+        nth: usize,
+        beside: &Beside,
+        queries: &mut Vec<Query>,
+    ) -> P<()> {
+        let model = self.model;
+        let program = self.program;
+        let rules = self.each(aggregate.name).ok_or_else(gave_up)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
+        self.fold = true;
+        let was = self.any(state_type, "state", true)?;
+        let was = self.found(aggregate.name, was);
+        if !self.take_rules(&rules, &was)? {
+            return Ok(());
+        }
+        let Some(is) = self.left_beside(aggregate, &was, beside)? else {
+            return Ok(());
+        };
+        let recorded = self.recorded(event)?;
+        let recast = self.recast(rewrite, event.1, &recorded)?;
+        // One made some other way than by its class was held against no schema.
+        let made = match &recast {
+            None => true,
+            Some(S::Obj(obj)) => obj.class.is_some_and(|class| program.kind(class) == Kind::Event),
+            Some(S::Val(Value::Obj(obj))) => {
+                obj.class.is_some_and(|class| program.kind(class) == Kind::Event)
+            }
+            Some(_) => false,
+        };
+        if !made {
+            return Err(gave_up());
+        }
+        if let Some(event) = &recast {
+            self.take_made(aggregate, event);
+        }
+        let clock = self.recorded_at();
+        let then = self.evolved(aggregate, was.clone(), &recorded, &clock)?;
+        let then = self.left(aggregate.name, &was, then);
+        // What was recorded left a state that was allowed.
+        let fitted = self.fitted(aggregate.name, &then, state_type)?;
+        if !self.take(fitted) || !self.take_rules(&rules, &then)? {
+            return Ok(());
+        }
+        let now = match &recast {
+            None => is.clone(),
+            Some(event) => {
+                let now = self.evolved(aggregate, is.clone(), event, &clock)?;
+                self.left(aggregate.name, &is, now)
+            }
+        };
+        let fitted = self.fitted(aggregate.name, &now, state_type)?;
+        self.ask(each_schema(model, aggregate.name), fitted, queries);
+        // A field the rewrite leaves as it was holds what was recorded, which was asked about
+        // where it was recorded.
+        let touched = S::Obj(Arc::new(SObj {
+            class: None,
+            fields: (self.fields(&now).ok_or_else(gave_up)?.into_iter())
+                .filter(|(key, _)| beside.fields.contains(key))
+                .collect(),
+        }));
+        self.exact(aggregate.name, &is, &touched, state_type, queries);
+        for (at, (path, least)) in beside.measures.iter().enumerate() {
+            let held = self.measured(path, *least, &then, &now);
+            self.ask(beside_of(nth, at), held, queries);
+        }
+        for at in rules {
+            self.ask_held(each_rule(at), &model.checks[at].rule, vec![now.clone()], queries)?;
+        }
+        Ok(())
     }
 
     /// One way through one event with a rewrite applied to it, beside the same event as it
@@ -11603,53 +12170,18 @@ impl Run<'_> {
         queries: &mut Vec<Query>,
     ) -> P<()> {
         let program = self.program;
-        let names = &program.names;
         let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
-        let (class, tag, ty) = event;
+        let (_, tag, _) = event;
         let recorded = self.any(state_type, "state", false)?;
-        let rewritten = self.replaced(&recorded, state_type, changed)?;
-        let given = self.any(ty, "event", true)?;
-        let was = self.construct(*class, Some(given))?;
-        let now = self.name("at");
-        self.declared.push(format!("(declare-const {now} Int)"));
-        let clock = || {
-            S::Obj(Arc::new(SObj {
-                class: Some(program.given),
-                fields: vec![(names.met("at"), moment(program, now.clone()))],
-            }))
-        };
-        let is = match rewrite.handlers.get(*tag) {
-            None | Some(Value::Undef) => was.clone(),
-            Some(handler) => {
-                // The envelope is not something a proof has: a handler that takes it is not run.
-                if matches!(handler, Value::Fn(closure) if closure.function.params.len() > 2) {
-                    return Err(gave_up());
-                }
-                let input = match &rewrite.input {
-                    Some(input) => self.outside(input, "input")?,
-                    None => S::Val(Value::Undef),
-                };
-                self.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)?
-            }
-        };
-        let evolved = |run: &mut Self, state: S, event: &S| -> P<S> {
-            let tag = match run.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
-                _ => return Err(gave_up()),
-            };
-            match aggregate.evolve.get(tag) {
-                Some(evolve) => run
-                    .call(&S::Val(evolve.clone()), vec![state, event.clone(), clock()], 0)
-                    .map(|after| kept(aggregate.state.as_ref(), after, program)),
-                None => Ok(state),
-            }
-        };
-        let before = evolved(self, recorded, &was)?;
+        let rewritten = self.replaced(&recorded, state_type, changed, false)?;
+        let was = self.recorded(event)?;
+        let is = self.recast(rewrite, *tag, &was)?;
+        let clock = self.recorded_at();
+        let before = self.evolved(aggregate, recorded, &was, &clock)?;
         let after = match &is {
             // The event is removed: the state is as if it never was.
-            S::Val(Value::Null) => rewritten,
-            S::Val(Value::Undef) => return Err(gave_up()),
-            event => evolved(self, rewritten, event)?,
+            None => rewritten,
+            Some(event) => self.evolved(aggregate, rewritten, event, &clock)?,
         };
         let kind = self.same(
             &self.member(&before, program.tag)?,
@@ -11701,7 +12233,7 @@ impl Run<'_> {
         let now = self.name("at");
         self.declared.push(format!("(declare-const {now} Int)"));
         let mut after = S::Val(aggregate.initial.clone());
-        for event in &events {
+        for (nth, event) in events.iter().enumerate() {
             let tag = match self.member(event, program.tag)? {
                 S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
                 _ => return Err(gave_up()),
@@ -11714,6 +12246,9 @@ impl Run<'_> {
                 after = self
                     .call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)
                     .map(|after| kept(aggregate.state.as_ref(), after, program))?;
+            }
+            if nth + 1 < events.len() {
+                self.between(aggregate, &before, &after, queries)?;
             }
         }
         let after = self.left(aggregate.name, &before, after);
@@ -11758,8 +12293,7 @@ impl Run<'_> {
     fn rewritten(
         &mut self,
         aggregate: &Aggregate,
-        delete: bool,
-        changed: &[Sym],
+        beside: Option<&Beside>,
         assumed: &[usize],
         queries: &mut Vec<Query>,
     ) -> P<()> {
@@ -11776,22 +12310,20 @@ impl Run<'_> {
             }
         }
         // Removed, an instance is where every instance starts.
-        let after = if delete {
-            S::Val(aggregate.initial.clone())
-        } else {
-            self.replaced(&before, state_type, changed)?
+        let after = match beside {
+            None => S::Val(aggregate.initial.clone()),
+            Some(beside) => match self.left_beside(aggregate, &before, beside)? {
+                Some(after) => after,
+                None => return Ok(()),
+            },
         };
         let after = self.left(aggregate.name, &before, after);
-        self.lax = loosed(self.model, aggregate.name);
-        let fitted = self.fits(&after, state_type);
-        self.lax = false;
-        let fitted = match fitted? {
-            Some(goals) if goals.is_empty() => Truth::Known(true),
-            Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
-            None => Truth::Known(false),
-        };
+        let fitted = self.fitted(aggregate.name, &after, state_type)?;
         self.ask(schema_of(model, aggregate.name), fitted, queries);
-        self.exact(aggregate.name, &before, &after, state_type, queries);
+        // Followed event by event, how far each takes a whole number was asked there.
+        if beside.is_none() || self.each(aggregate.name).is_none() {
+            self.exact(aggregate.name, &before, &after, state_type, queries);
+        }
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![after.clone()])?;
             let held = self.truth(&held);
@@ -11799,6 +12331,71 @@ impl Run<'_> {
         }
         self.written(aggregate, before, after, queries)
     }
+}
+
+/// What a rewrite leaves of a state, beside the state it was: the fields it can leave other
+/// than they were, and of what can be measured in those, what is at least what it was
+/// (`true`) or at most that.
+struct Beside {
+    /// The aggregate, and the rewrite, by their places among the model's.
+    of: usize,
+    rewrite: usize,
+    fields: Vec<Sym>,
+    measures: Vec<(Vec<Sym>, bool)>,
+}
+
+/// Everything in these fields of a state that can be measured against what it was, by the
+/// path to it, each both ways: which of them hold is found out by asking.
+fn measures(names: &Names, state: &Type, fields: &[Sym]) -> Vec<(Vec<Sym>, bool)> {
+    fn gather(
+        names: &Names,
+        ty: &Type,
+        only: Option<&[Sym]>,
+        at: &mut Vec<Sym>,
+        out: &mut Vec<(Vec<Sym>, bool)>,
+    ) {
+        match ty {
+            Type::Num { .. } | Type::Big { .. } | Type::Bool => {
+                for least in [true, false] {
+                    if !out.contains(&(at.clone(), least)) {
+                        out.push((at.clone(), least));
+                    }
+                }
+            }
+            Type::Struct { fields, .. } => {
+                for (key, inner) in fields {
+                    let key = names.met(key);
+                    if only.is_none_or(|only| only.contains(&key)) {
+                        at.push(key);
+                        gather(names, inner, None, at, out);
+                        at.pop();
+                    }
+                }
+            }
+            Type::Union { of } => {
+                for inner in of {
+                    gather(names, inner, only, at, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    gather(names, state, Some(fields), &mut Vec::new(), &mut out);
+    out
+}
+
+/// The places of what is asked of every event: that a rule holds after it, that the state is
+/// one the schema allows, and that a measure of what a rewrite leaves holds.
+fn each_rule(at: usize) -> usize {
+    usize::MAX / 32 + at
+}
+fn each_schema(model: &Model, aggregate: Sym) -> usize {
+    let place = model.aggregates.iter().position(|one| one.name == aggregate);
+    usize::MAX / 32 + GROWN + place.unwrap_or(0)
+}
+fn beside_of(nth: usize, at: usize) -> usize {
+    usize::MAX / 32 + (2 + nth) * GROWN + at
 }
 
 /// The fields of an aggregate's state a rewrite can leave other than they were.
@@ -12087,6 +12684,9 @@ impl Run<'_> {
                 after[slot] = self
                     .call(&S::Val(evolve.clone()), vec![held, event.clone(), clock("at")], 0)
                     .map(|after| kept(defined.state.as_ref(), after, program))?;
+            }
+            if writer.is_some() {
+                self.between(defined, &before[slot], &after[slot].clone(), queries)?;
             }
         }
         if let Some((provable, assumed)) = writer {
@@ -12452,13 +13052,16 @@ impl Code {
 /// real code does not have.
 pub static LENIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The rules nobody declared that are left untried, each by its place among the model's
-/// checks: how it is found out which of them a proof needs.
+/// The rules that are left untried, each by its place among the model's checks: ones nobody
+/// declared, to find out which of them a proof needs, and ones that are known not to be had.
 static WITHOUT: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
-/// Leave these rules nobody declared untried, in every proof from here on.
-pub fn without(helpers: Vec<usize>) {
-    *WITHOUT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = helpers;
+/// Leave these rules untried, in every proof from here on: the ones left until now.
+pub fn without(rules: Vec<usize>) -> Vec<usize> {
+    std::mem::replace(
+        &mut *WITHOUT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+        rules,
+    )
 }
 
 /// The rules the last proofs took of the state a command finds, each by its place.
@@ -12659,6 +13262,28 @@ fn example(question: &str, model: &str) -> (Vec<String>, Vec<String>) {
     (state, command)
 }
 
+/// The fields of a command that what is asked last looks into the text of, where it asks
+/// more of a text than whether it is another.
+fn looked_in(question: &str) -> Vec<String> {
+    let asked = question.rsplit("(assert (not ").next().unwrap_or_default();
+    let looks = asked
+        .match_indices("(str.")
+        .any(|(at, _)| !asked[at..].starts_with("(str.++ "));
+    if !looks {
+        return Vec::new();
+    }
+    question
+        .lines()
+        .filter_map(|line| line.strip_prefix("(declare-const ")?.strip_suffix(" String)"))
+        .filter(|name| lists::speaks(asked, name))
+        .filter_map(|name| {
+            let plain = name.trim_matches('|');
+            let field = plain.split('!').next()?.strip_prefix("command.")?;
+            Some(field.to_string())
+        })
+        .collect()
+}
+
 /// What a search should try, from where the proofs failed. Each proof the solver did not
 /// agree to is asked for a state and a command that would break the rule. The state need
 /// not be one that is reached, and only a search says whether it is: so the numbers of the
@@ -12666,9 +13291,13 @@ fn example(question: &str, model: &str) -> (Vec<String>, Vec<String>) {
 /// under the field it was in. And each number of the state, for any field of any command
 /// of the same aggregate that could have put it there.
 ///
+/// A text of the command's input is handed on too, where what is asked is something of the
+/// text itself: how long it is, or what it holds. Whether it is the same as another is what
+/// the texts a search makes already tell.
+///
 /// Each is the command's class, the field where one is meant (any field, where none is),
-/// and the number.
-pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>, f64)> {
+/// and the value.
+pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>, Value)> {
     let all = WHY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -12687,8 +13316,8 @@ pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>,
         said.rsplit_once(" = ")
             .and_then(|(_, value)| value.parse::<f64>().ok())
     };
-    let mut found: Vec<(Sym, Option<String>, f64)> = Vec::new();
-    let mut add = |one: (Sym, Option<String>, f64)| {
+    let mut found: Vec<(Sym, Option<String>, Value)> = Vec::new();
+    let mut add = |one: (Sym, Option<String>, Value)| {
         if !found.contains(&one) {
             found.push(one);
         }
@@ -12696,9 +13325,17 @@ pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>,
     for ((by, text), given) in open.iter().zip(examples(solver, &texts)) {
         let Some(given) = given else { continue };
         let (state, command) = example(text, &given);
+        let looked_in = looked_in(text);
         for said in &command {
-            if let (Some((field, _)), Some(value)) = (said.split_once(" = "), number(said)) {
-                add((*by, Some(field.to_string()), value));
+            let Some((field, written)) = said.split_once(" = ") else {
+                continue;
+            };
+            if let Some(value) = number(said) {
+                add((*by, Some(field.to_string()), Value::Num(value)));
+            } else if let Some(written) = written.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'))
+                && looked_in.iter().any(|known| known == field)
+            {
+                add((*by, Some(field.to_string()), Value::str(&untext(written))));
             }
         }
         // The commands that record on what `by` records on.
@@ -12711,7 +13348,7 @@ pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>,
         for said in &state {
             let Some(value) = number(said) else { continue };
             for class in &beside {
-                add((*class, None, value));
+                add((*class, None, Value::Num(value)));
             }
         }
     }
@@ -13375,12 +14012,20 @@ static KEPT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::ne
 /// An answer is kept by the question's text, so it is the answer to that question whatever
 /// asks it: a change to a model, or to how the engine writes a question, is another text.
 /// Whether a set of assertions can all be true does not depend on the solver that says so.
-pub fn remember(directory: &str) {
+///
+/// Each model keeps its own, under its name: all of a file is read before anything is asked,
+/// and what other models asked is of no use to this one. Two of one name share a file, which
+/// is as right and only longer.
+pub fn remember(directory: &str, model: &str) {
     let directory = std::path::Path::new(directory);
     if std::fs::create_dir_all(directory).is_err() {
         return;
     }
-    let file = directory.join("answers");
+    let named: String = model
+        .chars()
+        .map(|letter| if letter.is_alphanumeric() { letter } else { '_' })
+        .collect();
+    let file = directory.join(format!("{named}.answers"));
     if let Ok(text) = std::fs::read_to_string(&file) {
         let mut known = ANSWERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let known = known.get_or_insert_with(Default::default);
@@ -13622,7 +14267,7 @@ const STRIDES: [(&str, &str); 2] = [("1048576", "4,294,967,296"), ("4294967296",
 
 #[cfg(test)]
 mod names {
-    use super::{named, names_in, unnamed};
+    use super::{named, names_in, text, unnamed, untext};
 
     #[test]
     fn a_rule_nobody_declared_is_said_under_a_name_and_read_back() {
@@ -13634,6 +14279,27 @@ mod names {
         assert_eq!(named("(<= held balance)"), None);
         assert_eq!(named("(and (! a :named h1_1) b)"), None);
         assert_eq!(named("(! a :named other)"), None);
+    }
+
+    #[test]
+    fn a_text_is_written_for_the_solver_in_halves_and_read_back() {
+        assert_eq!(text("a \"b\""), "\"a \"\"b\"\"\"");
+        assert_eq!(text("\\u{41}"), "\"\\u{5c}u{41}\"");
+        assert_eq!(text("😀"), "\"\\u{d83d}\\u{de00}\"");
+        for said in [
+            "",
+            "a",
+            "\"",
+            "\"\"",
+            "\\u{41}",
+            "\\u0041",
+            "\n",
+            "é\u{ffff}😀",
+            "\\",
+        ] {
+            let written = text(said);
+            assert_eq!(untext(&written[1..written.len() - 1]), said);
+        }
     }
 
     #[test]
@@ -14063,7 +14729,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
     let mut assumed: Vec<usize> = (0..model.checks.len())
         .filter(|at| {
             let check = &model.checks[*at];
-            if check.helper && without.contains(at) {
+            if without.contains(at) {
                 return false;
             }
             let Some(aggregate) = place(check.of).filter(|at| provable[*at]) else {
@@ -14149,7 +14815,8 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
     });
     // What each rewrite can change of its aggregate's state. One that is not read, or not
     // followed, could leave anything.
-    let mut rewrites: Vec<(usize, bool, Vec<Sym>)> = Vec::new();
+    let mut removed: Vec<usize> = Vec::new();
+    let mut besides: Vec<Beside> = Vec::new();
     for unread in &model.unread_rewrites {
         if let Some(at) = place(*unread) {
             note(&format!(
@@ -14169,16 +14836,26 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             provable[at] = false;
         }
     }
-    for rewrite in &model.rewrites {
+    for (nth, rewrite) in model.rewrites.iter().enumerate() {
         let Some(at) = place(rewrite.of).filter(|at| provable[*at]) else {
             continue;
         };
         if rewrite.delete {
-            rewrites.push((at, true, Vec::new()));
+            removed.push(at);
             continue;
         }
         match changed(model, &model.aggregates[at], rewrite, solver) {
-            Ok(fields) => rewrites.push((at, false, fields)),
+            // One that leaves every state as it was leaves every rule holding.
+            Ok(fields) if fields.is_empty() => {}
+            Ok(fields) => besides.push(Beside {
+                of: at,
+                rewrite: nth,
+                measures: match &model.aggregates[at].state {
+                    Some(state) => measures(&model.program.names, state, &fields),
+                    None => Vec::new(),
+                },
+                fields,
+            }),
             Err(_) => {
                 note(&format!(
                     "{} is not followed",
@@ -14251,6 +14928,17 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             })
         })
         .collect();
+    // What holds after every event is asked only where a rewrite is followed event by event:
+    // every rule to begin with, and the ones some event does not keep are left out.
+    let mut each: Vec<Option<Vec<usize>>> = (0..model.aggregates.len())
+        .map(|at| {
+            besides.iter().any(|one| one.of == at).then(|| {
+                let of = model.aggregates[at].name;
+                let mine = assumed.iter().filter(|rule| model.checks[**rule].of == of);
+                mine.copied().collect()
+            })
+        })
+        .collect();
     loop {
         let mut queries = Vec::new();
         let mut changed = false;
@@ -14258,6 +14946,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             provable: provable.clone(),
             assumed: assumed.clone(),
             related: related.clone(),
+            each: each.clone(),
             focus: 0,
             solver: solver.to_string(),
             ..Given::default()
@@ -14294,6 +14983,8 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 .collect();
             match questions(model, aggregate, &given, &mine) {
                 Ok(more) => queries.extend(more),
+                // Asking about each event may be what is not followed: it is left out first.
+                Err(_) if each[at].take().is_some() => changed = true,
                 Err(_) => {
                     note(&format!(
                         "a command of {} is not run",
@@ -14325,8 +15016,41 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 }
             }
         }
-        for (at, delete, fields) in &rewrites {
-            if !provable[*at] || (!delete && fields.is_empty()) {
+        for (nth, beside) in besides.iter().enumerate() {
+            if !provable[beside.of] || each[beside.of].is_none() {
+                continue;
+            }
+            let aggregate = &model.aggregates[beside.of];
+            for event in &aggregate.events {
+                let mut more = Vec::new();
+                let ran = ways(model, &given, &mut more, |run, queries| {
+                    run.replayed(
+                        aggregate,
+                        &model.rewrites[beside.rewrite],
+                        event,
+                        nth,
+                        beside,
+                        queries,
+                    )
+                });
+                if ran.is_err() {
+                    note(&format!(
+                        "{} is not followed event by event",
+                        model.program.names.text(model.rewrites[beside.rewrite].name)
+                    ));
+                    each[beside.of] = None;
+                    changed = true;
+                    break;
+                }
+                queries.extend(more);
+            }
+        }
+        let wrote = removed
+            .iter()
+            .map(|at| (at, None))
+            .chain(besides.iter().map(|beside| (&beside.of, Some(beside))));
+        for (at, beside) in wrote {
+            if !provable[*at] {
                 continue;
             }
             let aggregate = &model.aggregates[*at];
@@ -14337,10 +15061,11 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 .collect();
             let mut more = Vec::new();
             let ran = ways(model, &given, &mut more, |run, queries| {
-                run.rewritten(aggregate, *delete, fields, &mine, queries)
+                run.rewritten(aggregate, beside, &mine, queries)
             });
             match ran {
                 Ok(()) => queries.extend(more),
+                Err(_) if each[*at].take().is_some() => changed = true,
                 Err(_) => {
                     why(
                         Whom::Aggregate(*at),
@@ -14373,6 +15098,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             });
             match ran {
                 Ok(()) => queries.extend(more),
+                Err(_) if each[at].take().is_some() => changed = true,
                 Err(_) => {
                     note(&format!(
                         "a compaction of {} is not run",
@@ -14408,6 +15134,12 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             });
             match ran {
                 Ok(()) => queries.extend(more),
+                Err(_) if reads.iter().any(|at| each[*at].is_some()) => {
+                    for at in reads {
+                        each[at] = None;
+                    }
+                    changed = true;
+                }
                 // A writer that is not run could leave anything.
                 Err(_) => {
                     note(&format!("{} is not run", model.program.names.text(decision.name)));
@@ -14499,9 +15231,32 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     changed = true;
                 }
             }
+            for (at, aggregate) in model.aggregates.iter().enumerate() {
+                if each[at].is_some() && !kept(each_schema(model, aggregate.name)) {
+                    each[at] = None;
+                    changed = true;
+                }
+            }
+            for (nth, beside) in besides.iter_mut().enumerate() {
+                if each[beside.of].is_none() {
+                    continue;
+                }
+                let had = beside.measures.len();
+                let mut at = 0;
+                beside.measures.retain(|_| {
+                    at += 1;
+                    kept(beside_of(nth, at - 1))
+                });
+                changed |= beside.measures.len() != had;
+            }
             let before = assumed.len() + related.len();
             assumed.retain(|at| kept(*at));
             related.retain(|at| kept(relation_of(*at)));
+            for rules in each.iter_mut().flatten() {
+                let had = rules.len();
+                rules.retain(|at| assumed.contains(at) && kept(each_rule(*at)));
+                changed |= rules.len() != had;
+            }
             changed |= assumed.len() + related.len() != before;
             if !changed {
                 let taken = assumed.clone();
@@ -14625,6 +15380,10 @@ fn kept_by_what_is_found(
     if !model.decisions.is_empty() {
         return found;
     }
+    let without = WITHOUT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     for (place, aggregate) in model.aggregates.iter().enumerate() {
         if !provable.get(place).copied().unwrap_or(false)
             || loosed(model, aggregate.name)
@@ -14639,6 +15398,7 @@ fn kept_by_what_is_found(
             .filter(|at| {
                 let check = &model.checks[*at];
                 check.of == aggregate.name
+                    && !without.contains(at)
                     && !check.transition
                     && !check.helper
                     && check.lifted.is_none()
@@ -15049,7 +15809,7 @@ impl Run<'_> {
             for (key, ty) in fields {
                 let atom = format!("{at}.{}", if key == "_tag" { "tagOf" } else { key });
                 let value = match ty {
-                    Type::String => S::Str(atom),
+                    Type::String { .. } => S::Str(atom),
                     Type::Bool => S::Bool(atom),
                     Type::Num { .. } => S::Num(atom, true),
                     Type::Lit { value } => S::Val(match value {
