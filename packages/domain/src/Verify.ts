@@ -1803,10 +1803,69 @@ const REASONS: Readonly<Record<Why["reason"], string>> = {
   "not-inductive": "one step does not keep it",
   "schema-not-kept": "a step is not shown to leave a state the schema allows",
   "starts-false": "it does not hold of where an instance starts",
-  "not-followed": "the proof does not follow some of the code",
+  "not-followed": "a proof cannot follow some of the code",
+  "order-matters": "it goes by which of two instances' events comes first",
+  "not-run": "the engine could not run it",
+  broken: "a sequence of commands breaks it",
   "unbounded-whole-number": "a whole number has no most",
   "solver-gave-up": "the solver gave no answer",
   unreached: "nothing the search sent makes it",
+};
+
+/** Where something is, after what is said of it: ` (Shop.model.ts:12)`. */
+const placeText = (at: Native.At | undefined): string =>
+  at === undefined ? "" : ` (${at.file}:${at.line})`;
+
+/**
+ * What to change where the last thing to happen is not a command a caller sent, by what the
+ * engine marks its step with: a reaction, a view catching up, an order, or time passing.
+ */
+const reactText = (step: string): string => {
+  if (step === "") return "start the model where the rule holds, or say it only of what has begun";
+  // What an operator runs is written as a command is, with nothing before it.
+  if (!/^[↳⇄⟳⏲⏱]/.test(step))
+    return `have ${step.split(" ")[0]} leave what the rule reads as it is, or put right what it changes`;
+  const named = step.replace(/^\S+\s*/, "").replace(/( reads |, | hears of | catches up).*$/, "");
+  if (step.includes("handling its event again"))
+    return `${named} can be given one event twice: have what it sends the second time be refused, or come to the same`;
+  if (step.includes("again") || step.includes("which stops before"))
+    return `${named} can run a step twice, as it does after a crash: have the step come to the same the second time`;
+  if (step.startsWith("⇄"))
+    return `${named} can be given two instances' events in either order: fold each into a field or a key of its own`;
+  if (step.startsWith("⟳") || step.includes(" reads "))
+    return `what ${named} says can be out of date when it is read: decide from the aggregate's own state, in \`decide\``;
+  if (step.startsWith("⏲"))
+    return "it is false once time passes: record what ends it, or have the rule read when";
+  if (step.startsWith("⏱"))
+    return `${named} was scheduled, and lands after other commands: have \`decide\` refuse it where it no longer applies`;
+  return `see what each step above did, ${named} last: have the aggregate a reaction sends to refuse in \`decide\` what would leave that`;
+};
+
+/** The most of what a rule was given that is printed: all of it is in `why.after`. */
+const GIVEN = 6;
+
+/** What a rule was false of, and the last step that left it so. */
+const brokenLines = (why: Why): ReadonlyArray<string> => {
+  const out: Array<string> = [];
+  const after = Object.entries(why.after ?? {});
+  if (why.by !== undefined || why.state !== undefined) {
+    out.push(
+      `      ▸ ${why.by ?? "the last step"}${why.way === undefined ? "" : `, where it ${why.way},`} left${why.id === undefined ? "" : ` ${why.id}`}  ${fieldsText(why.after)}`,
+      `        it was  ${fieldsText(why.state)}`,
+    );
+  } else if (after.length > 0) {
+    out.push("      ▸ which leaves");
+    for (const [name, held] of after.slice(0, GIVEN))
+      out.push(`          ${name}: ${shownStep(JSON.stringify(held))}`);
+    if (after.length > GIVEN) out.push(`          and ${count(after.length - GIVEN)} more`);
+  }
+  if (why.rule !== undefined)
+    out.push(
+      `        the rule is false of that${placeText(why.rule)}${
+        why.rule.code === undefined || why.rule.code === "" ? "" : `: ${why.rule.code}`
+      }`,
+    );
+  return out;
 };
 
 /** One thing to do about a rule, as a line. */
@@ -1819,7 +1878,10 @@ const fixText = (fix: Fix, why: Why): string => {
     case "bound":
       return `give ${fix.command} a most for ${fix.field}: Schema.Int.check(${fix.check})`;
     case "rewrite":
-      return fix.instead ?? "write it with what a proof follows: see `symbolic --support`";
+      return (
+        fix.instead ??
+        "work it out where the event is recorded, and keep it in a field of the state the rule reads"
+      );
     case "search":
       return fix.option === "depth"
         ? why.reason === "unreached"
@@ -1834,6 +1896,16 @@ const fixText = (fix: Fix, why: Why): string => {
       return `start an instance of ${fix.aggregate} in a state the rule holds of, or say the rule only of the states it is meant for`;
     case "solver":
       return "install z3, or say the rule more simply: or accept that it stays checked";
+    case "refuse":
+      return `have ${fix.by} refuse ${fix.command} in \`decide\` where it would leave that${placeText(fix.at)}, or have what it records leave another state`;
+    case "react":
+      return reactText(fix.step);
+    case "relax":
+      return `if the business allows this, the rule says too much: change the rule${placeText(fix.at)}`;
+    case "settle":
+      return "nothing is left to react or to land: have a policy or a saga do what is missing, or schedule it";
+    case "try":
+      return `send ${fix.command}${fix.input === undefined ? "" : ` with ${fieldsText(fix.input)}`} from that state in a test: it breaks the rule, or the code does something there that the proof does not follow`;
   }
 };
 
@@ -1851,7 +1923,8 @@ const seenText = (seen: NonNullable<Why["seen"]>): string =>
 /** Why a rule is not proved or not reached, and what would change that. */
 const whyLines = (why: Why, unproved: string | undefined): ReadonlyArray<string> => {
   const out: Array<string> = [];
-  if (why.reason === "not-inductive" || why.reason === "schema-not-kept") {
+  if (why.reason === "broken") out.push(...brokenLines(why));
+  else if (why.reason === "not-inductive" || why.reason === "schema-not-kept") {
     const from = [
       fieldsText(why.state),
       `by ${why.by ?? "a step"}${why.input === undefined ? "" : ` with ${fieldsText(why.input)}`}`,
@@ -1890,7 +1963,7 @@ const whyLines = (why: Why, unproved: string | undefined): ReadonlyArray<string>
         .filter((one) => one.kept === kept)
         .map((one) => one.rule ?? one.name)
         .join(", ");
-    if (tried.some((one) => one.kept))
+    if (why.reached !== true && tried.some((one) => one.kept))
       out.push(`        no inferred rule rules it out: these hold, and allow it: ${said(true)}`);
   } else if (why.reason === "unreached") {
     const searched = why.searched;
@@ -1926,11 +1999,20 @@ const whyLines = (why: Why, unproved: string | undefined): ReadonlyArray<string>
   }
   const fixes = why.fixes
     // With every model reached and the state among none of them, there is nothing further to search.
-    .filter((fix) => !(fix.fix === "search" && fix.option === "depth" && why.reached === false))
+    // And one that is reached is a thing to try, not to search further for.
+    .filter((fix) => !(fix.fix === "search" && fix.option === "depth" && why.reached !== undefined))
     .map((fix) => fixText(fix, why));
   if (fixes.length > 0)
     out.push(
-      `        ${why.reason === "unreached" ? "to reach it" : "to prove it"}: ${fixes[0]}`,
+      `        ${
+        why.reason === "unreached"
+          ? "to reach it"
+          : why.reason === "broken"
+            ? "to fix it"
+            : why.reason === "not-run"
+              ? "to run it"
+              : "to prove it"
+      }: ${fixes[0]}`,
       ...fixes.slice(1).map((fix) => `        or: ${fix}`),
     );
   return out;
@@ -1938,7 +2020,12 @@ const whyLines = (why: Why, unproved: string | undefined): ReadonlyArray<string>
 
 /** A model's report as text. */
 const renderModel = (report: Report): string => {
-  const out: Array<string> = [`${report.model}: ${count(report.rules.length)} rules`, ""];
+  const out: Array<string> = [
+    `${report.model}: ${count(report.rules.length)} ${report.rules.length === 1 ? "rule" : "rules"}`,
+    "",
+  ];
+  // The line that stops one rule's proof often stops all of its aggregate's: it is said once.
+  const stops = new Map<string, string>();
   for (const rule of report.rules) {
     const mark =
       rule.standing === "broken"
@@ -1964,12 +2051,18 @@ const renderModel = (report: Report): string => {
               ? "reached by"
               : rule.standing === "unreached"
                 ? "not reached"
-                : "not looked at by this engine";
+                : rule.why === undefined
+                  ? "not looked at by this engine"
+                  : `not checked: ${REASONS[rule.why.reason]}`;
     out.push(
       `  ${mark} ${rule.name}: ${said}${rule.given === undefined ? "" : ", while whole numbers stay below 2^53"}`,
     );
     if (rule.standing === "broken" || rule.standing === "reached")
-      out.push(...rule.trace.map((step) => `      ${shownStep(step)}`));
+      out.push(
+        ...(rule.standing === "broken" && rule.trace.length === 0
+          ? ["      nothing: it is false before any command is sent"]
+          : rule.trace.map((step) => `      ${shownStep(step)}`)),
+      );
     if (rule.real !== undefined)
       out.push(
         rule.real.outcome === "confirmed"
@@ -1978,12 +2071,24 @@ const renderModel = (report: Report): string => {
             ? `      ${rule.real.why}`
             : `      not sent to the real model: ${rule.real.why}`,
       );
+    if (rule.standing === "broken" && rule.why !== undefined)
+      out.push(...whyLines(rule.why, undefined));
     // A rule proved with rules nobody declared names them, as source to declare.
     if (rule.standing === "proved") out.push(...inferredLines(inferred));
     // A rule searched for and not broken says why no proof was had of it, and one the
     // model says can happen that was not reached says what was tried.
-    if (rule.standing === "checked" || rule.standing === "unreached") {
-      if (rule.why !== undefined) out.push(...whyLines(rule.why, rule.unproved));
+    if (
+      rule.standing === "checked" ||
+      rule.standing === "unreached" ||
+      rule.standing === "skipped"
+    ) {
+      const at = rule.why?.reason === "not-followed" ? rule.why.at : undefined;
+      const stop = at === undefined ? undefined : `${at.file}:${at.line} ${at.code ?? ""}`;
+      const first = stop === undefined ? undefined : stops.get(stop);
+      if (stop !== undefined && first === undefined) stops.set(stop, rule.name);
+      if (first !== undefined)
+        out.push(`      the same code stops it as ${first}: change that first${placeText(at)}`);
+      else if (rule.why !== undefined) out.push(...whyLines(rule.why, rule.unproved));
       else if (rule.unproved !== undefined)
         out.push(...rule.unproved.split("\n").map((line) => `      ${line}`));
     }
@@ -2060,11 +2165,30 @@ const renderModel = (report: Report): string => {
       "It did not run",
       ...report.unread.flatMap((what, at) => {
         const instead = report.notRun[at]?.instead;
-        return [`  - ${what}`, ...(instead === undefined ? [] : [`      instead: ${instead}`])];
+        const one = report.notRun[at];
+        const kind =
+          one?.kind === "throws"
+            ? "your code throws there too, so fix it"
+            : one?.kind === "left-out"
+              ? "to have it looked at"
+              : "instead";
+        return [`  - ${what}`, ...(instead === undefined ? [] : [`      ${kind}: ${instead}`])];
       }),
     );
+  // What did not run is listed above, with what to do about each.
+  const ran = report.undone.filter((reason) => !reason.startsWith("not run: "));
+  const unran = report.undone.length - ran.length;
   if (report.undone.length > 0)
-    out.push("", "Not done", ...report.undone.map((reason) => `  ✗ ${reason}`));
+    out.push(
+      "",
+      "Not done",
+      ...ran.map((reason) => `  ✗ ${reason}`),
+      ...(unran === 0
+        ? []
+        : [
+            `  ✗ ${count(unran)} ${unran === 1 ? "piece" : "pieces"} of code did not run: see above`,
+          ]),
+    );
   const relocked = relockedLines(report.relocked);
   if (relocked.length > 0) out.push("", ...relocked);
   out.push("", "Assumed", ...report.assumptions.map((assumption) => `  - ${assumption}`));

@@ -3060,7 +3060,7 @@ impl<'m> Run<'m> {
             // instances at once.
             SEff::Send(to, _) if self.model.decisions.iter().any(|one| one.name == *to) => {
                 halt(format!(
-                    "a reaction sends the command of the decision {}, and that",
+                    "a reaction sends the command of the decision {}",
                     program.names.text(*to)
                 ));
                 Err(gave_up())
@@ -3307,7 +3307,38 @@ impl<'m> Run<'m> {
     }
 
     fn block(&mut self, statements: &[Stmt], scope: &mut Scope) -> P<Flow> {
-        for statement in statements {
+        let mut at = 0;
+        let made = self.block_to(statements, scope, &mut at);
+        if matches!(made, Err(No::Unproved)) && !self.quiet {
+            let mut stopped = STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let line = statements.get(at).and_then(Stmt::line);
+            // What stopped it says no line: it is this statement, or something it says of it.
+            match (&*stopped, line) {
+                (Some(said), _) if said.starts_with("line ") && !self.of_the_library(said) => {}
+                (Some(said), Some(line)) if said.starts_with("line ") => {
+                    let said = said.split_once(", ").map_or("a statement", |(_, said)| said);
+                    *stopped = Some(format!("line {line}, {said}"));
+                }
+                (Some(said), Some(line)) => *stopped = Some(format!("line {line}, {said}")),
+                (None, Some(line)) => {
+                    let what = match &statements[at] {
+                        Stmt::Let(Pattern::Array(..), _) => "a list taken apart",
+                        Stmt::Let(Pattern::Object(..), _) => "an object taken apart",
+                        Stmt::Each(..) | Stmt::Loop(..) => "a loop",
+                        _ => "a statement",
+                    };
+                    *stopped = Some(format!("line {line}, {what}"));
+                }
+                (_, None) => {}
+            }
+        }
+        made
+    }
+
+    /// Run a block, keeping which of its statements it has come to.
+    fn block_to(&mut self, statements: &[Stmt], scope: &mut Scope, at: &mut usize) -> P<Flow> {
+        for (place, statement) in statements.iter().enumerate() {
+            *at = place;
             match statement {
                 // A loop over a list every item of which is in hand is each item in turn.
                 // One over a list only part of which is known has no last turn to follow.
@@ -3439,12 +3470,27 @@ impl<'m> Run<'m> {
         // What stops a side worked out quietly stops nothing: it is followed the other way.
         if matches!(made, Err(No::Unproved)) && !self.quiet {
             let mut stopped = STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            // The innermost is the first to say so.
-            if stopped.is_none() {
+            // The innermost is the first to say so, of what the model's own files say: code
+            // of the library is said by the call of it.
+            if stopped.as_ref().is_none_or(|said| self.of_the_library(said)) {
                 *stopped = Some(self.worded(expr));
             }
         }
         made
+    }
+
+    /// Whether what a run stopped at is on a line of the library, and not of the model.
+    fn of_the_library(&self, said: &str) -> bool {
+        said.strip_prefix("line ")
+            .and_then(|rest| rest.split_once(','))
+            .and_then(|(line, _)| line.parse::<u32>().ok())
+            .and_then(|line| {
+                self.program
+                    .module
+                    .files
+                    .get((line / crate::lower::FILE) as usize)
+            })
+            .is_some_and(|file| file.starts_with("effect/"))
     }
 
     /// A few words for a piece of code, as whoever wrote it would know it.
@@ -3458,33 +3504,8 @@ impl<'m> Run<'m> {
             },
             _ => "a function".to_string(),
         };
-        // The line of the first thing in it that has one.
-        fn line_of(expr: &Expr) -> Option<u32> {
-            match expr {
-                Expr::Var(_, line) | Expr::Call(_, _, line) | Expr::Unread(line, _) => Some(*line),
-                Expr::Member(of, _) | Expr::Spread(of) | Expr::Not(of) | Expr::Neg(of) | Expr::Yield(of) => {
-                    line_of(of)
-                }
-                Expr::Index(a, b)
-                | Expr::Binary(_, a, b)
-                | Expr::And(a, b)
-                | Expr::Or(a, b)
-                | Expr::Coalesce(a, b) => line_of(a).or_else(|| line_of(b)),
-                Expr::Cond(a, b, c) => line_of(a).or_else(|| line_of(b)).or_else(|| line_of(c)),
-                Expr::New(_, _, line) => Some(*line),
-                Expr::Template(_, parts) => parts.iter().find_map(line_of),
-                Expr::Array(items) => items.iter().find_map(|item| match item {
-                    Item::One(expr) | Item::Spread(expr) => line_of(expr),
-                }),
-                Expr::Object(fields) => fields.iter().find_map(|field| match field {
-                    Field::One(_, expr) | Field::Spread(expr) => line_of(expr),
-                    Field::Computed(key, expr) => line_of(key).or_else(|| line_of(expr)),
-                }),
-                Expr::Lit(_) | Expr::Function(_) => None,
-            }
-        }
         let what = self.worded_of(expr, &named);
-        match (expr, line_of(expr)) {
+        match (expr, expr.line()) {
             (Expr::Call(..) | Expr::Var(..) | Expr::Unread(..), _) | (_, None) => what,
             (_, Some(line)) => format!("line {line}, {what}"),
         }
@@ -11438,7 +11459,7 @@ fn kept_each(
 /// both sides. The rules assumed are the ones that are all kept together.
 /// What is said of a rule of the model where a step is not run on names for values.
 fn unstepped(step: &str) -> String {
-    format!("the proof is not followed through {step}{}", stopped())
+    format!("the proof stops in {step}{}", stopped())
 }
 
 fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str) -> Vec<usize> {
@@ -11546,7 +11567,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
             why(
                 Whom::Rule(*at),
                 Reason::Said(
-                    Code::NotFollowed,
+                    Code::OrderMatters,
                     format!(
                         "what {} tells {} is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
                         program.names.text(view),
@@ -11559,7 +11580,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         why(
             Whom::Rule(*at),
             Reason::Said(
-                Code::NotFollowed,
+                Code::OrderMatters,
                 format!(
                     "what {} holds is not shown to be the same whichever of two instances' events it is given first, and a platform keeps the order of each instance alone",
                     program.names.text(*view)
@@ -12508,7 +12529,7 @@ impl<'m> Run<'m> {
             let id = self.member(keys, *name)?;
             if !matches!(id, S::Str(_) | S::Val(Value::Str(_))) {
                 halt(format!(
-                    "it reads several instances of {} by one name, and that",
+                    "it reads several instances of {} by one name",
                     names.text(defined.name)
                 ));
                 return Err(gave_up());
@@ -12972,18 +12993,16 @@ fn halt(what: String) {
 }
 
 /// What a run stopped at, said after what it was a run of: `: line 4, …`, or that it has
-/// something only a search runs where the place is not known.
+/// code a proof does not follow where the place is not known.
 fn stopped() -> String {
     match STOPPED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take()
     {
-        Some(at) if at.starts_with("more than ") => {
-            format!(": there are {at}, and only a search runs them all")
-        }
-        Some(at) => format!(": {at} is something only a search runs"),
-        None => ": it has something only a search runs".to_string(),
+        Some(at) if at.starts_with("more than ") => format!(": there are {at}"),
+        Some(at) => format!(": {at}"),
+        None => ": it has code a proof does not follow".to_string(),
     }
 }
 
@@ -13029,6 +13048,9 @@ pub enum Code {
     StartsFalse,
     /// Code a proof does not follow: only a search runs it.
     NotFollowed,
+    /// What a view holds goes by which of two instances' events it is given first, and a
+    /// platform says nothing of that order.
+    OrderMatters,
     /// A whole number a step can take past the ones JavaScript holds exactly.
     UnboundedWholeNumber,
     /// The solver gave no answer.
@@ -13042,6 +13064,7 @@ impl Code {
             Code::SchemaNotKept => "schema-not-kept",
             Code::StartsFalse => "starts-false",
             Code::NotFollowed => "not-followed",
+            Code::OrderMatters => "order-matters",
             Code::UnboundedWholeNumber => "unbounded-whole-number",
             Code::SolverGaveUp => "solver-gave-up",
         }
@@ -13576,7 +13599,7 @@ pub fn unproved_whole(
 /// Each reason as it is reported: one the solver left open is asked for an example. With
 /// each reason goes the aggregate the rule is of, where it is of one.
 fn reported(model: &Model, solver: &str, found: Vec<Option<(&Reason, Option<Sym>)>>) -> Vec<Option<Told>> {
-    use crate::model::{Example, Fix, Why};
+    use crate::model::{At, Example, Fix, Why};
     let names = &model.program.names;
     let texts: Vec<&str> = found
         .iter()
@@ -13611,14 +13634,28 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<(&Reason, Option<Sym>
                             ),
                         }],
                         _ => vec![Fix::Rewrite {
-                            instead: at.as_ref().and_then(|at| crate::feedback::instead(&at.code)),
+                            instead: Some(crate::feedback::followed(
+                                at.as_ref().map_or(said.as_str(), |at| at.code.as_str()),
+                            )),
                             at: at.clone(),
                         }],
                     };
+                    let text = match &at {
+                        Some(At { file, line, .. }) => {
+                            let (before, code) = said.split_once("line ").unwrap_or((said, ""));
+                            let code = code.split_once(", ").map_or(code, |(_, code)| code);
+                            format!("{before}{file}:{line}: {code}")
+                        }
+                        None => said.clone(),
+                    };
                     Told {
-                        text: said.clone(),
+                        text,
                         why: Why {
                             reason: code.text(),
+                            example: Example {
+                                by: crate::feedback::whose(said),
+                                ..Example::default()
+                            },
                             at,
                             fixes,
                             ..Why::default()
@@ -13778,7 +13815,7 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
                 Reason::Said(
                     Code::NotFollowed,
                     format!(
-                        "the proof is not followed through {}{}",
+                        "the proof stops in {}{}",
                         model.program.names.text(decision.name),
                         stopped_at
                     ),
@@ -14705,10 +14742,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     )),
                     Err(_) => Some(match unread(state) {
                         Some(field) => format!(
-                            "the state of {name} has a field the proof does not read: {field} is a list, or of some other kind only a search runs"
+                            "the state of {name} has a field the proof does not read: {field} is a list, or of some other kind a proof does not follow"
                         ),
                         None => format!(
-                            "where an instance of {name} starts holds a number only a search runs: NaN or an infinity"
+                            "where an instance of {name} starts holds a number a proof does not follow: NaN or an infinity"
                         ),
                     }),
                 },
@@ -14762,7 +14799,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         Whom::Check(*at),
                         Reason::Said(
                             Code::NotFollowed,
-                            "the rule has something only a search runs".to_string(),
+                            "the rule has code a proof does not follow".to_string(),
                         ),
                     );
                     false
@@ -14809,7 +14846,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             Whom::Check(*at),
             Reason::Said(
                 Code::NotFollowed,
-                format!("the proof is not followed through the rule{}", stopped()),
+                format!("the proof stops in the rule{}", stopped()),
             ),
         );
         false
@@ -14965,7 +15002,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         Whom::Relation(at),
                         Reason::Said(
                             Code::NotFollowed,
-                            format!("the proof is not followed through the relation{}", stopped()),
+                            format!("the proof stops in the relation{}", stopped()),
                         ),
                     );
                     related.retain(|one| *one != at);
@@ -15001,7 +15038,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                             Code::NotFollowed,
                             match unrun {
                                 Some(command) => format!(
-                                    "the proof is not followed through {}{}",
+                                    "the proof stops in {}{}",
                                     model.program.names.text(command),
                                     stopped()
                                 ),
@@ -15151,7 +15188,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                             Reason::Said(
                                 Code::NotFollowed,
                                 format!(
-                                    "the proof is not followed through {}, which records on it{}",
+                                    "the proof stops in {}, which records on it{}",
                                     model.program.names.text(decision.name),
                                     stopped_at
                                 ),

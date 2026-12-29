@@ -84,8 +84,7 @@ it.effect(
         name: "Tag.NeverLong",
         kind: "aggregate",
         standing: "checked",
-        unproved:
-          "the proof is not followed through the rule: line 43, `/` is something only a search runs",
+        unproved: "the proof stops in the rule: Stride.model.ts:43: `/`",
         why: { reason: "not-followed" },
       });
 
@@ -105,7 +104,7 @@ it.effect(
       expect(rendered).toContain(
         '      ▸ fails from  at = 3, by Step with id = "", where it records Stepped',
       );
-      expect(rendered).toContain("      the proof is not followed through the rule");
+      expect(rendered).toContain("      the proof stops in the rule");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
@@ -304,9 +303,7 @@ it.effect(
       });
       expect(
         logged.rules.find((rule) => rule.name === "EveryNoteIsLogged")?.unproved?.split("\n"),
-      ).toEqual([
-        "the proof is not followed through Redact: line 78, `.some(…)` is something only a search runs",
-      ]);
+      ).toEqual(["the proof stops in Redact: Journal.model.ts:78: `.some(…)`"]);
       // One a step is not shown to keep names the command, and what it was sent.
       expect(why.NoOrderIsBig).toEqual([
         "Place is not shown to keep it",

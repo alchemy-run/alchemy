@@ -529,13 +529,17 @@ impl Program {
         let mut env = closure.env.clone();
         let mut args = args.into_iter();
         for pattern in &closure.function.params {
-            env = self.bind(pattern, args.next().unwrap_or(Value::Undef), env)?;
+            env = self
+                .bind(pattern, args.next().unwrap_or(Value::Undef), env)
+                .map_err(|stop| self.on(stop, || closure.function.line()))?;
         }
         if let Some(rest) = &closure.function.rest {
             env = self.bind(rest, Value::Arr(Arc::new(args.collect())), env)?;
         }
         match &closure.function.body {
-            Body::Expr(expr) => self.eval(expr, &env, host),
+            Body::Expr(expr) => self
+                .eval(expr, &env, host)
+                .map_err(|stop| self.on(stop, || expr.line())),
             Body::Block(statements) => Ok(self.exec(statements, &mut env, host)?.unwrap_or(Value::Undef)),
         }
     }
@@ -553,7 +557,37 @@ impl Program {
     }
 
     fn flow(&self, statements: &[Stmt], env: &mut Env, host: &mut Option<&mut dyn Host>) -> Res<Flow> {
-        for statement in statements {
+        let mut at = 0;
+        self.flow_to(statements, env, host, &mut at)
+            .map_err(|stop| self.on(stop, || statements.get(at).and_then(Stmt::line)))
+    }
+
+    /// What stopped a run, said to be on a line, where it says none itself: a line of the
+    /// model's, as a run comes back to it from the library's own code.
+    fn on(&self, stop: Stop, line: impl FnOnce() -> Option<u32>) -> Stop {
+        let known = |line: u32| {
+            let file = self.module.files.get((line / crate::lower::FILE) as usize);
+            line > 0 && !file.is_some_and(|file| file.starts_with("effect/"))
+        };
+        match stop {
+            Stop::Unread(unread) if !known(unread.line) => Stop::Unread(Unread {
+                line: line().filter(|line| *line > 0).unwrap_or(unread.line),
+                what: unread.what,
+            }),
+            stop => stop,
+        }
+    }
+
+    /// Run a block, keeping which of its statements it has come to.
+    fn flow_to(
+        &self,
+        statements: &[Stmt],
+        env: &mut Env,
+        host: &mut Option<&mut dyn Host>,
+        at: &mut usize,
+    ) -> Res<Flow> {
+        for (place, statement) in statements.iter().enumerate() {
+            *at = place;
             match statement {
                 Stmt::Let(pattern, expr) => {
                     let value = self.eval(expr, env, host)?;
@@ -4181,13 +4215,9 @@ impl Program {
             Expr::Call(callee, args, line) => {
                 let named = callee;
                 // What is called is said to be where the call is, where it says nowhere itself.
-                let callee = self.eval(callee, env, host).map_err(|stop| match stop {
-                    Stop::Unread(unread) if unread.line == 0 => Stop::Unread(Unread {
-                        line: *line,
-                        what: unread.what,
-                    }),
-                    stop => stop,
-                })?;
+                let callee = self
+                    .eval(callee, env, host)
+                    .map_err(|stop| self.on(stop, || Some(*line)))?;
                 // What is called is not there to call: it is said by its name, so whoever
                 // reads the report knows which method or function the engine has no way to run.
                 if !matches!(callee, Value::Fn(_) | Value::Lib(_)) {

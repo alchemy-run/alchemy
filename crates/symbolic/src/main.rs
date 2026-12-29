@@ -323,6 +323,7 @@ fn run() {
                         {
                             into.standing = from.standing;
                             into.trace = from.trace.clone();
+                            into.fault = from.fault.clone();
                             left.retain(|other| *other != at);
                         }
                     }
@@ -381,7 +382,7 @@ fn run() {
         if model.settled.iter().any(|settled| !settled) {
             model.depth = depth.min(engine::walk::LONGEST);
             let walks = (limit / 64).min(MOST_WALKS) as u64;
-            for (at, trace) in engine::walk::swarm(&model, walks) {
+            for (at, (trace, fault)) in engine::walk::swarm(&model, walks) {
                 let sent: Vec<String> = trace
                     .iter()
                     .filter(|step| !step.starts_with("  "))
@@ -408,6 +409,10 @@ fn run() {
                     "unreached" => "reached",
                     _ => "broken",
                 };
+                rule.fault = short
+                    .as_ref()
+                    .and_then(|short| short.fault.clone())
+                    .or(Some(fault));
                 rule.trace = match short {
                     Some(short) => short.trace,
                     None => trace.iter().map(|step| step.to_string()).collect(),
@@ -439,6 +444,7 @@ fn run() {
             if let Some(rule) = report.rules.get_mut(at) {
                 rule.standing = "broken";
                 rule.trace = found.trace.clone();
+                rule.fault = found.fault.clone();
             }
         }
         // The numbers are taken back: nothing else is searched for with them.
@@ -476,8 +482,9 @@ fn run() {
             if let Some(rule) = report.rules.get_mut(at) {
                 rule.standing = "broken";
                 rule.trace = found.trace.clone();
+                rule.fault = found.fault.clone();
                 refuted.push(format!(
-                    "{} was proved, and a search breaks it: the proof is wrong, and that is a fault of the engine to report",
+                    "{} was proved, and a search breaks it: the proof is wrong. That is a fault of the engine: report it, and change nothing in the model for it",
                     rule.name
                 ));
             }
@@ -592,6 +599,35 @@ fn run() {
             feedback::searched(&model, &watch, &watched, &searched, &helpers, why);
         }
     }
+    // What broke each rule that is broken, and what would mend it.
+    for (at, rule) in report.rules.iter_mut().enumerate() {
+        if rule.standing != "broken" {
+            continue;
+        }
+        let written = model
+            .rules
+            .iter()
+            .chain(&model.eventually)
+            .chain(&model.sometimes)
+            .map(|(_, holds)| holds)
+            .chain(model.relations.iter().map(|relation| &relation.holds))
+            .chain(
+                model
+                    .checks
+                    .iter()
+                    .filter(|check| check.lifted.is_none() && !check.helper)
+                    .map(|check| &check.rule),
+            )
+            .nth(at);
+        rule.unproved = None;
+        rule.why = Some(feedback::broken(
+            &model,
+            written,
+            (&rule.name, rule.kind),
+            &rule.trace,
+            rule.fault.as_ref(),
+        ));
+    }
     report.tried = tried;
     report.samples = engine::explicit::sampled();
     // What everything the callers can send comes to is a search of its own: one that
@@ -626,7 +662,7 @@ fn run() {
     }
     for said in prove::unread_by_the_solver() {
         refuted.push(format!(
-            "the solver could not read a question it was asked, and nothing is proved by it: {said}: that is a fault of the engine to report"
+            "the solver could not read a question it was asked, and nothing is proved by it: {said}. That is a fault of the engine: report it, and change nothing in the model for it"
         ));
     }
     report.refuted = refuted;
@@ -638,6 +674,9 @@ fn run() {
         })
         .collect();
     report.not_run = report.unread.iter().map(|said| feedback::not_run(said)).collect();
+    for rule in report.rules.iter_mut() {
+        feedback::unran(rule, &report.not_run);
+    }
     // The built-in search has a view catch up as a step of its own. One written out for a
     // model checker does not, and says what that takes for granted.
     if request.engine.as_deref() == Some("tla") {

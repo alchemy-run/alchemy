@@ -623,6 +623,9 @@ pub struct RuleReport {
     /// the solver gave, and what would change it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<Why>,
+    /// What a search saw break it: said in `why`.
+    #[serde(skip)]
+    pub fault: Option<Fault>,
     /// It is `proved`, and only with these taken of the state a command finds: rules nobody
     /// declared, that the engine tried or the solver found. Each is one a proof needs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -642,9 +645,15 @@ pub struct NotRun {
     pub line: Option<u32>,
     /// What it is: `the operator **`.
     pub code: String,
-    /// What to write in its place, where the engine's table of what it runs says.
+    /// `throws`: the real code throws there too, so it is the model that is at fault.
+    /// `unsupported`: the engine has no way to run it, and the real code may be right.
+    /// `left-out`: a part of the model no search was given what it needs for.
+    pub kind: &'static str,
+    /// The rule that reads it, where it is a rule that did not run.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub instead: Option<String>,
+    pub rule: Option<String>,
+    /// What to do about it.
+    pub instead: String,
 }
 
 /// Where in the model's files a piece of code is.
@@ -674,15 +683,43 @@ pub struct Example {
     pub input: Option<serde_json::Value>,
 }
 
-/// Why a rule left `checked` is not proved, as data.
+/// What broke a rule, where a search saw it break.
+#[derive(Clone)]
+pub enum Fault {
+    /// A command one instance took: what it held before and after, and what it recorded.
+    Step {
+        /// The instance, or nothing for a decision, which is given several.
+        id: Option<Arc<str>>,
+        before: Value,
+        after: Value,
+        /// Nothing where what was recorded was rewritten.
+        command: Option<Value>,
+        events: Vec<Value>,
+    },
+    /// What was held once a sequence ended: each instance or view the rule was given, under
+    /// what it is known by.
+    Held(Vec<(String, Value)>),
+}
+
+/// Why a rule is broken, or is not proved, as data.
 #[derive(Serialize, Clone, Default)]
 pub struct Why {
     /// `not-inductive`, `schema-not-kept`, `starts-false`, `not-followed`,
-    /// `unbounded-whole-number`, `solver-gave-up`, or `unreached` for what the model says
-    /// can happen.
+    /// `unbounded-whole-number`, `solver-gave-up`, `unreached` for what the model says can
+    /// happen, or `broken`.
     pub reason: &'static str,
     #[serde(flatten)]
     pub example: Example,
+    /// For a rule that is broken, what it is false of: the state the command left, or each
+    /// instance and view it was given, under what it is known by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<serde_json::Value>,
+    /// The instance that took the last command, by its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The rule itself: where it is written, and as what, where that is one expression.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<At>,
     /// Whether a search reached the state: `true` with the commands that get there,
     /// `false` where the search reached every model there is and it was none of them.
     /// Nothing where the search stopped before that.
@@ -782,6 +819,30 @@ pub enum Fix {
     Initial { aggregate: String },
     /// Install a solver, or give it longer.
     Solver,
+    /// Have a command refused where it breaks the rule, or what it records leave another
+    /// state: where the command is decided.
+    Refuse {
+        command: String,
+        by: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<At>,
+    },
+    /// Change what the last thing to happen does, or what reacts to it.
+    React { step: String },
+    /// Add what is missing: nothing is left to react, and what has to be so in the end is not.
+    Settle,
+    /// Send this from the state named, which is reached: it breaks the rule, or the code
+    /// does something there the proof does not follow.
+    Try {
+        command: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input: Option<serde_json::Value>,
+    },
+    /// Change the rule, where the business allows what breaks it.
+    Relax {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<At>,
+    },
 }
 
 /// How much a run's proofs asked.

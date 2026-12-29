@@ -169,7 +169,7 @@ it.effect(
         "Meter.FeesAreNoMoreThanSixACharge": "broken",
         // The tally's loop ends on what a command says: no proof follows it, and it says so.
         "Tally.NeverBelowNothing":
-          "checked: the proof is not followed through Count: a loop that ends on a value that is not known is something only a search runs",
+          "checked: the proof stops in Count: Loops.model.ts:85: a loop that ends on a value that is not known",
       });
       // The real code charges what the search says it does.
       const real = (

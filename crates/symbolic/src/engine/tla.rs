@@ -989,6 +989,7 @@ impl Engine for Tla {
             trace: Vec::new(),
             unproved: None,
             why: None,
+            fault: None,
             inferred: Vec::new(),
             given: None,
         };

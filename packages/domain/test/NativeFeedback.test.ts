@@ -504,6 +504,7 @@ it.effect(
           file: "Feedback.model.ts",
           line: expect.any(Number),
           code: "the operator **",
+          kind: "unsupported",
           instead: "multiply it out, a * a",
         },
       ]);

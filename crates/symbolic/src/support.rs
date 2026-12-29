@@ -87,14 +87,38 @@ pub const ROWS: &[Row] = &[
     ),
     runs("syntax", "UpdateExpression", "a++, a--, as a statement: the same"),
     refused("syntax", "AwaitExpression", "await: yield an effect"),
-    refused("syntax", "SequenceExpression", "a, b"),
-    refused("syntax", "TaggedTemplateExpression", "tag`a`"),
-    refused("syntax", "ThisExpression", "this"),
-    refused("syntax", "Super", "super"),
-    refused("syntax", "ClassExpression", "class {}"),
-    refused("syntax", "ImportExpression", "import(a)"),
-    refused("syntax", "MetaProperty", "import.meta"),
-    refused("syntax", "TSInstantiationExpression", "f<T>"),
+    refused(
+        "syntax",
+        "SequenceExpression",
+        "a, b: write each as a statement of its own",
+    ),
+    refused(
+        "syntax",
+        "TaggedTemplateExpression",
+        "tag`a`: call the function, tag(a)",
+    ),
+    refused(
+        "syntax",
+        "ThisExpression",
+        "this: name what is read, as an argument",
+    ),
+    refused("syntax", "Super", "super: call a function by its name"),
+    refused(
+        "syntax",
+        "ClassExpression",
+        "class {}: declare it at the top of the file",
+    ),
+    refused(
+        "syntax",
+        "ImportExpression",
+        "import(a): import it at the top of the file",
+    ),
+    refused(
+        "syntax",
+        "MetaProperty",
+        "import.meta: read it where the command is sent, and send what it says",
+    ),
+    refused("syntax", "TSInstantiationExpression", "f<T>: call it, f<T>(a)"),
     // Statements.
     runs("syntax", "BlockStatement", "{ ... }"),
     runs("syntax", "BreakStatement", "break, with no label"),
@@ -110,7 +134,11 @@ pub const ROWS: &[Row] = &[
     refused("syntax", "ForInStatement", "for (a in b): loop over Object.keys"),
     runs("syntax", "WhileStatement", "while (a)"),
     runs("syntax", "DoWhileStatement", "do {} while (a)"),
-    refused("syntax", "LabeledStatement", "a label"),
+    refused(
+        "syntax",
+        "LabeledStatement",
+        "a label: put the inner loop in a function, and return from it",
+    ),
     refused("syntax", "ThrowStatement", "throw: fail with a rejection"),
     refused("syntax", "TryStatement", "try: catch a rejection of an effect"),
     refused(
@@ -118,8 +146,12 @@ pub const ROWS: &[Row] = &[
         "FunctionDeclaration",
         "function a() {}, inside a function: write const a = () =>",
     ),
-    refused("syntax", "ClassDeclaration", "class A {}, inside a function"),
-    refused("syntax", "DebuggerStatement", "debugger"),
+    refused(
+        "syntax",
+        "ClassDeclaration",
+        "class A {}, inside a function: declare it at the top of the file",
+    ),
+    refused("syntax", "DebuggerStatement", "debugger: take it out"),
     // Patterns: what a name is given.
     runs("syntax", "ObjectPattern", "const { a, b: c, ...rest } = d"),
     runs("syntax", "ArrayPattern", "const [a, , b, ...rest] = c"),
@@ -183,12 +215,36 @@ pub const ROWS: &[Row] = &[
         "**",
         "a power of numbers, where whole numbers of any size have one: multiply it out, a * a",
     ),
-    refused("binary", "&", "bits"),
-    refused("binary", "|", "bits"),
-    refused("binary", "^", "bits"),
-    refused("binary", "<<", "bits"),
-    refused("binary", ">>", "bits"),
-    refused("binary", ">>>", "bits"),
+    refused(
+        "binary",
+        "&",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        "|",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        "^",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        "<<",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        ">>",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
+    refused(
+        "binary",
+        ">>>",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
     refused(
         "binary",
         "in",
@@ -204,7 +260,11 @@ pub const ROWS: &[Row] = &[
     runs("unary", "void", "undefined"),
     runs("unary", "typeof", "typeof a: what kind of value it is"),
     refused("unary", "delete", "delete a.b: make an object without it"),
-    refused("unary", "~", "bits"),
+    refused(
+        "unary",
+        "~",
+        "bits: keep each flag in a field of its own, a boolean",
+    ),
     // What a list is asked.
     runs("method", "map", "list.map((item, at) => ...)"),
     runs("method", "filter", "list.filter((item, at) => ...)"),
@@ -748,4 +808,35 @@ pub fn json() -> serde_json::Value {
             })
             .collect(),
     )
+}
+
+/// What the engine runs of a module of the library, by its name: what is there to write in
+/// place of a member it does not run.
+pub fn others(module: &str) -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = rows()
+        .iter()
+        .filter(|row| row.kind == "library" && row.runs)
+        .filter_map(|row| row.name.split_once('.'))
+        .filter(|(of, member)| *of == module && *member != "*")
+        .map(|(_, member)| member)
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever wrote what the engine refuses is told what to write.
+    #[test]
+    fn every_form_refused_says_what_to_write() {
+        let silent: Vec<&str> = ROWS
+            .iter()
+            .filter(|row| !row.runs && row.instead().is_none())
+            .map(|row| row.name)
+            .collect();
+        assert_eq!(silent, Vec::<&str>::new());
+    }
 }

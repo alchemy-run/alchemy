@@ -748,6 +748,71 @@ pub enum Expr {
     Unread(u32, Arc<str>),
 }
 
+impl Expr {
+    /// The line it is written on: that of the first thing in it that has one.
+    pub fn line(&self) -> Option<u32> {
+        match self {
+            Expr::Var(_, line) | Expr::Call(_, _, line) | Expr::New(_, _, line) | Expr::Unread(line, _) => {
+                Some(*line)
+            }
+            Expr::Member(of, _) | Expr::Spread(of) | Expr::Not(of) | Expr::Neg(of) | Expr::Yield(of) => {
+                of.line()
+            }
+            Expr::Index(a, b)
+            | Expr::Binary(_, a, b)
+            | Expr::And(a, b)
+            | Expr::Or(a, b)
+            | Expr::Coalesce(a, b) => a.line().or_else(|| b.line()),
+            Expr::Cond(a, b, c) => a.line().or_else(|| b.line()).or_else(|| c.line()),
+            Expr::Template(_, parts) => parts.iter().find_map(Expr::line),
+            Expr::Array(items) => items.iter().find_map(|item| match item {
+                Item::One(expr) | Item::Spread(expr) => expr.line(),
+            }),
+            Expr::Object(fields) => fields.iter().find_map(|field| match field {
+                Field::One(_, expr) | Field::Spread(expr) => expr.line(),
+                Field::Computed(key, expr) => key.line().or_else(|| expr.line()),
+            }),
+            Expr::Function(function) => function.line(),
+            Expr::Lit(_) => None,
+        }
+    }
+}
+
+impl Stmt {
+    /// The line it is written on: that of the first thing in it that has one.
+    pub fn line(&self) -> Option<u32> {
+        match self {
+            Stmt::Let(_, expr) | Stmt::Expr(expr) | Stmt::Return(Some(expr)) | Stmt::Assign(_, expr) => {
+                expr.line()
+            }
+            Stmt::If(test, then, or) => test
+                .line()
+                .or_else(|| Stmt::first(then))
+                .or_else(|| Stmt::first(or)),
+            Stmt::Switch(on, cases) => on
+                .line()
+                .or_else(|| cases.iter().find_map(|(_, body)| Stmt::first(body))),
+            Stmt::Each(_, of, body) => of.line().or_else(|| Stmt::first(body)),
+            Stmt::Loop(test, body, ..) => test.line().or_else(|| Stmt::first(body)),
+            Stmt::Return(None) | Stmt::Break | Stmt::Continue => None,
+        }
+    }
+
+    fn first(body: &[Stmt]) -> Option<u32> {
+        body.iter().find_map(Stmt::line)
+    }
+}
+
+impl Function {
+    /// The line its body starts on, as near as anything in it says.
+    pub fn line(&self) -> Option<u32> {
+        match &self.body {
+            Body::Expr(expr) => expr.line(),
+            Body::Block(body) => Stmt::first(body),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum Item {
     One(Expr),
