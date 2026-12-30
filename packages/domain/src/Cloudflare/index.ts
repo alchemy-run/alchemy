@@ -524,7 +524,11 @@ const cloudflareHost = (
           });
         }),
       };
-      return makePlatform(host, { retention: retention ?? {}, upkeep: true });
+      return makePlatform(host, {
+        retention: retention ?? {},
+        // A route of the model's one class: an earlier layout would need another class for it.
+        upkeep: oneClass !== undefined,
+      });
     }),
   );
 
