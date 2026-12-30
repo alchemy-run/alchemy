@@ -404,7 +404,7 @@ const bundleProgram = Effect.fn(function* (
       if (
         installing &&
         customDockerfile !== undefined &&
-        !/package\.json|^\s*COPY\s+\.\s/m.test(customDockerfile)
+        !/package\.json|^\s*(?:COPY|ADD)\s+\.\/?\s/im.test(customDockerfile)
       ) {
         // Without the install step every runner would fail on its first import.
         return yield* Effect.die(
