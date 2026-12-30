@@ -401,6 +401,18 @@ const bundleProgram = Effect.fn(function* (
       const requested = yield* normalizeInstallTargets(install);
       const installing = Object.keys(requested).length > 0;
       const external = installing ? externalizeInstalled(requested, undefined) : undefined;
+      if (
+        installing &&
+        customDockerfile !== undefined &&
+        !customDockerfile.includes("package.json")
+      ) {
+        // Without the install step every runner would fail on its first import.
+        return yield* Effect.die(
+          new Error(
+            `${id}: a custom dockerfile with build.install must COPY package.json into /app and run npm install`,
+          ),
+        );
+      }
       const dockerfile = customDockerfile ?? runnerDockerfile(installing);
       yield* fs.remove(dir, { recursive: true, force: true });
       yield* fs.makeDirectory(dir, { recursive: true });
@@ -436,9 +448,11 @@ const bundleProgram = Effect.fn(function* (
       );
       const hashes = [runner.hash, dockerfile];
       if (installing) {
-        // Versions come from the package that declares the pool's classes, and
-        // the lockfile fingerprint redeploys on a lockfile-only change, as for
-        // every other host with `build.install`.
+        // Versions come from the package of the external program, or of the
+        // pool's first class. Overrides pin nested dependencies to the lockfile. The
+        // lockfile fingerprint rides in the manifest: hosts hash the build
+        // context's files, not this hash, and the manifest change also reruns
+        // the image's npm install on a lockfile-only update.
         const entry = program ?? entities[0]?.module;
         const cwd =
           entry === undefined
@@ -447,9 +461,21 @@ const bundleProgram = Effect.fn(function* (
                 path.resolve(entry.startsWith("file:") ? fileURLToPath(entry) : entry),
               );
         const identity = yield* resolvePackageInstallIdentity({ cwd, requested });
-        const manifest = `${JSON.stringify({ private: true, type: "module", dependencies: identity.resolved }, null, 2)}\n`;
+        const manifest = `${JSON.stringify(
+          {
+            private: true,
+            type: "module",
+            dependencies: identity.resolved,
+            ...(Object.keys(identity.overrides).length === 0
+              ? {}
+              : { overrides: identity.overrides }),
+            ...(identity.lockfile === undefined ? {} : { alchemyLockfile: identity.lockfile.hash }),
+          },
+          null,
+          2,
+        )}\n`;
         yield* fs.writeFileString(path.join(dir, "package.json"), manifest);
-        hashes.push(manifest, JSON.stringify(identity.lockfile ?? null));
+        hashes.push(manifest);
       }
       yield* fs.writeFileString(path.join(dir, "Dockerfile"), dockerfile);
       const hash = yield* Effect.sync(() =>

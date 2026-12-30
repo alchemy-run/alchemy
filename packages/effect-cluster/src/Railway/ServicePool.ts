@@ -12,9 +12,12 @@ export interface ServicePoolOptions extends PoolSettings {
   build?: {
     /**
      * npm packages to install in the runner image instead of bundling them.
-     * List names declared in the package.json nearest the pool's classes to use
-     * its lockfile, or give explicit versions, e.g. `{ sharp: "0.34.3" }`.
-     * Applies to every entity in the pool, including external programs.
+     * List names declared in the package.json nearest the external program,
+     * or the pool's first class, to use its lockfile, or give explicit
+     * versions, e.g. `{ sharp: "0.34.3" }`. Applies to every entity in the
+     * pool, including external programs. List `effect` too when an installed
+     * package depends on it (`@effect/sql-pg`), so the runner and the package
+     * share one copy.
      * @default No packages installed
      */
     install?: PackageInstall;

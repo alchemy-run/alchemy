@@ -24,6 +24,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { getCurrentVersion } from "effect/Version";
 import { railwayApi } from "../Railway/limit.ts";
 import { suitePartition } from "../Railway/suiteProject.ts";
 import { waitUntilVolumeGone } from "../Railway/waitUntilVolumeGone.ts";
@@ -57,7 +58,8 @@ test.provider(
       yield* stack.destroy();
       const url = "postgres://localhost/cluster";
       const pool = ClusterRailway.ServicePool("Runners", {
-        build: { install: ["@effect/sql-pg"] },
+        // sql-pg needs Effect: install it too, so the runner shares one copy.
+        build: { install: { "@effect/sql-pg": "*", effect: getCurrentVersion() } },
       }).pipe(Layer.provide(Cluster.Database.fromUrl({ url: Redacted.make(url) })), Layer.orDie);
       let runner: Railway.Service | undefined;
       // Deploy the cluster resources locally and resolve the Service input
@@ -89,9 +91,13 @@ test.provider(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const read = (file: string) => fs.readFileString(path.join(dir, file));
-      expect(JSON.parse(yield* read("package.json")).dependencies).toEqual({
+      const manifest = JSON.parse(yield* read("package.json"));
+      expect(manifest.dependencies).toEqual({
         "@effect/sql-pg": expect.stringMatching(/^\d+\.\d+\.\d+/),
+        effect: getCurrentVersion(),
       });
+      // Railway hashes the context's files, so the lockfile must be in one.
+      expect(manifest.alchemyLockfile).toEqual(expect.any(String));
       expect(yield* read("runner.mjs")).toContain('from "@effect/sql-pg"');
       expect(yield* read("Dockerfile")).toContain(
         "COPY package.json /app/package.json\nRUN npm install --omit=dev",
