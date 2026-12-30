@@ -149,7 +149,7 @@ describe.skipIf(!runLifecycle)(
                 partition: cursor.partition,
                 offset: cursor.cursor?.offset,
               })),
-            ).toEqual([{ partition: "0", offset: COMMITTED_OFFSET }]);
+            ).toEqual([{ partition: 0n, offset: COMMITTED_OFFSET }]);
             expect(yield* hostProjectGrants).toEqual(expectedGrants);
           }),
         { tags: ["provider:gcp", "provider:gcp:pubsublite", "live"] },

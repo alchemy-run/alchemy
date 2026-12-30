@@ -7,6 +7,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -33,7 +34,7 @@ import {
 } from "./internal.ts";
 
 export type StoredInfoTypeConfig = dlp.GooglePrivacyDlpV2StoredInfoTypeConfig;
-export type StoredInfoTypeVersion = dlp.GooglePrivacyDlpV2StoredInfoTypeVersion;
+export type StoredInfoTypeVersion = Int64Strings<dlp.GooglePrivacyDlpV2StoredInfoTypeVersion>;
 
 export type OrganizationsLocationsStoredInfoTypeProps = {
   /**
@@ -202,8 +203,8 @@ const toAttrs = (
     description: ownership.text,
     config: config === undefined ? undefined : { ...config, description: ownership.text },
     state: infoType.currentVersion?.state ?? infoType.pendingVersions?.[0]?.state,
-    currentVersion: infoType.currentVersion,
-    pendingVersions: infoType.pendingVersions ?? [],
+    currentVersion: int64Strings(infoType.currentVersion),
+    pendingVersions: int64Strings(infoType.pendingVersions ?? []),
   };
 };
 

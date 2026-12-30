@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -162,8 +163,8 @@ const toAttrs = (collector: apigee.GoogleCloudApigeeV1DataCollector, organizatio
     organization: orgIdOf(organization),
     description: parsed.description,
     type: collector.type,
-    createdAt: collector.createdAt,
-    lastModifiedAt: collector.lastModifiedAt,
+    createdAt: int64Strings(collector.createdAt),
+    lastModifiedAt: int64Strings(collector.lastModifiedAt),
   };
 };
 

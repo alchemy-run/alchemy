@@ -173,7 +173,7 @@ test.provider(
       expect(fetchedUpdate.labels?.role).toEqual("events");
       expect(fetchedUpdate.description).toEqual("order events v2");
       expect(fetchedUpdate.friendlyName).toEqual("Order Events");
-      expect(fetchedUpdate.timePartitioning?.expirationMs).toEqual("2592000000");
+      expect(fetchedUpdate.timePartitioning?.expirationMs).toEqual(2592000000n);
       expect((fetchedUpdate.schema?.fields ?? []).map((field) => field.name)).toEqual(
         expect.arrayContaining(["id", "created_at", "name"]),
       );
@@ -239,7 +239,7 @@ test.provider(
       expect(updated.view?.query).toMatch(/^SELECT id, n FROM /);
 
       const fetchedUpdate = yield* tableStatus(created.project, created.datasetId, created.tableId);
-      expect(fetchedUpdate.creationTime).toEqual(created.creationTime);
+      expect(String(fetchedUpdate.creationTime)).toEqual(created.creationTime);
       expect((fetchedUpdate.schema?.fields ?? []).map((field) => field.name)).toEqual(["id", "n"]);
 
       // A generated name is replaced create-before-delete, under a new name.
@@ -353,7 +353,7 @@ test.provider(
       });
 
       const fetchedUpdate = yield* tableStatus(created.project, created.datasetId, created.tableId);
-      expect(fetchedUpdate.creationTime).toEqual(created.creationTime);
+      expect(String(fetchedUpdate.creationTime)).toEqual(created.creationTime);
       expect(fetchedUpdate.description).toEqual("daily events");
       expect(fetchedUpdate.externalDataConfiguration).toMatchObject({
         sourceUris: [`gs://${bucket.bucketName}/events/*`],

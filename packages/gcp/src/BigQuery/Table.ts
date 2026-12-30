@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -438,9 +439,9 @@ const toFieldSchema = (fields: TableField[]): bigquery.TableFieldSchema[] =>
     mode: field.mode,
     description: field.description,
     fields: field.fields ? toFieldSchema(field.fields) : undefined,
-    maxLength: field.maxLength,
-    precision: field.precision,
-    scale: field.scale,
+    maxLength: int64Input(field.maxLength),
+    precision: int64Input(field.precision),
+    scale: int64Input(field.scale),
     defaultValueExpression: field.defaultValueExpression,
     collation: field.collation,
   }));
@@ -457,9 +458,9 @@ const schemaOf = (schema: bigquery.TableSchema | undefined): TableField[] | unde
             mode: field.mode,
             description: field.description,
             fields: schemaOf({ fields: field.fields }),
-            maxLength: field.maxLength,
-            precision: field.precision,
-            scale: field.scale,
+            maxLength: int64Strings(field.maxLength),
+            precision: int64Strings(field.precision),
+            scale: int64Strings(field.scale),
             defaultValueExpression: field.defaultValueExpression,
             collation: field.collation,
           },
@@ -503,7 +504,7 @@ const timePartitioningOf = (
   return {
     type: value.type,
     field: value.field,
-    expirationMs: value.expirationMs,
+    expirationMs: int64Strings(value.expirationMs),
   };
 };
 
@@ -626,7 +627,7 @@ const toAttrs = (table: bigquery.Table | bigquery.TableListTablesItem, project: 
     schema: schemaOf(full.schema),
     description: full.description,
     friendlyName: table.friendlyName,
-    expirationTime: table.expirationTime,
+    expirationTime: int64Strings(table.expirationTime),
     location: full.location,
     timePartitioning: timePartitioningOf(table.timePartitioning),
     clustering: clusteringOf(table.clustering),
@@ -635,8 +636,8 @@ const toAttrs = (table: bigquery.Table | bigquery.TableListTablesItem, project: 
     kmsKeyName: full.encryptionConfiguration?.kmsKeyName,
     view: viewOf(full.view),
     externalDataConfiguration: externalOf(full.externalDataConfiguration),
-    creationTime: table.creationTime,
-    numRows: full.numRows,
+    creationTime: int64Strings(table.creationTime),
+    numRows: int64Strings(full.numRows),
     selfLink: full.selfLink,
   };
 };
@@ -672,10 +673,10 @@ const toTableBody = (
     body.friendlyName = news.friendlyName;
   }
   if (news.expirationTime !== undefined) {
-    body.expirationTime = news.expirationTime;
+    body.expirationTime = int64Input(news.expirationTime);
   }
   if (news.timePartitioning !== undefined) {
-    body.timePartitioning = news.timePartitioning;
+    body.timePartitioning = int64Input(news.timePartitioning);
   }
   if (news.clustering !== undefined) {
     body.clustering = news.clustering;
@@ -885,13 +886,13 @@ export const TableProvider = () =>
         !sameOptionalString(news.friendlyName, current.friendlyName);
       const expirationChanged =
         news.expirationTime !== undefined &&
-        !sameOptionalString(news.expirationTime, current.expirationTime);
+        !sameOptionalString(news.expirationTime, int64Strings(current.expirationTime));
       const fieldsChanged = schemaChanged(news.schema, current.schema);
       const partitionExpirationChanged =
         news.timePartitioning !== undefined &&
         !sameOptionalString(
           news.timePartitioning.expirationMs,
-          current.timePartitioning?.expirationMs,
+          int64Strings(current.timePartitioning?.expirationMs),
         );
       const clusteringChanged =
         news.clustering !== undefined &&
@@ -921,12 +922,12 @@ export const TableProvider = () =>
         if (labelsChanged) body.labels = desiredLabels;
         if (descriptionChanged) body.description = news.description;
         if (friendlyNameChanged) body.friendlyName = news.friendlyName;
-        if (expirationChanged) body.expirationTime = news.expirationTime;
+        if (expirationChanged) body.expirationTime = int64Input(news.expirationTime);
         if (fieldsChanged && news.schema !== undefined) {
           body.schema = { fields: toFieldSchema(news.schema) };
         }
         if (partitionExpirationChanged && news.timePartitioning !== undefined) {
-          body.timePartitioning = news.timePartitioning;
+          body.timePartitioning = int64Input(news.timePartitioning);
         }
         if (clusteringChanged && news.clustering !== undefined) {
           body.clustering = news.clustering;

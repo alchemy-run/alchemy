@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, type Int64Strings } from "../internal/Int64.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { isJobTerminal } from "./internal.ts";
@@ -58,11 +59,11 @@ export type HyperparameterTuningJobProps = {
   /**
    * Study configuration (metrics and parameters).
    */
-  studySpec: aiplatform.GoogleCloudAiplatformV1StudySpec;
+  studySpec: Int64Strings<aiplatform.GoogleCloudAiplatformV1StudySpec>;
   /**
    * Spec of the CustomJob backing each Trial.
    */
-  trialJobSpec: aiplatform.GoogleCloudAiplatformV1CustomJobSpec;
+  trialJobSpec: Int64Strings<aiplatform.GoogleCloudAiplatformV1CustomJobSpec>;
   /**
    * Customer-managed encryption key. Immutable.
    */
@@ -290,8 +291,8 @@ export const HyperparameterTuningJobProvider = () =>
             maxTrialCount: news.maxTrialCount,
             parallelTrialCount: news.parallelTrialCount,
             maxFailedTrialCount: news.maxFailedTrialCount,
-            studySpec: news.studySpec,
-            trialJobSpec: news.trialJobSpec,
+            studySpec: int64Input(news.studySpec),
+            trialJobSpec: int64Input(news.trialJobSpec),
             encryptionSpec: news.encryptionSpec,
             parent: `projects/${env.project}/locations/${location}`,
           })

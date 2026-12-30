@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -445,7 +446,7 @@ const toAttrs = (policy: compute.PacketMirroring, project: string) => {
   const parsed = parseDescription(policy.description);
   const mirrored = fromApiMirrored(policy.mirroredResources);
   return {
-    packetMirroringName: policy.name ?? policy.id ?? "",
+    packetMirroringName: policy.name ?? int64Strings(policy.id) ?? "",
     project,
     region: lastSegment(policy.region).toLowerCase(),
     description: parsed.description,
@@ -458,7 +459,7 @@ const toAttrs = (policy: compute.PacketMirroring, project: string) => {
     priority: policy.priority ?? DEFAULT_PRIORITY,
     filter: fromApiFilter(policy.filter),
     selfLink: policy.selfLink,
-    packetMirroringId: policy.id,
+    packetMirroringId: int64Strings(policy.id),
     creationTimestamp: policy.creationTimestamp,
     kind: policy.kind,
   };

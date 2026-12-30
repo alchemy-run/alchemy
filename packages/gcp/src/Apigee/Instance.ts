@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -350,8 +351,8 @@ const toAttrs = (
     serviceAttachment: instance.serviceAttachment,
     isVersionLocked: instance.isVersionLocked,
     scheduledMaintenance: instance.scheduledMaintenance?.startTime,
-    createdAt: instance.createdAt,
-    lastModifiedAt: instance.lastModifiedAt,
+    createdAt: int64Strings(instance.createdAt),
+    lastModifiedAt: int64Strings(instance.lastModifiedAt),
   };
 };
 

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -426,7 +427,7 @@ const toAttrs = (service: compute.BackendService, project: string) => {
     name: service.name ?? "",
     project,
     region: lastSegment(service.region).toLowerCase(),
-    backendServiceId: service.id,
+    backendServiceId: int64Strings(service.id),
     selfLink: service.selfLink,
     creationTimestamp: service.creationTimestamp,
     fingerprint: service.fingerprint,

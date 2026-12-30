@@ -204,7 +204,7 @@ test.provider(
         { name: "B", value: "2" },
       ]);
       const first = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
-      expect(first.generation).toEqual(expect.any(String));
+      expect(first.generation).toEqual(expect.any(BigInt));
 
       yield* deploy([
         { name: "B", value: "2" },

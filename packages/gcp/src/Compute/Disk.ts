@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -283,12 +284,12 @@ const toName = (id: string, name: string | undefined, existing?: string) =>
   });
 
 const toAttrs = (disk: compute.Disk, project: string) => ({
-  diskName: disk.name ?? disk.id ?? "",
-  diskId: disk.id,
+  diskName: disk.name ?? int64Strings(disk.id) ?? "",
+  diskId: int64Strings(disk.id),
   project,
   zone: lastSegment(disk.zone) ?? DEFAULT_ZONE,
   type: lastSegment(disk.type) ?? DEFAULT_TYPE,
-  sizeGb: parseSizeGb(disk.sizeGb),
+  sizeGb: parseSizeGb(int64Strings(disk.sizeGb)),
   status: disk.status,
   labels: userLabels(disk.labels),
   description: disk.description,
@@ -468,7 +469,7 @@ export const DiskProvider = () =>
         const inserted = yield* compute
           .insertDisks({
             name: diskName,
-            sizeGb: String(sizeGb),
+            sizeGb: int64Input(String(sizeGb)),
             type: diskTypeUrl(env.project, zone, diskType),
             description: news.description,
             labels: desiredLabels,
@@ -476,16 +477,21 @@ export const DiskProvider = () =>
             sourceSnapshot: news.sourceSnapshot,
             sourceDisk: news.sourceDisk,
             architecture: news.architecture,
-            physicalBlockSizeBytes:
+            physicalBlockSizeBytes: int64Input(
               news.physicalBlockSizeBytes !== undefined
-                ? String(news.physicalBlockSizeBytes)
+                ? int64Input(String(news.physicalBlockSizeBytes))
                 : undefined,
-            provisionedIops:
-              news.provisionedIops !== undefined ? String(news.provisionedIops) : undefined,
-            provisionedThroughput:
+            ),
+            provisionedIops: int64Input(
+              news.provisionedIops !== undefined
+                ? int64Input(String(news.provisionedIops))
+                : undefined,
+            ),
+            provisionedThroughput: int64Input(
               news.provisionedThroughput !== undefined
-                ? String(news.provisionedThroughput)
+                ? int64Input(String(news.provisionedThroughput))
                 : undefined,
+            ),
             enableConfidentialCompute: news.enableConfidentialCompute,
             resourcePolicies: desiredPolicies?.length ? [...desiredPolicies] : undefined,
             project: env.project,
@@ -504,10 +510,10 @@ export const DiskProvider = () =>
         return yield* new DiskNotResolved({ diskName, zone });
       }
 
-      const observedSize = parseSizeGb(current.sizeGb);
+      const observedSize = parseSizeGb(int64Strings(current.sizeGb));
       if (sizeGb > observedSize) {
         const resized = yield* compute.resizeDisks({
-          sizeGb: String(sizeGb),
+          sizeGb: int64Input(String(sizeGb)),
           project: env.project,
           zone,
           disk: diskName,
@@ -541,20 +547,24 @@ export const DiskProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const iopsChanged =
         news.provisionedIops !== undefined &&
-        String(news.provisionedIops) !== (current.provisionedIops ?? "");
+        String(news.provisionedIops) !== (int64Strings(current.provisionedIops) ?? "");
       const throughputChanged =
         news.provisionedThroughput !== undefined &&
-        String(news.provisionedThroughput) !== (current.provisionedThroughput ?? "");
+        String(news.provisionedThroughput) !== (int64Strings(current.provisionedThroughput) ?? "");
 
       if (descriptionChanged || iopsChanged || throughputChanged) {
         const updated = yield* compute.updateDisks({
           description: news.description,
-          provisionedIops:
-            news.provisionedIops !== undefined ? String(news.provisionedIops) : undefined,
-          provisionedThroughput:
-            news.provisionedThroughput !== undefined
-              ? String(news.provisionedThroughput)
+          provisionedIops: int64Input(
+            news.provisionedIops !== undefined
+              ? int64Input(String(news.provisionedIops))
               : undefined,
+          ),
+          provisionedThroughput: int64Input(
+            news.provisionedThroughput !== undefined
+              ? int64Input(String(news.provisionedThroughput))
+              : undefined,
+          ),
           project: env.project,
           zone,
           disk: diskName,

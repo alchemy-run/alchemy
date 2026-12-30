@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
+import type { Int64Strings } from "../internal/Int64.ts";
 import type { TopicEventSourceProps, TopicMessage } from "../PubSub/TopicEventSource.ts";
 import type { Bucket } from "./Bucket.ts";
 
@@ -29,7 +30,7 @@ export interface BucketEvent {
    * Object metadata at the time of the event (the `JSON_API_V1` payload):
    * `size`, `contentType`, `md5Hash`, `metadata`, …
    */
-  metadata: storage.Storage_Object;
+  metadata: Int64Strings<storage.Storage_Object>;
 }
 
 export interface BucketEventSourceProps extends Omit<TopicEventSourceProps, "filter"> {
@@ -166,10 +167,12 @@ const decodeBase64Utf8 = (data: string) => {
 export const toBucketEvent = ({ message }: TopicMessage) =>
   Effect.sync((): BucketEvent => {
     const attributes = message.attributes ?? {};
-    let metadata: storage.Storage_Object = {};
+    let metadata: Int64Strings<storage.Storage_Object> = {};
     try {
       if (message.data) {
-        metadata = JSON.parse(decodeBase64Utf8(message.data)) as storage.Storage_Object;
+        metadata = JSON.parse(
+          decodeBase64Utf8(message.data),
+        ) as Int64Strings<storage.Storage_Object>;
       }
     } catch {
       metadata = {};
@@ -178,7 +181,7 @@ export const toBucketEvent = ({ message }: TopicMessage) =>
       eventType: (attributes.eventType ?? "OBJECT_FINALIZE") as BucketEventType,
       bucket: attributes.bucketId ?? metadata.bucket ?? "",
       object: attributes.objectId ?? metadata.name ?? "",
-      generation: attributes.objectGeneration ?? String(metadata.generation ?? ""),
+      generation: attributes.objectGeneration ?? metadata.generation ?? "",
       eventTime: attributes.eventTime ?? message.publishTime ?? "",
       metadata,
     };

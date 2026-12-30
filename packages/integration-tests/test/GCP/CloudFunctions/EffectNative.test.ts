@@ -107,7 +107,7 @@ test.provider.skipIf(!!process.env.FAST)(
             times: 24,
           }),
         );
-      expect(marker).toEqual("5");
+      expect(marker).toEqual(5n);
 
       yield* stack.destroy();
 

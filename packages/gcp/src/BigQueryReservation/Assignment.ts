@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -105,7 +106,7 @@ export type Assignment = Resource<
     /** Principal, if set. */
     principal: string | undefined;
     /** Scheduling policy, if set. */
-    schedulingPolicy: bigqueryreservation.SchedulingPolicy | undefined;
+    schedulingPolicy: Int64Strings<bigqueryreservation.SchedulingPolicy> | undefined;
   },
   never,
   Providers,
@@ -251,10 +252,12 @@ const desiredSchedulingPolicy = (
 ): bigqueryreservation.SchedulingPolicy | undefined =>
   news.schedulingPolicy === undefined
     ? undefined
-    : compact({
-        maxSlots: news.schedulingPolicy.maxSlots,
-        concurrency: news.schedulingPolicy.concurrency,
-      });
+    : int64Input(
+        compact({
+          maxSlots: news.schedulingPolicy.maxSlots,
+          concurrency: news.schedulingPolicy.concurrency,
+        }),
+      );
 
 const toAttrs = (current: bigqueryreservation.Assignment, fallbackProject: string) => {
   const name = current.name ?? "";
@@ -270,7 +273,7 @@ const toAttrs = (current: bigqueryreservation.Assignment, fallbackProject: strin
     jobType: current.jobType,
     state: current.state,
     principal: current.principal,
-    schedulingPolicy: current.schedulingPolicy,
+    schedulingPolicy: int64Strings(current.schedulingPolicy),
   };
 };
 
@@ -460,7 +463,8 @@ export const AssignmentProvider = () =>
         news.principal !== undefined && (current.principal ?? "") !== news.principal;
       const schedulingChanged =
         news.schedulingPolicy !== undefined &&
-        jsonOf(current.schedulingPolicy) !== jsonOf(desiredSchedulingPolicy(news));
+        jsonOf(int64Strings(current.schedulingPolicy)) !==
+          jsonOf(int64Strings(desiredSchedulingPolicy(news)));
       const updateMask = [
         principalChanged ? "principal" : undefined,
         schedulingChanged ? "schedulingPolicy" : undefined,

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_DISPLAY_MODE,
@@ -141,7 +142,7 @@ const toAttrs = (webapp: androidenterprise.WebApp, enterpriseId: string, project
   startUrl: webapp.startUrl,
   displayMode: webapp.displayMode,
   isPublished: webapp.isPublished,
-  versionCode: webapp.versionCode,
+  versionCode: int64Strings(webapp.versionCode),
 });
 
 const desiredBody = (input: {

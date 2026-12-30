@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -37,10 +38,10 @@ export type SetTablePrimaryKey = dm.SetTablePrimaryKey;
 export type MultiEntityRename = dm.MultiEntityRename;
 export type EntityMove = dm.EntityMove;
 export type SourceSqlChange = dm.SourceSqlChange;
-export type MultiColumnDatatypeChange = dm.MultiColumnDatatypeChange;
+export type MultiColumnDatatypeChange = Int64Strings<dm.MultiColumnDatatypeChange>;
 export type ConvertRowIdToColumn = dm.ConvertRowIdToColumn;
-export type SingleColumnChange = dm.SingleColumnChange;
-export type ConditionalColumnSetValue = dm.ConditionalColumnSetValue;
+export type SingleColumnChange = Int64Strings<dm.SingleColumnChange>;
+export type ConditionalColumnSetValue = Int64Strings<dm.ConditionalColumnSetValue>;
 
 export type ConversionWorkspacesMappingRuleProps = {
   /**
@@ -259,7 +260,7 @@ const toAttrs = (item: dm.MappingRule, project: string, knownName?: string) => {
     location: parsed.location,
     ruleScope: item.ruleScope,
     filter: item.filter,
-    ruleOrder: item.ruleOrder,
+    ruleOrder: int64Strings(item.ruleOrder),
     displayName: ownership.text,
     state: item.state,
     singleEntityRename: item.singleEntityRename,
@@ -269,10 +270,10 @@ const toAttrs = (item: dm.MappingRule, project: string, knownName?: string) => {
     singlePackageChange: item.singlePackageChange,
     setTablePrimaryKey: item.setTablePrimaryKey,
     filterTableColumns: item.filterTableColumns,
-    multiColumnDataTypeChange: item.multiColumnDataTypeChange,
+    multiColumnDataTypeChange: int64Strings(item.multiColumnDataTypeChange),
     convertRowidColumn: item.convertRowidColumn,
-    singleColumnChange: item.singleColumnChange,
-    conditionalColumnSetValue: item.conditionalColumnSetValue,
+    singleColumnChange: int64Strings(item.singleColumnChange),
+    conditionalColumnSetValue: int64Strings(item.conditionalColumnSetValue),
     revisionId: item.revisionId,
     revisionCreateTime: item.revisionCreateTime,
   };
@@ -309,10 +310,10 @@ const ruleBody = (item: {
     singlePackageChange: item.singlePackageChange,
     setTablePrimaryKey: item.setTablePrimaryKey,
     filterTableColumns: item.filterTableColumns,
-    multiColumnDataTypeChange: item.multiColumnDataTypeChange,
+    multiColumnDataTypeChange: int64Strings(item.multiColumnDataTypeChange),
     convertRowidColumn: item.convertRowidColumn,
-    singleColumnChange: item.singleColumnChange,
-    conditionalColumnSetValue: item.conditionalColumnSetValue,
+    singleColumnChange: int64Strings(item.singleColumnChange),
+    conditionalColumnSetValue: int64Strings(item.conditionalColumnSetValue),
   });
 
 // A name with an empty segment means the parent workspace never resolved
@@ -466,7 +467,7 @@ export const ConversionWorkspacesMappingRuleProvider = () =>
             displayName,
             ruleScope: news.ruleScope,
             filter,
-            ruleOrder,
+            ruleOrder: int64Input(ruleOrder),
             state: news.state ?? "ENABLED",
             singleEntityRename: news.singleEntityRename,
             multiEntityRename: news.multiEntityRename,
@@ -475,10 +476,10 @@ export const ConversionWorkspacesMappingRuleProvider = () =>
             singlePackageChange: news.singlePackageChange,
             setTablePrimaryKey: news.setTablePrimaryKey,
             filterTableColumns: news.filterTableColumns,
-            multiColumnDataTypeChange: news.multiColumnDataTypeChange,
+            multiColumnDataTypeChange: int64Input(news.multiColumnDataTypeChange),
             convertRowidColumn: news.convertRowidColumn,
-            singleColumnChange: news.singleColumnChange,
-            conditionalColumnSetValue: news.conditionalColumnSetValue,
+            singleColumnChange: int64Input(news.singleColumnChange),
+            conditionalColumnSetValue: int64Input(news.conditionalColumnSetValue),
             parent: conversionWorkspace,
             mappingRuleId,
           })

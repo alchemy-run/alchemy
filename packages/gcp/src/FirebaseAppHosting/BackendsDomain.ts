@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -230,7 +231,7 @@ const toServe = (
     ? undefined
     : {
         redirect: value.redirect
-          ? { uri: value.redirect.uri, status: value.redirect.status }
+          ? { uri: value.redirect.uri, status: int64Strings(value.redirect.status) }
           : undefined,
       };
 
@@ -360,7 +361,7 @@ export const BackendsDomainProvider = () =>
       if (current === undefined) {
         const created = yield* firebaseapphosting
           .createProjectsLocationsBackendsDomains({
-            serve: news.serve,
+            serve: int64Input(news.serve),
             displayName: news.displayName,
             disabled: desiredDisabled,
             annotations: desiredAnnotations,
@@ -393,7 +394,7 @@ export const BackendsDomainProvider = () =>
       if (mask.length > 0) {
         const operation = yield* firebaseapphosting.patchProjectsLocationsBackendsDomains({
           etag: current.etag,
-          serve: news.serve,
+          serve: int64Input(news.serve),
           displayName: news.displayName,
           disabled: desiredDisabled,
           annotations: desiredAnnotations,

@@ -115,7 +115,7 @@ test.provider(
         name: created.name,
       });
       expect(refetched.ignoreIdleSlots ?? false).toEqual(false);
-      expect(refetched.concurrency).toEqual("1");
+      expect(refetched.concurrency).toEqual(1n);
       expect(refetched.labels?.env).toEqual("prod");
       expect(refetched.labels?.role).toEqual("slots");
 

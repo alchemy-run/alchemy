@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -164,11 +165,11 @@ const toAttrs = (
     instanceGroupManager: managerNameOf(instanceGroupManager),
     resizeBy: request.resizeBy ?? 0,
     description: parsed.description,
-    requestedRunDuration: request.requestedRunDuration,
+    requestedRunDuration: int64Strings(request.requestedRunDuration),
     state: request.state,
     selfLink: request.selfLink,
     selfLinkWithId: request.selfLinkWithId,
-    requestId: request.id,
+    requestId: int64Strings(request.id),
     creationTimestamp: request.creationTimestamp,
     kind: request.kind,
   };
@@ -352,7 +353,7 @@ export const RegionInstanceGroupManagerResizeRequestProvider = () =>
             name: requestName,
             description: desiredDescription,
             resizeBy: news.resizeBy,
-            requestedRunDuration: news.requestedRunDuration,
+            requestedRunDuration: int64Input(news.requestedRunDuration),
             project: env.project,
             region,
             instanceGroupManager,

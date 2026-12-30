@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -292,7 +293,7 @@ const toAttrs = (template: compute.NodeTemplate, project: string): NodeTemplate[
     serverBinding: template.serverBinding,
     status: template.status,
     statusMessage: template.statusMessage,
-    nodeTemplateId: template.id,
+    nodeTemplateId: int64Strings(template.id),
     selfLink: template.selfLink,
     creationTimestamp: template.creationTimestamp,
     kind: template.kind,

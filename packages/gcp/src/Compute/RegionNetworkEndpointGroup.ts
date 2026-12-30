@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -462,7 +463,7 @@ const toPscData = (
   return {
     producerPort: value.producerPort,
     consumerPscAddress: value.consumerPscAddress,
-    pscConnectionId: value.pscConnectionId,
+    pscConnectionId: int64Strings(value.pscConnectionId),
     pscConnectionStatus: value.pscConnectionStatus,
   };
 };
@@ -522,7 +523,7 @@ const toAttrs = (
     pscTargetService: group.pscTargetService,
     pscData: toPscData(group.pscData),
     size: group.size,
-    networkEndpointGroupId: group.id,
+    networkEndpointGroupId: int64Strings(group.id),
     selfLink: group.selfLink,
     creationTimestamp: group.creationTimestamp,
     kind: group.kind,

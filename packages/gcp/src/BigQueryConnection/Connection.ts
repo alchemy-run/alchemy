@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -664,8 +665,8 @@ const toAttrs = (connection: bigqueryconnection.Connection, project: string) => 
     description: parsedDescription.description,
     kmsKeyName: connection.kmsKeyName,
     hasCredential: connection.hasCredential === true,
-    creationTime: connection.creationTime,
-    lastModifiedTime: connection.lastModifiedTime,
+    creationTime: int64Strings(connection.creationTime),
+    lastModifiedTime: int64Strings(connection.lastModifiedTime),
     kind,
     serviceAccountId: serviceAccountOf(connection),
     cloudResource: toCloudResource(connection.cloudResource, kind),

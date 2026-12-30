@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -17,7 +18,7 @@ import { waitGlobalOperation } from "./operations.ts";
 
 const MAX_NAME_LENGTH = 63;
 
-export type LicenseDuration = compute.Duration;
+export type LicenseDuration = Int64Strings<compute.Duration>;
 export type LicenseResourceRequirements = compute.LicenseResourceRequirements;
 
 export type LicenseProps = {
@@ -294,19 +295,19 @@ const toAttrs = (license: compute.License, project: string): License["Attributes
     licenseName: license.name ?? "",
     project,
     description: parsed.description,
-    licenseCode: license.licenseCode,
+    licenseCode: int64Strings(license.licenseCode),
     osLicense: license.osLicense === true,
     transferable: license.transferable !== false,
     appendableToDisk: license.appendableToDisk === true,
     removableFromDisk: license.removableFromDisk === true,
     multiTenantOnly: license.multiTenantOnly === true,
     soleTenantOnly: license.soleTenantOnly === true,
-    minimumRetention: license.minimumRetention,
+    minimumRetention: int64Strings(license.minimumRetention),
     incompatibleLicenses: license.incompatibleLicenses ?? [],
     allowedReplacementLicenses: license.allowedReplacementLicenses ?? [],
     requiredCoattachedLicenses: license.requiredCoattachedLicenses ?? [],
     resourceRequirements: license.resourceRequirements,
-    licenseId: license.id,
+    licenseId: int64Strings(license.id),
     selfLink: license.selfLink,
     selfLinkWithId: license.selfLinkWithId,
     creationTimestamp: license.creationTimestamp,
@@ -379,7 +380,7 @@ const insertBody = (
   removableFromDisk: news.removableFromDisk,
   multiTenantOnly: news.multiTenantOnly,
   soleTenantOnly: news.soleTenantOnly,
-  minimumRetention: news.minimumRetention,
+  minimumRetention: int64Input(news.minimumRetention),
   incompatibleLicenses: news.incompatibleLicenses,
   allowedReplacementLicenses: news.allowedReplacementLicenses,
   requiredCoattachedLicenses: news.requiredCoattachedLicenses,
@@ -496,7 +497,7 @@ export const LicenseProvider = () =>
             sorted(news.allowedReplacementLicenses).join(",") &&
           "allowedReplacementLicenses",
         news.minimumRetention !== undefined &&
-          !sameJson(current.minimumRetention, news.minimumRetention) &&
+          !sameJson(int64Strings(current.minimumRetention), news.minimumRetention) &&
           "minimumRetention",
       ].filter((field): field is string => typeof field === "string");
 
@@ -509,7 +510,9 @@ export const LicenseProvider = () =>
             removableFromDisk: removable,
             allowedReplacementLicenses:
               news.allowedReplacementLicenses ?? current.allowedReplacementLicenses,
-            minimumRetention: news.minimumRetention ?? current.minimumRetention,
+            minimumRetention: int64Input(
+              news.minimumRetention ?? int64Strings(current.minimumRetention),
+            ),
             project: env.project,
             license: licenseName,
             updateMask: updateMask.join(","),

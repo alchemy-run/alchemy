@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -396,7 +397,7 @@ const actionOf = (
 };
 
 const toAttrs = (firewall: compute.Firewall, project: string) => ({
-  firewallName: firewall.name ?? firewall.id ?? "",
+  firewallName: firewall.name ?? int64Strings(firewall.id) ?? "",
   project,
   network: firewall.network ?? "",
   description: parseDescription(firewall.description).description,
@@ -412,7 +413,7 @@ const toAttrs = (firewall: compute.Firewall, project: string) => ({
   sourceServiceAccounts: firewall.sourceServiceAccounts ?? [],
   targetServiceAccounts: firewall.targetServiceAccounts ?? [],
   logConfig: fromApiLogConfig(firewall.logConfig),
-  id: firewall.id,
+  id: int64Strings(firewall.id),
   selfLink: firewall.selfLink,
   creationTimestamp: firewall.creationTimestamp,
 });

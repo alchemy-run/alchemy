@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -39,7 +40,7 @@ export type MonetizationSubscriptionProps = {
   /**
    * Base plans (prices and billing periods). Draft until activated.
    */
-  basePlans?: androidpublisher.BasePlan[];
+  basePlans?: Int64Strings<androidpublisher.BasePlan>[];
   /**
    * Tax and legal-compliance settings.
    */
@@ -76,7 +77,7 @@ export type MonetizationSubscription = Resource<
     /** Localized store listings. */
     listings: androidpublisher.SubscriptionListing[] | undefined;
     /** Base plans (output-only state omitted from equality). */
-    basePlans: androidpublisher.BasePlan[] | undefined;
+    basePlans: Int64Strings<androidpublisher.BasePlan>[] | undefined;
     /** Tax and compliance settings. */
     taxAndComplianceSettings: androidpublisher.SubscriptionTaxAndComplianceSettings | undefined;
     /** Payment-country restrictions. */
@@ -205,7 +206,7 @@ const toAttrs = (subscription: androidpublisher.Subscription, project: string) =
   productId: subscription.productId ?? "",
   project,
   listings: subscription.listings,
-  basePlans: publicBasePlans(subscription.basePlans),
+  basePlans: int64Strings(publicBasePlans(subscription.basePlans)),
   taxAndComplianceSettings: subscription.taxAndComplianceSettings,
   restrictedPaymentCountries: subscription.restrictedPaymentCountries,
   archived: subscription.archived,
@@ -220,7 +221,7 @@ const desiredBody = (input: {
   packageName: input.packageName,
   productId: input.productId,
   listings: input.listings,
-  basePlans: input.news.basePlans,
+  basePlans: int64Input(input.news.basePlans),
   taxAndComplianceSettings: input.news.taxAndComplianceSettings,
   restrictedPaymentCountries: input.news.restrictedPaymentCountries,
 });
@@ -231,7 +232,10 @@ const needsSync = (
 ) =>
   !jsonEqual(current.listings, desired.listings) ||
   (desired.basePlans !== undefined &&
-    !jsonEqual(publicBasePlans(current.basePlans), publicBasePlans(desired.basePlans))) ||
+    !jsonEqual(
+      int64Strings(publicBasePlans(current.basePlans)),
+      int64Strings(publicBasePlans(desired.basePlans)),
+    )) ||
   (desired.taxAndComplianceSettings !== undefined &&
     !jsonEqual(current.taxAndComplianceSettings, desired.taxAndComplianceSettings)) ||
   (desired.restrictedPaymentCountries !== undefined &&
@@ -241,7 +245,10 @@ const syncMask = (current: androidpublisher.Subscription, desired: androidpublis
   updateMaskOf(
     !jsonEqual(current.listings, desired.listings) ? "listings" : undefined,
     desired.basePlans !== undefined &&
-      !jsonEqual(publicBasePlans(current.basePlans), publicBasePlans(desired.basePlans))
+      !jsonEqual(
+        int64Strings(publicBasePlans(current.basePlans)),
+        int64Strings(publicBasePlans(desired.basePlans)),
+      )
       ? "basePlans"
       : undefined,
     desired.taxAndComplianceSettings !== undefined &&

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -33,7 +34,7 @@ import { waitForDeleteOperation, waitForOperation } from "./internal.ts";
 
 export type PluginInstanceAction = apihub.GoogleCloudApihubV1PluginInstanceAction;
 export type AuthConfig = apihub.GoogleCloudApihubV1AuthConfig;
-export type ConfigVariableMap = apihub.GoogleCloudApihubV1ConfigVariableMap;
+export type ConfigVariableMap = Int64Strings<apihub.GoogleCloudApihubV1ConfigVariableMap>;
 export type SourceEnvironmentMap = apihub.GoogleCloudApihubV1SourceEnvironmentMap;
 
 export type PluginsInstanceProps = {
@@ -218,7 +219,7 @@ const toAttrs = (
     displayName: text,
     actions: instance.actions,
     authConfig: instance.authConfig,
-    additionalConfig: instance.additionalConfig,
+    additionalConfig: int64Strings(instance.additionalConfig),
     sourceProjectId: instance.sourceProjectId,
     sourceEnvironmentsConfig: instance.sourceEnvironmentsConfig,
     state: instance.state === undefined ? undefined : `${instance.state}`,
@@ -393,7 +394,7 @@ export const PluginsInstanceProvider = () =>
             displayName,
             actions,
             authConfig: news.authConfig,
-            additionalConfig: news.additionalConfig,
+            additionalConfig: int64Input(news.additionalConfig),
             sourceProjectId: news.sourceProjectId,
             sourceEnvironmentsConfig: news.sourceEnvironmentsConfig,
             parent: pluginName,

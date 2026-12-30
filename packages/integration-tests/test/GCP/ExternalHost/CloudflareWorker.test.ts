@@ -70,7 +70,7 @@ describe(
             bucket: bucketName!,
             object: "storage-roundtrip",
           });
-          expect(object.size).toBe(String("from-worker".length));
+          expect(object.size).toBe(BigInt("from-worker".length));
         }),
       { timeout: 240_000 },
     );

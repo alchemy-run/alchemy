@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -282,9 +283,9 @@ const toAttrs = (backup: file.Backup, project: string, region: string) => {
     sourceFileShare: backup.sourceFileShare,
     sourceInstanceTier: backup.sourceInstanceTier,
     fileSystemProtocol: backup.fileSystemProtocol,
-    capacityGb: backup.capacityGb,
-    storageBytes: backup.storageBytes,
-    downloadBytes: backup.downloadBytes,
+    capacityGb: int64Strings(backup.capacityGb),
+    storageBytes: int64Strings(backup.storageBytes),
+    downloadBytes: int64Strings(backup.downloadBytes),
     kmsKey: backup.kmsKey,
     description: backup.description,
     labels: userLabels(backup.labels),

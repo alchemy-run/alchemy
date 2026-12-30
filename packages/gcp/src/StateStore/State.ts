@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { GcpAuth } from "../AuthProvider.ts";
 import * as GcpCredentials from "../Credentials.ts";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import {
   providedCredentialsOr,
   providedEnvironmentOrFromCredentials,
@@ -324,7 +325,7 @@ const gcsObjects = (
                 : condition.ifVersion,
         })
         .pipe(
-          Effect.map((object): string | undefined => object.generation ?? ""),
+          Effect.map((object): string | undefined => int64Strings(object.generation) ?? ""),
           // A lost condition answers 412.
           Effect.catchIf(
             (error) => error._tag === "GCP.Storage.ObjectRequestFailed" && error.status === 412,
@@ -338,7 +339,7 @@ const gcsObjects = (
         .deleteObjects({
           bucket,
           object: key,
-          ...(ifVersion === undefined ? {} : { ifGenerationMatch: ifVersion }),
+          ...(ifVersion === undefined ? {} : { ifGenerationMatch: int64Input(ifVersion) }),
         })
         .pipe(
           Effect.asVoid,
@@ -502,7 +503,7 @@ const ensureStateBucket = (
       // Adopting an existing bucket: prove it is ours before writing state
       // (only for the engine-derived name; an explicit bucketName is trusted).
       if (enforceOwnership) {
-        yield* assertBucketOwnership(bucket, project, observed.projectNumber);
+        yield* assertBucketOwnership(bucket, project, int64Strings(observed.projectNumber));
       }
       const drifted =
         observed.iamConfiguration?.uniformBucketLevelAccess?.enabled !== true ||

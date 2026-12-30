@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -72,7 +73,7 @@ export type DashboardProps = {
   /**
    * Root widget container describing the dashboard layout.
    */
-  rootContainer?: cci.GoogleCloudContactcenterinsightsV1Container;
+  rootContainer?: Int64Strings<cci.GoogleCloudContactcenterinsightsV1Container>;
 };
 
 export type Dashboard = Resource<
@@ -96,7 +97,7 @@ export type Dashboard = Resource<
     /** Dashboard-wide date range. */
     dateRangeConfig: DateRangeConfig | undefined;
     /** Root layout container. */
-    rootContainer: cci.GoogleCloudContactcenterinsightsV1Container | undefined;
+    rootContainer: Int64Strings<cci.GoogleCloudContactcenterinsightsV1Container> | undefined;
     /** Whether the dashboard is a predefined read-only dashboard. */
     readOnly: boolean;
     /** RFC3339 creation timestamp. */
@@ -188,7 +189,7 @@ const toDateRangeConfig = (
       config.relativeDateRange === undefined
         ? undefined
         : {
-            quantity: config.relativeDateRange.quantity,
+            quantity: int64Strings(config.relativeDateRange.quantity),
             unit: config.relativeDateRange.unit,
           },
     absoluteDateRange:
@@ -213,7 +214,7 @@ const toAttrs = (dashboard: cci.GoogleCloudContactcenterinsightsV1Dashboard, pro
     description: parsed.text,
     filter: dashboard.filter,
     dateRangeConfig: toDateRangeConfig(dashboard.dateRangeConfig),
-    rootContainer: dashboard.rootContainer,
+    rootContainer: int64Strings(dashboard.rootContainer),
     readOnly: dashboard.readOnly === true,
     createTime: dashboard.createTime,
     updateTime: dashboard.updateTime,
@@ -309,8 +310,8 @@ export const DashboardProvider = () =>
             displayName,
             description,
             filter: news.filter,
-            dateRangeConfig: news.dateRangeConfig,
-            rootContainer: news.rootContainer,
+            dateRangeConfig: int64Input(news.dateRangeConfig),
+            rootContainer: int64Input(news.rootContainer),
             parent,
             dashboardId,
           })
@@ -325,8 +326,11 @@ export const DashboardProvider = () =>
       const displayChanged = (current.displayName ?? "") !== displayName;
       const descriptionChanged = (current.description ?? "") !== description;
       const filterChanged = (current.filter ?? "") !== (news.filter ?? "");
-      const dateRangeChanged = !sameJson(current.dateRangeConfig, news.dateRangeConfig);
-      const rootChanged = !sameJson(current.rootContainer, news.rootContainer);
+      const dateRangeChanged = !sameJson(
+        int64Strings(current.dateRangeConfig),
+        news.dateRangeConfig,
+      );
+      const rootChanged = !sameJson(int64Strings(current.rootContainer), news.rootContainer);
 
       if (
         displayChanged ||
@@ -339,8 +343,8 @@ export const DashboardProvider = () =>
           displayName,
           description,
           filter: news.filter,
-          dateRangeConfig: news.dateRangeConfig,
-          rootContainer: news.rootContainer,
+          dateRangeConfig: int64Input(news.dateRangeConfig),
+          rootContainer: int64Input(news.rootContainer),
           name: current.name ?? name,
           updateMask: [
             displayChanged ? "display_name" : undefined,

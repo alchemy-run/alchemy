@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   ALCHEMY_LABEL_PREFIX,
@@ -28,9 +29,9 @@ export type RoutineArgument = bigquery.Argument;
 export type RoutineDataType = bigquery.StandardSqlDataType;
 export type RoutineReturnTableType = bigquery.StandardSqlTableType;
 export type RoutineSparkOptions = bigquery.SparkOptions;
-export type RoutineRemoteFunctionOptions = bigquery.RemoteFunctionOptions;
+export type RoutineRemoteFunctionOptions = Int64Strings<bigquery.RemoteFunctionOptions>;
 export type RoutinePythonOptions = bigquery.PythonOptions;
-export type RoutineExternalRuntimeOptions = bigquery.ExternalRuntimeOptions;
+export type RoutineExternalRuntimeOptions = Int64Strings<bigquery.ExternalRuntimeOptions>;
 export type RoutineDeterminismLevel = bigquery.RoutineDeterminismLevelEnum | (string & {});
 export type RoutineSecurityMode = bigquery.RoutineSecurityModeEnum | (string & {});
 export type RoutineDataGovernanceType = bigquery.RoutineDataGovernanceTypeEnum | (string & {});
@@ -412,11 +413,11 @@ const toAttrs = (routine: bigquery.Routine, project: string) => {
     dataGovernanceType: routine.dataGovernanceType,
     strictMode: routine.strictMode,
     sparkOptions: routine.sparkOptions,
-    remoteFunctionOptions: routine.remoteFunctionOptions,
+    remoteFunctionOptions: int64Strings(routine.remoteFunctionOptions),
     pythonOptions: routine.pythonOptions,
-    externalRuntimeOptions: routine.externalRuntimeOptions,
-    creationTime: routine.creationTime,
-    lastModifiedTime: routine.lastModifiedTime,
+    externalRuntimeOptions: int64Strings(routine.externalRuntimeOptions),
+    creationTime: int64Strings(routine.creationTime),
+    lastModifiedTime: int64Strings(routine.lastModifiedTime),
     etag: routine.etag,
   };
 };
@@ -476,18 +477,21 @@ const toRoutineBody = (
   if (strictMode !== undefined) body.strictMode = strictMode;
   const sparkOptions = pick(news.sparkOptions, observed?.sparkOptions);
   if (sparkOptions !== undefined) body.sparkOptions = sparkOptions;
-  const remoteFunctionOptions = pick(news.remoteFunctionOptions, observed?.remoteFunctionOptions);
+  const remoteFunctionOptions = pick(
+    news.remoteFunctionOptions,
+    int64Strings(observed?.remoteFunctionOptions),
+  );
   if (remoteFunctionOptions !== undefined) {
-    body.remoteFunctionOptions = remoteFunctionOptions;
+    body.remoteFunctionOptions = int64Input(remoteFunctionOptions);
   }
   const pythonOptions = pick(news.pythonOptions, observed?.pythonOptions);
   if (pythonOptions !== undefined) body.pythonOptions = pythonOptions;
   const externalRuntimeOptions = pick(
     news.externalRuntimeOptions,
-    observed?.externalRuntimeOptions,
+    int64Strings(observed?.externalRuntimeOptions),
   );
   if (externalRuntimeOptions !== undefined) {
-    body.externalRuntimeOptions = externalRuntimeOptions;
+    body.externalRuntimeOptions = int64Input(externalRuntimeOptions);
   }
   return body;
 };
@@ -513,9 +517,9 @@ const inputSnapshot = (routine: bigquery.Routine) => ({
   dataGovernanceType: routine.dataGovernanceType,
   strictMode: routine.strictMode,
   sparkOptions: routine.sparkOptions,
-  remoteFunctionOptions: routine.remoteFunctionOptions,
+  remoteFunctionOptions: int64Strings(routine.remoteFunctionOptions),
   pythonOptions: routine.pythonOptions,
-  externalRuntimeOptions: routine.externalRuntimeOptions,
+  externalRuntimeOptions: int64Strings(routine.externalRuntimeOptions),
 });
 
 const hasAlchemyDatasetLabels = (labels: Record<string, string | undefined> | null | undefined) =>
