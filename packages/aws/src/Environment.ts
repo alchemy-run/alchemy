@@ -1,6 +1,7 @@
 import type { CredentialsError, ResolvedCredentials } from "@distilled.cloud/aws/Credentials";
 import { Region } from "@distilled.cloud/aws/Region";
 import { lazyCredentials } from "alchemy/Auth/Resolve";
+import { providedService } from "alchemy/State/StoreServices";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -109,8 +110,8 @@ export const providedOrDefault = () =>
   // instance built once with nothing provided (e.g. by a layer used to derive
   // the provided environment) would be reused here and shadow it.
   Effect.gen(function* () {
-    const provided = yield* Effect.serviceOption(AWSEnvironment);
-    const override = yield* Effect.serviceOption(Region);
+    const provided = yield* providedService(AWSEnvironment);
+    const override = yield* providedService(Region);
     const environment = Option.isSome(provided)
       ? Layer.succeed(AWSEnvironment, provided.value)
       : Default;

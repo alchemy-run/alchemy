@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as dynamodb from "@distilled.cloud/aws/dynamodb";
-import type { Region } from "@distilled.cloud/aws/Region";
+import { Region } from "@distilled.cloud/aws/Region";
 import * as s3 from "@distilled.cloud/aws/s3";
 import { STATE_STORE_VERSION } from "alchemy/State/HttpStateApi";
 import * as Provisioning from "alchemy/State/Provisioning";
@@ -20,6 +20,7 @@ import {
   StateEncryption,
 } from "alchemy/State/StateEncryption";
 import { checkStoreFormat, STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
+import { storeServices } from "alchemy/State/StoreServices";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
@@ -281,7 +282,11 @@ export const dynamoDBState = (options: DynamoDBStateOptions = {}) =>
 
       return yield* Effect.cached(make);
     }),
-  ).pipe(Layer.provideMerge(stateEnvironment()), Layer.orDie);
+  ).pipe(
+    Layer.provideMerge(stateEnvironment()),
+    storeServices(AWSEnvironment, Region),
+    Layer.orDie,
+  );
 
 interface StoredRecord {
   /** The encoded state, as JSON. */
