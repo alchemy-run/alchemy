@@ -2294,7 +2294,7 @@ export const makeUnsafe = (
         return Effect.asVoid(call(bound(setter, object), [value], site));
       (object.fields as Record<string, V>)[name] = value;
     } else if (typeof key.value === "number" && Number.isInteger(key.value) && key.value >= 0) {
-      // A place past the end leaves a hole before it, which the array's methods skip.
+      // A place past the end leaves a hole before it, which some of the array's methods skip.
       if (key.value > object.items.length)
         return fail(site, "writes an array past its end, which leaves a hole");
       (object.items as Array<V>)[key.value] = value;
