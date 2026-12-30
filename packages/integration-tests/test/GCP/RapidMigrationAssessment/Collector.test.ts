@@ -68,7 +68,7 @@ test.provider.skip(
         rma.createProjectsLocationsCollectors({
           displayName: "alchemy-probe",
           collectionDays: 7,
-          expectedAssetCount: "1",
+          expectedAssetCount: 1n,
           serviceAccount,
           parent,
           collectorId: "alchemyrmaprobe",

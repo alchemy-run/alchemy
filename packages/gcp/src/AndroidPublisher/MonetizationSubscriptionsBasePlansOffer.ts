@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_REGIONS_VERSION,
@@ -42,7 +43,7 @@ export type MonetizationSubscriptionsBasePlansOfferProps = {
   /**
    * Offer phases (1-2). Defaults to a one-week free phase in the US.
    */
-  phases?: androidpublisher.SubscriptionOfferPhase[];
+  phases?: Int64Strings<androidpublisher.SubscriptionOfferPhase>[];
   /**
    * Region-specific availability. Defaults to the US.
    */
@@ -91,7 +92,7 @@ export type MonetizationSubscriptionsBasePlansOffer = Resource<
     /** Offer state (`DRAFT`, `ACTIVE`, `INACTIVE`). */
     state: string | undefined;
     /** Offer phases. */
-    phases: androidpublisher.SubscriptionOfferPhase[] | undefined;
+    phases: Int64Strings<androidpublisher.SubscriptionOfferPhase>[] | undefined;
     /** Regional availability. */
     regionalConfigs: androidpublisher.RegionalSubscriptionOfferConfig[] | undefined;
     /** Configuration for future Play locations. */
@@ -193,7 +194,7 @@ const toAttrs = (offer: androidpublisher.SubscriptionOffer, project: string) => 
   offerId: offer.offerId ?? "",
   project,
   state: offer.state,
-  phases: offer.phases,
+  phases: int64Strings(offer.phases),
   regionalConfigs: offer.regionalConfigs,
   otherRegionsConfig: offer.otherRegionsConfig,
   offerTags: offer.offerTags,
@@ -211,7 +212,7 @@ const desiredBody = (input: {
   productId: input.productId,
   basePlanId: input.basePlanId,
   offerId: input.offerId,
-  phases: input.news.phases ?? defaultOfferPhases(),
+  phases: int64Input(input.news.phases ?? int64Strings(defaultOfferPhases())),
   regionalConfigs: input.news.regionalConfigs ?? defaultOfferRegionalConfigs(),
   otherRegionsConfig: input.news.otherRegionsConfig,
   offerTags: input.news.offerTags,
@@ -222,7 +223,7 @@ const needsSync = (
   current: androidpublisher.SubscriptionOffer,
   desired: androidpublisher.SubscriptionOffer,
 ) =>
-  !jsonEqual(current.phases, desired.phases) ||
+  !jsonEqual(int64Strings(current.phases), int64Strings(desired.phases)) ||
   !jsonEqual(current.regionalConfigs, desired.regionalConfigs) ||
   (desired.otherRegionsConfig !== undefined &&
     !jsonEqual(current.otherRegionsConfig, desired.otherRegionsConfig)) ||
@@ -234,7 +235,7 @@ const syncMask = (
   desired: androidpublisher.SubscriptionOffer,
 ) =>
   updateMaskOf(
-    !jsonEqual(current.phases, desired.phases) ? "phases" : undefined,
+    !jsonEqual(int64Strings(current.phases), int64Strings(desired.phases)) ? "phases" : undefined,
     !jsonEqual(current.regionalConfigs, desired.regionalConfigs) ? "regionalConfigs" : undefined,
     desired.otherRegionsConfig !== undefined &&
       !jsonEqual(current.otherRegionsConfig, desired.otherRegionsConfig)

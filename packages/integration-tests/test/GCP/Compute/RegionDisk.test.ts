@@ -59,7 +59,7 @@ test.provider(
       });
       expect(fetched.name).toEqual(created.diskName);
       expect(fetched.labels?.env).toEqual("test");
-      expect(fetched.sizeGb).toEqual("200");
+      expect(fetched.sizeGb).toEqual(200n);
       expect(fetched.region).toEqual(expect.stringContaining("us-central1"));
 
       const updated = yield* stack.deploy(
@@ -84,7 +84,7 @@ test.provider(
         region: updated.region,
         disk: updated.diskName,
       });
-      expect(fetchedUpdated.sizeGb).toEqual("201");
+      expect(fetchedUpdated.sizeGb).toEqual(201n);
       expect(fetchedUpdated.labels?.env).toEqual("prod");
       expect(fetchedUpdated.labels?.role).toEqual("data");
 

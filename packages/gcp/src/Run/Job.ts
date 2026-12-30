@@ -43,6 +43,7 @@ import {
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   deleteSecretEnv,
@@ -606,7 +607,7 @@ const toAttrs = (
     labels: userLabels(job.labels),
     annotations: userAnnotations(job.annotations),
     uid: job.uid,
-    generation: job.generation,
+    generation: int64Strings(job.generation),
     reconciling: job.reconciling === true,
     createTime: job.createTime,
     terminalConditionState: job.terminalCondition?.state,

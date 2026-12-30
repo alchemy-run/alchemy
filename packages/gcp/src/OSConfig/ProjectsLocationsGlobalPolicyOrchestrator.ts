@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -171,7 +172,7 @@ const toAttrs = (item: osconfig.GoogleCloudOsconfigV2__PolicyOrchestrator, proje
     state: item.state,
     description: item.description,
     labels: userLabels(item.labels),
-    orchestratedResource: item.orchestratedResource,
+    orchestratedResource: int64Strings(item.orchestratedResource),
     orchestrationScope: item.orchestrationScope,
     reconciling: item.reconciling,
     etag: item.etag,
@@ -293,8 +294,8 @@ export const ProjectsLocationsGlobalPolicyOrchestratorProvider = () =>
       const stateChanged = (current.state ?? DEFAULT_STATE) !== (desired.state ?? DEFAULT_STATE);
       const descriptionChanged = (current.description ?? "") !== (desired.description ?? "");
       const resourceChanged =
-        stablePrunedJson(orchestratedPayload(current.orchestratedResource)) !==
-        stablePrunedJson(desired.orchestratedResource);
+        stablePrunedJson(int64Strings(orchestratedPayload(current.orchestratedResource))) !==
+        stablePrunedJson(int64Strings(desired.orchestratedResource));
       const scopeChanged =
         desired.orchestrationScope !== undefined &&
         stablePrunedJson(current.orchestrationScope) !==

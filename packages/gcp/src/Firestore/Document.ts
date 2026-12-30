@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import { databaseNameOf, lastSegment, parseDatabaseName, toResourceId } from "./internal.ts";
 
@@ -169,7 +170,7 @@ const parseDocumentName = (name: string) => {
 
 const fieldOf = (value: firestore.Value | undefined): DocumentFieldValue => ({
   stringValue: value?.stringValue,
-  integerValue: value?.integerValue,
+  integerValue: int64Strings(value?.integerValue),
   booleanValue: value?.booleanValue,
   doubleValue: value?.doubleValue,
   timestampValue: value?.timestampValue,
@@ -184,9 +185,8 @@ const userFields = (fields: firestore.ValueMap | undefined): Record<string, Docu
   return next;
 };
 
-const desiredFields = (news: DocumentProps): firestore.ValueMap => ({
-  ...news.fields,
-});
+const desiredFields = (news: DocumentProps): firestore.ValueMap =>
+  int64Input<firestore.ValueMap>({ ...news.fields });
 
 const jsonOf = (value: unknown) => JSON.stringify(value ?? null);
 
@@ -299,7 +299,7 @@ export const DocumentProvider = () =>
         return yield* new DocumentNotResolved({ resourceName: name });
       }
 
-      if (jsonOf(current.fields) !== jsonOf(fields)) {
+      if (jsonOf(int64Strings(current.fields)) !== jsonOf(int64Strings(fields))) {
         current = yield* firestore.patchProjectsDatabasesDocuments({
           fields,
           name: current.name ?? name,

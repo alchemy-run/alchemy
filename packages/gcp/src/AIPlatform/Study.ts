@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { listLocations } from "./names.ts";
@@ -90,7 +91,7 @@ export type Study = Resource<
     /** User display name with the Alchemy ownership prefix stripped. */
     displayName: string | undefined;
     /** Study configuration. */
-    studySpec: aiplatform.GoogleCloudAiplatformV1StudySpec | undefined;
+    studySpec: Int64Strings<aiplatform.GoogleCloudAiplatformV1StudySpec> | undefined;
     /** Server-reported state. */
     state: string | undefined;
     /** Why the study is inactive, if set. */
@@ -139,14 +140,16 @@ const toStudySpec = (spec: StudySpec): aiplatform.GoogleCloudAiplatformV1StudySp
     metricId: metric.metricId,
     goal: metric.goal,
   })),
-  parameters: spec.parameters.map((parameter) => ({
-    parameterId: parameter.parameterId,
-    doubleValueSpec: parameter.doubleValueSpec,
-    integerValueSpec: parameter.integerValueSpec,
-    discreteValueSpec: parameter.discreteValueSpec,
-    categoricalValueSpec: parameter.categoricalValueSpec,
-    scaleType: parameter.scaleType,
-  })),
+  parameters: int64Input(
+    spec.parameters.map((parameter) => ({
+      parameterId: parameter.parameterId,
+      doubleValueSpec: parameter.doubleValueSpec,
+      integerValueSpec: parameter.integerValueSpec,
+      discreteValueSpec: parameter.discreteValueSpec,
+      categoricalValueSpec: parameter.categoricalValueSpec,
+      scaleType: parameter.scaleType,
+    })),
+  ),
   algorithm: spec.algorithm,
   measurementSelectionType: spec.measurementSelectionType,
 });
@@ -202,7 +205,7 @@ const toAttrs = (study: aiplatform.GoogleCloudAiplatformV1Study, project: string
     location: locationOf(name),
     project,
     displayName: parsed.text,
-    studySpec: study.studySpec,
+    studySpec: int64Strings(study.studySpec),
     state: study.state,
     inactiveReason: study.inactiveReason,
     createTime: study.createTime,

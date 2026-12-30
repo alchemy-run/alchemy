@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -314,7 +315,7 @@ const toAttrs = (item: gkeonprem.VmwareCluster, project: string, region: string)
     adminClusterMembership: item.adminClusterMembership,
     adminClusterName: item.adminClusterName,
     onPremVersion: item.onPremVersion,
-    controlPlaneNode: item.controlPlaneNode,
+    controlPlaneNode: int64Strings(item.controlPlaneNode),
     networkConfig: item.networkConfig,
     loadBalancer: item.loadBalancer,
     storage: item.storage,
@@ -375,7 +376,7 @@ const toBody = (
 ): gkeonprem.VmwareCluster => ({
   adminClusterMembership: membership,
   onPremVersion: news.onPremVersion,
-  controlPlaneNode: news.controlPlaneNode,
+  controlPlaneNode: int64Input(news.controlPlaneNode),
   networkConfig: news.networkConfig,
   loadBalancer: news.loadBalancer,
   storage: news.storage,
@@ -490,7 +491,8 @@ export const VmwareClusterProvider = () =>
         differs(current.annotations, annotations) && "annotations",
         !sameText(parseOwnership(current.description).text, news.description) && "description",
         differs(current.onPremVersion, news.onPremVersion) && "onPremVersion",
-        differs(current.controlPlaneNode, news.controlPlaneNode) && "controlPlaneNode",
+        differs(int64Strings(current.controlPlaneNode), news.controlPlaneNode) &&
+          "controlPlaneNode",
         differs(current.networkConfig, news.networkConfig) && "networkConfig",
         differs(current.loadBalancer, news.loadBalancer) && "loadBalancer",
         differs(current.storage, news.storage) && "storage",

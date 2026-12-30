@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -261,8 +262,8 @@ const toName = (id: string, name: string | undefined, existing?: string) =>
   });
 
 const toAttrs = (image: compute.Image, project: string) => ({
-  imageName: image.name ?? image.id ?? "",
-  imageId: image.id,
+  imageName: image.name ?? int64Strings(image.id) ?? "",
+  imageId: int64Strings(image.id),
   project,
   status: image.status,
   family: image.family,
@@ -271,12 +272,12 @@ const toAttrs = (image: compute.Image, project: string) => ({
   sourceDisk: image.sourceDisk,
   sourceImage: image.sourceImage,
   sourceSnapshot: image.sourceSnapshot,
-  diskSizeGb: image.diskSizeGb,
+  diskSizeGb: int64Strings(image.diskSizeGb),
   architecture: image.architecture,
   storageLocations: image.storageLocations ?? [],
   selfLink: image.selfLink,
   creationTimestamp: image.creationTimestamp,
-  archiveSizeBytes: image.archiveSizeBytes,
+  archiveSizeBytes: int64Strings(image.archiveSizeBytes),
 });
 
 const getByName = (project: string, image: string) =>
@@ -342,7 +343,9 @@ const insertBody = (
         containerType: news.rawDisk.containerType ?? "TAR",
       }
     : undefined,
-  diskSizeGb: news.diskSizeGb !== undefined ? String(news.diskSizeGb) : undefined,
+  diskSizeGb: int64Input(
+    news.diskSizeGb !== undefined ? int64Input(String(news.diskSizeGb)) : undefined,
+  ),
   storageLocations: news.storageLocations,
   architecture: news.architecture,
   licenses: news.licenses,

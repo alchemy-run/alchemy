@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -164,7 +165,7 @@ export class AgentPoolNotResolved extends Data.TaggedError(
 const toBandwidth = (
   limit: storagetransfer.BandwidthLimit | BandwidthLimit | undefined,
 ): BandwidthLimit | undefined => {
-  const limitMbps = limit?.limitMbps;
+  const limitMbps = int64Strings(limit?.limitMbps);
   if (limitMbps === undefined || limitMbps.length === 0) return undefined;
   return { limitMbps };
 };
@@ -251,7 +252,7 @@ export const AgentPoolProvider = () =>
         const created = yield* retryApiDisabled(
           storagetransfer.createProjectsAgentPools({
             displayName: desiredDisplayName,
-            bandwidthLimit: desiredLimit,
+            bandwidthLimit: int64Input(desiredLimit),
             projectId: env.project,
             agentPoolId,
           }),
@@ -277,7 +278,7 @@ export const AgentPoolProvider = () =>
       if (updateMask.length > 0) {
         current = yield* storagetransfer.patchProjectsAgentPools({
           displayName: desiredDisplayName,
-          bandwidthLimit: desiredLimit,
+          bandwidthLimit: int64Input(desiredLimit),
           name: current.name ?? name,
           updateMask,
         });

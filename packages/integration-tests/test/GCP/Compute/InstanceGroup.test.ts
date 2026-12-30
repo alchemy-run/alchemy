@@ -124,7 +124,7 @@ test.provider(
         instanceGroup: replaced.instanceGroupName,
       });
       expect(replacedFetched.description).toContain("replaced backends");
-      expect(replacedFetched.id).toEqual(replaced.id);
+      expect(String(replacedFetched.id)).toEqual(replaced.id);
 
       yield* stack.destroy();
 

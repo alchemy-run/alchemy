@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -235,7 +236,7 @@ const toAttrs = (item: rma.Collector, project: string) => {
     description: item.description,
     collectionDays: item.collectionDays,
     serviceAccount: item.serviceAccount,
-    expectedAssetCount: item.expectedAssetCount,
+    expectedAssetCount: int64Strings(item.expectedAssetCount),
     eulaUri: item.eulaUri,
     labels: userLabels(item.labels),
     state: item.state,
@@ -368,7 +369,7 @@ export const CollectorProvider = () =>
             description: news.description,
             collectionDays: news.collectionDays,
             serviceAccount: news.serviceAccount,
-            expectedAssetCount,
+            expectedAssetCount: int64Input(expectedAssetCount),
             eulaUri: news.eulaUri,
             labels: desiredLabels,
             parent: locationParent(env.project, location),
@@ -407,7 +408,7 @@ export const CollectorProvider = () =>
           !sameText(current.serviceAccount, news.serviceAccount) &&
           "serviceAccount",
         expectedAssetCount !== undefined &&
-          !sameText(current.expectedAssetCount, expectedAssetCount) &&
+          !sameText(int64Strings(current.expectedAssetCount), expectedAssetCount) &&
           "expectedAssetCount",
         news.eulaUri !== undefined && !sameText(current.eulaUri, news.eulaUri) && "eulaUri",
       ]);
@@ -418,7 +419,7 @@ export const CollectorProvider = () =>
           description: news.description,
           collectionDays: news.collectionDays,
           serviceAccount: news.serviceAccount,
-          expectedAssetCount,
+          expectedAssetCount: int64Input(expectedAssetCount),
           eulaUri: news.eulaUri,
           labels: desiredLabels,
           name: current.name ?? name,

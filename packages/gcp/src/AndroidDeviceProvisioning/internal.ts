@@ -276,7 +276,8 @@ export const listCustomerNames = () =>
     const listed = yield* listCustomersAt();
     for (const company of listed) {
       const fromName = company.name ? toCustomerName(company.name) : "";
-      const fromId = company.companyId ? toCustomerName(company.companyId) : "";
+      const fromId =
+        company.companyId !== undefined ? toCustomerName(String(company.companyId)) : "";
       if (fromName.length > 0) names.add(fromName);
       else if (fromId.length > 0) names.add(fromId);
     }

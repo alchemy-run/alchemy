@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -29,7 +30,7 @@ import {
 } from "./internal.ts";
 
 export type DiskMigrationJobTargetDetails = vm.DiskMigrationJobTargetDetails;
-export type AwsSourceDiskDetails = vm.AwsSourceDiskDetails;
+export type AwsSourceDiskDetails = Int64Strings<vm.AwsSourceDiskDetails>;
 export type DiskMigrationJobState = vm.DiskMigrationJobStateEnum | (string & {});
 
 export type SourcesDiskMigrationJobProps = {
@@ -203,7 +204,7 @@ const toAttrs = (job: vm.DiskMigrationJob, project: string, region: string) => {
     project: parsed.project || project,
     location: parsed.location,
     targetDetails: stripTarget(job.targetDetails),
-    awsSourceDiskDetails: job.awsSourceDiskDetails,
+    awsSourceDiskDetails: int64Strings(job.awsSourceDiskDetails),
     state: job.state,
     steps: job.steps,
     errors: job.errors,
@@ -320,7 +321,7 @@ export const SourcesDiskMigrationJobProvider = () =>
         const created = yield* vm
           .createProjectsLocationsSourcesDiskMigrationJobs({
             targetDetails,
-            awsSourceDiskDetails: news.awsSourceDiskDetails,
+            awsSourceDiskDetails: int64Input(news.awsSourceDiskDetails),
             parent: source,
             diskMigrationJobId,
           })

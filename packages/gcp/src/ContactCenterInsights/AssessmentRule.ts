@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -206,7 +207,7 @@ const sampleOf = (
     dimension: sample.dimension,
     conversationFilter: sample.conversationFilter,
     samplePercentage: sample.samplePercentage,
-    sampleRow: sample.sampleRow,
+    sampleRow: int64Strings(sample.sampleRow),
   };
 };
 
@@ -335,7 +336,7 @@ export const AssessmentRuleProvider = () =>
           .createProjectsLocationsAssessmentRules({
             displayName,
             active,
-            sampleRule: news.sampleRule,
+            sampleRule: int64Input(news.sampleRule),
             scheduleInfo: news.scheduleInfo,
             parent,
             assessmentRuleId,
@@ -358,7 +359,7 @@ export const AssessmentRuleProvider = () =>
         current = yield* cci.patchProjectsLocationsAssessmentRules({
           displayName,
           active,
-          sampleRule: news.sampleRule,
+          sampleRule: int64Input(news.sampleRule),
           scheduleInfo: news.scheduleInfo,
           name: currentName,
           updateMask: updateMaskOf(

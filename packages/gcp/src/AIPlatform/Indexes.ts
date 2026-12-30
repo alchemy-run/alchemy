@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -158,7 +159,7 @@ const toAttrs = (index: aiplatform.GoogleCloudAiplatformV1Index, project: string
     indexUpdateMethod: index.indexUpdateMethod,
     metadata: index.metadata,
     metadataSchemaUri: index.metadataSchemaUri,
-    vectorsCount: index.indexStats?.vectorsCount,
+    vectorsCount: int64Strings(index.indexStats?.vectorsCount),
     createTime: index.createTime,
     updateTime: index.updateTime,
   };

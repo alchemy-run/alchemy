@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -411,21 +412,23 @@ const toExportPolicy = (policy: netapp.ExportPolicy | undefined): ExportPolicy |
   policy === undefined
     ? undefined
     : {
-        rules: policy.rules?.map((rule) => ({
-          accessType: rule.accessType,
-          squashMode: rule.squashMode,
-          allowedClients: rule.allowedClients,
-          nfsv3: rule.nfsv3,
-          nfsv4: rule.nfsv4,
-          hasRootAccess: rule.hasRootAccess,
-          anonUid: rule.anonUid,
-          kerberos5ReadOnly: rule.kerberos5ReadOnly,
-          kerberos5ReadWrite: rule.kerberos5ReadWrite,
-          kerberos5iReadOnly: rule.kerberos5iReadOnly,
-          kerberos5iReadWrite: rule.kerberos5iReadWrite,
-          kerberos5pReadOnly: rule.kerberos5pReadOnly,
-          kerberos5pReadWrite: rule.kerberos5pReadWrite,
-        })),
+        rules: int64Strings(
+          policy.rules?.map((rule) => ({
+            accessType: rule.accessType,
+            squashMode: rule.squashMode,
+            allowedClients: rule.allowedClients,
+            nfsv3: rule.nfsv3,
+            nfsv4: rule.nfsv4,
+            hasRootAccess: rule.hasRootAccess,
+            anonUid: rule.anonUid,
+            kerberos5ReadOnly: rule.kerberos5ReadOnly,
+            kerberos5ReadWrite: rule.kerberos5ReadWrite,
+            kerberos5iReadOnly: rule.kerberos5iReadOnly,
+            kerberos5iReadWrite: rule.kerberos5iReadWrite,
+            kerberos5pReadOnly: rule.kerberos5pReadOnly,
+            kerberos5pReadWrite: rule.kerberos5pReadWrite,
+          })),
+        ),
       };
 
 const toSnapshotPolicy = (policy: netapp.SnapshotPolicy | undefined): SnapshotPolicy | undefined =>
@@ -459,8 +462,8 @@ const toAttrs = (item: netapp.Volume, project: string, region: string) => {
     storagePool: item.storagePool,
     shareName: item.shareName,
     protocols: item.protocols ?? [],
-    capacityGib: item.capacityGib,
-    usedGib: item.usedGib,
+    capacityGib: int64Strings(item.capacityGib),
+    usedGib: int64Strings(item.usedGib),
     network: item.network,
     serviceLevel: item.serviceLevel,
     unixPermissions: item.unixPermissions,
@@ -489,8 +492,8 @@ const toAttrs = (item: netapp.Volume, project: string, region: string) => {
     ldapEnabled: item.ldapEnabled,
     hasReplication: item.hasReplication,
     encryptionType: item.encryptionType,
-    coldTierSizeGib: item.coldTierSizeGib,
-    hotTierSizeUsedGib: item.hotTierSizeUsedGib,
+    coldTierSizeGib: int64Strings(item.coldTierSizeGib),
+    hotTierSizeUsedGib: int64Strings(item.hotTierSizeUsedGib),
     description: item.description,
     labels: userLabels(item.labels),
     state: item.state,
@@ -642,7 +645,7 @@ export const VolumeProvider = () =>
             storagePool,
             shareName,
             protocols,
-            capacityGib,
+            capacityGib: int64Input(capacityGib),
             unixPermissions: news.unixPermissions,
             securityStyle: news.securityStyle,
             snapReserve: news.snapReserve,
@@ -651,12 +654,12 @@ export const VolumeProvider = () =>
             kerberosEnabled: news.kerberosEnabled,
             smbSettings: news.smbSettings,
             restrictedActions: news.restrictedActions,
-            exportPolicy: news.exportPolicy,
+            exportPolicy: int64Input(news.exportPolicy),
             snapshotPolicy: news.snapshotPolicy,
             backupConfig,
             tieringPolicy: news.tieringPolicy,
             restoreParameters: news.restoreParameters,
-            blockDevices,
+            blockDevices: int64Input(blockDevices),
             largeCapacity: news.largeCapacity,
             largeCapacityConfig: news.largeCapacityConfig,
             multipleEndpoints: news.multipleEndpoints,
@@ -688,7 +691,7 @@ export const VolumeProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         (current.description ?? "") !== (news.description ?? "") && "description",
-        (current.capacityGib ?? "") !== (capacityGib ?? "") && "capacityGib",
+        (int64Strings(current.capacityGib) ?? "") !== (capacityGib ?? "") && "capacityGib",
         news.unixPermissions !== undefined &&
           (current.unixPermissions ?? "") !== news.unixPermissions &&
           "unixPermissions",
@@ -717,14 +720,14 @@ export const VolumeProvider = () =>
           "snapshotPolicy",
         news.backupConfig !== undefined &&
           stablePrunedJson(toBackupConfig(current.backupConfig)) !==
-            stablePrunedJson(backupConfig) &&
+            stablePrunedJson(int64Strings(backupConfig)) &&
           "backupConfig",
         news.tieringPolicy !== undefined &&
           stablePrunedJson(toTieringPolicy(current.tieringPolicy)) !==
             stablePrunedJson(news.tieringPolicy) &&
           "tieringPolicy",
         news.blockDevices !== undefined &&
-          stablePrunedJson(current.blockDevices) !== stablePrunedJson(blockDevices) &&
+          stablePrunedJson(int64Strings(current.blockDevices)) !== stablePrunedJson(blockDevices) &&
           "blockDevices",
       ]);
 
@@ -732,18 +735,18 @@ export const VolumeProvider = () =>
         const operation = yield* netapp.patchProjectsLocationsVolumes({
           labels: desiredLabels,
           description: news.description,
-          capacityGib,
+          capacityGib: int64Input(capacityGib),
           unixPermissions: news.unixPermissions,
           snapReserve: news.snapReserve,
           snapshotDirectory: news.snapshotDirectory,
           throughputMibps: news.throughputMibps,
           smbSettings: news.smbSettings,
           restrictedActions: news.restrictedActions,
-          exportPolicy: news.exportPolicy,
+          exportPolicy: int64Input(news.exportPolicy),
           snapshotPolicy: news.snapshotPolicy,
           backupConfig,
           tieringPolicy: news.tieringPolicy,
-          blockDevices,
+          blockDevices: int64Input(blockDevices),
           name: current.name ?? name,
           updateMask: mask,
         });

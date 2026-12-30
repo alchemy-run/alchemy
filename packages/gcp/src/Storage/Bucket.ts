@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -406,7 +407,7 @@ const toAttrs = (bucket: storage.Bucket) => ({
   versioning: bucket.versioning?.enabled === true,
   labels: userLabels(bucket.labels),
   selfLink: bucket.selfLink,
-  projectNumber: bucket.projectNumber,
+  projectNumber: int64Strings(bucket.projectNumber),
   timeCreated: bucket.timeCreated,
   uniformBucketLevelAccess: bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled === true,
   hierarchicalNamespace: bucket.hierarchicalNamespace?.enabled === true,
@@ -423,11 +424,13 @@ const toPublicAccessPrevention = (value: string | undefined): BucketPublicAccess
 const toSoftDeleteRetentionSeconds = (
   policy: storage.BucketSoftDeletePolicy | undefined,
 ): number => {
-  const seconds = Number(policy?.retentionDurationSeconds ?? 0);
+  const seconds = Number(int64Strings(policy?.retentionDurationSeconds) ?? 0);
   return Number.isFinite(seconds) ? seconds : 0;
 };
 
-const normalizeLifecycleRule = (rule: storage.BucketLifecycleRuleItem): BucketLifecycleRule => {
+const normalizeLifecycleRule = (
+  rule: Int64Strings<storage.BucketLifecycleRuleItem>,
+): BucketLifecycleRule => {
   const action: BucketLifecycleAction = {
     type: rule.action?.type ?? "",
     ...(rule.action?.storageClass !== undefined ? { storageClass: rule.action.storageClass } : {}),
@@ -463,11 +466,12 @@ const toLifecycle = (
 ): BucketLifecycleRule[] | undefined => {
   const rules = lifecycle?.rule;
   if (rules === undefined || rules.length === 0) return undefined;
-  return rules.map(normalizeLifecycleRule);
+  return int64Strings(rules).map(normalizeLifecycleRule);
 };
 
-const lifecycleKey = (rules: readonly storage.BucketLifecycleRuleItem[] | undefined) =>
-  stableJson((rules ?? []).map(normalizeLifecycleRule));
+const lifecycleKey = (
+  rules: readonly Int64Strings<storage.BucketLifecycleRuleItem>[] | undefined,
+) => stableJson((rules ?? []).map(normalizeLifecycleRule));
 
 const toCors = (cors: storage.BucketCorsItemList | undefined): BucketCorsRule[] | undefined => {
   if (cors === undefined || cors.length === 0) return undefined;
@@ -683,11 +687,14 @@ export const BucketProvider = () =>
             hierarchicalNamespace: hierarchicalNamespace ? { enabled: true } : undefined,
             website: desiredWebsite,
             cors: news.cors,
-            lifecycle: news.lifecycle !== undefined ? { rule: news.lifecycle } : undefined,
-            softDeletePolicy:
+            lifecycle: int64Input(
+              news.lifecycle !== undefined ? { rule: news.lifecycle } : undefined,
+            ),
+            softDeletePolicy: int64Input(
               desiredSoftDelete !== undefined
                 ? { retentionDurationSeconds: String(desiredSoftDelete) }
                 : undefined,
+            ),
             iamConfiguration: insertIamConfiguration,
             project: env.project,
             projection: "full",
@@ -720,7 +727,7 @@ export const BucketProvider = () =>
       const corsChanged = corsKey(current.cors) !== corsKey(desiredCors);
       const lifecycleChanged =
         news.lifecycle !== undefined &&
-        lifecycleKey(current.lifecycle?.rule) !== lifecycleKey(news.lifecycle);
+        lifecycleKey(int64Strings(current.lifecycle?.rule)) !== lifecycleKey(news.lifecycle);
       const softDeleteChanged =
         desiredSoftDelete !== undefined &&
         toSoftDeleteRetentionSeconds(current.softDeletePolicy) !== desiredSoftDelete;
@@ -768,10 +775,12 @@ export const BucketProvider = () =>
                     }) as unknown as storage.BucketWebsite)
               : undefined,
             cors: corsChanged ? desiredCors : undefined,
-            lifecycle: lifecycleChanged ? { rule: news.lifecycle ?? [] } : undefined,
-            softDeletePolicy: softDeleteChanged
-              ? { retentionDurationSeconds: String(desiredSoftDelete) }
-              : undefined,
+            lifecycle: int64Input(lifecycleChanged ? { rule: news.lifecycle ?? [] } : undefined),
+            softDeletePolicy: int64Input(
+              softDeleteChanged
+                ? { retentionDurationSeconds: String(desiredSoftDelete) }
+                : undefined,
+            ),
             bucket: bucketName,
             projection: "full",
           })

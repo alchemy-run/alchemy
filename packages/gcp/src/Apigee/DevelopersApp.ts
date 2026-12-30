@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -224,11 +225,11 @@ const toAttrs = (
     apiProducts: app.apiProducts ?? [],
     scopes: app.scopes ?? [],
     status: app.status,
-    keyExpiresIn: app.keyExpiresIn,
+    keyExpiresIn: int64Strings(app.keyExpiresIn),
     appFamily: app.appFamily,
     attributes: userAttributes(attributesToRecord(app.attributes)),
-    createdAt: app.createdAt,
-    lastModifiedAt: app.lastModifiedAt,
+    createdAt: int64Strings(app.createdAt),
+    lastModifiedAt: int64Strings(app.lastModifiedAt),
   };
 };
 
@@ -242,7 +243,7 @@ const listDeveloperEmails = (organization: string) =>
     .listOrganizationsDevelopers({
       parent: organization,
       expand: true,
-      count: "1000",
+      count: 1000n,
     })
     .pipe(
       Effect.map((page) =>
@@ -314,7 +315,7 @@ export const DevelopersAppProvider = () =>
               .listOrganizationsDevelopersApps({
                 parent: developerNameOf(organization, email),
                 expand: true,
-                count: "1000",
+                count: 1000n,
               })
               .pipe(
                 Effect.catchTag(["NotFound", "ApigeeResourceNotFound"], () =>
@@ -354,7 +355,7 @@ export const DevelopersAppProvider = () =>
             apiProducts: news.apiProducts,
             scopes: news.scopes,
             status: news.status,
-            keyExpiresIn: news.keyExpiresIn,
+            keyExpiresIn: int64Input(news.keyExpiresIn),
             appFamily: news.appFamily,
             attributes: recordToAttributes(attributes),
             parent,

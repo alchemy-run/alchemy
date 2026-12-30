@@ -94,7 +94,7 @@ test.provider.skipIf(!!process.env.FAST)(
       };
       expect((yield* stack.plan(program(declared))).resources.Adopted.action).not.toBe("replace");
       const adopted = yield* stack.deploy(program(declared));
-      expect(adopted.instanceId).toEqual(foreign.id);
+      expect(adopted.instanceId).toEqual(String(foreign.id));
 
       // Identity settings can only change on a stopped VM, so they replace.
       expect(
@@ -279,7 +279,7 @@ test.provider.skipIf(!!process.env.FAST)(
         zone: created.zone,
         instance: created.instanceName,
       });
-      expect(refetched.id).toEqual(created.instanceId);
+      expect(String(refetched.id)).toEqual(created.instanceId);
       expect(refetched.machineType).toMatch(/\/machineTypes\/e2-small$/);
       expect(refetched.status).toEqual("RUNNING");
       expect(refetched.scheduling?.automaticRestart).toEqual(false);

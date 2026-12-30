@@ -121,7 +121,7 @@ test.provider.skipIf(!runLifecycle)(
       const scaled = yield* aiplatform.getProjectsLocationsPersistentResources({
         name: created.name,
       });
-      expect(scaled.resourcePools?.[0]?.replicaCount).toEqual("2");
+      expect(scaled.resourcePools?.[0]?.replicaCount).toEqual(2n);
 
       yield* stack.destroy();
 

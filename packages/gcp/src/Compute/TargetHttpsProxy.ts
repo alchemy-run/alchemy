@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -301,7 +302,7 @@ const sameResourceList = (
 const toAttrs = (proxy: compute.TargetHttpsProxy, project: string) => {
   const parsed = parseDescription(proxy.description);
   return {
-    targetHttpsProxyName: proxy.name ?? proxy.id ?? "",
+    targetHttpsProxyName: proxy.name ?? int64Strings(proxy.id) ?? "",
     project,
     description: parsed.description,
     urlMap: proxy.urlMap ?? "",
@@ -315,7 +316,7 @@ const toAttrs = (proxy: compute.TargetHttpsProxy, project: string) => {
     serverTlsPolicy: proxy.serverTlsPolicy,
     authorizationPolicy: proxy.authorizationPolicy,
     selfLink: proxy.selfLink,
-    targetHttpsProxyId: proxy.id,
+    targetHttpsProxyId: int64Strings(proxy.id),
     fingerprint: proxy.fingerprint,
     creationTimestamp: proxy.creationTimestamp,
     kind: proxy.kind,

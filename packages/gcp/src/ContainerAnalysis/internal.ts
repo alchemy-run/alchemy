@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { isTransientGcpError } from "../Errors.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 
 export const MAX_ID_LENGTH = 63;
@@ -203,42 +204,42 @@ export type NoteNews = {
   shortDescription?: string;
   longDescription?: string;
   expirationTime?: string;
-  relatedUrl?: containeranalysis.RelatedUrlList;
+  relatedUrl?: Int64Strings<containeranalysis.RelatedUrlList>;
   relatedNoteNames?: string[];
-  attestation?: containeranalysis.AttestationNote;
-  build?: containeranalysis.BuildNote;
-  discovery?: containeranalysis.DiscoveryNote;
-  image?: containeranalysis.ImageNote;
-  package?: containeranalysis.PackageNote;
-  vulnerability?: containeranalysis.VulnerabilityNote;
-  compliance?: containeranalysis.ComplianceNote;
-  deployment?: containeranalysis.DeploymentNote;
-  upgrade?: containeranalysis.UpgradeNote;
-  vulnerabilityAssessment?: containeranalysis.VulnerabilityAssessmentNote;
-  secret?: containeranalysis.SecretNote;
-  dsseAttestation?: containeranalysis.DSSEAttestationNote;
-  sbomReference?: containeranalysis.SBOMReferenceNote;
-  aiSkillAnalysis?: containeranalysis.AISkillAnalysisNote;
+  attestation?: Int64Strings<containeranalysis.AttestationNote>;
+  build?: Int64Strings<containeranalysis.BuildNote>;
+  discovery?: Int64Strings<containeranalysis.DiscoveryNote>;
+  image?: Int64Strings<containeranalysis.ImageNote>;
+  package?: Int64Strings<containeranalysis.PackageNote>;
+  vulnerability?: Int64Strings<containeranalysis.VulnerabilityNote>;
+  compliance?: Int64Strings<containeranalysis.ComplianceNote>;
+  deployment?: Int64Strings<containeranalysis.DeploymentNote>;
+  upgrade?: Int64Strings<containeranalysis.UpgradeNote>;
+  vulnerabilityAssessment?: Int64Strings<containeranalysis.VulnerabilityAssessmentNote>;
+  secret?: Int64Strings<containeranalysis.SecretNote>;
+  dsseAttestation?: Int64Strings<containeranalysis.DSSEAttestationNote>;
+  sbomReference?: Int64Strings<containeranalysis.SBOMReferenceNote>;
+  aiSkillAnalysis?: Int64Strings<containeranalysis.AISkillAnalysisNote>;
 };
 
 export type OccurrenceNews = {
   noteName: string;
   resourceUri: string;
   remediation?: string;
-  envelope?: containeranalysis.Envelope;
-  attestation?: containeranalysis.AttestationOccurrence;
-  build?: containeranalysis.BuildOccurrence;
-  discovery?: containeranalysis.DiscoveryOccurrence;
-  image?: containeranalysis.ImageOccurrence;
-  package?: containeranalysis.PackageOccurrence;
-  vulnerability?: containeranalysis.VulnerabilityOccurrence;
-  compliance?: containeranalysis.ComplianceOccurrence;
-  deployment?: containeranalysis.DeploymentOccurrence;
-  upgrade?: containeranalysis.UpgradeOccurrence;
-  dsseAttestation?: containeranalysis.DSSEAttestationOccurrence;
-  sbomReference?: containeranalysis.SBOMReferenceOccurrence;
-  secret?: containeranalysis.SecretOccurrence;
-  aiSkillAnalysis?: containeranalysis.AISkillAnalysisOccurrence;
+  envelope?: Int64Strings<containeranalysis.Envelope>;
+  attestation?: Int64Strings<containeranalysis.AttestationOccurrence>;
+  build?: Int64Strings<containeranalysis.BuildOccurrence>;
+  discovery?: Int64Strings<containeranalysis.DiscoveryOccurrence>;
+  image?: Int64Strings<containeranalysis.ImageOccurrence>;
+  package?: Int64Strings<containeranalysis.PackageOccurrence>;
+  vulnerability?: Int64Strings<containeranalysis.VulnerabilityOccurrence>;
+  compliance?: Int64Strings<containeranalysis.ComplianceOccurrence>;
+  deployment?: Int64Strings<containeranalysis.DeploymentOccurrence>;
+  upgrade?: Int64Strings<containeranalysis.UpgradeOccurrence>;
+  dsseAttestation?: Int64Strings<containeranalysis.DSSEAttestationOccurrence>;
+  sbomReference?: Int64Strings<containeranalysis.SBOMReferenceOccurrence>;
+  secret?: Int64Strings<containeranalysis.SecretOccurrence>;
+  aiSkillAnalysis?: Int64Strings<containeranalysis.AISkillAnalysisOccurrence>;
 };
 
 const DEFAULT_ATTESTATION_PAYLOAD = "YWxjaGVteQ==";
@@ -282,20 +283,20 @@ export const occurrenceKind = (news: OccurrenceNews): string | undefined => {
 
 export const noteKindFields = (news: NoteNews): containeranalysis.Note => {
   const body: containeranalysis.Note = {
-    attestation: news.attestation,
-    build: news.build,
-    discovery: news.discovery,
-    image: news.image,
-    package: news.package,
-    vulnerability: news.vulnerability,
-    compliance: news.compliance,
-    deployment: news.deployment,
-    upgrade: news.upgrade,
-    vulnerabilityAssessment: news.vulnerabilityAssessment,
-    secret: news.secret,
-    dsseAttestation: news.dsseAttestation,
-    sbomReference: news.sbomReference,
-    aiSkillAnalysis: news.aiSkillAnalysis,
+    attestation: int64Input(news.attestation),
+    build: int64Input(news.build),
+    discovery: int64Input(news.discovery),
+    image: int64Input(news.image),
+    package: int64Input(news.package),
+    vulnerability: int64Input(news.vulnerability),
+    compliance: int64Input(news.compliance),
+    deployment: int64Input(news.deployment),
+    upgrade: int64Input(news.upgrade),
+    vulnerabilityAssessment: int64Input(news.vulnerabilityAssessment),
+    secret: int64Input(news.secret),
+    dsseAttestation: int64Input(news.dsseAttestation),
+    sbomReference: int64Input(news.sbomReference),
+    aiSkillAnalysis: int64Input(news.aiSkillAnalysis),
   };
   if (noteKind(news) === undefined) {
     body.attestation = { hint: { humanReadableName: "alchemy" } };
@@ -305,20 +306,20 @@ export const noteKindFields = (news: NoteNews): containeranalysis.Note => {
 
 export const occurrenceKindFields = (news: OccurrenceNews): containeranalysis.Occurrence => {
   const body: containeranalysis.Occurrence = {
-    attestation: news.attestation,
-    build: news.build,
-    discovery: news.discovery,
-    image: news.image,
-    package: news.package,
-    vulnerability: news.vulnerability,
-    compliance: news.compliance,
-    deployment: news.deployment,
-    upgrade: news.upgrade,
-    dsseAttestation: news.dsseAttestation,
-    sbomReference: news.sbomReference,
-    secret: news.secret,
-    aiSkillAnalysis: news.aiSkillAnalysis,
-    envelope: news.envelope,
+    attestation: int64Input(news.attestation),
+    build: int64Input(news.build),
+    discovery: int64Input(news.discovery),
+    image: int64Input(news.image),
+    package: int64Input(news.package),
+    vulnerability: int64Input(news.vulnerability),
+    compliance: int64Input(news.compliance),
+    deployment: int64Input(news.deployment),
+    upgrade: int64Input(news.upgrade),
+    dsseAttestation: int64Input(news.dsseAttestation),
+    sbomReference: int64Input(news.sbomReference),
+    secret: int64Input(news.secret),
+    aiSkillAnalysis: int64Input(news.aiSkillAnalysis),
+    envelope: int64Input(news.envelope),
   };
   if (occurrenceKind(news) === undefined) {
     body.attestation = {
@@ -647,7 +648,7 @@ export const reconcileOccurrence = <EG, RG, EC, RC, EP, RP>(input: {
     const remediationChanged = !sameText(current.remediation, desiredRemediation);
     const envelopeChanged = !sameJson(current.envelope, kinds.envelope);
     const attestationChanged = !sameJson(current.attestation, kinds.attestation);
-    const buildChanged = !sameJson(current.build, kinds.build);
+    const buildChanged = !sameJson(int64Strings(current.build), int64Strings(kinds.build));
     const discoveryChanged = !sameJson(current.discovery, kinds.discovery);
     const imageChanged = !sameJson(current.image, kinds.image);
     const packageChanged = !sameJson(current.package, kinds.package);
@@ -655,10 +656,16 @@ export const reconcileOccurrence = <EG, RG, EC, RC, EP, RP>(input: {
     const complianceChanged = !sameJson(current.compliance, kinds.compliance);
     const deploymentChanged = !sameJson(current.deployment, kinds.deployment);
     const upgradeChanged = !sameJson(current.upgrade, kinds.upgrade);
-    const dsseChanged = !sameJson(current.dsseAttestation, kinds.dsseAttestation);
+    const dsseChanged = !sameJson(
+      int64Strings(current.dsseAttestation),
+      int64Strings(kinds.dsseAttestation),
+    );
     const sbomChanged = !sameJson(current.sbomReference, kinds.sbomReference);
     const secretChanged = !sameJson(current.secret, kinds.secret);
-    const skillChanged = !sameJson(current.aiSkillAnalysis, kinds.aiSkillAnalysis);
+    const skillChanged = !sameJson(
+      int64Strings(current.aiSkillAnalysis),
+      int64Strings(kinds.aiSkillAnalysis),
+    );
 
     const updateMask = updateMaskOf(
       remediationChanged ? "remediation" : undefined,

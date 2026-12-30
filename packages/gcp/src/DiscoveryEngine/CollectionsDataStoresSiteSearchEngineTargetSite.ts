@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   parentOf,
@@ -165,7 +166,7 @@ const findByPattern = (dataStore: string, pattern: string, hinted?: string) =>
       if (existing !== undefined) return existing;
     }
     const sites = yield* listAtParent(siteSearchEngineParent(dataStore));
-    return sites.find((site) => matchesUriPattern(site, pattern));
+    return sites.find((site) => matchesUriPattern(int64Strings(site), pattern));
   });
 
 const waitUntilExists = (name: string) =>
@@ -274,7 +275,7 @@ export const CollectionsDataStoresSiteSearchEngineTargetSiteProvider = () =>
 
       const resource = current.name ?? "";
       const typeChanged = (current.type ?? "INCLUDE") !== type;
-      const patternChanged = !matchesUriPattern(current, providedUriPattern);
+      const patternChanged = !matchesUriPattern(int64Strings(current), providedUriPattern);
 
       if (typeChanged || patternChanged) {
         const patched =

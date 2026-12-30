@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -43,7 +44,7 @@ export type EvaluationSetProps = {
   /**
    * Static agent configs keyed by agent id.
    */
-  agentConfigs?: Record<string, aiplatform.GoogleCloudAiplatformV1AgentConfig>;
+  agentConfigs?: Record<string, Int64Strings<aiplatform.GoogleCloudAiplatformV1AgentConfig>>;
   /**
    * Caller metadata. Evaluation Sets have no labels field, so Alchemy
    * ownership keys (`alchemy-stack`, `alchemy-stage`, `alchemy-id`) are
@@ -69,7 +70,7 @@ export type EvaluationSet = Resource<
     /** Member evaluation item names. */
     evaluationItems: string[];
     /** Agent configs. */
-    agentConfigs: aiplatform.GoogleCloudAiplatformV1AgentConfigMap | undefined;
+    agentConfigs: Int64Strings<aiplatform.GoogleCloudAiplatformV1AgentConfigMap> | undefined;
     /** Caller metadata with Alchemy ownership keys stripped. */
     metadata: unknown;
     /** RFC3339 creation timestamp. */
@@ -174,7 +175,7 @@ const toAttrs = (set: aiplatform.GoogleCloudAiplatformV1EvaluationSet, project: 
     location: parsed.location,
     displayName: set.displayName,
     evaluationItems: sortedItems(set.evaluationItems),
-    agentConfigs: set.agentConfigs,
+    agentConfigs: int64Strings(set.agentConfigs),
     metadata: stripOwnershipMeta(set.metadata),
     createTime: set.createTime,
     updateTime: set.updateTime,
@@ -308,7 +309,7 @@ export const EvaluationSetProvider = () =>
         stablePrunedJson(evaluationItems);
       const agentChanged =
         news.agentConfigs !== undefined &&
-        !specifiedEquals(news.agentConfigs, current.agentConfigs);
+        !specifiedEquals(news.agentConfigs, int64Strings(current.agentConfigs));
 
       if (itemsChanged || agentChanged) {
         const updateMask = [

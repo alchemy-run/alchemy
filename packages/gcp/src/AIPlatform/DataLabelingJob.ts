@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -25,7 +26,8 @@ import {
 import { listLocations } from "./names.ts";
 import type { EncryptionSpec } from "./shared.ts";
 
-export type ActiveLearningConfig = aiplatform.GoogleCloudAiplatformV1ActiveLearningConfig;
+export type ActiveLearningConfig =
+  Int64Strings<aiplatform.GoogleCloudAiplatformV1ActiveLearningConfig>;
 
 export type DataLabelingJobProps = {
   /**
@@ -317,7 +319,7 @@ export const DataLabelingJobProvider = () =>
             inputs: news.inputs,
             specialistPools: news.specialistPools,
             annotationLabels: news.annotationLabels,
-            activeLearningConfig: news.activeLearningConfig,
+            activeLearningConfig: int64Input(news.activeLearningConfig),
             labels: desiredLabels,
             encryptionSpec: news.encryptionSpec,
             parent: parentOf(env.project, location),

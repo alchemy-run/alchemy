@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -349,7 +350,7 @@ const subsetEqual = (observed: unknown, desired: unknown): boolean => {
 };
 
 const policyIdOf = (policy: compute.SecurityPolicy) =>
-  policy.name ?? policy.id ?? lastSegment(policy.selfLink);
+  policy.name ?? int64Strings(policy.id) ?? lastSegment(policy.selfLink);
 
 const toAttrs = (
   policy: compute.SecurityPolicy,
@@ -371,7 +372,7 @@ const toAttrs = (
     userDefinedFields: policy.userDefinedFields ?? [],
     fingerprint: policy.fingerprint,
     selfLink: policy.selfLink,
-    id: policy.id,
+    id: int64Strings(policy.id),
     creationTimestamp: policy.creationTimestamp,
     kind: policy.kind,
   };
@@ -425,8 +426,8 @@ const runOp = <E extends { readonly _tag: string }, R>(
   );
 
 const idFromOperation = (operation: compute.Operation) => {
-  if (operation.targetId !== undefined && operation.targetId.length > 0) {
-    return operation.targetId;
+  if (operation.targetId !== undefined && int64Strings(operation.targetId).length > 0) {
+    return int64Strings(operation.targetId);
   }
   const fromLink = lastSegment(operation.targetLink);
   return fromLink.length > 0 ? fromLink : "";
