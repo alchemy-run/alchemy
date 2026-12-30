@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
-import { revived } from "../../internal/Wire.ts";
+import { itemsOf, revived } from "../../internal/Wire.ts";
 
 // What the engine says of a model rests on its reading the model's code as JavaScript runs
 // it. This holds that reading to the code itself: each call of a `decide` and of a rule the
@@ -117,15 +117,23 @@ const canon = (value: unknown): Held<unknown> => {
       ? Result.map(canon(value.success), (held) => ({ _tag: "Success", success: held }))
       : Result.map(canon(value.failure), (held) => ({ _tag: "Failure", failure: held }));
   }
+  // What is what it holds: in its order, where it has one.
+  const held = itemsOf(value);
+  if (held !== undefined) {
+    return Result.map(Result.all(held.items.map(canon)), (items) => ({
+      $items: held.ordered ? items : items.map((item) => JSON.stringify(item)).sort(),
+    }));
+  }
+  if ("$unwritten" in value) return no(String(value.$unwritten));
   const proto = Object.getPrototypeOf(value);
   const tag = (value as { readonly _tag?: unknown })._tag;
-  // A plain object, or an instance of a class of the model, which holds a tag: anything
-  // else holds what it is some other way than in its fields.
+  // A plain object, or an instance of a class of the model, which holds a tag or is a
+  // schema's: anything else holds what it is some other way than in its fields.
   if (
     proto !== Object.prototype &&
     proto !== null &&
     typeof tag !== "string" &&
-    Object.keys(value).length === 0
+    !Schema.isSchema(value.constructor)
   ) {
     return no(String(proto?.constructor?.name ?? "?"));
   }

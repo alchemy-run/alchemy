@@ -5,17 +5,11 @@ import * as Solve from "@alchemy.run/symbolic/Solve";
 import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
 import type { V } from "@alchemy.run/symbolic/Value";
 import * as Value from "@alchemy.run/symbolic/Value";
-import * as BigDecimal from "effect/BigDecimal";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as HashMap from "effect/HashMap";
-import * as HashSet from "effect/HashSet";
-import * as Option from "effect/Option";
-import * as Rational from "effect/Rational";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
@@ -123,35 +117,8 @@ export const tagOf = (value: V): string | undefined => {
 };
 
 /** A real value as the interpreter's: the initial state has no unknowns. */
-export const lift = (value: unknown): V => {
-  if (typeof value === "number") return Value.num(value);
-  if (typeof value === "string") return Value.str(value);
-  if (typeof value === "boolean") return Value.bool(value);
-  if (value === null) return Value.nil;
-  if (value === undefined) return Value.undef;
-  if (typeof value === "bigint") return { _tag: "Big", value };
-  if (Option.isOption(value))
-    return Option.isSome(value) ? Value.some(lift(value.value)) : Value.none;
-  if (DateTime.isDateTime(value)) {
-    const millis = DateTime.toEpochMillis(value);
-    return { _tag: "Time", millis: Smt.int(millis) };
-  }
-  if (Array.isArray(value)) return { _tag: "Arr", items: value.map(lift) };
-  // What the library makes is held as what it is, and not as the fields it is made of.
-  if (
-    HashMap.isHashMap(value) ||
-    HashSet.isHashSet(value) ||
-    BigDecimal.isBigDecimal(value) ||
-    Rational.isRational(value) ||
-    Duration.isDuration(value)
-  )
-    return Known.known(value, "the initial state") ?? { _tag: "Opaque", what: "the initial state" };
-  if (typeof value === "object")
-    return Value.obj(
-      Object.fromEntries(Object.entries(value).map(([key, field]) => [key, lift(field)])),
-    );
-  return { _tag: "Opaque", what: "the initial state" };
-};
+export const lift = (value: unknown): V =>
+  Known.known(value, "the initial state") ?? { _tag: "Opaque", what: "the initial state" };
 
 /** The `_tag` of each member of a state schema that is a union of tagged structs. */
 export const stateTags = (schema: unknown): ReadonlyArray<string> => {
@@ -534,10 +501,7 @@ export const search = Effect.fn(function* (
         if (Result.isFailure(stepped)) {
           const error = stepped.failure;
           // A path no input takes says nothing of the code: what stopped it there is never met.
-          if (
-            error._tag === "NotTranslated" &&
-            (yield* Solve.solve(solver, run, "false"))._tag !== "Unsat"
-          )
+          if (error._tag === "NotTranslated" && (yield* Solve.possible(solver, run)))
             unread.set(`${error.file}:${error.line}`, error);
           sequences++;
           continue;

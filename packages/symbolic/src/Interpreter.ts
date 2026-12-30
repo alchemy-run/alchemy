@@ -2743,45 +2743,67 @@ export const makeUnsafe = (
           : given;
       }
       if (ast._tag !== "Objects") return given;
-      const fields: Record<string, V> = { ...given.fields };
-      for (const { name, type } of ast.propertySignatures) {
-        const key = String(name);
-        const held = fields[key];
-        const made =
-          held === undefined || held._tag === "Undef" ? yield* leftOut(type, key, site) : held;
-        if (made !== undefined) fields[key] = yield* filled(made, type, site);
-      }
-      return Value.obj(fields, given.brand);
+      const signatures = ast.propertySignatures.map(
+        ({ name, type }) => [String(name), type] as const,
+      );
+      return Value.obj(yield* filledFields(given.fields, signatures, site), given.brand);
     },
   );
 
+  /** The fields something is made of, each left out as its own schema gives it. */
+  const filledFields: (
+    given: Readonly<Record<string, V>>,
+    schemas: ReadonlyArray<readonly [key: string, ast: SchemaAST.AST]>,
+    site: Site,
+  ) => Eval<Record<string, V>> = Effect.fnUntraced(function* (
+    given: Readonly<Record<string, V>>,
+    schemas: ReadonlyArray<readonly [key: string, ast: SchemaAST.AST]>,
+    site: Site,
+  ) {
+    const fields: Record<string, V> = { ...given };
+    for (const [key, ast] of schemas) {
+      const held = fields[key];
+      const made =
+        held === undefined || held._tag === "Undef" ? yield* leftOut(ast, key, site) : held;
+      if (made !== undefined) fields[key] = yield* filled(made, ast, site);
+    }
+    return fields;
+  });
+
   /** An instance of a class of `effect/Data` or `effect/Schema`: its fields, and its tag. */
-  const constructData = (
+  const constructData: (
     cls: V & { readonly _tag: "Host" },
     args: ReadonlyArray<V>,
     site: Site,
-  ): Eval<V> => {
+  ) => Eval<V> = Effect.fnUntraced(function* (
+    cls: V & { readonly _tag: "Host" },
+    args: ReadonlyArray<V>,
+    site: Site,
+  ) {
     const [input] = args;
     if (input !== undefined && input._tag !== "Obj" && input._tag !== "Undef")
-      return fail(site, `constructs ${cls.name} from a value the prover cannot see into`);
-    const fields: Record<string, V> = { ...(input?._tag === "Obj" ? input.fields : {}) };
+      return yield* fail(site, `constructs ${cls.name} from a value the prover cannot see into`);
+    let fields: Record<string, V> = { ...(input?._tag === "Obj" ? input.fields : {}) };
     const checked: Array<readonly [V | undefined, SchemaAST.AST]> = [];
     const declared = (cls.value as { readonly fields?: unknown }).fields;
     if (Symbolic.typeOf(cls.value) !== undefined && typeof declared === "object" && declared) {
       // A schema's class refuses fields its schema does not allow, and knows its own tag.
-      for (const [key, schema] of Object.entries(declared)) {
-        // Every field a schema's class declares is a schema.
-        const ast = Symbolic.typeOf(schema)!;
+      // Every field a schema's class declares is a schema.
+      const schemas = Object.entries(declared).map(
+        ([key, schema]) => [key, Symbolic.typeOf(schema)!] as const,
+      );
+      for (const [key, ast] of schemas)
         if (key === "_tag" && ast._tag === "Literal" && typeof ast.literal === "string")
           fields._tag = Value.str(ast.literal);
-        checked.push([fields[key], ast]);
-      }
+      fields = yield* filledFields(fields, schemas, site);
+      for (const [key, ast] of schemas) checked.push([fields[key], ast]);
     } else {
       const tag = tagOfClass(cls.value);
       if (tag !== undefined) fields._tag = Value.str(tag);
     }
-    return Effect.as(refuses(checked), Value.obj(fields, dataBrand(cls.value)));
-  };
+    yield* refuses(checked);
+    return Value.obj(fields, dataBrand(cls.value));
+  });
 
   const construct: (cls: V, args: ReadonlyArray<V>, site: Site) => Eval<V> = Effect.fnUntraced(
     function* (cls: V, args: ReadonlyArray<V>, site: Site) {
@@ -2814,15 +2836,16 @@ export const makeUnsafe = (
           site,
           `constructs ${declared.tag} from a value the prover cannot see into`,
         );
-      const fields: Record<string, V> = {
-        ...(input?._tag === "Obj" ? input.fields : {}),
-        _tag: Value.str(declared.tag),
-      };
-      const checked: Array<readonly [V | undefined, SchemaAST.AST]> = [];
       // Every field a declared class has is a schema.
-      for (const [key, schema] of Object.entries(declared.fields))
-        checked.push([fields[key], Symbolic.typeOf(schema)!]);
-      yield* refuses(checked);
+      const schemas = Object.entries(declared.fields).map(
+        ([key, schema]) => [key, Symbolic.typeOf(schema)!] as const,
+      );
+      const fields = yield* filledFields(
+        { ...(input?._tag === "Obj" ? input.fields : {}), _tag: Value.str(declared.tag) },
+        schemas,
+        site,
+      );
+      yield* refuses(schemas.map(([key, ast]) => [fields[key], ast] as const));
       const brand: Brand = {
         kind: declared.kind,
         cls: cls.value,

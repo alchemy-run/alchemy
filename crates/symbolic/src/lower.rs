@@ -81,6 +81,8 @@ pub struct Declared {
     pub tag: Sym,
     /// The object it was declared with, lowered: an aggregate's holds `decide` and `evolve`.
     pub definition: Option<Expr>,
+    /// The fields an instance of it is made of, lowered: what its schema gives one left out.
+    pub schema: Option<Expr>,
     /// The fields an event, a rejection or a command is declared with, in the order they are
     /// written: the order an instance holds them in, whatever order it was made with.
     /// Nothing where they are not written out where the class is declared.
@@ -329,6 +331,7 @@ pub fn declares(parsed: &Parsed) -> Declares {
         };
         match declaration["type"].as_str() {
             Some("ClassDeclaration") => out.classes.push(text(&declaration["id"])),
+            Some("FunctionDeclaration") => out.consts.push(text(&declaration["id"])),
             Some("VariableDeclaration") => {
                 for declarator in declaration["declarations"].as_array().into_iter().flatten() {
                     if let Some(name) = declarator["id"]["name"].as_str() {
@@ -350,7 +353,11 @@ pub fn reads_of(parsed: &Parsed, name: &str) -> Vec<String> {
             true => &statement["declaration"],
             false => statement,
         };
-        if declaration["type"] == "ClassDeclaration" && declaration["id"]["name"] == name {
+        if matches!(
+            declaration["type"].as_str(),
+            Some("ClassDeclaration" | "FunctionDeclaration")
+        ) && declaration["id"]["name"] == name
+        {
             named(declaration, &mut out);
         }
         for declarator in declaration["declarations"].as_array().into_iter().flatten() {
@@ -608,6 +615,123 @@ fn named(node: &Json, out: &mut std::collections::HashSet<String>) {
         Json::Array(items) => items.iter().for_each(|item| named(item, out)),
         _ => {}
     }
+}
+
+/// The methods of a list, a map and a set that write to it.
+const WRITES: [&str; 13] = [
+    "add",
+    "clear",
+    "copyWithin",
+    "delete",
+    "fill",
+    "pop",
+    "push",
+    "reverse",
+    "set",
+    "shift",
+    "sort",
+    "splice",
+    "unshift",
+];
+
+/// The names a file may give another value after it declares them, or change what they hold: each
+/// it assigns to anywhere, and each a statement of the file itself is about, which runs once as
+/// the file is loaded. What one holds is then not what it was declared with.
+fn altered(tree: &Json) -> std::collections::HashSet<String> {
+    fn assigned(
+        node: &Json,
+        objects: &std::collections::HashSet<&str>,
+        out: &mut std::collections::HashSet<String>,
+    ) {
+        match node {
+            Json::Object(fields) => {
+                match fields.get("type").and_then(Json::as_str) {
+                    Some("AssignmentExpression" | "ForOfStatement" | "ForInStatement") => {
+                        named(&node["left"], out);
+                    }
+                    Some("UpdateExpression") => named(&node["argument"], out),
+                    Some("UnaryExpression") if node["operator"] == "delete" => {
+                        named(&node["argument"], out);
+                    }
+                    // `limits.push(3)`: a method that writes to what it is called on.
+                    Some("CallExpression")
+                        if node["callee"]["property"]["name"]
+                            .as_str()
+                            .is_some_and(|method| WRITES.contains(&method)) =>
+                    {
+                        let on = &node["callee"]["object"];
+                        match on["type"].as_str() {
+                            // One made there and then: `[...limits].sort()` leaves `limits` be.
+                            Some("ArrayExpression" | "CallExpression" | "NewExpression") => {}
+                            // An object's own function: `Money.add(a, b)`.
+                            Some("Identifier")
+                                if on["name"].as_str().is_some_and(|on| objects.contains(on)) => {}
+                            _ => named(on, out),
+                        }
+                    }
+                    _ => {}
+                }
+                fields.values().for_each(|value| assigned(value, objects, out));
+            }
+            Json::Array(items) => items.iter().for_each(|item| assigned(item, objects, out)),
+            _ => {}
+        }
+    }
+    let mut out = Default::default();
+    let mut run = std::collections::HashSet::new();
+    let mut holds = Vec::new();
+    for statement in tree["body"].as_array().into_iter().flatten() {
+        let declaration = match statement["type"] == "ExportNamedDeclaration" {
+            true => &statement["declaration"],
+            false => statement,
+        };
+        if declaration["type"] == "FunctionDeclaration" {
+            holds.push((
+                declaration["id"]["name"].as_str().unwrap_or_default(),
+                &declaration["body"],
+            ));
+        }
+        for declarator in declaration["declarations"].as_array().into_iter().flatten() {
+            holds.push((
+                declarator["id"]["name"].as_str().unwrap_or_default(),
+                &declarator["init"],
+            ));
+        }
+    }
+    let objects = holds
+        .iter()
+        .filter(|(_, held)| held["type"] == "ObjectExpression")
+        .map(|(name, _)| *name)
+        .collect();
+    for statement in tree["body"].as_array().into_iter().flatten() {
+        match statement["type"].as_str() {
+            Some(kind) if kind.starts_with("Import") || kind.starts_with("TS") => {}
+            Some(
+                "VariableDeclaration"
+                | "FunctionDeclaration"
+                | "ClassDeclaration"
+                | "ExportNamedDeclaration"
+                | "ExportDefaultDeclaration"
+                | "ExportAllDeclaration"
+                | "EmptyStatement",
+            ) => assigned(statement, &objects, &mut out),
+            _ => named(statement, &mut run),
+        }
+    }
+    // What such a statement calls may change whatever it names in turn.
+    loop {
+        let before = run.len();
+        for (name, held) in &holds {
+            if run.contains(*name) {
+                named(held, &mut run);
+            }
+        }
+        if run.len() == before {
+            break;
+        }
+    }
+    out.extend(run);
+    out
 }
 
 /// What a function declares and gives other values to, less what the functions inside it do.
@@ -959,6 +1083,7 @@ fn lowered(
             }
         }
     }
+    let altered = altered(tree);
     let mut module = Module {
         classes: FxHashMap::default(),
         consts: Vec::new(),
@@ -1145,6 +1270,14 @@ fn lowered(
                     _ => None,
                 }
                 .map(|names| names.iter().map(|name| lowering.names.of(name)).collect());
+                let schema = match (kind, fields) {
+                    (Kind::Command, Some(fields)) => fields["properties"]
+                        .as_array()
+                        .and_then(|all| all.iter().find(|property| property["key"]["name"] == "input"))
+                        .map(|input| lowering.expr(&input["value"])),
+                    (Kind::Event | Kind::Rejection, Some(fields)) => Some(lowering.expr(fields)),
+                    _ => None,
+                };
                 let sym = lowering.names.of(name);
                 let tag = lowering.names.of(tag);
                 module.classes.insert(
@@ -1153,15 +1286,29 @@ fn lowered(
                         kind,
                         tag,
                         definition,
+                        schema,
                         order,
                     },
                 );
             }
-            Some("FunctionDeclaration") if prelude.is_some() => {
+            // `function total(amounts) {}`: a function under its name, as a `const` holds one.
+            Some("FunctionDeclaration") => {
                 if let Some(name) = declaration["id"]["name"].as_str() {
-                    let held = lowering.own.get(name).cloned().unwrap_or_default();
+                    if lowering
+                        .links
+                        .only
+                        .as_ref()
+                        .is_some_and(|only| !only.contains(name))
+                    {
+                        continue;
+                    }
+                    let held = lowering.own.get(name).or_else(|| lowering.links.own.get(name));
+                    let held = held.cloned().unwrap_or_else(|| name.to_string());
                     let sym = lowering.names.of(&held);
-                    let lowered = Expr::Function(lowering.function(declaration));
+                    let lowered = match prelude.is_none() && altered.contains(name) {
+                        true => lowering.no(declaration, "a function its file changes after it is declared"),
+                        false => Expr::Function(lowering.function(declaration)),
+                    };
                     module.consts.push((sym, lowered));
                 }
             }
@@ -1200,7 +1347,10 @@ fn lowered(
                             .cloned()
                             .unwrap_or_else(|| name.to_string());
                         let sym = lowering.names.of(&held);
-                        let lowered = lowering.expr(init);
+                        let lowered = match prelude.is_none() && altered.contains(name) {
+                            true => lowering.no(init, "a value its file changes after it is declared"),
+                            false => lowering.expr(init),
+                        };
                         module.consts.push((sym, lowered));
                     }
                 }

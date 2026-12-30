@@ -1198,6 +1198,18 @@ impl Value {
                 }
                 serde_json::Value::Object(written)
             }
+            // What else the library makes holds what the engine keeps of it, and not what the
+            // library's own does: it is named, and compared with nothing.
+            Value::Obj(obj)
+                if obj.class.is_some_and(|class| names.text(class).starts_with('#'))
+                    && obj
+                        .fields
+                        .iter()
+                        .any(|(name, _)| names.text(*name).starts_with('\u{1}')) =>
+            {
+                let kind = obj.class.map_or("", |class| names.text(class));
+                serde_json::json!({ "$unwritten": kind.trim_start_matches('#') })
+            }
             // A report writes fields by name, so that one value is always written one way.
             Value::Obj(obj) => serde_json::Value::Object(
                 obj.fields
@@ -1268,6 +1280,16 @@ fn library_call(obj: &Obj, names: &Names) -> Option<LibraryCall> {
             }
         }
         "TimeZone" => Some((["DateTime", "zoneMakeOffset"], Some(vec![field("offset")?]))),
+        // One that is what it holds is made again of that.
+        "Chunk" | "HashMap" | "HashSet" | "Trie" => {
+            let module = match kind {
+                "Chunk" => "Chunk",
+                "HashMap" => "HashMap",
+                "HashSet" => "HashSet",
+                _ => "Trie",
+            };
+            Some(([module, "fromIterable"], Some(vec![field("\u{1}iterate")?])))
+        }
         _ => None,
     }
 }

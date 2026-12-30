@@ -139,51 +139,182 @@ import { limit } from "@acme/rules/limits/limit";`,
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+// Each is a package's file that gives `canAdd`, true below three, some way JavaScript has of
+// writing one: read as it runs, or said to be not read. Never read as something else.
+const ways: Readonly<Record<string, string>> = {
+  "an arrow function": "export const canAdd = (n) => n < 3;",
+  "a function declaration": "export function canAdd(n) { return n < 3; }",
+  "one declared before what it calls":
+    "export function canAdd(n) { return below(n, limit()); }\nfunction below(n, m) { return n < m; }\nfunction limit() { return 3; }",
+  "one exported below": "function under(n) { return n < 3; }\nexport { under as canAdd };",
+  "one with a default": "export function canAdd(n, most = 3) { return n < most; }",
+  "one with a name of its own inside":
+    "const limit = 9;\nexport function canAdd(n) { const limit = 3; return n < limit; }",
+  "one of an object, named as a list's own is":
+    "const Money = { add: (a, b) => a + b };\nexport function canAdd(n) { return Money.add(n, 1) < 4; }",
+  "a value that is changed": "let limit = 1;\nlimit = 3;\nexport const canAdd = (n) => n < limit;",
+  "a value a function changes":
+    "let limit = 1;\nconst raise = () => { limit = 3; };\nraise();\nexport function canAdd(n) { return n < limit; }",
+  "a list that is added to":
+    "const limits = [1];\nlimits.push(3);\nexport const canAdd = (n) => n < limits[limits.length - 1];",
+  "a list a function adds to":
+    "const limits = [1];\nconst add = () => { limits.push(3); };\nadd();\nexport const canAdd = (n) => n < limits[limits.length - 1];",
+  "a list added to by way of another":
+    "const limits = [1];\nconst add = (to) => { to.push(3); };\nconst go = () => add(limits);\ngo();\nexport const canAdd = (n) => n < limits[limits.length - 1];",
+  "a list added to as another is declared":
+    "const limits = [1];\nconst size = limits.push(3);\nexport const canAdd = (n) => n < limits[size - 1];",
+  "an object that is written to":
+    "const rule = { limit: 1 };\nrule.limit = 3;\nexport const canAdd = (n) => n < rule.limit;",
+  "a value a loop changes":
+    "let limit = 0;\nfor (const one of [1, 2]) limit += one;\nexport const canAdd = (n) => n < limit;",
+  "a default export": "export default (n) => n < 3;\nexport const canAdd = (n) => n < 3;",
+  "one of a class":
+    "class Rule { static below(n) { return n < 3; } }\nexport const canAdd = Rule.below;",
+  "one that throws":
+    "export const canAdd = (n) => { if (n > 99) throw new Error('no'); return n < 3; };",
+};
+
 it.effect(
-  "what a package gives that is not read is said, and is not another's of the same name",
+  "a function is read as JavaScript runs it, however its file writes it, or is said to be not read",
   () =>
     Effect.gen(function* () {
-      write({
-        "node_modules/unread/package.json": JSON.stringify({ name: "unread", main: "index.js" }),
-        "node_modules/unread/index.js": `export function canAdd(n) { return n < 3; }\n`,
-        "Unread.model.ts": counter(
-          `import { canAdd } from "unread";
-import { other } from "./unread/other.ts";`,
-          "canAdd(counter.n) && other",
-          `AtMostNone: (counter) => counter.n <= 0`,
-        ),
-        "unread/other.ts": `// @ts-nocheck
-export const canAdd = () => false;
-export const other = true;
-`,
-      });
-      const report = yield* check("Unread.model.ts", { proofs: true });
-      expect(JSON.stringify(report.unread)).toContain("canAdd of unread, which is not declared");
-      expect(standings(report)["Counter.AtMostNone"]).not.toBe("proved");
+      const read: Array<string> = [];
+      for (const [at, [way, text]] of Object.entries(ways).entries()) {
+        write({
+          [`node_modules/way${at}/package.json`]: JSON.stringify({
+            name: `way${at}`,
+            main: "index.js",
+            type: "module",
+          }),
+          [`node_modules/way${at}/index.js`]: `${text}\n`,
+          // Another file of the model gives something else under the name.
+          "other/other.ts":
+            "// @ts-nocheck\nexport const canAdd = () => false;\nexport const other = true;\n",
+          [`Way${at}.model.ts`]: counter(
+            `import { canAdd } from "way${at}";\nimport { other } from "./other/other.ts";`,
+            "canAdd(counter.n) && other",
+            "AtMostThree: (counter) => counter.n <= 3, AtMostTwo: (counter) => counter.n <= 2",
+          ),
+        });
+        const report = yield* check(`Way${at}.model.ts`, { proofs: true });
+        const stands = standings(report);
+        expect(stands["Counter.AtMostTwo"], way).not.toBe("proved");
+        if ((report.unread ?? []).length > 0) continue;
+        read.push(way);
+        // True of the code, and false of it: whether the first is proved is not what is held here.
+        expect(["proved", "checked"], way).toContain(stands["Counter.AtMostThree"]);
+        expect(stands["Counter.AtMostTwo"], way).toBe("broken");
+      }
+      expect(read).toEqual(expect.arrayContaining(Object.keys(ways).slice(0, 7)));
     }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
 );
 
-it.effect("an event made without a field its class fills in is not read as one without it", () =>
-  Effect.gen(function* () {
-    const file = "Filled.model.ts";
-    write({
-      [file]: counter(
-        'import { pipe } from "effect/Function";',
-        "counter.n < 4",
-        "NotTwo: (counter) => counter.n !== 2",
-      )
-        .replace(
-          'Domain.Event("Added", {})',
-          'Domain.Event("Added", { by: pipe(Schema.Int, Schema.withConstructorDefault(Effect.succeed(2))) })',
+// Each is something a schema can hold, by how code makes one: what the engine records is what
+// the code does, and a state holding it is one its schema allows.
+const values: Readonly<Record<string, readonly [schema: string, made: string]>> = {
+  BigDecimal: ["Schema.BigDecimal", 'BigDecimal.fromStringUnsafe("1.50")'],
+  Chunk: ["Schema.Chunk(Schema.Int)", "Chunk.make(2, 1)"],
+  DateTime: ["Schema.DateTimeUtc", "now"],
+  Duration: ["Schema.Duration", "Duration.minutes(2)"],
+  HashMap: ["Schema.HashMap(Schema.String, Schema.Int)", 'HashMap.make(["b", 2], ["a", 1])'],
+  HashSet: ["Schema.HashSet(Schema.String)", 'HashSet.make("b", "a")'],
+  Option: ["Schema.Option(Schema.DateTimeUtc)", "Option.some(now)"],
+  Rational: ["Schema.Rational", "Rational.makeUnsafe(1n, 3n)"],
+  Result: ["Schema.Result(Schema.Int, Schema.String)", 'Result.fail("no")'],
+  Zoned: ["Schema.DateTimeZoned", "DateTime.makeZonedUnsafe(now, { timeZone: 3_600_000 })"],
+  bigint: ["Schema.BigInt", "9007199254740993n"],
+  nested: [
+    "Schema.HashMap(Schema.String, Schema.Struct({ at: Schema.DateTimeUtc, of: Schema.Chunk(Schema.BigDecimal) }))",
+    'HashMap.make(["a", { at: now, of: Chunk.make(BigDecimal.fromStringUnsafe("1.5")) }])',
+  ],
+};
+
+it.effect(
+  "a value the library makes is the same one to the engine and to the code",
+  () =>
+    Effect.gen(function* () {
+      const modules = [
+        "BigDecimal",
+        "Chunk",
+        "DateTime",
+        "Duration",
+        "Effect",
+        "HashMap",
+        "HashSet",
+        "Option",
+        "Rational",
+        "Result",
+      ];
+      for (const [name, [schema, made]] of Object.entries(values)) {
+        const text = counter(
+          modules.map((module) => `import * as ${module} from "effect/${module}";`).join("\n"),
+          "counter.n < 2",
+          "AtMostTwo: (counter) => counter.n <= 2",
         )
-        .replace(
-          "counter) => ({ n: counter.n + 1 })",
-          "counter, { by }) => ({ n: counter.n + by })",
+          .replace('"Added", {}', `"Added", { value: ${schema} }`)
+          .replace("n: Schema.Int }", `n: Schema.Int, value: Schema.NullOr(${schema}) }`)
+          .replace("initial: { n: 0 }", "initial: { n: 0, value: null }")
+          .replace("Add: (counter) =>", "Add: (counter, _, { now }) =>")
+          .replace("new Added({})", `new Added({ value: ${made} })`)
+          .replace(
+            "(counter) => ({ n: counter.n + 1 })",
+            "(counter, { value }) => ({ n: counter.n + 1, value })",
+          );
+        write({ [`Value${name}.model.ts`]: text });
+        const report = yield* check(`Value${name}.model.ts`, { proofs: false });
+        expect(report.unread ?? [], name).toEqual([]);
+        expect(standings(report), name).toEqual({ "Counter.AtMostTwo": "checked" });
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+// Each is a way an event comes to be made without a field its schema fills in.
+const fills: Readonly<Record<string, readonly [schema: string, made: string]>> = {
+  "a value": ["by: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(2)))", "{}"],
+  "a value given as undefined": [
+    "by: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(2)))",
+    "{ by: undefined }",
+  ],
+  "one checked after": [
+    "by: Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(2))).check(Schema.isGreaterThan(0))",
+    "{}",
+  ],
+};
+
+it.effect(
+  "a class gives a field left out what its schema says, and one worked out each time is not read",
+  () =>
+    Effect.gen(function* () {
+      const model = (schema: string, made: string) =>
+        counter(
+          'import * as Effect from "effect/Effect";',
+          "counter.n < 4",
+          "NotTwo: (counter) => counter.n !== 2, Even: (counter) => counter.n % 2 === 0",
         )
-        .replace("// @ts-nocheck", '// @ts-nocheck\nimport * as Effect from "effect/Effect";'),
-    });
-    const report = yield* check(file, { proofs: true });
-    expect(standings(report)["Counter.NotTwo"]).not.toBe("proved");
-    expect(JSON.stringify(report.unread)).toContain("new Added without by");
-  }).pipe(Effect.provide(NodeServices.layer)),
+          .replace('"Added", {}', `"Added", { ${schema} }`)
+          .replace("new Added({})", `new Added(${made})`)
+          .replace(
+            "(counter) => ({ n: counter.n + 1 })",
+            "(counter, { by }) => ({ n: counter.n + by })",
+          );
+      for (const [at, [name, [schema, made]]] of Object.entries(fills).entries()) {
+        write({ [`Filled${at}.model.ts`]: model(schema, made) });
+        const report = yield* check(`Filled${at}.model.ts`, { proofs: true });
+        expect(report.unread ?? [], name).toEqual([]);
+        expect(standings(report)["Counter.NotTwo"], name).toBe("broken");
+        expect(standings(report)["Counter.Even"], name).not.toBe("broken");
+      }
+      write({
+        "Clocked.model.ts": model(
+          "by: Schema.Int.pipe(Schema.withConstructorDefault(Effect.sync(() => 2)))",
+          "{}",
+        ),
+      });
+      const clocked = yield* check("Clocked.model.ts", { proofs: true });
+      expect(standings(clocked)["Counter.NotTwo"]).not.toBe("proved");
+      expect((clocked.unread ?? []).length).toBeGreaterThan(0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
 );

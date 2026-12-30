@@ -135,6 +135,8 @@ pub struct Program {
     prelude: FxHashMap<Sym, Written>,
     /// What the schema of each event and command says one is made of, by its class.
     pub shapes: FxHashMap<Sym, Type>,
+    /// What each class's own schema is, read once: nothing where it is not read.
+    made_of: std::sync::OnceLock<FxHashMap<Sym, Arc<Described>>>,
 }
 
 /// A module of the library the prelude writes: its source and where it is among the files,
@@ -277,6 +279,7 @@ impl Program {
             unmade: FxHashMap::default(),
             prelude,
             shapes: FxHashMap::default(),
+            made_of: std::sync::OnceLock::new(),
         };
         // One thing of a module under a name of the file's own: `import { pipe } from "effect"`.
         for (local, of, member) in program.module.members.clone() {
@@ -3487,7 +3490,7 @@ impl Program {
 
     /// Something given to `make` as a part of what it makes, with what is left out of it.
     fn filled(&self, described: &Described, given: Value, line: u32) -> Res<Value> {
-        if !described.fills {
+        if nothing_left(described, &given) {
             return Ok(given);
         }
         if described.hides {
@@ -3571,6 +3574,21 @@ impl Program {
     /// `new Class(given)`, as the code writes it. An event or a command is held to its schema
     /// where it is made: one of anything else throws, and whatever was making it did nothing.
     fn held_to(&self, class: Sym, given: Option<&Value>, line: u32) -> Res<Value> {
+        let filled;
+        let given = match self.class_schema(class) {
+            Some(described) if described.fills => {
+                let none = Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: Vec::new(),
+                }));
+                let had = given.cloned().filter(|given| !matches!(given, Value::Undef));
+                let had = had.unwrap_or(none);
+                let made = self.made(&described, had.clone(), line)?;
+                filled = with_rest(made, &had);
+                Some(&filled)
+            }
+            _ => given,
+        };
         let made = self.make(class, given);
         // A field is given something that only stands for it while it is learned which values
         // to try: that is past what its schema allows, and is held to nothing.
@@ -3612,6 +3630,25 @@ impl Program {
             }
             _ => Ok(made),
         }
+    }
+
+    /// The schema an instance of a class is made by, where the code that writes it is read.
+    pub(crate) fn class_schema(&self, class: Sym) -> Option<Arc<Described>> {
+        let all = self.made_of.get_or_init(|| {
+            let classes = self.module.classes.iter();
+            classes
+                .filter_map(|(class, declared)| {
+                    let written = match declared.kind {
+                        Kind::Class | Kind::TaggedClass => declared.definition.as_ref(),
+                        _ => declared.schema.as_ref(),
+                    };
+                    let fields = self.eval(written?, &Env::default(), &mut None).ok()?;
+                    let described = self.made_of_parts("Struct", &[fields], Described::default());
+                    Some((*class, Arc::new(described)))
+                })
+                .collect()
+        });
+        all.get(&class).cloned()
     }
 
     /// The first field a class's schema says is there and that something made of it is without.
@@ -6282,6 +6319,45 @@ pub fn equal(left: &Value, right: &Value, same: Same) -> bool {
 }
 
 /// Whether a schema is read whole: no part of it is one nothing is asked of.
+/// Whether something has every field `make` would fill in, in every part of it, whatever kind
+/// of thing it is.
+fn nothing_left(described: &Described, given: &Value) -> bool {
+    if !described.fills {
+        return true;
+    }
+    if described.hides {
+        return false;
+    }
+    match given {
+        Value::Obj(obj) => {
+            let items = described.items.as_ref();
+            items.is_none_or(|of| obj.fields.iter().all(|(_, item)| nothing_left(of, item)))
+                && described.members.iter().all(|member| nothing_left(member, given))
+                && described.fields.iter().all(|(key, field)| match obj.get(*key) {
+                    None | Some(Value::Undef) => field.filled.is_none(),
+                    Some(held) => nothing_left(field, held),
+                })
+        }
+        Value::Arr(items) => match &described.items {
+            Some(of) => items.iter().all(|item| nothing_left(of, item)),
+            None => described.members.iter().all(|member| nothing_left(member, given)),
+        },
+        _ => true,
+    }
+}
+
+/// What `make` leaves of what it is given, with what else that held: a class keeps what its
+/// schema does not name until it is asked about it.
+fn with_rest(made: Value, given: &Value) -> Value {
+    let (Value::Obj(made), Value::Obj(given)) = (&made, given) else {
+        return made;
+    };
+    let mut fields = made.fields.clone();
+    let rest = given.fields.iter().filter(|(key, _)| made.get(*key).is_none());
+    fields.extend(rest.cloned());
+    Value::Obj(Arc::new(Obj { class: None, fields }))
+}
+
 fn whole(ty: &Type) -> bool {
     match ty {
         Type::Any => false,

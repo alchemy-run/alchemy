@@ -237,6 +237,13 @@ export const solve = Effect.fn(function* (
   } as const;
 });
 
+/**
+ * Whether any input takes this path. What stopped a run on one that none does is never met, and
+ * says nothing of the code: a schema's `make` is one, where its fields could not fail the schema.
+ */
+export const possible = (solver: Smt.Solver, run: Run) =>
+  solve(solver, run, "false").pipe(Effect.map((answer) => answer._tag !== "Unsat"));
+
 /** A value as text two values share only when they are the same data. */
 export const canon = (value: unknown): string => {
   if (typeof value === "bigint") return `${value}n`;

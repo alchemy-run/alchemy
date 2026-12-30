@@ -6,14 +6,23 @@
  * each side runs with its own library. Only the kinds both sides make the same way cross.
  */
 import * as BigDecimal from "effect/BigDecimal";
+import * as Chunk from "effect/Chunk";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as HashMap from "effect/HashMap";
+import * as HashSet from "effect/HashSet";
+import * as Predicate from "effect/Predicate";
 import * as Rational from "effect/Rational";
+import * as Trie from "effect/Trie";
 
 /** What makes each kind again, by module and function: a function is called with the arguments. */
 const library: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   BigDecimal: { make: BigDecimal.make },
   Rational: { makeUnsafe: Rational.makeUnsafe },
+  Chunk: { fromIterable: Chunk.fromIterable },
+  HashMap: { fromIterable: HashMap.fromIterable },
+  HashSet: { fromIterable: HashSet.fromIterable },
+  Trie: { fromIterable: Trie.fromIterable },
   DateTime: {
     makeUnsafe: DateTime.makeUnsafe,
     makeZonedUnsafe: DateTime.makeZonedUnsafe,
@@ -25,6 +34,33 @@ const library: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
     infinity: Duration.infinity,
     negativeInfinity: Duration.negativeInfinity,
   },
+};
+
+/** What the library makes that is what it holds, by its module. */
+const collections: ReadonlyArray<
+  readonly [module: string, is: (value: unknown) => value is Iterable<unknown>]
+> = [
+  ["Chunk", Chunk.isChunk],
+  ["HashMap", HashMap.isHashMap],
+  ["HashSet", HashSet.isHashSet],
+  ["Trie", (value): value is Trie.Trie<unknown> => Predicate.hasProperty(value, "~effect/Trie")],
+];
+
+/** An item of one, and what it holds: a pair is a list of two. */
+const toWireWhole = (value: unknown): unknown =>
+  Array.isArray(value) ? value.map(toWireWhole) : toWire(value);
+
+/** What a value holds, where it is what it holds, and whether that is in an order of its own. */
+export const itemsOf = (
+  value: unknown,
+): { readonly items: ReadonlyArray<unknown>; readonly ordered: boolean } | undefined => {
+  const found = collections.find(([, is]) => is(value));
+  return (
+    found && {
+      items: [...(value as Iterable<unknown>)],
+      ordered: found[0] !== "HashMap" && found[0] !== "HashSet",
+    }
+  );
 };
 
 const big = (value: bigint) => ({ $bigint: value.toString() });
@@ -54,6 +90,11 @@ export const toWire = (value: unknown): unknown => {
       case "NegativeInfinity":
         return { $library: ["Duration", "negativeInfinity"] };
     }
+  }
+  // What is what it holds is made again of that.
+  for (const [module, is] of collections) {
+    if (is(value))
+      return { $library: [module, "fromIterable"], args: [[...value].map(toWireWhole)] };
   }
   if (DateTime.isTimeZoneOffset(value)) {
     return { $library: ["DateTime", "zoneMakeOffset"], args: [value.offset] };

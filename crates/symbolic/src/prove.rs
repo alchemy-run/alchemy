@@ -2145,7 +2145,37 @@ impl<'m> Run<'m> {
     }
 
     /// `new Class(fields)`: the fields, with the tag its class gives it.
-    fn construct(&self, class: Sym, given: Option<S>) -> P<S> {
+    fn construct(&mut self, class: Sym, given: Option<S>) -> P<S> {
+        let given = match self.program.class_schema(class) {
+            Some(described) if described.fills => {
+                let had = match given {
+                    Some(S::Obj(had)) => had,
+                    Some(S::Val(Value::Obj(had))) => Arc::new(SObj {
+                        class: None,
+                        fields: (had.fields.iter())
+                            .map(|(key, value)| (*key, S::Val(value.clone())))
+                            .collect(),
+                    }),
+                    None | Some(S::Val(Value::Undef)) => Arc::new(SObj {
+                        class: None,
+                        fields: Vec::new(),
+                    }),
+                    Some(_) => return Err(gave_up()),
+                };
+                let had = Arc::new(SObj {
+                    class: None,
+                    fields: had.fields.clone(),
+                });
+                let S::Obj(made) = self.filled(&described, S::Obj(had.clone()))? else {
+                    return Err(gave_up());
+                };
+                let mut fields = made.fields.clone();
+                let rest = had.fields.iter().filter(|(key, _)| made.get(*key).is_none());
+                fields.extend(rest.cloned());
+                Some(S::Obj(Arc::new(SObj { class: None, fields })))
+            }
+            _ => given,
+        };
         let made = self.instance_of(class, given)?;
         // One without a field that has to be there is given it by its class, or throws.
         if let Some(Type::Struct { fields, .. }) = self.program.shapes.get(&class) {
@@ -2660,6 +2690,49 @@ impl<'m> Run<'m> {
         })
     }
 
+    /// Whether something has every field `make` would fill in, in every part of it, whatever
+    /// kind of thing it is.
+    fn nothing_left(&self, described: &Described, given: &S) -> bool {
+        if !described.fills {
+            return true;
+        }
+        if described.hides {
+            return false;
+        }
+        let held = |key: Sym| match given {
+            S::Obj(given) => given.get(key).cloned(),
+            S::Val(Value::Obj(given)) => given.get(key).cloned().map(S::Val),
+            _ => None,
+        };
+        match given {
+            S::Obj(_) | S::Val(Value::Obj(_)) => {
+                described.items.is_none()
+                    && described
+                        .members
+                        .iter()
+                        .all(|member| self.nothing_left(member, given))
+                    && described.fields.iter().all(|(key, field)| match held(*key) {
+                        None | Some(S::Val(Value::Undef)) => field.filled.is_none(),
+                        Some(held) => self.nothing_left(field, &held),
+                    })
+            }
+            S::Arr(items) => match &described.items {
+                Some(of) => items.iter().all(|item| self.nothing_left(of, item)),
+                None => false,
+            },
+            // What a schema let through has nothing left out of it: only what the code made has.
+            S::List(list) => {
+                list.items.is_empty()
+                    && (list.rests.iter()).all(|rest| self.typed.iter().any(|(name, _)| name == rest))
+            }
+            S::Val(
+                Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_) | Value::Big(_),
+            ) => true,
+            S::Str(_) | S::Num(..) | S::Bool(_) | S::Big(_) | S::Dec(..) => true,
+            _ => false,
+        }
+    }
+
     /// What `make` leaves of what it is given: the fields its schema declares, in that order,
     /// each left out given what its own schema gives it, in every part of it. A part it could
     /// fill something in and that is not known well enough to say what is not followed.
@@ -2667,7 +2740,7 @@ impl<'m> Run<'m> {
         if described.hides {
             return Err(gave_up());
         }
-        if !described.fills && described.fields.is_empty() {
+        if !described.fills && described.fields.is_empty() || self.nothing_left(described, &given) {
             return Ok(given);
         }
         let given = match given {
@@ -2683,17 +2756,9 @@ impl<'m> Run<'m> {
                 let items = items.iter().map(|item| self.filled(&of, item.clone()));
                 return Ok(S::Arr(Arc::new(items.collect::<P<_>>()?)));
             }
-            // What a schema let through has nothing left out of it: only what the code made has.
-            S::List(list) => {
-                let whole = list.items.is_empty()
-                    && (list.rests.iter()).all(|rest| self.typed.iter().any(|(name, _)| name == rest));
-                return if whole { Ok(S::List(list)) } else { Err(gave_up()) };
-            }
+            // One that is not known whole, and could hold something the code made.
+            S::List(_) => return Err(gave_up()),
             S::Val(Value::Arr(_)) => return Err(gave_up()),
-            // No object, and so nothing with a field to fill in.
-            given @ (S::Val(_) | S::Str(_) | S::Num(..) | S::Bool(_) | S::Big(_) | S::Dec(..)) => {
-                return Ok(given);
-            }
             _ => return Err(gave_up()),
         };
         if described.fields.is_empty() {

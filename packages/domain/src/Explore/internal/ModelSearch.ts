@@ -33,6 +33,7 @@ import * as Relations from "../../Prove/internal/Relations.ts";
 import * as Suggest from "../../Prove/internal/Suggest.ts";
 import * as Whole from "../../Prove/internal/Whole.ts";
 import type * as RewriteClass from "../../Rewrite.ts";
+import { STARTS } from "../../Story.ts";
 import type { Move } from "./Search.ts";
 import { lift, stateTags, tagOf } from "./Search.ts";
 
@@ -4009,6 +4010,10 @@ const searchWith = Effect.fn(function* (
               ]
             : [],
         );
+      // And it starts when a story does, so that nothing in it is about the clock.
+      const first = played.trail[0];
+      if (first !== undefined && first.after === undefined)
+        still.push(`(= ${Smt.symbol(`${first.label}now`)} ${STARTS})`);
       const named = [...run.declarations].flatMap(([name, declaration]) =>
         declaration.startsWith("(declare-const ") && declaration.endsWith(" String)")
           ? [`(> (str.len ${name}) 0)`]
