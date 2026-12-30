@@ -60,8 +60,8 @@ catalog:
   "@astrojs/starlight": "0.42.0"
   "@astrojs/starlight-tailwind": "^5.0.0"
   "@astrojs/underscore-redirects": "1.0.5"
-  "@better-auth/api-key": "^1.7.7"
-  "@better-auth/drizzle-adapter": "^1.7.5"
+  "@better-auth/api-key": "^1.7.16"
+  "@better-auth/drizzle-adapter": "^1.7.16"
   "@cloudflare/containers": "^0.3.7"
   "@cloudflare/puppeteer": "^1.4.0"
   "@cloudflare/unenv-preset": "^2.16.2"
@@ -173,14 +173,14 @@ catalog:
   "@vue/tsconfig": "^0.9.1"
   astro: "7.5.2"
   aws4fetch: "^1.0.20"
-  better-auth: "^1.7.5"
+  better-auth: "^1.7.16"
   capnp-es: "^0.0.17"
   capnweb: "^0.12.0"
   changelogen: "^0.6.2"
   chokidar: "^5.0.0"
   cookie: "^2.0.1"
   cuelume: "^0.2.4"
-  devalue: "5.8.1"
+  devalue: "5.9.3"
   diff: "^9.0.0"
   dotenv: "^17.4.2"
   drizzle-kit: "1.0.0-rc.5"
@@ -188,7 +188,7 @@ catalog:
   effect: "~4.2.2"
   esbuild: "^0.28.1"
   fflate: "^0.8.3"
-  fast-xml-parser: "^5.11.2"
+  fast-xml-parser: "^5.12.1"
   foldkit: "^0.170.0"
   heap-js: "^2.5.0"
   hono: "^4.13.27"
@@ -202,8 +202,8 @@ catalog:
   magic-string: "^0.30.21"
   mime: "^4.1.1"
   miniflare: "5.20261216.0"
-  mongodb: "^6.10.0"
-  mysql2: "^3.24.2"
+  mongodb: "^7.9.0"
+  mysql2: "^3.25.0"
   next: "16.5.2"
   nitro: "^3.0.261211-rc"
   nitropack: "2.14.0"
@@ -262,7 +262,7 @@ catalog:
   yaml: "^2.9.1"
   yauzl: "^3.4.0"
   z3-solver: "5.3.3"
-  zod: "4.5.4"
+  zod: "4.6.6"
 
 catalogs:
   # create-cloudflare's templates still install v1, which reads their
@@ -271,13 +271,17 @@ catalogs:
     "@cloudflare/vite-plugin": "^1.72.2"
   # Cloudflare's worker test plugin does not yet support Vitest 5.
   cloudflare-test-compat:
-    vitest: "^4.1.8"
+    vitest: "^4.1.12"
   # SvelteKit requires the TypeScript JavaScript compiler API.
   typescript-classic:
     typescript: "6.0.3"
   # Type-only peer of @alchemy.run/cloudflare and @alchemy.run/better-auth; types are additive, so any 5.x works.
   cloudflare-peer:
     "@cloudflare/workers-types": "^5.0.0"
+  # The optional mongodb peer of @alchemy.run/aws and @alchemy.run/railway: their
+  # code runs on either major, while the repository develops against the patched 7.
+  mongodb-peer:
+    mongodb: "^6.10.0 || ^7.0.0"
   # Compatibility ranges used by published optional peer dependencies.
   frontend-peer:
     "@opennextjs/cloudflare": ">=1.20.13"
@@ -320,11 +324,65 @@ overrides:
   "@opencode/core>drizzle-orm": 1.0.0-rc.5-169397b
   # Keep drizzle-orm's optional peer graph identical across workspace
   # packages so TypeScript sees one drizzle-orm identity.
-  mysql2: 3.24.5
-  zod: 4.5.4
-  # Old glob majors are deprecated; their dependents (archiver-utils,
-  # @node-minify/core) only use `sync`/`globSync`, which glob 13 keeps.
-  "glob@<11": ^13.0.6
+  mysql2: 3.25.0
+  zod: 4.6.6
+  # Old glob majors are deprecated, and 13 has an open advisory. Their dependents
+  # (archiver-utils, @node-minify/core, npm's own packages) use `sync`/`globSync` and
+  # `glob`, which glob 14 keeps.
+  "glob@<14.0.6": ^14.0.6
+  # Security fixes for transitive dependencies (Dependabot): each moves only the
+  # vulnerable versions, to the first patched release. Where that is a new major,
+  # the line above it says why the dependents still work.
+  "hono@<4.13.5": "^4.13.27"
+  "@hono/node-server@<1.19.15": ^1.19.20
+  "@hono/node-server@>=2 <2.1.6": ^2.1.6
+  "js-yaml@>=4 <4.3.2": ^4.3.3
+  "fast-uri@<3.1.6": ^3.1.9
+  "qs@<6.16.0": ^6.17.2
+  "valibot@<1.4.2": ^1.6.0
+  "lodash@<4.18.0": ^4.18.1
+  # toml 5 keeps the `parse` of toml 3, the one thing remark-mdx-frontmatter 5 uses.
+  "toml@<5.0.1": ^5.0.1
+  "@solidjs/start@2.0.0-alpha.2>h3": npm:h3@2.0.1-rc.18
+  "srvx@<0.11.13": ^0.11.13
+  # Reached only through get-uri's `ftp:` support (proxy agents).
+  "basic-ftp@<6.2.4": ^6.2.4
+  # Optional peers of better-auth's mongo adapter and an old alchemy; both accept 7.
+  "mongodb@<7.9.0": ^7.9.0
+  # tar 8 keeps the API of 7 (`extract`, `create`), which node-pre-gyp, node-gyp and pacote call.
+  "tar@>=7 <8.2.1": ^8.2.3
+  "node-forge@>=1 <1.5.0": ^1.5.0
+  # minimatch 11 keeps the API of 10, and the patched glob 14 already depends on it.
+  "minimatch@>=10 <11.0.25": ^11.0.25
+  "ua-parser-js@>=2 <2.0.11": ^2.0.11
+  "es-toolkit@>=1 <1.53.1": ^1.53.1
+  "postcss-selector-parser@>=6 <6.1.6": ^6.1.6
+  "postcss-selector-parser@>=7 <7.1.8": ^7.1.8
+  "better-auth@>=1 <1.7.16": ^1.7.16
+  "parse5@>=8 <8.1.1": ^8.1.1
+  "semver@>=6 <6.3.2": ^6.3.2
+  "semver@>=7 <7.8.6": ^7.8.6
+  "cross-spawn@>=7 <7.1.1": ^7.1.1
+  "fast-xml-parser@>=5 <5.12.1": ^5.12.1
+  "terser@>=5 <5.51.3": ^5.51.3
+  "ws@>=7 <7.5.14": ^7.5.14
+  "ws@>=8 <8.23.0": ^8.23.0
+  "undici@>=6 <6.29.1": ^6.29.1
+  "undici@>=7 <7.30.1": ^7.30.1
+  "@modelcontextprotocol/server@>=2 <2.3.0": ^2.3.0
+  "@modelcontextprotocol/sdk@>=1 <1.32.0": ^1.32.0
+  "@better-auth/kysely-adapter@>=1 <1.7.0": ^1.7.0
+  "@better-auth/drizzle-adapter@>=1 <1.7.7": ^1.7.7
+  "serialize-javascript@>=7 <7.1.3": ^7.1.3
+  "body-parser@>=2 <2.4.0": ^2.4.0
+  "ip-address@>=10 <10.7.4": ^10.7.4
+  "@modelcontextprotocol/client@>=2 <2.3.0": ^2.3.0
+  "devalue@>=5 <5.9.3": ^5.9.3
+  "shell-quote@>=1 <1.11.0": ^1.11.0
+  "proxy-addr@>=2 <2.0.8": ^2.0.8
+  "image-size@>=2 <2.0.3": ^2.0.3
+  "fflate@>=0.7.0 <0.7.5": ^0.7.5
+  "diff@>=5 <5.2.2": ^5.2.2
 
 patchedDependencies:
   "@astrojs/starlight@0.42.0": patches/@astrojs%2Fstarlight@0.42.0.patch

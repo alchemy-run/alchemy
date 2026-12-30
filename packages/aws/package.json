@@ -1380,7 +1380,7 @@
     "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
-    "mongodb": "catalog:",
+    "mongodb": "catalog:mongodb-peer",
     "pg": "catalog:"
   },
   "peerDependenciesMeta": {
