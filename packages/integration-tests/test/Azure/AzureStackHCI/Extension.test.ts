@@ -128,9 +128,7 @@ test.provider(
           },
         })
         .pipe(Effect.flip);
-      // ARM code `ResourceCreationValidateFailed` is matched client-wide to
-      // the (Datadog-named) DatadogMonitorCreationValidateFailed tag.
-      expect(error._tag).toEqual("DatadogMonitorCreationValidateFailed");
+      expect(error._tag).toEqual("ResourceCreationValidateFailed");
       expect(error.message).toContain("resource validation failed");
       const getError = yield* getExtension(
         group.resourceGroupName,

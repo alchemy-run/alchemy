@@ -1,4 +1,5 @@
 import type { AzureOpContext, AzureOpError } from "@distilled.cloud/azure";
+import type { NetworkOperationInProgress } from "@distilled.cloud/azure/network";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -60,7 +61,11 @@ export interface ArmObserved {
 
 type Op<A> = Effect.Effect<
   A,
-  AzureOpError | ProvisioningFailed | ProvisioningTimedOut | DeleteTimedOut,
+  | AzureOpError
+  | NetworkOperationInProgress
+  | ProvisioningFailed
+  | ProvisioningTimedOut
+  | DeleteTimedOut,
   AzureOpContext
 >;
 
