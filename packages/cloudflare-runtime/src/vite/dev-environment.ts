@@ -33,9 +33,11 @@ export class DistilledDevEnvironment extends vite.DevEnvironment {
     url.pathname = INIT_PATH;
     // The Worker ambient declaration hides Bun's headers overload when both
     // runtime type libraries are loaded by the consolidated package config.
-    const ws = new (WebSocket as unknown as {
-      new (url: string, options: { headers: Record<string, string> }): WebSocket;
-    })(url.toString(), {
+    const ws = new (
+      WebSocket as unknown as {
+        new (url: string, options: { headers: Record<string, string> }): WebSocket;
+      }
+    )(url.toString(), {
       headers: { [ENVIRONMENT_NAME_HEADER]: this.name },
     });
     await new Promise<void>((resolve, reject) => {

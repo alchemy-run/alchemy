@@ -484,14 +484,12 @@ export const ModelMonitorConfigProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           // Deletion is asynchronous: the status turns `Deleting` and the
           // configuration disappears when it completes.
-          yield* (
-            sagemaker
-              .deleteModelMonitorConfig({
-                ModelMonitorConfigNameOrArn: output.modelMonitorConfigName,
-              })
-              // ConflictException: a delete is already in flight.
-              .pipe(Effect.catchTag(["ResourceNotFound", "ConflictException"], () => Effect.void))
-          );
+          yield* sagemaker
+            .deleteModelMonitorConfig({
+              ModelMonitorConfigNameOrArn: output.modelMonitorConfigName,
+            })
+            // ConflictException: a delete is already in flight.
+            .pipe(Effect.catchTag(["ResourceNotFound", "ConflictException"], () => Effect.void));
           yield* waitForGone(output.modelMonitorConfigName);
         }),
       };

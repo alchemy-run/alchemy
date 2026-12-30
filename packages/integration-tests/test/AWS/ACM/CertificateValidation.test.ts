@@ -261,22 +261,20 @@ describe("domainCertificate through a non-Route 53 DNS host (live)", { tags }, (
           ttl: 60,
         });
 
-        const exit = yield* (
-          stack
-            .deploy(
-              Effect.gen(function* () {
-                const { certificateArn } = yield* domainCertificate(
-                  "Domain",
-                  { domainName },
-                  Cloudflare.DNS.Adapter({ zone: zoneName }),
-                );
-                return { certificateArn };
-              }),
-            )
-            // Validation polls ACM for ten minutes when it runs alongside the
-            // failed record instead of after it.
-            .pipe(Effect.timeout("3 minutes"), Effect.exit)
-        );
+        const exit = yield* stack
+          .deploy(
+            Effect.gen(function* () {
+              const { certificateArn } = yield* domainCertificate(
+                "Domain",
+                { domainName },
+                Cloudflare.DNS.Adapter({ zone: zoneName }),
+              );
+              return { certificateArn };
+            }),
+          )
+          // Validation polls ACM for ten minutes when it runs alongside the
+          // failed record instead of after it.
+          .pipe(Effect.timeout("3 minutes"), Effect.exit);
 
         yield* dns.deleteRecord({ zoneId, dnsRecordId: blocker.id });
         yield* stack.destroy();

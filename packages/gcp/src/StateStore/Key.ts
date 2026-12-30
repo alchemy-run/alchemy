@@ -139,35 +139,31 @@ export const ensureStateKey = Effect.fn("GCP.state.ensureKey")(function* (
   const ringName = stateKeyRingName(project, location);
   if ((yield* getKeyRing(ringName)) === undefined) {
     yield* Effect.logInfo(`GCP state store: creating Cloud KMS key ring ${ringName}`);
-    yield* (
-      kms
-        .createProjectsLocationsKeyRings({
-          parent: `projects/${project}/locations/${location}`,
-          keyRingId: STATE_KEY_RING_ID,
-        })
-        // Another first caller created it.
-        .pipe(Effect.catchTag("Conflict", () => Effect.void))
-    );
+    yield* kms
+      .createProjectsLocationsKeyRings({
+        parent: `projects/${project}/locations/${location}`,
+        keyRingId: STATE_KEY_RING_ID,
+      })
+      // Another first caller created it.
+      .pipe(Effect.catchTag("Conflict", () => Effect.void));
   }
 
   const keyName = createStateKeyName(project, location, name);
   let key = yield* getCryptoKey(keyName);
   if (key === undefined) {
     yield* Effect.logInfo(`GCP state store: creating Cloud KMS key ${keyName}`);
-    key = yield* (
-      kms
-        .createProjectsLocationsKeyRingsCryptoKeys({
-          parent: ringName,
-          cryptoKeyId: createStateKeyId(name),
-          purpose: "ENCRYPT_DECRYPT",
-          versionTemplate: {
-            algorithm: "GOOGLE_SYMMETRIC_ENCRYPTION",
-            protectionLevel: "SOFTWARE",
-          },
-        })
-        // Another first caller created it; use its key.
-        .pipe(Effect.catchTag("Conflict", () => getCryptoKey(keyName)))
-    );
+    key = yield* kms
+      .createProjectsLocationsKeyRingsCryptoKeys({
+        parent: ringName,
+        cryptoKeyId: createStateKeyId(name),
+        purpose: "ENCRYPT_DECRYPT",
+        versionTemplate: {
+          algorithm: "GOOGLE_SYMMETRIC_ENCRYPTION",
+          protectionLevel: "SOFTWARE",
+        },
+      })
+      // Another first caller created it; use its key.
+      .pipe(Effect.catchTag("Conflict", () => getCryptoKey(keyName)));
   }
   if (key?.primary?.state === "PENDING_GENERATION") {
     key = yield* getCryptoKey(keyName).pipe(
