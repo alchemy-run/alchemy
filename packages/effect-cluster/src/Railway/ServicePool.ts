@@ -12,7 +12,7 @@ export interface ServicePoolOptions extends PoolSettings {
   build?: {
     /**
      * npm packages to install in the runner image instead of bundling them.
-     * List names declared in the deployment directory's package.json to use
+     * List names declared in the package.json nearest the pool's classes to use
      * its lockfile, or give explicit versions, e.g. `{ sharp: "0.34.3" }`.
      * Applies to every entity in the pool, including external programs.
      * @default No packages installed

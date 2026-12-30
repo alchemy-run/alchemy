@@ -13,9 +13,10 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import {
   externalizeInstalled,
   normalizeInstallTargets,
-  resolveInstallTargets,
+  resolvePackageInstallIdentity,
   type PackageInstall,
 } from "alchemy/Bundle/InstalledPackages";
+import { findCwdForBundle } from "alchemy/Bundle/TempRoot";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
@@ -435,11 +436,20 @@ const bundleProgram = Effect.fn(function* (
       );
       const hashes = [runner.hash, dockerfile];
       if (installing) {
-        const cwd = yield* Effect.sync(() => process.cwd());
-        const dependencies = yield* resolveInstallTargets({ cwd, requested });
-        const manifest = `${JSON.stringify({ private: true, type: "module", dependencies }, null, 2)}\n`;
+        // Versions come from the package that declares the pool's classes, and
+        // the lockfile fingerprint redeploys on a lockfile-only change, as for
+        // every other host with `build.install`.
+        const entry = program ?? entities[0]?.module;
+        const cwd =
+          entry === undefined
+            ? yield* Effect.sync(() => process.cwd())
+            : yield* findCwdForBundle(
+                path.resolve(entry.startsWith("file:") ? fileURLToPath(entry) : entry),
+              );
+        const identity = yield* resolvePackageInstallIdentity({ cwd, requested });
+        const manifest = `${JSON.stringify({ private: true, type: "module", dependencies: identity.resolved }, null, 2)}\n`;
         yield* fs.writeFileString(path.join(dir, "package.json"), manifest);
-        hashes.push(manifest);
+        hashes.push(manifest, JSON.stringify(identity.lockfile ?? null));
       }
       yield* fs.writeFileString(path.join(dir, "Dockerfile"), dockerfile);
       const hash = yield* Effect.sync(() =>
