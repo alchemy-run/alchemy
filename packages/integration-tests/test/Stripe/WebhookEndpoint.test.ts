@@ -122,6 +122,42 @@ test.provider(
 );
 
 test.provider(
+  "replace a webhook endpoint when its API version changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (apiVersion: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* Stripe.WebhookEndpoint("VersionedWebhook", {
+              url: TEST_URL,
+              enabledEvents: ["charge.succeeded"],
+              apiVersion,
+            });
+          }),
+        );
+
+      const created = yield* deploy("2026-10-28.endive");
+      expect(created.apiVersion).toEqual("2026-10-28.endive");
+
+      const replaced = yield* deploy("2026-12-16.endive");
+      expect(replaced.id).not.toEqual(created.id);
+      expect(replaced.apiVersion).toEqual("2026-12-16.endive");
+      expectSecret(replaced.secret);
+      expect(yield* waitUntilGone(created.id)).toEqual("gone");
+
+      yield* stack.destroy();
+
+      expect(yield* waitUntilGone(replaced.id)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:stripe", "provider:stripe:webhookendpoint", "live"],
+    timeout: 120_000,
+  },
+);
+
+test.provider(
   "list enumerates the deployed webhook endpoint",
   (stack) =>
     Effect.gen(function* () {
