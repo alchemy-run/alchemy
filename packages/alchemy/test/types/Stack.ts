@@ -1,7 +1,13 @@
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Core from "@alchemy.run/test/Core";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
-import { Stack, type StackServices, type StackProps } from "@/Stack.ts";
+import type { PlatformError } from "effect/PlatformError";
+import type { ContributionFailure } from "@/Contributions.ts";
+import type { RpcProviderProxy } from "@/Local/RpcProviderProxy.ts";
+import { Stack, type StackEffect, type StackServices, type StackProps } from "@/Stack.ts";
+import type { Stage } from "@/Stage.ts";
 import type { State } from "@/State/State.ts";
 
 // Pins https://github.com/alchemy-run/alchemy/issues/1384: the Stack factory
@@ -94,3 +100,25 @@ type _InlineStageReturnsSelf = Expect<
 >;
 NamedStack.stage[anyStage];
 InlineStack.stage[anyStage];
+
+class CoreTestError extends Data.TaggedError("CoreTestError")<{}> {}
+
+declare const sidecar: Core.SidecarHandle;
+declare const coreOptions: Core.MakeOptions<never>;
+declare const needsProxy: Effect.Effect<void, CoreTestError, RpcProviderProxy | Stage>;
+const providedProxy = sidecar.provide(needsProxy);
+const coreFailed = Core.toEffect(Effect.fail(new CoreTestError()), coreOptions);
+const coreSucceeded = Core.toEffect(Effect.succeed("ok"), coreOptions);
+
+type _SidecarError = Expect<Equal<Effect.Error<typeof providedProxy>, CoreTestError>>;
+type _SidecarStripsProxy = Expect<Equal<Effect.Services<typeof providedProxy>, Stage>>;
+type _TestEffectDefaultErr = Expect<Equal<Effect.Error<Core.TestEffect<string>>, unknown>>;
+type _TestEffectReqSlot = Expect<
+  Equal<Core.TestEffect<void, Stage>, StackEffect<void, unknown, Stage>>
+>;
+type _ToEffectFailErr = Expect<
+  Equal<Effect.Error<typeof coreFailed>, CoreTestError | PlatformError | ContributionFailure>
+>;
+type _ToEffectSucceedErr = Expect<
+  Equal<Effect.Error<typeof coreSucceeded>, PlatformError | ContributionFailure>
+>;
