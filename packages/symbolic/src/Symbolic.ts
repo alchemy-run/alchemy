@@ -404,7 +404,7 @@ const ids = (object: object): number => {
 };
 
 /** Whether two schemas allow the same values: a field moved from one to the other fits without being read. */
-const alike = (a: SchemaAST.AST, b: SchemaAST.AST): boolean =>
+export const alike = (a: SchemaAST.AST, b: SchemaAST.AST): boolean =>
   a === b || signature(a) === signature(b);
 
 /** Whether a value of a schema is a choice the run makes: a member of a union, an `Option`, a `Result`. */

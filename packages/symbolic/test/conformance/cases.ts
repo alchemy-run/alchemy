@@ -5878,7 +5878,7 @@ const shapes: ReadonlyArray<Group> = [
     // What a schema's `make` gives what is left out, in every part a schema has.
     name: "Filled",
     opaque: ["partOf", "heldOf"],
-    input: `a: Small, items: Schema.Array(Part).check(Schema.isMaxLength(2)), maybe: Schema.optionalKey(Part), row: Row, loose: Loose, told: Told`,
+    input: `a: Small, items: Schema.Array(Part).check(Schema.isMaxLength(2)), maybe: Schema.optionalKey(Part), row: Row, loose: Loose, told: Told, many: Schema.Array(Row)`,
     prelude: [
       `export const Two = Schema.Int.pipe(Schema.withConstructorDefault(Effect.succeed(2)));`,
       `export const Part = Schema.Struct({ by: Two });`,
@@ -5928,15 +5928,15 @@ const shapes: ReadonlyArray<Group> = [
       `export const Checked = Schema.TaggedUnion({ Odd: { n: Schema.Int.check(Schema.makeFilter((n) => n % 2 !== 0)) }, Even: {} });`,
     ],
     pins: `[
-      { a: 0, items: [], row: {}, loose: { maybe: {} }, told: { kind: "a" } },
-      { a: 1, items: [{ by: 3 }], maybe: { by: 4 }, row: { maybe: { by: 6 } }, loose: { maybe: { by: 7 } }, told: { kind: "b" } },
-      { a: -2, items: [{ by: 0 }, { by: 5 }], row: {}, loose: {}, told: { kind: "b", n: 5 } },
+      { a: 0, items: [], row: {}, loose: { maybe: {} }, told: { kind: "a" }, many: [] },
+      { a: 1, items: [{ by: 3 }], maybe: { by: 4 }, row: { maybe: { by: 6 } }, loose: { maybe: { by: 7 } }, told: { kind: "b" }, many: [] },
+      { a: -2, items: [{ by: 0 }, { by: 5 }], row: {}, loose: {}, told: { kind: "b", n: 5 }, many: [] },
     ]`,
     differs: `command.a !== pin.a`,
     bind: (known) =>
       known
-        ? `const { a, items, maybe, row, loose, told } = pin;`
-        : `const { a, items, row, loose, told } = command; const maybe = command.maybe;`,
+        ? `const { a, items, maybe, row, loose, told, many } = pin;`
+        : `const { a, items, row, loose, told, many } = command; const maybe = command.maybe;`,
     chunk: 4,
     both: [
       `Part.make({})`,
@@ -5992,6 +5992,7 @@ const shapes: ReadonlyArray<Group> = [
       `Tolds.make({ held: told }).held.by`,
       `Spare.make({ held: [{}] })`,
       `Spare.make({ held: [{}, a] })`,
+      `Of20.make({ held: items })`,
       `Rows.make({ held: row })`,
       `Rows.make({ held: loose })`,
       `Loose.make({ maybe: loose.maybe })`,
@@ -6002,7 +6003,7 @@ const shapes: ReadonlyArray<Group> = [
       [`Late.make({})`, /leaves out by, which its schema works out each time/],
       [`Of19.make({ held: {} })`, /more than one/],
       [`Of17.make({ held: { b: a } })`, /an instance of a class/],
-      [`Of20.make({ held: items })`, /items are not known/],
+      [`Of20.make({ held: many })`, /items are not known/],
       [`Of21.make({ held: { x1: {} } })`, /keys are of a kind/],
       [`Of22.make({ held: hole() })`, /./],
       [`Classes.isAnyOf([2])(new One({ kind: 1, n: a }))`, /isAnyOf is called in a way/],

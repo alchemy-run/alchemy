@@ -2724,6 +2724,14 @@ export const makeUnsafe = (
     const fallback = ast.context?.constructorDefault;
     // What nothing is given to is what it was: a field an input holds is not looked at.
     if (fallback === undefined && !fills(ast)) return given;
+    // Nor is one that is all there by a schema that says the same, tags and all.
+    if (
+      fallback === undefined &&
+      given?._tag === "Pending" &&
+      Symbolic.alike(given.ast as SchemaAST.AST, ast) &&
+      !fills(ast, true)
+    )
+      return given;
     // One the input leaves out is left out here too, which is not to hold `undefined`.
     const held = given?._tag === "Pending" ? Symbolic.resolve(given, current.run) : given;
     if (fallback === undefined) return held && (yield* filled(held, ast, site));
@@ -2789,7 +2797,7 @@ export const makeUnsafe = (
         if (
           given._tag === "List" &&
           kind.elements.length === 0 &&
-          (given.ast as SchemaAST.Arrays).rest[0] === kind.rest[0] &&
+          Symbolic.alike((given.ast as SchemaAST.Arrays).rest[0]!, kind.rest[0]!) &&
           !fills(kind, true)
         )
           return given;
