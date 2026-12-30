@@ -2446,6 +2446,8 @@ const collections: ReadonlyArray<Group> = [
       plain(`Chunk.empty()`),
       `Chunk.every(chunk, (n) => n > a)`,
       `Chunk.some(chunk, (n) => n > a)`,
+      // Unlike the array's own methods, these hand their function no array.
+      `[Chunk.toArray(Chunk.map(chunk, (...given) => given.length)), Chunk.some(chunk, (...given) => given.length > 2), Chunk.every(chunk, (...given) => given.length < 3)]`,
       plain(`Chunk.filter(chunk, (n) => n > a)`),
       plain(`Chunk.filterMap(chunk, halved)`),
       `Chunk.findFirst(chunk, (n) => n > a)`,
@@ -2522,6 +2524,9 @@ const collections: ReadonlyArray<Group> = [
       listed(`Iterable.makeBy((i) => i * a, { length: 2 })`),
       listed(`Iterable.makeBy((i) => i + a, { length: 0 })`),
       listed(`Iterable.map(items, (n, i) => n + i)`),
+      // Unlike the array's own methods, these hand their function no array.
+      listed(`Iterable.map(items, (...given) => given.length)`),
+      `Iterable.some(items, (...given) => given.length > 2)`,
       listed(`Iterable.of(a)`),
       listed(`Iterable.range(1, 3)`),
       `Iterable.reduce(items, a, (total, n) => total - n)`,

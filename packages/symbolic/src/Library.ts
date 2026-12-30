@@ -2504,6 +2504,12 @@ export const make = (host: Host) => {
     if (CHUNK.has(name)) models[`effect/Chunk:${name}`] = model;
     if (ITERABLE.has(name)) models[`effect/Iterable:${name}`] = model;
   }
+  // Theirs are not the array's own methods, as `Array.map`, `some` and `every` are: no array is handed on.
+  models["effect/Chunk:map"] = method("map");
+  models["effect/Chunk:some"] = method("some");
+  models["effect/Chunk:every"] = method("every");
+  models["effect/Iterable:map"] = method("map");
+  models["effect/Iterable:some"] = method("some");
   // `Iterable.makeBy(f, { length })` takes the function first, and gives as many items as it is told to.
   models["effect/Iterable:makeBy"] = ([f, options], site) => {
     const length = options?._tag === "Obj" ? options.fields.length : undefined;
