@@ -39,7 +39,7 @@ import { stageRustProgram } from "./RustProgram.ts";
  * The RivetKit release `@alchemy.run/rivet` depends on: what node images
  * install when no `rivetkit` resolves from the program or from this package.
  */
-export const RIVETKIT_VERSION = "3.1.1";
+export const RIVETKIT_VERSION = "3.1.7";
 
 /** The version of the `rivetkit` that resolves from `from`, a file or `file:` URL. */
 const resolvedRivetKit = (from: string) =>
