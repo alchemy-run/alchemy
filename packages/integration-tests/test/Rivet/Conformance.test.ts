@@ -473,7 +473,7 @@ describe.skipIf(!!process.env.FAST)(
       );
     });
 
-    describe("an alarm whose storage fails", () => {
+    describe("an alarm or a call the engine refuses the storage of", () => {
       interface AlarmState {
         runs: number;
         done: number;
@@ -512,6 +512,30 @@ describe.skipIf(!!process.env.FAST)(
           expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
         }),
         { timeout: 120_000 },
+      );
+
+      test(
+        "it runs once the instance can be constructed, when that fails as it fires",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "fail-construction?times=2&alarm");
+          // Not called meanwhile: only the alarm constructs it.
+          yield* Effect.sleep("15 seconds");
+          expect(yield* finished(name)).toMatchObject({ runs: 1, done: 1, alarm: null });
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
+        "a call after one whose instance failed to construct constructs it again",
+        Effect.gen(function* () {
+          const name = crypto.randomUUID();
+          yield* step(name, "fail-construction?times=1");
+          yield* Effect.sleep("3 seconds");
+          expect(yield* Effect.exit(step(name, "state"))).toMatchObject({ _tag: "Failure" });
+          expect(yield* step<AlarmState>(name, "state")).toMatchObject({ runs: 0, alarm: null });
+        }),
+        { timeout: 60_000 },
       );
 
       test(

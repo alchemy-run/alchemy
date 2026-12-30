@@ -5,7 +5,8 @@
  * every run after, and `armHeld`'s comes due while a transaction keeps it
  * from being claimed. `armRefused`'s comes due while the storage refuses
  * RivetKit's schedule writes, as an overloaded engine does, and `loseAlarm`
- * leaves an overdue alarm that nothing will fire. `writeUntilStopped` keeps
+ * leaves an overdue alarm that nothing will fire. `failConstruction` makes
+ * its next constructions fail. `writeUntilStopped` keeps
  * writing until its storage fails.
  */
 import * as Rivet from "@alchemy.run/rivet";
@@ -15,12 +16,21 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { Abandoned } from "./cluster.ts";
 
+/** How many more times each instance's constructor fails on this node. */
+const failures = new Map<string, number>();
+
 export default class AbandonedAlarm extends Rivet.DurableObject<AbandonedAlarm>()(
   "AbandonedAlarm",
   { main: import.meta.url },
   Effect.gen(function* () {
     return Effect.gen(function* () {
       const state = yield* Rivet.DurableObjectState;
+      // As when the engine refuses the first statement a constructor runs.
+      const left = failures.get(state.id.name) ?? 0;
+      if (left > 0) {
+        failures.set(state.id.name, left - 1);
+        return yield* Effect.die(new Error("construction refused"));
+      }
       const read = (key: string) =>
         Effect.map(state.storage.get<number>(key), (value) => value ?? 0);
       const bump = (key: string) =>
@@ -81,6 +91,16 @@ export default class AbandonedAlarm extends Rivet.DurableObject<AbandonedAlarm>(
               yield* set;
               yield* refuse;
             }
+          }),
+        // Sleep, and fail to construct the next `times` times: with an alarm
+        // due by then, that is what wakes it.
+        failConstruction: (times: number, alarm: boolean) =>
+          Effect.gen(function* () {
+            if (alarm) {
+              yield* state.storage.setAlarm((yield* Effect.sync(() => Date.now())) + 5_000);
+            }
+            failures.set(state.id.name, times);
+            yield* state.sleep();
           }),
         // An alarm two minutes overdue whose schedule is gone.
         loseAlarm: () =>

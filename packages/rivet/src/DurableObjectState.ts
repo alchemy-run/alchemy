@@ -256,13 +256,13 @@ const WAKE_RETRY_LIMIT = 5_000;
  *
  * @internal
  */
-export const untilStored = <A, R>(activation: Activation, effect: Effect.Effect<A, never, R>) =>
+export const untilStored = <A, R>(stopping: AbortSignal, effect: Effect.Effect<A, never, R>) =>
   Effect.gen(function* () {
     let wait = WAKE_RETRY_DELAY;
     while (true) {
       const exit = yield* Effect.exit(effect);
       if (Exit.isSuccess(exit)) return exit.value;
-      if (activation.stopping.aborted || Cause.hasInterruptsOnly(exit.cause)) {
+      if (stopping.aborted || Cause.hasInterruptsOnly(exit.cause)) {
         return yield* Effect.failCause(exit.cause);
       }
       yield* Effect.sleep(wait);
@@ -285,7 +285,7 @@ const scheduleRecorded = Effect.fnUntraced(function* (
 ) {
   const inBackground = Effect.flatMap(Effect.context<never>(), (context) =>
     Effect.sync(() => {
-      const work = untilStored(activation, schedule).pipe(
+      const work = untilStored(activation.stopping, schedule).pipe(
         Effect.catchCause((cause) =>
           Effect.logError("Durable Object wake could not be scheduled", cause),
         ),
@@ -900,7 +900,7 @@ export const runFiredAlarm = (
 ) =>
   Effect.suspend(() => {
     if (activation.alarms.has(token)) {
-      return untilStored(activation, renewAlarmLease(c, activation, token));
+      return untilStored(activation.stopping, renewAlarmLease(c, activation, token));
     }
     activation.alarms.add(token);
     return Effect.ensuring(
@@ -916,7 +916,7 @@ const claimAndRunAlarm = (
   handler: Effect.Effect<void, unknown> | undefined,
 ) =>
   Effect.gen(function* () {
-    const fired = yield* untilStored(activation, claimFiredAlarm(c, activation, token));
+    const fired = yield* untilStored(activation.stopping, claimFiredAlarm(c, activation, token));
     if (fired === undefined) return;
     const exit = yield* Effect.exit(handler ?? Effect.void);
     const retries = fired.retries ?? 0;
@@ -958,7 +958,7 @@ const claimAndRunAlarm = (
         }
       }),
     );
-    yield* untilStored(activation, settle);
+    yield* untilStored(activation.stopping, settle);
   });
 
 /**
@@ -973,7 +973,7 @@ export const rescueWakes = (c: ActorContextLike, activation: Activation) =>
   Effect.gen(function* () {
     yield* Effect.sleep(RESCUE_AFTER);
     if (activation.stopping.aborted) return;
-    yield* untilStored(activation, gateStorage(rescueOrphans(c, activation)));
+    yield* untilStored(activation.stopping, gateStorage(rescueOrphans(c, activation)));
   });
 
 const rescueOrphans = Effect.fnUntraced(function* (c: ActorContextLike, activation: Activation) {
