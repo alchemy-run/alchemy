@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Request from "effect/Request";
 import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
 import * as Brands from "./Brands.ts";
 import * as Compare from "./Compare.ts";
 import { numeric, promote } from "./Compare.ts";
@@ -2617,11 +2618,10 @@ export const make = (host: Host) => {
     union: { readonly tag: string; readonly cases: Readonly<Record<string, unknown>> },
     tag: string,
   ): V => {
-    const ast = Symbolic.typeOf(union.cases[tag]);
-    const type =
-      ast?._tag === "Objects"
-        ? ast.propertySignatures.find(({ name }) => name === union.tag)?.type
-        : undefined;
+    const made = Symbolic.typeOf(union.cases[tag])!;
+    // A class's fields are those of the struct it is made of. Every case is one or the other.
+    const ast = (made._tag === "Declaration" ? made.typeParameters[0]! : made) as SchemaAST.Objects;
+    const type = ast.propertySignatures.find(({ name }) => name === union.tag)?.type;
     return type?._tag === "Literal" && typeof type.literal === "number"
       ? Value.num(type.literal)
       : Value.str(tag);
