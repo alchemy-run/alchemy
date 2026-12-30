@@ -10,6 +10,13 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
+import {
+  externalizeInstalled,
+  normalizeInstallTargets,
+  resolvePackageInstallPlan,
+  type PackageInstall,
+} from "alchemy/Bundle/InstalledPackages";
+import { findCwdForBundle } from "alchemy/Bundle/TempRoot";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
@@ -144,14 +151,20 @@ export interface PoolGateway {
 const output = <T>(value: Input<T>): Output.Output<T> =>
   (Output.isOutput(value) ? value : Output.literal(value)) as Output.Output<T>;
 
-/** The Dockerfile every host builds the runner image from. */
-export const RUNNER_DOCKERFILE = `FROM node:26-slim
+const installPackages = `COPY package.json /app/package.json
+RUN npm install --omit=dev --no-fund --no-audit
+`;
+
+const runnerDockerfile = (install: boolean) => `FROM node:26-slim
 WORKDIR /app
-COPY *.mjs /app/
+${install ? installPackages : ""}COPY *.mjs /app/
 ENV NODE_ENV=production
 EXPOSE ${RUNNER_PORT} ${GATEWAY_PORT}
 ENTRYPOINT ["node", "/app/runner.mjs"]
 `;
+
+/** The Dockerfile every host builds the runner image from by default. */
+export const RUNNER_DOCKERFILE = runnerDockerfile(false);
 
 /**
  * A pool Layer: `network` narrows the database's network to the one this
@@ -180,6 +193,8 @@ export const makePoolLayer = <
   readonly nameLength?: number;
   /** The runner image's Dockerfile, when the host needs more than {@link RUNNER_DOCKERFILE}. */
   readonly dockerfile?: string;
+  /** Packages the runner image installs beside the bundle. */
+  readonly install?: PackageInstall;
   /**
    * Leave the runners' {@link RunnerSecrets} out of `environment`: the host
    * deploys them from `secrets` instead.
@@ -288,11 +303,7 @@ export const makePoolLayer = <
             network,
             pool,
             name,
-            program: yield* bundleProgram(
-              options.id,
-              pool,
-              options.dockerfile ?? RUNNER_DOCKERFILE,
-            ),
+            program: yield* bundleProgram(options.id, pool, options.dockerfile, options.install),
             environment: Output.all(values, credentials, database.shardGroups.groups).pipe(
               Output.map(([env, auth, allGroups]) => ({
                 ...env.plain,
@@ -354,12 +365,15 @@ export const makePoolLayer = <
 const PROGRAM = "virtual:cluster-program";
 
 /** Resolve {@link PROGRAM} to the external program's bundled source, as a string. */
-const programPlugin = (source: string | undefined) => [
+const programPlugin = (source: string | undefined, installing: boolean) => [
   {
     name: "cluster-program",
     resolveId: (id: string) => (id === PROGRAM ? `\0${PROGRAM}` : null),
     load: (id: string) =>
-      id === `\0${PROGRAM}` ? `export default ${JSON.stringify(source ?? "")};` : null,
+      id === `\0${PROGRAM}`
+        ? `export const directory = ${installing ? "import.meta.dirname" : "undefined"};
+           export default ${JSON.stringify(source ?? "")};`
+        : null,
   },
 ];
 
@@ -373,12 +387,21 @@ const runnerEntry = (name: "runner" | "external-runner") =>
  * Bundle the runner program and its Dockerfile into a directory of their
  * own, once the pool knows its classes, and resolve to the directory.
  */
-const bundleProgram = Effect.fn(function* (id: string, pool: Pool, dockerfile: string) {
+const bundleProgram = Effect.fn(function* (
+  id: string,
+  pool: Pool,
+  customDockerfile?: string,
+  install?: PackageInstall,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const dir = path.resolve(yield* dotAlchemyDirectory, "cluster", yield* stackDnsLabel(id));
   return Output.mapEffect((entities: PoolEntity[]) =>
     Effect.gen(function* () {
+      const requested = yield* normalizeInstallTargets(install);
+      const installing = Object.keys(requested).length > 0;
+      const external = installing ? externalizeInstalled(requested, undefined) : undefined;
+      const dockerfile = customDockerfile ?? runnerDockerfile(installing);
       yield* fs.remove(dir, { recursive: true, force: true });
       yield* fs.makeDirectory(dir, { recursive: true });
       // An external program is bundled on its own and embedded in the
@@ -392,6 +415,7 @@ const bundleProgram = Effect.fn(function* (id: string, pool: Pool, dockerfile: s
         yield* Bundle.build(
           {
             input: path.resolve(program),
+            external,
             platform: "node",
             resolve: { conditionNames: [...Bundle.NODE_CONDITION_NAMES] },
           },
@@ -403,13 +427,40 @@ const bundleProgram = Effect.fn(function* (id: string, pool: Pool, dockerfile: s
       const runner = yield* Bundle.build(
         {
           input: runnerEntry(program === undefined ? "runner" : "external-runner"),
+          external,
           platform: "node",
           resolve: { conditionNames: [...Bundle.NODE_CONDITION_NAMES] },
-          plugins: [...entitiesPlugin(entities), ...programPlugin(programSource)],
+          plugins: [...entitiesPlugin(entities), ...programPlugin(programSource, installing)],
         },
         { dir, format: "esm", entryFileNames: "runner.mjs", codeSplitting: false },
       );
       const hashes = [runner.hash, dockerfile];
+      if (installing) {
+        // Versions come from the package of the external program, or of the
+        // pool's first class. Overrides pin nested dependencies to the lockfile,
+        // so a lockfile change that reaches the runners changes this manifest,
+        // which the host hashes with the rest of the build context.
+        const entry = program ?? entities[0]?.module;
+        const cwd =
+          entry === undefined
+            ? yield* Effect.sync(() => process.cwd())
+            : yield* findCwdForBundle(
+                path.resolve(entry.startsWith("file:") ? fileURLToPath(entry) : entry),
+              );
+        const plan = yield* resolvePackageInstallPlan({ cwd, requested });
+        const manifest = `${JSON.stringify(
+          {
+            private: true,
+            type: "module",
+            dependencies: plan.resolved,
+            ...(Object.keys(plan.overrides).length === 0 ? {} : { overrides: plan.overrides }),
+          },
+          null,
+          2,
+        )}\n`;
+        yield* fs.writeFileString(path.join(dir, "package.json"), manifest);
+        hashes.push(manifest);
+      }
       yield* fs.writeFileString(path.join(dir, "Dockerfile"), dockerfile);
       const hash = yield* Effect.sync(() =>
         createHash("sha256").update(hashes.join("\n")).digest("hex").slice(0, 16),

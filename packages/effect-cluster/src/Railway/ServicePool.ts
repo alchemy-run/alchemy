@@ -1,4 +1,5 @@
 import * as Railway from "@alchemy.run/railway";
+import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import { GATEWAY_PORT } from "../internal/Gateway.ts";
@@ -7,6 +8,20 @@ import { makePoolLayer, type PoolSettings } from "../internal/PoolHost.ts";
 export { RUNNER_DOCKERFILE } from "../internal/PoolHost.ts";
 
 export interface ServicePoolOptions extends PoolSettings {
+  /** How to build the runner image. */
+  build?: {
+    /**
+     * npm packages to install in the runner image instead of bundling them.
+     * List names declared in the package.json nearest the external program,
+     * or the pool's first class, to use its lockfile, or give explicit
+     * versions, e.g. `{ sharp: "0.34.3" }`. Applies to every entity in the
+     * pool, including external programs. List `effect` too when an installed
+     * package depends on it (`@effect/sql-pg`), so the runner and the package
+     * share one copy.
+     * @default No packages installed
+     */
+    install?: PackageInstall;
+  };
   /**
    * Number of runners: replicas of the pool's Railway Service.
    * @default 2
@@ -36,11 +51,12 @@ export interface ServicePoolOptions extends PoolSettings {
    */
   drainingSeconds?: number;
   /**
-   * The runner image's Dockerfile, for runners that need more than Node,
-   * such as a package a class loads from disk at runtime (a WebAssembly
-   * file, a worker script) that the bundle can't carry. It must copy `*.mjs`
-   * into `/app` and run `/app/runner.mjs`: extend {@link RUNNER_DOCKERFILE}.
-   * @default RUNNER_DOCKERFILE
+   * A custom Dockerfile for runners that need system packages. Copy `*.mjs`
+   * into `/app` and run `/app/runner.mjs`. With `build.install`, copy the
+   * generated `package.json` into `/app` and run `npm install --omit=dev`.
+   * An external program then needs write access to `/app` to unpack its
+   * entry point where Node can resolve `/app/node_modules`.
+   * @default RUNNER_DOCKERFILE with an npm install step when build.install is set
    */
   dockerfile?: string;
 }
@@ -81,14 +97,18 @@ export interface ServicePoolOptions extends PoolSettings {
  * }).pipe(Layer.provide(Database));
  * ```
  *
- * **Example:** Runners with a package installed beside the bundle
+ * ### Installing runtime dependencies
+ * **Example:** Keep Pi's QuickJS worker and WebAssembly file beside the bundle
  * ```typescript
  * export const Default = ClusterRailway.ServicePool("Default", {
- *   // The package loads its .wasm from disk, which the bundle can't carry.
- *   dockerfile: ClusterRailway.RUNNER_DOCKERFILE.replace(
- *     "WORKDIR /app\n",
- *     "WORKDIR /app\nRUN npm install --omit=dev --no-package-lock quickjs-wasi\n",
- *   ),
+ *   build: { install: ["@earendil-works/pi-codemode"] },
+ * }).pipe(Layer.provide(Database));
+ * ```
+ *
+ * **Example:** Pin a package declared in a different workspace
+ * ```typescript
+ * export const Default = ClusterRailway.ServicePool("Default", {
+ *   build: { install: { "@earendil-works/pi-codemode": "1.10.0" } },
  * }).pipe(Layer.provide(Database));
  * ```
  *
@@ -108,6 +128,7 @@ export const ServicePool = (id: string, options: ServicePoolOptions = {}) =>
     label: "ClusterRailway.ServicePool",
     id,
     settings: options,
+    install: options.build?.install,
     expected: "a Railway project (ClusterRailway.Database)",
     ...(options.dockerfile === undefined ? {} : { dockerfile: options.dockerfile }),
     // The gateway's subdomain: Railway clips names to 32 characters.
