@@ -1,7 +1,16 @@
 import { makePostgresState } from "@alchemy.run/sql/PostgresState";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { ReadOnlyStateAccess, StateStoreError, type StateService } from "alchemy/State/State";
+import * as Output from "alchemy/Output";
+import { Stage } from "alchemy/Stage";
+import type { CreatedResourceState } from "alchemy/State/ResourceState";
+import {
+  isResourceState,
+  ReadOnlyStateAccess,
+  State,
+  StateStoreError,
+  type StateService,
+} from "alchemy/State/State";
 import { StateEncryption, type StateEncryptionService } from "alchemy/State/StateEncryption";
 import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import * as Cause from "effect/Cause";
@@ -77,12 +86,20 @@ const selectOnlyRole = Effect.gen(function* () {
   return url.toString();
 }).pipe(Effect.provide(PgClient.layer({ url: Redacted.make(liveUrl!) })));
 
-const sampleState = {
+const sampleState: CreatedResourceState = {
   kind: "resource",
   status: "created",
+  resourceType: "Test.Database",
+  namespace: undefined,
+  fqn: request.fqn,
   logicalId: "db",
-  output: { password: Redacted.make("s3cret") },
-} as never;
+  instanceId: "db-1",
+  providerVersion: 1,
+  downstream: [],
+  bindings: [],
+  props: {},
+  attr: { password: Redacted.make("s3cret") },
+};
 
 describe.skipIf(!runLive)("Postgres state store against real Postgres", { tags: ["local"] }, () => {
   it.effect("round-trips resource state through a real database", () =>
@@ -94,11 +111,11 @@ describe.skipIf(!runLive)("Postgres state store against real Postgres", { tags: 
         expect(yield* store.get(request)).toBeUndefined();
 
         yield* store.set({ ...request, value: sampleState });
-        const revived = (yield* store.get(request)) as {
-          output: { password: Redacted.Redacted<string> };
-        };
-        expect(Redacted.isRedacted(revived.output.password)).toBe(true);
-        expect(Redacted.value(revived.output.password)).toBe("s3cret");
+        const revived = yield* store.get(request);
+        if (!isResourceState(revived)) return yield* Effect.die("expected resource state");
+        const password = revived.attr?.password;
+        if (!Redacted.isRedacted(password)) return yield* Effect.die("expected redacted password");
+        expect(Redacted.value(password)).toBe("s3cret");
 
         yield* store.delete(request);
         expect(yield* store.get(request)).toBeUndefined();
@@ -119,6 +136,72 @@ describe.skipIf(!runLive)("Postgres state store against real Postgres", { tags: 
         expect(error).toBeInstanceOf(StateStoreError);
         expect(error.message).toContain("holds the Postgres state lock");
 
+        yield* holder.deleteStack({ stack });
+      }),
+    ),
+  );
+
+  it.effect("a stack reference reads the last output while its stage is deploying", () =>
+    withLiveStore((holder) =>
+      Effect.gen(function* () {
+        const value = { url: "https://example.com" };
+        yield* holder.setOutput({ ...request, value });
+        const ref = yield* Output.stackRef<typeof value>(stack, { stage: request.stage });
+        yield* withLiveStore((reader) =>
+          Effect.gen(function* () {
+            const output = yield* Output.evaluate(ref, {}).pipe(
+              Effect.provideService(State, Effect.succeed(reader)),
+              Effect.provideService(Stage, "preview"),
+            );
+            expect(output).toEqual(value);
+            const error = yield* reader.setOutput({ ...request, value }).pipe(Effect.flip);
+            expect(error.message).toContain("holds the Postgres state lock");
+          }),
+        );
+        yield* holder.deleteStack({ stack });
+      }),
+    ),
+  );
+
+  it.effect("reading snapshots first leaves the referenced stage free to deploy", () =>
+    withLiveStore((reader) =>
+      Effect.gen(function* () {
+        yield* withLiveStore((seed) =>
+          Effect.gen(function* () {
+            yield* seed.set({ ...request, value: sampleState });
+            yield* seed.setOutput({ ...request, value: "before" });
+          }),
+        );
+        const snapshot = { ...request, snapshot: true };
+        expect(yield* reader.getOutput(request)).toBe("before");
+        expect(yield* reader.get(snapshot)).toEqual(sampleState);
+        yield* withLiveStore((deploy) =>
+          Effect.gen(function* () {
+            yield* deploy.setOutput({ ...request, value: "after" });
+            expect(yield* reader.getOutput(request)).toBe("after");
+            yield* deploy.deleteStack({ stack });
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect("a resource snapshot reads a locked stage without re-encrypting its row", () =>
+    withLiveStore((holder) =>
+      Effect.gen(function* () {
+        yield* holder.set({ ...request, value: sampleState });
+        const snapshot = { ...request, snapshot: true };
+        yield* withLiveStore((reader) =>
+          Effect.gen(function* () {
+            expect(yield* reader.get(snapshot)).toEqual(sampleState);
+            const listError = yield* reader.list(snapshot).pipe(Effect.flip);
+            expect(listError.message).toContain("holds the Postgres state lock");
+            const error = yield* reader.get(request).pipe(Effect.flip);
+            expect(error.message).toContain("holds the Postgres state lock");
+          }),
+        ).pipe(Effect.provide(Layer.succeed(StateEncryption, testEncryption)));
+        // The holder has no key and could no longer read a sealed row.
+        expect(yield* holder.get(request)).toEqual(sampleState);
         yield* holder.deleteStack({ stack });
       }),
     ),
@@ -211,13 +294,19 @@ describe.skipIf(!runLive)("Postgres state store against real Postgres", { tags: 
         yield* store.deleteStack({ stack });
         yield* store.set({
           ...request,
-          value: { ...(sampleState as object), status: "replaced" } as never,
+          value: {
+            ...sampleState,
+            instanceId: "db-2",
+            status: "replaced",
+            old: sampleState,
+            deleteFirst: false,
+          },
         });
-        const replaced = (yield* store.getReplacedResources(request)) as unknown as ReadonlyArray<{
-          output: { password: Redacted.Redacted<string> };
-        }>;
+        const replaced = yield* store.getReplacedResources(request);
         expect(replaced.length).toBe(1);
-        expect(Redacted.value(replaced[0]!.output.password)).toBe("s3cret");
+        const password = replaced[0]?.attr.password;
+        if (!Redacted.isRedacted(password)) return yield* Effect.die("expected redacted password");
+        expect(Redacted.value(password)).toBe("s3cret");
         yield* store.deleteStack({ stack });
       }),
     ).pipe(Effect.provide(Layer.succeed(StateEncryption, testEncryption))),

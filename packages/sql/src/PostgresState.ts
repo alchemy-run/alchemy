@@ -116,12 +116,11 @@ interface Lease {
  * `alchemy_stack_output` — created on first use with
  * `create table if not exists`.
  *
- * Concurrent deploys are serialized with a session-scoped Postgres advisory
- * lock per `(stack, stage)`: the lock is taken on a reserved connection
- * (`SqlClient.reserve`) when the first operation for the pair runs, and
- * contention fails immediately instead of queueing. Every subsequent
- * operation first re-verifies — from a *different* connection, by inspecting
- * `pg_locks` — that the backend which took the lock still holds it, so a
+ * A deploy takes a session-scoped Postgres advisory lock on its own
+ * `(stack, stage)` using a reserved connection (`SqlClient.reserve`).
+ * A competing deploy fails immediately instead of queueing. The store
+ * checks `pg_locks` from a different connection to verify that the
+ * backend which took the lock still holds it, so a
  * dropped lock connection fails loudly instead of letting operations run
  * unlocked. That check reports the backend it ran on as well, so a
  * single-connection client, which would have the lock holder vouch for
@@ -129,7 +128,9 @@ interface Lease {
  * Postgres releases the session lock when the connection drops; no recovery
  * bookkeeping is needed. `alchemy plan` and a drift check read without the
  * lock and never write, so they need only `select` on the tables and never
- * block a deploy.
+ * block a deploy. Stack outputs and resource snapshots read the last
+ * committed row without taking the referenced stage's lock or rewriting
+ * the row, even when the reader is itself deploying.
  *
  * ### Using the Postgres State Store
  * **Example:** Connection URL from configuration
@@ -164,6 +165,14 @@ interface Lease {
  *   client: sql,
  *   lockKeyPrefix: yield* Config.String("STATE_LOCK_PREFIX"),
  * });
+ * ```
+ *
+ * ### Reading another stage
+ * **Example:** Use the last successful production output during a preview deploy
+ * ```typescript
+ * import * as Output from "alchemy/Output";
+ *
+ * const api = yield* Output.stackRef<{ url: string }>("Api", { stage: "prod" });
  * ```
  */
 export const postgresState = <E = never, R = never>(options: PostgresStateOptions<E, R>) =>
@@ -499,11 +508,8 @@ export const makePostgresState = <E = never, R = never>(
       ).pipe(Effect.flatMap((lease) => lease));
 
     /**
-     * Every storage operation on a `(stack, stage)` first ensures this
-     * store holds the pair's advisory lock and that the lease is still
-     * live. Reads are guarded too, not just writes: a lost lease means a
-     * concurrent deploy may already be mutating these rows, so a read could
-     * return stale or conflicting data.
+     * A deploy guards reads of its own resources too: after a lost lease,
+     * a concurrent deploy may already be mutating these rows.
      */
     const guarded = <A>(
       request: { stack: string; stage: string },
@@ -514,7 +520,6 @@ export const makePostgresState = <E = never, R = never>(
         Effect.andThen(op),
       );
 
-    /** A read-only run reads without the lock. */
     const guardedRead = <A>(
       request: { stack: string; stage: string },
       op: Effect.Effect<A, StateStoreError>,
@@ -593,33 +598,32 @@ export const makePostgresState = <E = never, R = never>(
           ),
           Effect.map((rows) => rows.map((row) => String(row.stage))),
         ),
-      get: (request) =>
-        guardedRead(
-          request,
-          run(
-            (sql) =>
-              sql`select data from alchemy_resource_state where stack = ${request.stack} and stage = ${request.stage} and fqn = ${request.fqn}`,
-          ).pipe(
-            Effect.flatMap((rows) => {
-              const row = rows[0];
-              if (row === undefined) return Effect.undefined;
-              // Every row was written by `set` through the codec, so
-              // decoding it recovers a PersistedState by construction.
-              return codec
-                .decodeJson<PersistedState>(request, row.data, `state '${request.fqn}'`)
-                .pipe(
-                  // Seal a secret still in plaintext, or open a sealed one
-                  // while turning encryption off. The stage's lock is held;
-                  // a read-only run holds none and writes nothing.
-                  Effect.tap((value) =>
-                    !readOnly && codec.staleJson(row.data)
-                      ? writeRecord(request, value)
-                      : Effect.void,
-                  ),
-                );
-            }),
-          ),
-        ),
+      get: (request: { stack: string; stage: string; fqn: string; snapshot?: boolean }) => {
+        const needsLock = !readOnly && !request.snapshot;
+        const read = run(
+          (sql) =>
+            sql`select data from alchemy_resource_state where stack = ${request.stack} and stage = ${request.stage} and fqn = ${request.fqn}`,
+        ).pipe(
+          Effect.flatMap((rows) => {
+            const row = rows[0];
+            if (row === undefined) return Effect.undefined;
+            // Every row was written by `set` through the codec, so
+            // decoding it recovers a PersistedState by construction.
+            return codec
+              .decodeJson<PersistedState>(request, row.data, `state '${request.fqn}'`)
+              .pipe(
+                // Seal a secret still in plaintext, or open a sealed one
+                // while turning encryption off, only under the stage lock.
+                Effect.tap((value) =>
+                  needsLock && codec.staleJson(row.data)
+                    ? writeRecord(request, value)
+                    : Effect.void,
+                ),
+              );
+          }),
+        );
+        return needsLock ? guarded(request, read) : read;
+      },
       // Filters by status directly in SQL rather than listing FQNs and
       // re-fetching each one — same semantics as LocalState, without the
       // N+1 round-trips.
@@ -689,19 +693,16 @@ export const makePostgresState = <E = never, R = never>(
           ).pipe(Effect.map((rows) => rows.map((row) => String(row.fqn)))),
         ),
       getOutput: (request) =>
-        guardedRead(
-          request,
-          run(
-            (sql) =>
-              sql`select data from alchemy_stack_output where stack = ${request.stack} and stage = ${request.stage}`,
-          ).pipe(
-            Effect.flatMap((rows) => {
-              const row = rows[0];
-              return row === undefined
-                ? Effect.undefined
-                : codec.decodeJson<unknown>(request, row.data, "stack output");
-            }),
-          ),
+        run(
+          (sql) =>
+            sql`select data from alchemy_stack_output where stack = ${request.stack} and stage = ${request.stage}`,
+        ).pipe(
+          Effect.flatMap((rows) => {
+            const row = rows[0];
+            return row === undefined
+              ? Effect.undefined
+              : codec.decodeJson<unknown>(request, row.data, "stack output");
+          }),
         ),
       setOutput: (request) =>
         guardedWrite(
