@@ -10,8 +10,18 @@ const { test } = Test.make({ limit: auth0Api, providers: Auth0.providers() });
 
 const tags = ["provider:auth0", "provider:auth0:branding", "live"];
 
-/** The branding as Auth0 holds it. */
-const brandingOf = auth0.getBranding({}).pipe(Effect.map((branding) => ({ ...branding })));
+/**
+ * The branding as Auth0 holds it. A tenant whose branding was never written
+ * answers an empty `logo_url`, and leaves the field out once it was: both
+ * mean no logo.
+ */
+const brandingOf = auth0
+  .getBranding({})
+  .pipe(
+    Effect.map((branding) =>
+      Object.fromEntries(Object.entries(branding).filter(([, value]) => value !== "")),
+    ),
+  );
 
 test.provider(
   "set the branding, update it, and restore the captured values on destroy",

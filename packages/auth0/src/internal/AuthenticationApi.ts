@@ -154,6 +154,9 @@ const ALGORITHMS: Record<
 /** Refetch the JWKS for an unknown `kid` at most this often. */
 const JWKS_REFETCH_MS = 30_000;
 
+/** Trust a fetched JWKS this long: past it, a key the tenant revoked is no longer accepted. */
+const JWKS_MAX_AGE_MS = 10 * 60_000;
+
 type Jwk = JsonWebKey & { readonly kid?: string };
 
 const invalid = (reason: AccessTokenInvalidReason, message: string) =>
@@ -205,7 +208,8 @@ const parseToken = (token: string) =>
 
 /**
  * The JWKS of an issuer, fetched on first use and cached; a `kid` the cache
- * doesn't hold fetches it again, at most every {@link JWKS_REFETCH_MS}.
+ * doesn't hold fetches it again, at most every {@link JWKS_REFETCH_MS}, and
+ * any `kid` does once the cache is {@link JWKS_MAX_AGE_MS} old.
  */
 const makeJwks = Effect.fn(function* (issuer: Effect.Effect<string>) {
   const http = yield* hostHttp;
@@ -243,9 +247,9 @@ const makeJwks = Effect.fn(function* (issuer: Effect.Effect<string>) {
   return Effect.fn(function* (kid: string) {
     const cached = yield* Ref.get(cache);
     const hit = cached.keys.find((key) => key.kid === kid);
-    if (hit !== undefined) return hit;
-    const now = yield* Clock.currentTimeMillis;
-    if (now - cached.at < JWKS_REFETCH_MS) return undefined;
+    const age = (yield* Clock.currentTimeMillis) - cached.at;
+    if (hit !== undefined && age < JWKS_MAX_AGE_MS) return hit;
+    if (age < JWKS_REFETCH_MS) return undefined;
     const keys = yield* fetchKeys;
     return keys.find((key) => key.kid === kid);
   });

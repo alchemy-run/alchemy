@@ -161,9 +161,10 @@ export type Connection = Resource<
  *
  * Alchemy marks the connections it creates with three `metadata` keys
  * (`alchemy::stack`, `alchemy::stage`, `alchemy::id`); a connection without
- * them is never listed, adopted without `--adopt`, or deleted by nuke. The
- * tenant's default `Username-Password-Authentication` and `google-oauth2`
- * connections are never deleted.
+ * them is never listed, adopted without `--adopt`, or deleted by nuke. That
+ * covers the tenant's default `Username-Password-Authentication` and
+ * `google-oauth2` connections: one your stack took over with `--adopt` is
+ * the stack's, and destroying the stack deletes it with its users.
  *
  * @see https://auth0.com/docs/authenticate/identity-providers
  *

@@ -192,10 +192,13 @@ export const CimdClientProvider = () =>
 
     diff: Effect.fn(function* ({ news, olds }) {
       if (olds === undefined || !isInputObject(news)) return undefined;
-      // The URL is the application's identity.
-      if (!isResolved(news.metadataUrl) || news.metadataUrl !== olds.metadataUrl) {
-        return { action: "replace" } as const;
-      }
+      // The URL is the application's identity. One unknown at plan time (a
+      // Lambda's function URL while its code changes) is usually the same,
+      // and registering it returns the same application: a replacement would
+      // then delete it. Reconcile removes the old one if the URL did change,
+      // so neither identifier is stable until then.
+      if (!isResolved(news.metadataUrl)) return { action: "update", stables: [] } as const;
+      if (news.metadataUrl !== olds.metadataUrl) return { action: "replace" } as const;
       // A new `revision` updates in place: reconcile registers the document again.
       return undefined;
     }),
@@ -230,7 +233,7 @@ export const CimdClientProvider = () =>
         .map((client) => toAttrs(client, client.external_client_id!));
     }),
 
-    reconcile: Effect.fn(function* ({ id, news }) {
+    reconcile: Effect.fn(function* ({ id, news, output }) {
       const { metadataUrl } = news;
 
       // Ensure and sync in one call: registering is an upsert keyed by the
@@ -257,6 +260,15 @@ export const CimdClientProvider = () =>
       const patch = metadataPatch(client.client_metadata, desired);
       if (patch !== undefined) {
         client = yield* auth0.updateClient({ id: client.client_id!, client_metadata: patch });
+      }
+
+      // The URL turned out to be another one: the application registered from
+      // the previous one is a stale generation.
+      if (output !== undefined && output.clientId !== client.client_id) {
+        const stale = yield* getById(output.clientId);
+        if (stale !== undefined && (yield* hasOwnMarkers(id, stale.client_metadata))) {
+          yield* auth0.deleteClient({ id: output.clientId });
+        }
       }
       return toAttrs(client, metadataUrl);
     }),

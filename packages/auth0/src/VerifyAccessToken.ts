@@ -95,7 +95,8 @@ export interface VerifyAccessTokenOptions {
  *
  * It runs on any host (a Worker, a Lambda, an Action) with WebCrypto and no
  * JWT library. The JWKS is fetched on first use and cached per host
- * instance; a token signed with a key the cache doesn't hold (after a
+ * instance for 10 minutes, after which a signing key you revoked is no
+ * longer trusted; a token signed with a key the cache doesn't hold (after a
  * signing key rotation) fetches it again, at most every 30 seconds. Tokens
  * signed with `RS256` (Auth0's default), `RS512` or `PS256` are verified;
  * `HS256` APIs sign with a shared secret and are refused (`algorithm`).

@@ -50,11 +50,16 @@ test.provider(
 );
 
 /** The Worker and the application Auth0 registers from its document. */
-const registered = (revision?: string) =>
+const registered = (revision?: string, urlUnknown = false) =>
   Effect.gen(function* () {
     const worker = yield* CimdDocumentWorker;
     const client = yield* Auth0.CimdClient("Agent", {
-      metadataUrl: Output.interpolate`${worker.url}${DOCUMENT_PATH}`,
+      // With `urlUnknown`, the URL also reads the Worker's code hash, so an
+      // update of the Worker hides it from the plan, as a Lambda update hides
+      // the function's URL.
+      metadataUrl: urlUnknown
+        ? Output.map(Output.all(worker.url, worker.hash), ([url]) => `${url}${DOCUMENT_PATH}`)
+        : Output.interpolate`${worker.url}${DOCUMENT_PATH}`,
       revision,
     });
     return { url: worker.url.as<string>(), client };
@@ -115,6 +120,13 @@ test.provider(
       expect(second.name).toEqual("Alchemy CIMD Agent v2");
       const updated = yield* distilled(auth0.getClient({ id: first.clientId }));
       expect(updated.name).toEqual("Alchemy CIMD Agent v2");
+
+      // A URL unknown at plan time that turns out the same keeps the application.
+      setClientName("Alchemy CIMD Agent v3");
+      const third = (yield* stack.deploy(registered("2", true))).client;
+      expect(third.clientId).toEqual(first.clientId);
+      const kept = yield* distilled(auth0.getClient({ id: first.clientId }));
+      expect(kept.external_client_id).toEqual(metadataUrl);
 
       // `list` finds the marked CIMD application.
       const provider = yield* Provider.findProvider(Auth0.CimdClient);

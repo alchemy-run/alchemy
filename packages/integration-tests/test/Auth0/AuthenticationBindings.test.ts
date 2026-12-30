@@ -4,13 +4,16 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as auth0 from "@distilled.cloud/auth0";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
+import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import { makeVerifier } from "../../../auth0/src/internal/AuthenticationApi.ts";
 import { distilled, runBatch, runScenario, scenarioApplications } from "./bindingBatch.ts";
 import AuthenticationAction from "./fixtures/authentication-action.ts";
 import { AuthnOtherApi, AuthnTokensApi } from "./fixtures/authentication-apis.ts";
@@ -186,7 +189,7 @@ const fixture = beforeAll(
           body: { [USER_TOKEN_PARAM]: userToken, [API_TOKEN_PARAM]: apiToken },
         });
         yield* deleteScenarioUser("authn", out.login.clientId);
-        return { tokensRun, publicRun, code, publicCode, userId };
+        return { tokensRun, publicRun, code, publicCode, userId, apiToken };
       }),
     destroy(Stack),
   ),
@@ -330,6 +333,51 @@ describe("Auth0 Authentication API bindings", { tags }, () => {
         expect(run.malformed).toEqual("malformed");
         expect((yield* publicResult).userToken).not.toEqual("ok");
       }),
+    );
+  });
+
+  // Outside a host, so the test can move the clock and count requests: the
+  // token, the JWKS and the HTTP client are the tenant's own.
+  describe("VerifyAccessToken's key cache", () => {
+    test(
+      "fetches the tenant's keys once, and again after 10 minutes",
+      Effect.gen(function* () {
+        const { out, apiToken } = yield* fixture;
+        const fetched = yield* Ref.make(0);
+        const offset = yield* Ref.make(0);
+        const live = yield* HttpClient.HttpClient;
+        const counting = live.pipe(
+          HttpClient.tapRequest((request) =>
+            request.url.endsWith("/.well-known/jwks.json")
+              ? Ref.update(fetched, (count) => count + 1)
+              : Effect.void,
+          ),
+        );
+        const clock = yield* Clock.Clock;
+        const ahead: Clock.Clock = {
+          currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + Ref.getUnsafe(offset),
+          currentTimeMillis: Effect.all([clock.currentTimeMillis, Ref.get(offset)]).pipe(
+            Effect.map(([millis, by]) => millis + by),
+          ),
+          currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+          currentTimeNanos: clock.currentTimeNanos,
+          monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+          monotonicTimeNanos: clock.monotonicTimeNanos,
+          sleep: (duration) => clock.sleep(duration),
+        };
+        const verify = yield* makeVerifier({
+          audience: Effect.succeed(out.tokensAudience),
+          issuer: `https://${out.domain}/`,
+          clockToleranceSeconds: 5,
+        }).pipe(Effect.provideService(HttpClient.HttpClient, counting));
+        const check = verify(apiToken).pipe(Effect.provideService(Clock.Clock, ahead));
+        yield* check;
+        yield* check;
+        expect(yield* Ref.get(fetched)).toEqual(1);
+        yield* Ref.set(offset, 11 * 60_000);
+        yield* check;
+        expect(yield* Ref.get(fetched)).toEqual(2);
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
   });
 

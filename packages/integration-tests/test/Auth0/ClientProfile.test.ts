@@ -11,6 +11,27 @@ const { test } = Test.make({ limit: auth0Api, providers: Auth0.providers() });
 
 const tags = ["provider:auth0", "provider:auth0:clientprofile", "live"];
 
+/**
+ * Auth0 hasn't enabled client profiles on every tenant: where it hasn't, the
+ * Management API has no `client_profiles` scope to grant. Set
+ * `AUTH0_TEST_CLIENT_PROFILES=1` on a tenant that has them.
+ */
+const withProfiles = process.env.AUTH0_TEST_CLIENT_PROFILES === "1";
+
+test.provider.skipIf(withProfiles)(
+  "a tenant without client profiles refuses one with Forbidden",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const error = yield* stack
+        .deploy(Auth0.ClientProfile("CimdDefaults", { organizationUsage: "allow" }))
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "Forbidden" });
+      yield* stack.destroy();
+    }),
+  { tags, timeout: 60_000, exclusive: "auth0:tenant" },
+);
+
 /** An out-of-band call, retried while other suites drain the tenant's rate limit. */
 const distilled = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -21,7 +42,7 @@ const distilled = <A, E extends { readonly _tag: string }, R>(effect: Effect.Eff
     }),
   );
 
-test.provider(
+test.provider.skipIf(!withProfiles)(
   "create a client profile, replace its settings, and delete it",
   (stack) =>
     Effect.gen(function* () {

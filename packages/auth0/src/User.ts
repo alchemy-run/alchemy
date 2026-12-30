@@ -114,7 +114,8 @@ export type User = Resource<"Auth0.User", UserProps, UserAttributes, never, Prov
  * ### Creating a user
  * **Example:** A test account on a database connection
  * ```typescript
- * // Auth0 creates users only on a connection enabled for the deploy's own application.
+ * // Auth0 creates users only on a connection enabled for the deploy's own
+ * // application. Set its client ID here even if you deploy with a stored login.
  * const users = yield* Auth0.Connection("Users", {
  *   strategy: "auth0",
  *   enabledClients: [yield* Config.String("AUTH0_CLIENT_ID")],
