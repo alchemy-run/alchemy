@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { resourceNameFromOperation, waitForOperation } from "./operations.ts";
@@ -139,7 +140,7 @@ const toAttrs = (model: cci.GoogleCloudContactcenterinsightsV1IssueModel, projec
         }
       : undefined,
     state: model.state,
-    issueCount: model.issueCount,
+    issueCount: int64Strings(model.issueCount),
     createTime: model.createTime,
     updateTime: model.updateTime,
   };

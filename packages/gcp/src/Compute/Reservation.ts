@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -19,11 +20,11 @@ const DEFAULT_ZONE = "us-central1-a";
 const MAX_NAME_LENGTH = 63;
 
 export type ReservationInstanceProperties =
-  compute.AllocationSpecificSKUAllocationReservedInstanceProperties;
+  Int64Strings<compute.AllocationSpecificSKUAllocationReservedInstanceProperties>;
 export type ReservationShareSettings = compute.ShareSettings;
 export type ReservationSharingPolicy = compute.AllocationReservationSharingPolicy;
 export type ReservationAggregate = compute.AllocationAggregateReservation;
-export type ReservationDuration = compute.Duration;
+export type ReservationDuration = Int64Strings<compute.Duration>;
 export type ReservationDeploymentType = compute.ReservationDeploymentTypeEnum | (string & {});
 export type ReservationSchedulingType = compute.ReservationSchedulingTypeEnum | (string & {});
 export type ReservationProtectionTier = compute.ReservationProtectionTierEnum | (string & {});
@@ -153,7 +154,7 @@ export type Reservation = Resource<
     /** Server-reported status (`READY`, `CREATING`, `DELETING`, …). */
     status: string | undefined;
     /** Specific-SKU reservation, if any. */
-    specificReservation: compute.AllocationSpecificSKUReservation | undefined;
+    specificReservation: Int64Strings<compute.AllocationSpecificSKUReservation> | undefined;
     /** Whether consumption requires targeting this reservation by name. */
     specificReservationRequired: boolean;
     /** Share settings, if any. */
@@ -348,7 +349,7 @@ const toBody = (
 ): compute.Reservation => ({
   name: reservationName,
   description: encodeDescription(ownership, props.description),
-  specificReservation:
+  specificReservation: int64Input(
     props.specificReservation !== undefined
       ? {
           count: countOf(props.specificReservation.count),
@@ -356,11 +357,12 @@ const toBody = (
           sourceInstanceTemplate: props.specificReservation.sourceInstanceTemplate,
         }
       : undefined,
+  ),
   specificReservationRequired: props.specificReservationRequired === true,
   shareSettings: props.shareSettings,
   resourcePolicies: props.resourcePolicies,
   deleteAtTime: props.deleteAtTime,
-  deleteAfterDuration: props.deleteAfterDuration,
+  deleteAfterDuration: int64Input(props.deleteAfterDuration),
   enableEmergentMaintenance: props.enableEmergentMaintenance,
   earlyAccessMaintenance: props.earlyAccessMaintenance,
   protectionTier: props.protectionTier,
@@ -374,13 +376,13 @@ const toBody = (
 const toAttrs = (reservation: compute.Reservation, project: string): Reservation["Attributes"] => {
   const parsed = parseDescription(reservation.description);
   return {
-    reservationName: reservation.name ?? reservation.id ?? "",
-    reservationId: reservation.id,
+    reservationName: reservation.name ?? int64Strings(reservation.id) ?? "",
+    reservationId: int64Strings(reservation.id),
     project,
     zone: normalizeZone(reservation.zone),
     description: parsed.description,
     status: reservation.status,
-    specificReservation: reservation.specificReservation,
+    specificReservation: int64Strings(reservation.specificReservation),
     specificReservationRequired: reservation.specificReservationRequired === true,
     shareSettings: reservation.shareSettings,
     resourcePolicies: tagRecord(reservation.resourcePolicies),
@@ -646,15 +648,15 @@ export const ReservationProvider = () =>
         });
       }
 
-      const desiredCount = desired.specificReservation?.count;
-      const observedCount = current.specificReservation?.count;
+      const desiredCount = int64Strings(desired.specificReservation?.count);
+      const observedCount = int64Strings(current.specificReservation?.count);
       if (
         desiredCount !== undefined &&
         observedCount !== undefined &&
         desiredCount !== observedCount
       ) {
         const resized = yield* compute.resizeReservations({
-          specificSkuCount: desiredCount,
+          specificSkuCount: int64Input(desiredCount),
           project: env.project,
           zone,
           reservation: reservationName,

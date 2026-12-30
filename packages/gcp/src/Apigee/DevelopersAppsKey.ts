@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   attributesToRecord,
@@ -202,8 +203,8 @@ const toAttrs = (
     apiProducts: productsOf(key.apiProducts),
     status: key.status,
     attributes: userAttributes(attributesToRecord(key.attributes)),
-    issuedAt: key.issuedAt,
-    expiresAt: key.expiresAt,
+    issuedAt: int64Strings(key.issuedAt),
+    expiresAt: int64Strings(key.expiresAt),
   };
 };
 
@@ -217,7 +218,7 @@ const listDeveloperEmails = (organization: string) =>
     .listOrganizationsDevelopers({
       parent: organization,
       expand: true,
-      count: "1000",
+      count: 1000n,
     })
     .pipe(
       Effect.map((page) =>
@@ -290,7 +291,7 @@ export const DevelopersAppsKeyProvider = () =>
               .listOrganizationsDevelopersApps({
                 parent: childName(organization, "developers", email),
                 expand: true,
-                count: "1000",
+                count: 1000n,
               })
               .pipe(
                 Effect.catchTag(["NotFound", "ApigeeResourceNotFound"], () =>
@@ -349,7 +350,7 @@ export const DevelopersAppsKeyProvider = () =>
           .createOrganizationsDevelopersAppsKeys({
             consumerKey,
             consumerSecret,
-            expiresInSeconds: news.expiresInSeconds,
+            expiresInSeconds: int64Input(news.expiresInSeconds),
             attributes: recordToAttributes(attributes),
             parent,
           })

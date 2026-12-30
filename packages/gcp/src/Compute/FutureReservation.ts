@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -16,8 +17,9 @@ import { waitZoneOperation } from "./operations.ts";
 
 const DEFAULT_ZONE = "us-central1-a";
 
-export type FutureReservationTimeWindow = compute.FutureReservationTimeWindow;
-export type FutureReservationSpecificSKUProperties = compute.FutureReservationSpecificSKUProperties;
+export type FutureReservationTimeWindow = Int64Strings<compute.FutureReservationTimeWindow>;
+export type FutureReservationSpecificSKUProperties =
+  Int64Strings<compute.FutureReservationSpecificSKUProperties>;
 export type FutureReservationCommitmentInfo = compute.FutureReservationCommitmentInfo;
 
 export type FutureReservationProps = {
@@ -113,7 +115,7 @@ export type FutureReservation = Resource<
     /** Target reservation name. */
     reservationName: string | undefined;
     /** Procurement / amendment status. */
-    status: compute.FutureReservationStatus | undefined;
+    status: Int64Strings<compute.FutureReservationStatus> | undefined;
     /** Server-assigned numeric id. */
     futureReservationId: string | undefined;
     /** Server-defined URL. */
@@ -274,8 +276,8 @@ const toBody = (
 ): compute.FutureReservation => ({
   name,
   description: encodeDescription(ownership, props.description),
-  timeWindow: props.timeWindow,
-  specificSkuProperties: props.specificSkuProperties,
+  timeWindow: int64Input(props.timeWindow),
+  specificSkuProperties: int64Input(props.specificSkuProperties),
   planningStatus: props.planningStatus ?? "DRAFT",
   namePrefix: props.namePrefix,
   reservationName: props.reservationName,
@@ -293,17 +295,17 @@ const toAttrs = (
 ): FutureReservation["Attributes"] => {
   const parsed = parseDescription(reservation.description);
   return {
-    futureReservationName: reservation.name ?? reservation.id ?? "",
+    futureReservationName: reservation.name ?? int64Strings(reservation.id) ?? "",
     project,
     zone: zoneOf(reservation.zone),
     description: parsed.description,
-    timeWindow: reservation.timeWindow,
-    specificSkuProperties: reservation.specificSkuProperties,
+    timeWindow: int64Strings(reservation.timeWindow),
+    specificSkuProperties: int64Strings(reservation.specificSkuProperties),
     planningStatus: reservation.planningStatus,
     namePrefix: reservation.namePrefix,
     reservationName: reservation.reservationName,
-    status: reservation.status,
-    futureReservationId: reservation.id,
+    status: int64Strings(reservation.status),
+    futureReservationId: int64Strings(reservation.id),
     selfLink: reservation.selfLink,
     creationTimestamp: reservation.creationTimestamp,
   };
@@ -314,8 +316,12 @@ const needsUpdate = (current: compute.FutureReservation, desired: compute.Future
   if ((current.planningStatus ?? "DRAFT") !== (desired.planningStatus ?? "DRAFT")) {
     return true;
   }
-  if (jsonOf(current.timeWindow) !== jsonOf(desired.timeWindow)) return true;
-  if (jsonOf(current.specificSkuProperties) !== jsonOf(desired.specificSkuProperties)) {
+  if (jsonOf(int64Strings(current.timeWindow)) !== jsonOf(int64Strings(desired.timeWindow)))
+    return true;
+  if (
+    jsonOf(int64Strings(current.specificSkuProperties)) !==
+    jsonOf(int64Strings(desired.specificSkuProperties))
+  ) {
     return true;
   }
   if ((current.namePrefix ?? "") !== (desired.namePrefix ?? "")) return true;

@@ -236,10 +236,8 @@ const readKeys = Effect.fn(function* (
     communicationServiceName,
   });
   return {
-    // The API returns this secret as a plain string.
-    primaryKey: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
-    // The API returns this secret as a plain string.
-    secondaryKey: keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+    primaryKey: keys.primaryKey,
+    secondaryKey: keys.secondaryKey,
     primaryConnectionString: keys.primaryConnectionString,
     secondaryConnectionString: keys.secondaryConnectionString,
   } satisfies Keys;

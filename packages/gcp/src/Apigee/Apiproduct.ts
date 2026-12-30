@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -230,8 +231,8 @@ const toAttrs = (
     scopes: sortedStrings(product.scopes),
     attributes,
     space: product.space,
-    createdAt: product.createdAt,
-    lastModifiedAt: product.lastModifiedAt,
+    createdAt: int64Strings(product.createdAt),
+    lastModifiedAt: int64Strings(product.lastModifiedAt),
   };
 };
 
@@ -317,7 +318,7 @@ export const ApiproductProvider = () =>
           .listOrganizationsApiproducts({
             parent: orgParent(organizationId),
             expand: true,
-            count: "1000",
+            count: 1000n,
           })
           .pipe(
             Effect.catchTag(["NotFound", "ApigeeResourceNotFound"], () =>

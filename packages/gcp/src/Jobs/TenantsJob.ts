@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   deleteJob,
@@ -41,9 +42,9 @@ export type ApplicationInfo = {
 
 export type CompensationRange = {
   /** Inclusive range maximum. */
-  maxCompensation?: jobs.Money;
+  maxCompensation?: Int64Strings<jobs.Money>;
   /** Inclusive range minimum. */
-  minCompensation?: jobs.Money;
+  minCompensation?: Int64Strings<jobs.Money>;
 };
 
 export type CompensationEntry = {
@@ -54,7 +55,7 @@ export type CompensationEntry = {
   /** Expected units paid each year. */
   expectedUnitsPerYear?: number;
   /** Compensation amount. */
-  amount?: jobs.Money;
+  amount?: Int64Strings<jobs.Money>;
   /** Compensation type (`BASE`, `BONUS`, …). */
   type?: jobs.CompensationEntryTypeEnum | (string & {});
   /** Frequency (`HOURLY`, `ANNUAL`, …). */
@@ -175,7 +176,7 @@ export type TenantsJobProps = {
   /**
    * Filterable and unfilterable custom attributes.
    */
-  customAttributes?: jobs.CustomAttributeMap;
+  customAttributes?: Int64Strings<jobs.CustomAttributeMap>;
   /**
    * HTML sanitization and address-resolution options.
    */
@@ -238,7 +239,7 @@ export type TenantsJob = Resource<
     /** Application info. */
     applicationInfo: ApplicationInfo | undefined;
     /** Compensation info including annualized ranges. */
-    compensationInfo: jobs.CompensationInfo | undefined;
+    compensationInfo: Int64Strings<jobs.CompensationInfo> | undefined;
     /** Expiration timestamp. */
     postingExpireTime: string | undefined;
     /** Job start timestamp. */
@@ -246,7 +247,7 @@ export type TenantsJob = Resource<
     /** Job end timestamp. */
     jobEndTime: string | undefined;
     /** Custom attributes. */
-    customAttributes: jobs.CustomAttributeMap | undefined;
+    customAttributes: Int64Strings<jobs.CustomAttributeMap> | undefined;
     /** Derived job locations and categories. */
     derivedInfo: jobs.JobDerivedInfo | undefined;
     /** RFC3339 creation timestamp. */
@@ -342,11 +343,11 @@ const toAttrs = (job: jobs.Job, project: string) => {
     degreeTypes: job.degreeTypes,
     promotionValue: job.promotionValue,
     applicationInfo: applicationOf(job.applicationInfo),
-    compensationInfo: job.compensationInfo,
+    compensationInfo: int64Strings(job.compensationInfo),
     postingExpireTime: job.postingExpireTime,
     jobStartTime: job.jobStartTime,
     jobEndTime: job.jobEndTime,
-    customAttributes: job.customAttributes,
+    customAttributes: int64Strings(job.customAttributes),
     derivedInfo: job.derivedInfo,
     postingCreateTime: job.postingCreateTime,
     postingUpdateTime: job.postingUpdateTime,
@@ -376,11 +377,11 @@ const toBody = (
   degreeTypes: news.degreeTypes,
   promotionValue: news.promotionValue,
   applicationInfo: news.applicationInfo,
-  compensationInfo: news.compensationInfo,
+  compensationInfo: int64Input(news.compensationInfo),
   postingExpireTime: news.postingExpireTime,
   jobStartTime: news.jobStartTime,
   jobEndTime: news.jobEndTime,
-  customAttributes: news.customAttributes,
+  customAttributes: int64Input(news.customAttributes),
   processingOptions: news.processingOptions,
   visibility: news.visibility,
 });
@@ -491,14 +492,18 @@ export const TenantsJobProvider = () =>
           "applicationInfo",
         ),
         optionalJson(
-          current.compensationInfo?.entries,
+          int64Strings(current.compensationInfo?.entries),
           news.compensationInfo?.entries,
           "compensationInfo",
         ),
         optionalText(current.postingExpireTime, news.postingExpireTime, "postingExpireTime"),
         optionalText(current.jobStartTime, news.jobStartTime, "jobStartTime"),
         optionalText(current.jobEndTime, news.jobEndTime, "jobEndTime"),
-        optionalJson(current.customAttributes, news.customAttributes, "customAttributes"),
+        optionalJson(
+          int64Strings(current.customAttributes),
+          news.customAttributes,
+          "customAttributes",
+        ),
         optionalJson(current.processingOptions, news.processingOptions, "processingOptions"),
         optionalText(current.visibility, news.visibility, "visibility"),
       );

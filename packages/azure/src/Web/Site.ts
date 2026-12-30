@@ -20,7 +20,15 @@ import {
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
 import { replaceOnMove } from "../internal/Diff.ts";
-import { changedKeys, lower, matchesDesired, nameOf, sameLocation } from "./common.ts";
+import {
+  changedKeys,
+  lower,
+  matchesDesired,
+  nameOf,
+  redactSettings,
+  revealSettings,
+  sameLocation,
+} from "./common.ts";
 
 /**
  * Site configuration (`sites/config/web`): runtime stack, TLS, CORS, health
@@ -454,10 +462,10 @@ export const makeSiteLifecycle = <P extends SiteProps>(spec: SiteKind<P>) => {
 
       // Sync app settings (`config/appsettings`, full replace).
       const settings = yield* web.ListWebAppApplicationSettings(where);
-      if (!settingsMatch(appSettings, settings.properties)) {
+      if (!settingsMatch(appSettings, revealSettings(settings.properties))) {
         yield* web.UpdateWebAppApplicationSettings({
           ...where,
-          properties: appSettings,
+          properties: redactSettings(appSettings),
         });
       }
 

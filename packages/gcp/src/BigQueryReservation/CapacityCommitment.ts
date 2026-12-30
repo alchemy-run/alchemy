@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -239,7 +240,7 @@ const toAttrs = (current: bigqueryreservation.CapacityCommitment, project: strin
     capacityCommitmentId: parsed.resourceId,
     project: parsed.project || project,
     location: parsed.location,
-    slotCount: current.slotCount,
+    slotCount: int64Strings(current.slotCount),
     plan: current.plan,
     renewalPlan: current.renewalPlan,
     edition: current.edition,
@@ -285,13 +286,15 @@ const toBody = (
   news: CapacityCommitmentProps,
   edition: string,
 ): bigqueryreservation.CapacityCommitment =>
-  compact({
-    slotCount: news.slotCount,
-    plan: news.plan,
-    edition,
-    renewalPlan: news.renewalPlan,
-    multiRegionAuxiliary: news.multiRegionAuxiliary,
-  });
+  int64Input(
+    compact({
+      slotCount: news.slotCount,
+      plan: news.plan,
+      edition,
+      renewalPlan: news.renewalPlan,
+      multiRegionAuxiliary: news.multiRegionAuxiliary,
+    }),
+  );
 
 const stillCommitted = (
   error: bigqueryreservation.DeleteProjectsLocationsCapacityCommitmentsError,

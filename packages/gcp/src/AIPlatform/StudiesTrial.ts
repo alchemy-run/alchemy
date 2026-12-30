@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { listLocations } from "./names.ts";
@@ -59,7 +60,7 @@ export type StudiesTrial = Resource<
     /** Server-reported state. */
     state: string | undefined;
     /** Final measurement, if the trial completed. */
-    finalMeasurement: aiplatform.GoogleCloudAiplatformV1Measurement | undefined;
+    finalMeasurement: Int64Strings<aiplatform.GoogleCloudAiplatformV1Measurement> | undefined;
     /** RFC3339 start timestamp. */
     startTime: string | undefined;
     /** RFC3339 end timestamp. */
@@ -110,7 +111,7 @@ const toAttrs = (trial: aiplatform.GoogleCloudAiplatformV1Trial, project: string
       value: parameter.value,
     })),
     state: trial.state,
-    finalMeasurement: trial.finalMeasurement,
+    finalMeasurement: int64Strings(trial.finalMeasurement),
     startTime: trial.startTime,
     endTime: trial.endTime,
   };

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { DeleteNotConfirmed } from "../Errors.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import { listAlchemyBuckets, toFolderName, withTrailingSlash } from "./internal.ts";
 
@@ -118,7 +119,7 @@ const toAttrs = (folder: storage.ManagedFolder, bucketName: string) => ({
   bucketName: folder.bucket ?? bucketName,
   managedFolderName: withTrailingSlash(folder.name ?? ""),
   id: folder.id,
-  metageneration: folder.metageneration,
+  metageneration: int64Strings(folder.metageneration),
   createTime: folder.createTime,
   updateTime: folder.updateTime,
   selfLink: folder.selfLink,

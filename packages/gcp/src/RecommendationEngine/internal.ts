@@ -3,6 +3,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { int64Strings } from "../internal/Int64.ts";
 import { alchemyLabelKeys } from "../Labels.ts";
 
 export const DEFAULT_LOCATION = "global";
@@ -372,5 +373,5 @@ export const productMetadataOf = (
           ? { min: meta.priceRange.min, max: meta.priceRange.max }
           : undefined,
         currencyCode: meta.currencyCode,
-        availableQuantity: meta.availableQuantity,
+        availableQuantity: int64Strings(meta.availableQuantity),
       };

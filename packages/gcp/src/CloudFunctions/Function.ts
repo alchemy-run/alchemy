@@ -29,6 +29,7 @@ import {
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   deleteSecretEnv,
@@ -818,7 +819,7 @@ const mergeBuildConfig = (
 ): cloudfunctions.BuildConfig => ({
   runtime: news?.runtime ?? observed?.runtime ?? DEFAULT_RUNTIME,
   entryPoint: news?.entryPoint ?? observed?.entryPoint,
-  source: sanitizeSource(news?.source) ?? observed?.source,
+  source: int64Input(sanitizeSource(news?.source) ?? int64Strings(observed?.source)),
   environmentVariables: news?.environmentVariables ?? envMap(observed?.environmentVariables),
   workerPool: news?.workerPool ?? observed?.workerPool,
   dockerRepository: news?.dockerRepository ?? observed?.dockerRepository,
@@ -837,7 +838,7 @@ const sameBuildConfig = (
   deepEqual(envMap(desired.environmentVariables), envMap(observed?.environmentVariables), {
     stripNullish: true,
   }) &&
-  sameSource(desired.source, observed?.source);
+  sameSource(int64Strings(desired.source), int64Strings(observed?.source));
 
 const eventTriggerKey = (trigger: EventTrigger | undefined) => {
   if (trigger === undefined) return "";
@@ -1100,7 +1101,7 @@ export const FunctionProvider = () =>
           ...news.buildConfig,
           runtime: news.buildConfig?.runtime ?? DEFAULT_NODE_RUNTIME,
           entryPoint: FUNCTION_ENTRY_POINT,
-          source: { storageSource },
+          source: { storageSource: int64Strings(storageSource) },
         };
       }
 

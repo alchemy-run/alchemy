@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -63,7 +64,7 @@ export type EncryptionSpec = {
  * Issuance controls applied to every certificate minted from this pool.
  * See Certificate Authority Service `IssuancePolicy`.
  */
-export type IssuancePolicy = privateca.IssuancePolicy;
+export type IssuancePolicy = Int64Strings<privateca.IssuancePolicy>;
 
 export type CaPoolProps = {
   /**
@@ -336,7 +337,7 @@ const toAttrs = (pool: privateca.CaPool, project: string) => {
     tier: normalizeTier(pool.tier),
     labels: userLabels(pool.labels),
     publishingOptions: toPublishingOptions(pool.publishingOptions),
-    issuancePolicy: toIssuancePolicy(pool.issuancePolicy),
+    issuancePolicy: toIssuancePolicy(int64Strings(pool.issuancePolicy)),
     encryptionSpec: toEncryptionSpec(pool.encryptionSpec),
   };
 };
@@ -419,7 +420,7 @@ const toCreateBody = (
   }
   const issuance = toIssuancePolicy(news.issuancePolicy);
   if (issuance !== undefined) {
-    body.issuancePolicy = issuance;
+    body.issuancePolicy = int64Input(issuance);
   }
   const encryption = toEncryptionSpec(news.encryptionSpec);
   if (encryption !== undefined) {
@@ -542,7 +543,7 @@ export const CaPoolProvider = () =>
       const issuanceChanged =
         news.issuancePolicy !== undefined &&
         stablePrunedJson(desiredIssuance) !==
-          stablePrunedJson(toIssuancePolicy(current.issuancePolicy));
+          stablePrunedJson(toIssuancePolicy(int64Strings(current.issuancePolicy)));
 
       if (labelsChanged || publishingChanged || issuanceChanged) {
         const updateMask = [
@@ -554,7 +555,7 @@ export const CaPoolProvider = () =>
         const operation = yield* privateca.patchProjectsLocationsCaPools({
           labels: desiredLabels,
           publishingOptions: desiredPublishing,
-          issuancePolicy: desiredIssuance,
+          issuancePolicy: int64Input(desiredIssuance),
           name,
           updateMask: updateMask.join(","),
         });

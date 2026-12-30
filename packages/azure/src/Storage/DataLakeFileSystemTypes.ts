@@ -4,7 +4,7 @@ import type * as datalake from "@distilled.cloud/azure/storage-datalake";
 /**
  * Errors a Data Lake filesystem client operation can fail with: the typed
  * `@distilled.cloud/azure/storage-datalake` errors, e.g.
- * `SchemaRegistryStorageAccessDenied` (`AuthorizationPermissionMismatch`)
+ * `StorageAuthorizationFailure` (`AuthorizationPermissionMismatch`)
  * while a new role assignment propagates, or `DirectoryNotEmpty`.
  */
 export type DataLakeFileSystemError =

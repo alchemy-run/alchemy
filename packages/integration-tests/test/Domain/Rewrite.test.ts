@@ -1036,6 +1036,74 @@ describe("Domain rewrites, data stored before them", { tags: ["unit", "local"] }
   );
 });
 
+// ---------------------------------------------------------------- an instance that stops midway
+
+describe("Domain rewrites, interrupted", { tags: ["unit", "local"] }, () => {
+  /**
+   * The bank, whose account stops right after the commit that stores `row`.
+   * `restart` waits for that, then brings every object back from its storage.
+   */
+  const stoppingAt = (row: string) => {
+    let stopped = false;
+    const sim = simHost(
+      { rowsRead: 0 },
+      {
+        stopAfter: (object, data) => {
+          if (stopped || object !== "Bank.AccountAggregate/a-1" || !data.has(row)) return false;
+          return (stopped = true);
+        },
+      },
+    );
+    return {
+      restart: Effect.suspend(() => (stopped ? sim.evict : Effect.fail("still running"))).pipe(
+        Effect.retry({ schedule: Schedule.spaced("20 millis"), times: 250 }),
+      ),
+      layer: Bank.layer(handlers()).pipe(
+        Layer.provideMerge(TablesLive),
+        Layer.provideMerge(DurableObjects.makePlatform(sim.host)),
+        Layer.provideMerge(SecureRandom.layerWebCrypto),
+      ),
+    };
+  };
+  /** Nobody sends the instance anything else: only its wake-up can carry it on. */
+  const onItsOwn = <A, E, R>(read: Effect.Effect<A, E, R>, until: (value: A) => boolean) =>
+    read.pipe(Effect.repeat({ schedule: Schedule.spaced("200 millis"), until, times: 100 }));
+
+  it.live(
+    "an instance that stops right after a rewrite holds it finishes the rewrite on its wake-up",
+    () => {
+      const bank = stoppingAt("rw-job");
+      return Effect.gen(function* () {
+        const { accounts } = yield* seeded;
+        yield* accounts
+          .rewrite("a-1", new ForgetOwner({ customerId: "c-1" }))
+          .pipe(Effect.ignoreCause, Effect.forkDetach);
+        yield* bank.restart;
+        const { owner } = yield* onItsOwn(accounts.get("a-1"), (state) => state.owner === "");
+        expect(owner).toBe("");
+      }).pipe(Effect.scoped, Effect.provide(bank.layer));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "an instance that stops right after its roll-up hands the old events over on its wake-up",
+    () => {
+      const bank = stoppingAt("compacting");
+      return Effect.gen(function* () {
+        const { accounts } = yield* seeded;
+        yield* accounts.compact("a-1", BringForward).pipe(Effect.ignoreCause, Effect.forkDetach);
+        yield* bank.restart;
+        const { archived } = yield* Tables;
+        expect(yield* onItsOwn(Ref.get(archived), (all) => all.length > 0)).toEqual([
+          { stream: "Account/a-1", seqs: [1, 2, 3, 4] },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(bank.layer));
+    },
+    { timeout: 60_000 },
+  );
+});
+
 // ---------------------------------------------------------------- a compaction and a consumer behind it
 
 class OneView extends Domain.Model("Bank", {

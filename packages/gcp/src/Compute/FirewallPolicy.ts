@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { ignoredCodes } from "./internal.ts";
@@ -378,7 +379,7 @@ const desiredRules = (
 };
 
 const policyIdOf = (policy: compute.FirewallPolicy) =>
-  policy.name ?? policy.id ?? lastSegment(policy.selfLinkWithId);
+  policy.name ?? int64Strings(policy.id) ?? lastSegment(policy.selfLinkWithId);
 
 const toAttrs = (policy: compute.FirewallPolicy, project: string): FirewallPolicy["Attributes"] => {
   const parsed = parseDescription(policy.description);
@@ -396,7 +397,7 @@ const toAttrs = (policy: compute.FirewallPolicy, project: string): FirewallPolic
     selfLinkWithId: policy.selfLinkWithId,
     creationTimestamp: policy.creationTimestamp,
     ruleTupleCount: policy.ruleTupleCount,
-    id: policy.id,
+    id: int64Strings(policy.id),
     kind: policy.kind,
   };
 };
@@ -489,8 +490,8 @@ const insertBody = (
 });
 
 const idFromOperation = (operation: compute.Operation) => {
-  if (operation.targetId !== undefined && operation.targetId.length > 0) {
-    return operation.targetId;
+  if (operation.targetId !== undefined && int64Strings(operation.targetId).length > 0) {
+    return int64Strings(operation.targetId);
   }
   const fromLink = lastSegment(operation.targetLink);
   return fromLink.length > 0 ? fromLink : "";

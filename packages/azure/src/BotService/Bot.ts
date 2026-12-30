@@ -5,7 +5,6 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -363,8 +362,6 @@ export const BotProvider = () =>
       // only hint of what is deployed.
       const appInsightsApiKey = news.developerAppInsightsApiKey;
       const luisKey = news.luisKey;
-      // The API takes the LUIS key as a plain string.
-      const plainLuisKey = reveal(luisKey);
 
       // Observe.
       let observed: ObservedBot | undefined = yield* getBot(subscriptionId, resourceGroup, name);
@@ -386,7 +383,7 @@ export const BotProvider = () =>
             msaAppTenantId,
             msaAppMSIResourceId: news.msaAppMSIResourceId,
             developerAppInsightsApiKey: news.developerAppInsightsApiKey,
-            luisKey: plainLuisKey,
+            luisKey,
           },
         });
       } else {
@@ -401,7 +398,7 @@ export const BotProvider = () =>
         if (!sameValue(appInsightsApiKey, olds?.developerAppInsightsApiKey)) {
           delta.developerAppInsightsApiKey = news.developerAppInsightsApiKey;
         }
-        if (!sameValue(luisKey, olds?.luisKey)) delta.luisKey = plainLuisKey;
+        if (!sameValue(luisKey, olds?.luisKey)) delta.luisKey = luisKey;
         const skuChanged = observed.sku?.name !== sku;
         const tagsChanged = tagsDiffer(observed.tags, tags);
         const propsChanged = Object.keys(delta).length > 0;

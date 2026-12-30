@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -500,7 +501,7 @@ const toAttrs = (config: bqdt.TransferConfig, project: string, location: string)
     nextRunTime: config.nextRunTime,
     state: config.state,
     updateTime: config.updateTime,
-    userId: config.userId,
+    userId: int64Strings(config.userId),
     ownerInfo: config.ownerInfo,
     error: config.error,
   };

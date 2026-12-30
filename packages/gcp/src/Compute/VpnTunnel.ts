@@ -11,6 +11,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -428,7 +429,7 @@ const toAttrs = (tunnel: compute.VpnTunnel, project: string) => ({
   sharedSecretHash: tunnel.sharedSecretHash,
   status: tunnel.status,
   detailedStatus: tunnel.detailedStatus,
-  vpnTunnelId: tunnel.id,
+  vpnTunnelId: int64Strings(tunnel.id),
   selfLink: tunnel.selfLink,
   labels: userLabels(tunnel.labels),
   creationTimestamp: tunnel.creationTimestamp,

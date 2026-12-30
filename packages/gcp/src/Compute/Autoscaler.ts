@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -373,7 +374,7 @@ const toAttrs = (autoscaler: compute.Autoscaler, project: string) => {
   const decoded = parseDescription(autoscaler.description);
   return {
     autoscalerName: autoscaler.name ?? lastSegment(autoscaler.selfLink),
-    autoscalerId: autoscaler.id,
+    autoscalerId: int64Strings(autoscaler.id),
     project,
     zone: lastSegment(autoscaler.zone) || DEFAULT_ZONE,
     target: autoscaler.target ?? "",

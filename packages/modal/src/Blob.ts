@@ -32,7 +32,7 @@ export const uploadBlob = Effect.fn(function* (ops: BlobOps, bytes: Uint8Array) 
   const created = yield* ops.create({
     contentMd5: digests.md5,
     contentSha256Base64: digests.sha256,
-    contentLength: String(bytes.length),
+    contentLength: BigInt(bytes.length),
   });
   if (!created.blobId || !created.uploadUrl) {
     return yield* new BlobTransferFailed({

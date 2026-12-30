@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -373,7 +374,7 @@ const desiredRules = (
 };
 
 const toAttrs = (policy: compute.SecurityPolicy, project: string) => ({
-  securityPolicyName: policy.name ?? policy.id ?? "",
+  securityPolicyName: policy.name ?? int64Strings(policy.id) ?? "",
   project,
   type: typeOf(policy.type),
   description: policy.description,
@@ -387,7 +388,7 @@ const toAttrs = (policy: compute.SecurityPolicy, project: string) => ({
   fingerprint: policy.fingerprint,
   labelFingerprint: policy.labelFingerprint,
   selfLink: policy.selfLink,
-  securityPolicyId: policy.id,
+  securityPolicyId: int64Strings(policy.id),
   creationTimestamp: policy.creationTimestamp,
   kind: policy.kind,
 });

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -201,7 +202,7 @@ export type Instance = Resource<
     /** Whether IP forwarding is enabled. */
     canIpForward: boolean;
     /** Effective scheduling policy. */
-    scheduling: compute.Scheduling | undefined;
+    scheduling: Int64Strings<compute.Scheduling> | undefined;
     /** Attached service account email. */
     serviceAccount: string | undefined;
     /** OAuth scopes granted to the attached service account. */
@@ -506,7 +507,7 @@ const toAttrs = (instance: compute.Instance, project: string) => {
   const nic = instance.networkInterfaces?.[0];
   return {
     instanceName: instance.name ?? "",
-    instanceId: instance.id ?? "",
+    instanceId: int64Strings(instance.id) ?? "",
     project,
     zone: lastSegment(instance.zone),
     machineType: lastSegment(instance.machineType),
@@ -516,7 +517,7 @@ const toAttrs = (instance: compute.Instance, project: string) => {
     metadata: metadataRecord(instance.metadata),
     deletionProtection: instance.deletionProtection === true,
     canIpForward: instance.canIpForward === true,
-    scheduling: instance.scheduling,
+    scheduling: int64Strings(instance.scheduling),
     serviceAccount: instance.serviceAccounts?.[0]?.email,
     oauthScopes: [...(instance.serviceAccounts?.[0]?.scopes ?? [])],
     shieldedInstanceConfig: instance.shieldedInstanceConfig,
@@ -655,7 +656,7 @@ const insertBody = (
         type: "PERSISTENT",
         initializeParams: {
           sourceImage: news.sourceImage ?? DEFAULT_SOURCE_IMAGE,
-          diskSizeGb: String(news.diskSizeGb ?? DEFAULT_DISK_SIZE_GB),
+          diskSizeGb: int64Input(String(news.diskSizeGb ?? DEFAULT_DISK_SIZE_GB)),
           diskType: diskTypeUrl(zone, news.bootDiskType ?? DEFAULT_BOOT_DISK_TYPE),
         },
       },
@@ -1001,7 +1002,7 @@ export const InstanceProvider = () =>
       }
 
       const scheduling = desiredScheduling(news);
-      if (!matchesDesired(current.scheduling, scheduling)) {
+      if (!matchesDesired(int64Strings(current.scheduling), int64Strings(scheduling))) {
         yield* applyZoneOp(
           env.project,
           zone,

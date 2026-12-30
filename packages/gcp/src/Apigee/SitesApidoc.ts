@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import { orgIdOf, orgParent } from "./ownership.ts";
@@ -228,7 +229,7 @@ const sameIds = (
 ) => JSON.stringify(categoryIdsOf(left)) === JSON.stringify(categoryIdsOf(right));
 
 const toAttrs = (doc: apigee.GoogleCloudApigeeV1ApiDoc, org: string, siteId: string) => {
-  const apiDocId = doc.id ?? "";
+  const apiDocId = int64Strings(doc.id) ?? "";
   return {
     name: apiDocId ? resourceName(org, siteId, apiDocId) : "",
     apiDocId,
@@ -242,7 +243,7 @@ const toAttrs = (doc: apigee.GoogleCloudApigeeV1ApiDoc, org: string, siteId: str
     requireCallbackUrl: doc.requireCallbackUrl === true,
     imageUrl: doc.imageUrl,
     categoryIds: categoryIdsOf(doc.categoryIds),
-    modified: doc.modified,
+    modified: int64Strings(doc.modified),
   };
 };
 
@@ -373,7 +374,7 @@ export const SitesApidocProvider = () =>
         current = created ?? undefined;
       }
 
-      if (current === undefined || !(current.id ?? "").length) {
+      if (current === undefined || !(int64Strings(current.id) ?? "").length) {
         return yield* new SitesApidocNotResolved({
           resourceName: siteParent(org, siteId),
         });
@@ -394,7 +395,7 @@ export const SitesApidocProvider = () =>
       if (changed) {
         const updated = yield* apigee.updateOrganizationsSitesApidocs({
           ...toBody(news, title, desiredDescription),
-          name: resourceName(org, siteId, current.id ?? ""),
+          name: resourceName(org, siteId, int64Strings(current.id) ?? ""),
         });
         current = unwrap(updated) ?? current;
       }

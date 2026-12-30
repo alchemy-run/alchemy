@@ -6,6 +6,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   deployedConfig,
@@ -245,7 +246,7 @@ const toAttrs = (
     environmentId,
     type: alias.type,
     subject: cert?.subject,
-    expiryDate: cert?.expiryDate,
+    expiryDate: int64Strings(cert?.expiryDate),
   };
 };
 

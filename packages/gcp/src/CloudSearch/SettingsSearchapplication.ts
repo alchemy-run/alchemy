@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   findSearchApplicationByDisplayName,
@@ -24,12 +25,12 @@ import {
   waitUntilExists,
 } from "./internal.ts";
 
-export type DataSourceRestriction = cloudsearch.DataSourceRestriction;
+export type DataSourceRestriction = Int64Strings<cloudsearch.DataSourceRestriction>;
 export type SortOptions = cloudsearch.SortOptions;
 export type QueryInterpretationConfig = cloudsearch.QueryInterpretationConfig;
 export type ScoringConfig = cloudsearch.ScoringConfig;
 export type SourceConfig = cloudsearch.SourceConfig;
-export type FacetOptions = cloudsearch.FacetOptions;
+export type FacetOptions = Int64Strings<cloudsearch.FacetOptions>;
 
 export type SettingsSearchapplicationProps = {
   /**
@@ -182,12 +183,12 @@ const toAttrs = (app: cloudsearch.SearchApplication, project: string) => {
     displayName: app.displayName,
     enableAuditLog: app.enableAuditLog === true,
     returnResultThumbnailUrls: app.returnResultThumbnailUrls === true,
-    dataSourceRestrictions: app.dataSourceRestrictions ?? [],
+    dataSourceRestrictions: int64Strings(app.dataSourceRestrictions ?? []),
     defaultSortOptions: app.defaultSortOptions,
     queryInterpretationConfig: app.queryInterpretationConfig,
     scoringConfig: app.scoringConfig,
     sourceConfig: app.sourceConfig ?? [],
-    defaultFacetOptions: app.defaultFacetOptions ?? [],
+    defaultFacetOptions: int64Strings(app.defaultFacetOptions ?? []),
     operationIds: app.operationIds ?? [],
   };
 };
@@ -255,12 +256,12 @@ export const SettingsSearchapplicationProvider = () =>
         displayName,
         enableAuditLog: desiredEnableAuditLog,
         returnResultThumbnailUrls: desiredThumbnails,
-        dataSourceRestrictions: desiredRestrictions,
+        dataSourceRestrictions: int64Input(desiredRestrictions),
         defaultSortOptions: news.defaultSortOptions,
         queryInterpretationConfig: news.queryInterpretationConfig,
         scoringConfig: news.scoringConfig,
         sourceConfig: desiredSourceConfig,
-        defaultFacetOptions: desiredFacets,
+        defaultFacetOptions: int64Input(desiredFacets),
       };
 
       let current = yield* getSearchApplication(name);
@@ -297,7 +298,7 @@ export const SettingsSearchapplicationProvider = () =>
       const auditChanged = !sameBoolean(current.enableAuditLog, desiredEnableAuditLog);
       const thumbnailsChanged = !sameBoolean(current.returnResultThumbnailUrls, desiredThumbnails);
       const restrictionsChanged = !jsonEqual(
-        current.dataSourceRestrictions ?? [],
+        int64Strings(current.dataSourceRestrictions ?? []),
         desiredRestrictions,
       );
       const sortChanged = !jsonEqual(current.defaultSortOptions, news.defaultSortOptions);
@@ -307,7 +308,10 @@ export const SettingsSearchapplicationProvider = () =>
       );
       const scoringChanged = !jsonEqual(current.scoringConfig, news.scoringConfig);
       const sourceConfigChanged = !jsonEqual(current.sourceConfig ?? [], desiredSourceConfig);
-      const facetsChanged = !jsonEqual(current.defaultFacetOptions ?? [], desiredFacets);
+      const facetsChanged = !jsonEqual(
+        int64Strings(current.defaultFacetOptions ?? []),
+        desiredFacets,
+      );
 
       const updateMask = updateMaskOf(
         displayChanged ? "displayName" : undefined,

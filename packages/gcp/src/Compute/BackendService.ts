@@ -11,6 +11,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -458,7 +459,7 @@ const toAttrs = (service: compute.BackendService, project: string) => {
   return {
     name: service.name ?? "",
     project,
-    backendServiceId: service.id,
+    backendServiceId: int64Strings(service.id),
     selfLink: service.selfLink,
     creationTimestamp: service.creationTimestamp,
     fingerprint: service.fingerprint,

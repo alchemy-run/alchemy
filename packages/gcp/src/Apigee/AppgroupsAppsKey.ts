@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   attributesToRecord,
@@ -199,8 +200,8 @@ const toAttrs = (
     apiProducts: key.apiProducts ?? [],
     status: key.status,
     attributes: userAttributes(attributesToRecord(key.attributes)),
-    issuedAt: key.issuedAt,
-    expiresAt: key.expiresAt,
+    issuedAt: int64Strings(key.issuedAt),
+    expiresAt: int64Strings(key.expiresAt),
   };
 };
 
@@ -362,7 +363,7 @@ export const AppgroupsAppsKeyProvider = () =>
           .createOrganizationsAppgroupsAppsKeys({
             consumerKey,
             consumerSecret,
-            expiresInSeconds: news.expiresInSeconds,
+            expiresInSeconds: int64Input(news.expiresInSeconds),
             attributes: recordToAttributes(attributes),
             parent,
           })

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -398,7 +399,7 @@ const toConnectedEndpoint = (
   status: endpoint.status,
   endpoint: endpoint.endpoint,
   consumerNetwork: endpoint.consumerNetwork,
-  pscConnectionId: endpoint.pscConnectionId,
+  pscConnectionId: int64Strings(endpoint.pscConnectionId),
   propagatedConnectionCount: endpoint.propagatedConnectionCount,
   natIps: endpoint.natIps ?? [],
 });
@@ -423,7 +424,7 @@ const toAttrs = (
     serviceAttachmentName: attachment.name ?? "",
     project,
     region: lastSegment(attachment.region).toLowerCase(),
-    serviceAttachmentId: attachment.id,
+    serviceAttachmentId: int64Strings(attachment.id),
     selfLink: attachment.selfLink,
     description: decoded.user,
     targetService: attachment.targetService,
@@ -440,8 +441,8 @@ const toAttrs = (
     connectedEndpoints: (attachment.connectedEndpoints ?? []).map(toConnectedEndpoint),
     pscServiceAttachmentId: attachment.pscServiceAttachmentId
       ? {
-          high: attachment.pscServiceAttachmentId.high,
-          low: attachment.pscServiceAttachmentId.low,
+          high: int64Strings(attachment.pscServiceAttachmentId.high),
+          low: int64Strings(attachment.pscServiceAttachmentId.low),
         }
       : undefined,
     labels: Object.keys(fromMetadata).length > 0 ? fromMetadata : fromDescription,

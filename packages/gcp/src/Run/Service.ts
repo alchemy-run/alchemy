@@ -45,6 +45,7 @@ import {
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   deleteSecretEnv,
@@ -1207,7 +1208,7 @@ const toAttrs = (
     latestReadyRevision: service.latestReadyRevision,
     terminalConditionState: service.terminalCondition?.state,
     reconciling: service.reconciling === true,
-    generation: service.generation,
+    generation: int64Strings(service.generation),
     createTime: service.createTime,
     updateTime: service.updateTime,
     serviceAccount: service.template?.serviceAccount,

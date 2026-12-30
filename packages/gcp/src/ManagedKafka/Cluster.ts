@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -179,7 +180,7 @@ export type Cluster = Resource<
     /** Kafka software version. */
     kafkaVersion: string | undefined;
     /** Broker details when requested with FULL view. */
-    brokerDetails: kafka.BrokerDetails[];
+    brokerDetails: Int64Strings<kafka.BrokerDetails>[];
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
     /** RFC3339 last-update timestamp. */
@@ -291,21 +292,21 @@ const toAttrs = (cluster: kafka.Cluster, project: string) => {
     location: parsed.location,
     labels: userLabels(cluster.labels),
     state: cluster.state,
-    vcpuCount: cluster.capacityConfig?.vcpuCount,
-    memoryBytes: cluster.capacityConfig?.memoryBytes,
+    vcpuCount: int64Strings(cluster.capacityConfig?.vcpuCount),
+    memoryBytes: int64Strings(cluster.capacityConfig?.memoryBytes),
     subnets: subnetsOf(cluster, parsed.project || project, parsed.location),
     kmsKey: cluster.gcpConfig?.kmsKey,
     rebalanceMode: cluster.rebalanceConfig?.mode,
     kafkaVersion: cluster.kafkaVersion,
-    brokerDetails: cluster.brokerDetails ?? [],
+    brokerDetails: int64Strings(cluster.brokerDetails ?? []),
     createTime: cluster.createTime,
     updateTime: cluster.updateTime,
   };
 };
 
 const desiredCapacity = (news: ClusterProps): kafka.CapacityConfig => ({
-  vcpuCount: asCountString(news.capacityConfig?.vcpuCount, DEFAULT_VCPU_COUNT),
-  memoryBytes: asCountString(news.capacityConfig?.memoryBytes, DEFAULT_MEMORY_BYTES),
+  vcpuCount: int64Input(asCountString(news.capacityConfig?.vcpuCount, DEFAULT_VCPU_COUNT)),
+  memoryBytes: int64Input(asCountString(news.capacityConfig?.memoryBytes, DEFAULT_MEMORY_BYTES)),
 });
 
 const desiredGcpConfig = (
@@ -430,8 +431,10 @@ export const ClusterProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const capacityChanged =
-        (current.capacityConfig?.vcpuCount ?? "") !== (capacity.vcpuCount ?? "") ||
-        (current.capacityConfig?.memoryBytes ?? "") !== (capacity.memoryBytes ?? "");
+        (int64Strings(current.capacityConfig?.vcpuCount) ?? "") !==
+          (int64Strings(capacity.vcpuCount) ?? "") ||
+        (int64Strings(current.capacityConfig?.memoryBytes) ?? "") !==
+          (int64Strings(capacity.memoryBytes) ?? "");
       const rebalanceChanged =
         (current.rebalanceConfig?.mode ?? "") !== (rebalanceConfig?.mode ?? "");
       const tlsChanged = fingerprint(current.tlsConfig) !== fingerprint(news.tlsConfig);

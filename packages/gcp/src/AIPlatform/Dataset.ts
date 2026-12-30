@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -215,7 +216,7 @@ const toAttrs = (dataset: aiplatform.GoogleCloudAiplatformV1Dataset, project: st
     labels: userLabels(dataset.labels),
     metadataSchemaUri: dataset.metadataSchemaUri,
     metadata: dataset.metadata,
-    dataItemCount: dataset.dataItemCount,
+    dataItemCount: int64Strings(dataset.dataItemCount),
     metadataArtifact: dataset.metadataArtifact,
     modelReference: dataset.modelReference,
     kmsKeyName: dataset.encryptionSpec?.kmsKeyName,

@@ -136,11 +136,7 @@ const expectTag = (body: Body, tag: string) =>
   expect({ ok: body.ok, tag: body.tag }).toEqual({ ok: false, tag });
 
 /** Typed tags while the trigger has not written the record or the deployer's role propagates. */
-const PENDING = new Set([
-  "BlobNotFound",
-  "SchemaRegistryStorageAccessDenied",
-  "StorageAuthorizationFailure",
-]);
+const PENDING = new Set(["BlobNotFound", "StorageAuthorizationFailure"]);
 
 /** Read, as the deployer, what the Event Hubs trigger recorded for event `id`. */
 const receivedEvent = (id: string) =>

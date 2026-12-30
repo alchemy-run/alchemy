@@ -190,10 +190,19 @@ const contentHashOf = (files: readonly LocalFile[]) =>
 
 /**
  * A new data-plane role assignment takes a minute or two to apply; Blob
- * Storage answers `AuthorizationPermissionMismatch` until then.
+ * Storage answers `AuthorizationPermissionMismatch` until then. Its other
+ * `StorageAuthorizationFailure` codes (a firewall rule, shared keys turned
+ * off) do not clear on their own.
  */
+const isAccessPending = (error: {
+  readonly _tag: string;
+  readonly headers?: { readonly [name: string]: string };
+}) =>
+  error._tag === "StorageAuthorizationFailure" &&
+  error.headers?.["x-ms-error-code"] === "AuthorizationPermissionMismatch";
+
 const whileAccessPending = {
-  while: (error: { readonly _tag: string }) => error._tag === "SchemaRegistryStorageAccessDenied",
+  while: isAccessPending,
   schedule: Schedule.spaced("10 seconds"),
   times: 30,
 } as const;
@@ -368,9 +377,7 @@ export const StaticWebsiteProvider = () =>
               .pipe(
                 Effect.retry({
                   // Enabling the endpoint creates `$web` asynchronously.
-                  while: (error) =>
-                    error._tag === "ContainerNotFound" ||
-                    error._tag === "SchemaRegistryStorageAccessDenied",
+                  while: (error) => error._tag === "ContainerNotFound" || isAccessPending(error),
                   schedule: Schedule.spaced("5 seconds"),
                   times: 12,
                 }),

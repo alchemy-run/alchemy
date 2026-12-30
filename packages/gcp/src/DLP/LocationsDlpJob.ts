@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, stripInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -27,7 +28,7 @@ import {
   parseOwnership,
 } from "./internal.ts";
 
-type InspectJobConfig = dlp.GooglePrivacyDlpV2InspectJobConfig;
+type InspectJobConfig = Int64Strings<dlp.GooglePrivacyDlpV2InspectJobConfig>;
 type RiskAnalysisJobConfig = dlp.GooglePrivacyDlpV2RiskAnalysisJobConfig;
 
 const LOCATION = "global";
@@ -261,7 +262,7 @@ const toAttrs = (job: dlp.GooglePrivacyDlpV2DlpJob, project: string) => {
     project,
     type: job.type,
     state: job.state,
-    inspectJob: userInspectJob(job.inspectDetails?.requestedOptions?.jobConfig),
+    inspectJob: userInspectJob(int64Strings(job.inspectDetails?.requestedOptions?.jobConfig)),
     riskJob: job.riskDetails?.requestedOptions?.jobConfig,
     jobTriggerName: job.jobTriggerName,
     createTime: job.createTime,
@@ -304,7 +305,7 @@ export const LocationsDlpJobProvider = () =>
       const inspectChanged =
         output !== undefined &&
         news.inspectJob !== undefined &&
-        !jsonEqual(userInspectJob(news.inspectJob), output.inspectJob);
+        !jsonEqual(int64Strings(userInspectJob(news.inspectJob)), int64Strings(output.inspectJob));
       const riskChanged =
         output !== undefined &&
         news.riskJob !== undefined &&
@@ -393,7 +394,7 @@ export const LocationsDlpJobProvider = () =>
         const created = yield* dlp
           .createProjectsLocationsDlpJobs({
             jobId,
-            inspectJob,
+            inspectJob: int64Input(inspectJob),
             riskJob: news.riskJob,
             parent: locationParent(env.project, location),
           })

@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   ALCHEMY_LABEL_PREFIX,
@@ -311,7 +312,7 @@ const toAttrs = (secret: secretmanager.Secret, project: string, region: string) 
     etag: secret.etag,
     topics: toTopics(secret.topics),
     rotation: toRotation(secret.rotation),
-    versionAliases: userAliases(secret.versionAliases),
+    versionAliases: userAliases(int64Strings(secret.versionAliases)),
     versionDestroyTtl: secret.versionDestroyTtl,
   };
 };
@@ -348,7 +349,7 @@ const toCreateBody = (
   ttl: news.expireTime === undefined ? news.ttl : undefined,
   topics: news.topics,
   rotation: news.rotation,
-  versionAliases: news.versionAliases,
+  versionAliases: int64Input(news.versionAliases),
   versionDestroyTtl: news.versionDestroyTtl,
 });
 
@@ -449,7 +450,10 @@ export const LocationsSecretProvider = () =>
         userAnnotations(current.annotations),
         desiredAnnotations,
       );
-      const aliasesChanged = !recordsEqual(userAliases(current.versionAliases), desiredAliases);
+      const aliasesChanged = !recordsEqual(
+        userAliases(int64Strings(current.versionAliases)),
+        desiredAliases,
+      );
       const topicsChanged = !topicsEqual(toTopics(current.topics), desiredTopics);
       const rotationChanged = !rotationEqual(toRotation(current.rotation), desiredRotation);
       const destroyTtlChanged = (current.versionDestroyTtl ?? "") !== (desiredDestroyTtl ?? "");
@@ -475,7 +479,7 @@ export const LocationsSecretProvider = () =>
         current = yield* secretmanager.patchProjectsLocationsSecrets({
           labels: desiredLabels,
           annotations: desiredAnnotations,
-          versionAliases: desiredAliases,
+          versionAliases: int64Input(desiredAliases),
           topics: desiredTopics,
           rotation: desiredRotation,
           versionDestroyTtl: desiredDestroyTtl,

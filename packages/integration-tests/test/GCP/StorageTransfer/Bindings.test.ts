@@ -188,7 +188,7 @@ describe(
               bucket: sinkBucket,
               object: SEED_KEY,
             });
-            expect(copied.size).toEqual(String(SEED_TEXT.length));
+            expect(copied.size).toEqual(BigInt(SEED_TEXT.length));
 
             expect(yield* projectRoles()).toEqual([
               { role: "roles/storagetransfer.user", condition: undefined },

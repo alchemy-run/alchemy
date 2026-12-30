@@ -121,7 +121,7 @@ const ensureVm = () =>
               type: "PERSISTENT",
               initializeParams: {
                 sourceImage: "projects/debian-cloud/global/images/family/debian-12",
-                diskSizeGb: "10",
+                diskSizeGb: 10n,
               },
             },
           ],
