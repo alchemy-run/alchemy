@@ -331,7 +331,8 @@ overrides:
   # `glob`, which glob 14 keeps.
   "glob@<14.0.6": ^14.0.6
   # Security fixes for transitive dependencies (Dependabot): each moves only the
-  # vulnerable versions, to the patched release of the same major.
+  # vulnerable versions, to the first patched release. Where that is a new major,
+  # the line above it says why the dependents still work.
   "hono@<4.13.5": "^4.13.27"
   "@hono/node-server@<1.19.15": ^1.19.20
   "@hono/node-server@>=2 <2.1.6": ^2.1.6
@@ -346,10 +347,12 @@ overrides:
   "srvx@<0.11.13": ^0.11.13
   # Reached only through get-uri's `ftp:` support (proxy agents).
   "basic-ftp@<6.2.4": ^6.2.4
+  # Optional peers of better-auth's mongo adapter and an old alchemy; both accept 7.
   "mongodb@<7.9.0": ^7.9.0
   # tar 8 keeps the API of 7 (`extract`, `create`), which node-pre-gyp, node-gyp and pacote call.
   "tar@>=7 <8.2.1": ^8.2.3
   "node-forge@>=1 <1.5.0": ^1.5.0
+  # minimatch 11 keeps the API of 10, and the patched glob 14 already depends on it.
   "minimatch@>=10 <11.0.25": ^11.0.25
   "ua-parser-js@>=2 <2.0.11": ^2.0.11
   "es-toolkit@>=1 <1.53.1": ^1.53.1
