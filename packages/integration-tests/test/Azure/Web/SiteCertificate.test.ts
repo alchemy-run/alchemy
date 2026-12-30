@@ -147,7 +147,10 @@ test.provider(
           name: app.siteName,
           certificateName: "alchemy-probe",
           location: "westus2",
-          properties: { pfxBlob: PFX_BASE64, password: Redacted.make(PFX_PASSWORD) },
+          properties: {
+            pfxBlob: Redacted.make(PFX_BASE64),
+            password: Redacted.make(PFX_PASSWORD),
+          },
         })
         .pipe(Effect.flip);
       expect(error._tag).toEqual("WebMethodNotImplemented");

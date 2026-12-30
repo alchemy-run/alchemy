@@ -63,7 +63,13 @@ test.provider(
         const updated = yield* stack.deploy(program({ value: { n: 2 }, description: "two" }));
         expect(updated.variable.variableId).toEqual(variable.variableId);
         const reobserved = yield* get(variable.variableName);
-        expect(JSON.parse(reobserved.properties?.value ?? "null")).toEqual({
+        expect(
+          JSON.parse(
+            reobserved.properties?.value === undefined
+              ? "null"
+              : Redacted.value(reobserved.properties.value),
+          ),
+        ).toEqual({
           n: 2,
         });
         expect(reobserved.properties?.description).toEqual("two");

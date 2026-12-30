@@ -240,8 +240,8 @@ const getSiteKeys = (
           (res?.setting?.sites ?? []).map((site) => ({
             siteName: site.siteName,
             siteId: site.siteId,
-            key: site.key ? Redacted.make(site.key) : undefined,
-            key2: site.key2 ? Redacted.make(site.key2) : undefined,
+            key: site.key,
+            key2: site.key2,
           })),
         ),
       )

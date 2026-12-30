@@ -117,10 +117,8 @@ export interface AuthorizationRuleKeys {
 
 /** The keys and connection strings of a rule, each wrapped in `Redacted`. */
 export const toKeys = (keys: eventhub.AccessKeys): AuthorizationRuleKeys => ({
-  // The API returns this secret as a plain string.
-  primaryKey: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
-  // The API returns this secret as a plain string.
-  secondaryKey: keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+  primaryKey: keys.primaryKey,
+  secondaryKey: keys.secondaryKey,
   primaryConnectionString: keys.primaryConnectionString,
   secondaryConnectionString: keys.secondaryConnectionString,
 });

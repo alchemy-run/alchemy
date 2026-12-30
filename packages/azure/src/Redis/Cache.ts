@@ -595,11 +595,11 @@ const toAttrs = (
     redisVersion: cache.properties.redisVersion ?? undefined,
     provisioningState: cache.properties.provisioningState ?? undefined,
     principalId: cache.identity?.principalId ?? undefined,
-    primaryKey: keys?.primaryKey ? Redacted.make(keys.primaryKey) : undefined,
-    secondaryKey: keys?.secondaryKey ? Redacted.make(keys.secondaryKey) : undefined,
+    primaryKey: keys?.primaryKey,
+    secondaryKey: keys?.secondaryKey,
     primaryConnectionString: keys?.primaryKey
       ? Redacted.make(
-          `${host}:${sslPort ?? 6380},password=${keys.primaryKey},ssl=True,abortConnect=False`,
+          `${host}:${sslPort ?? 6380},password=${Redacted.value(keys.primaryKey)},ssl=True,abortConnect=False`,
         )
       : undefined,
     tags: userTags(cache.tags),
