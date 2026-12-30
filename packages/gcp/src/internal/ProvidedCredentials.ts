@@ -1,4 +1,5 @@
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
+import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -37,7 +38,8 @@ export const providedEnvironmentOrFromCredentials = () =>
  * The Workspace delegation `GCP.Directory` resources use, next to the
  * `Credentials` {@link providedCredentialsOr} picks: from the environment
  * when the caller provided `Credentials` (the profile store is never built),
- * else from the profile `fallback` reads.
+ * else from the profile `fallback` reads. Both profile readers share one
+ * profile store, built here and kept out of the layer's outputs.
  */
 export const providedCredentialsWithDelegationOr = <E, R>(
   fallback: Layer.Layer<Credentials, E, R>,
@@ -49,7 +51,10 @@ export const providedCredentialsWithDelegationOr = <E, R>(
         ? DirectoryDelegation.fromEnvironment().pipe(
             Layer.provideMerge(Layer.succeed(Credentials, provided.value)),
           )
-        : DirectoryDelegation.fromAuthProvider().pipe(Layer.provideMerge(fallback)),
+        : DirectoryDelegation.fromAuthProvider().pipe(
+            Layer.provideMerge(fallback),
+            Layer.provide(ProfileStoreLive),
+          ),
     ),
     Layer.unwrap,
   );

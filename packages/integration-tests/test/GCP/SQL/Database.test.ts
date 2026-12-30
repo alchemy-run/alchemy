@@ -5,10 +5,8 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as sqladmin from "@distilled.cloud/gcp/sqladmin_v1";
-import type { StackServices } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -16,7 +14,7 @@ import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
 
 const testOptions = {
-  providers: GCP.providers() as Layer.Layer<GCP.ProviderRequirements, never, StackServices>,
+  providers: GCP.providers(),
 };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 

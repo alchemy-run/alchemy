@@ -3,15 +3,13 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as workflowexecutions from "@distilled.cloud/gcp/workflowexecutions_v1";
 import * as workflows from "@distilled.cloud/gcp/workflows_v1";
-import type { StackServices } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({
-  providers: GCP.providers() as Layer.Layer<GCP.ProviderRequirements, never, StackServices>,
+  providers: GCP.providers(),
 });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");

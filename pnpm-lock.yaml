@@ -6958,6 +6958,9 @@ importers:
 
   examples/gcp-cloud-sql-drizzle:
     dependencies:
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../../packages/docker
       '@alchemy.run/drizzle':
         specifier: workspace:*
         version: link:../../packages/drizzle
