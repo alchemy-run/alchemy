@@ -36,7 +36,17 @@ export const Cluster = RivetHetzner.ServerControlPlane("Rivet");
 
 Pools, classes and streams all go in the stage's namespace, and callers reach only that namespace's instances.
 
-Rivet has no API to delete a namespace. Destroying a stage removes its pools and stops managing its namespace, which stays on the control plane, empty.
+Destroying a stage archives its namespace: its instances and what they store are gone for good. To keep them, declare the namespace yourself and give it a `name`:
+
+```typescript
+const namespace = yield* Rivet.Namespace("Production", {
+  endpoint: "https://rivet.example.com",
+  token: Config.Redacted("RIVET_TOKEN"),
+  name: "production",
+});
+```
+
+Rivet never lets an archived name be used again, so destroying a namespace you named leaves it on the control plane. Deploy the same name with `--adopt` to manage it again.
 
 ## A control plane per environment
 
