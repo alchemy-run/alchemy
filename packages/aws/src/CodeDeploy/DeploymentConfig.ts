@@ -280,18 +280,16 @@ export const DeploymentConfigProvider = () =>
                 Array.from(chunk).flatMap((page) => page.deploymentConfigsList ?? []),
               ),
             );
-            return (
-              names
-                // Predefined CodeDeployDefault.* configurations are
-                // AWS-managed and cannot be deleted — never ours.
-                .filter((name) => !name.startsWith("CodeDeployDefault."))
-                .map((name) => ({
-                  deploymentConfigName: name,
-                  deploymentConfigId: "",
-                  deploymentConfigArn: deploymentConfigArn(region, accountId, name),
-                  computePlatform: "",
-                }))
-            );
+            return names
+              // Predefined CodeDeployDefault.* configurations are
+              // AWS-managed and cannot be deleted — never ours.
+              .filter((name) => !name.startsWith("CodeDeployDefault."))
+              .map((name) => ({
+                deploymentConfigName: name,
+                deploymentConfigId: "",
+                deploymentConfigArn: deploymentConfigArn(region, accountId, name),
+                computePlatform: "",
+              }));
           }),
       };
     }),

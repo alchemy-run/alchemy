@@ -23,19 +23,17 @@ export const StripeSettlements = Effect.gen(function* () {
       const intent = event.object;
       const accountId = intent.metadata?.accountId;
       if (!accountId) return;
-      yield* (
-        accounts
-          .send(
-            new RecordSettlement({
-              accountId: AccountId.make(accountId),
-              settlementId: intent.id,
-              amount: intent.amount_received,
-            }),
-            { commandId: `settlement:${intent.id}` },
-          )
-          // An intent always settles the same amount: a reused id is a bug.
-          .pipe(Effect.orDie)
-      );
+      yield* accounts
+        .send(
+          new RecordSettlement({
+            accountId: AccountId.make(accountId),
+            settlementId: intent.id,
+            amount: intent.amount_received,
+          }),
+          { commandId: `settlement:${intent.id}` },
+        )
+        // An intent always settles the same amount: a reused id is a bug.
+        .pipe(Effect.orDie);
     }),
   );
 });
