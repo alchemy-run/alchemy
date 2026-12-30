@@ -15,7 +15,7 @@ import {
   sanitizeKey,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
-import { State } from "alchemy/State/State";
+import { State, isActionState } from "alchemy/State/State";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { initialCwd } from "alchemy/Util/Node";
 import { hashInput } from "alchemy/Util/sha256";
@@ -672,6 +672,25 @@ const namesToDelete = Effect.fn(function* (fqn: string, instanceId: string, save
   return saved.envNames.filter((name) => !active.has(name));
 });
 
+/** Without the names that another push of this stack set on the same deployment: a renamed server has a new push. */
+const unclaimedNames = Effect.fn(function* (
+  names: ReadonlyArray<string>,
+  fqn: string,
+  saved: PushAttributes,
+) {
+  const stack = yield* Stack;
+  const state = yield* yield* State;
+  const claimed = new Set<string>();
+  for (const other of yield* state.list({ stack: stack.name, stage: stack.stage })) {
+    if (other === fqn) continue;
+    const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn: other });
+    if (!row || isActionState(row) || row.resourceType !== ServerPush.Type) continue;
+    if (row.status === "deleting" || row.attr?.url !== saved.url) continue;
+    for (const name of row.attr.envNames) claimed.add(name);
+  }
+  return names.filter((name) => !claimed.has(name));
+});
+
 /** The mount path of every component in the app's declarations, such as `shop/audit`. */
 const componentNames = (
   components: ReadonlyArray<ComponentSpec> = [],
@@ -953,7 +972,8 @@ export const ServerPushProvider = () =>
           // After an interrupted update, olds can be the attempted inputs.
           if (!sameTarget(output, olds)) return;
 
-          const names = yield* namesToDelete(fqn, instanceId, output);
+          const own = yield* namesToDelete(fqn, instanceId, output);
+          const names = yield* unclaimedNames(own, fqn, output);
           if (!names.length) return;
           const changes = names.map((name) => ({ name, value: null }));
           const update = Effect.gen(function* () {

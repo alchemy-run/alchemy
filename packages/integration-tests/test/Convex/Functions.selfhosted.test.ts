@@ -1086,3 +1086,30 @@ test.provider(
     }),
   options,
 );
+
+test.provider(
+  "a server under a new name keeps the variables that it sets too",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("new-name");
+      yield* startBackend(stack, "new-name", backend);
+      const program = (id: string, env: Record<string, string>) =>
+        Effect.gen(function* () {
+          yield* app("new-name", backend);
+          yield* Convex.Server.fromDirectory(id, { rootDir, env }).deploy({
+            backend: { url: backend.url, adminKey: backend.adminKey },
+          });
+        });
+      yield* stack.deploy(program("Before", { MODE: "one", OLD: "old" }));
+      yield* stack.deploy(program("After", { MODE: "one" }));
+      const kept = yield* variables(backend);
+      expect(kept.MODE).toBe("one");
+      expect(kept).not.toHaveProperty("OLD");
+      yield* stack.deploy(app("new-name", backend));
+      expect(yield* variables(backend)).not.toHaveProperty("MODE");
+      yield* stack.destroy();
+    }),
+  options,
+);

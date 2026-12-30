@@ -73,9 +73,11 @@ import BothUsedLive, { BothUsed } from "./fixtures/runtimes/BothUsed.ts";
 import InComponentLive, { InComponent } from "./fixtures/runtimes/InComponent.ts";
 import OneFileLive, { OneFile } from "./fixtures/runtimes/OneFile.ts";
 import SharedPrefixLive, { SharedPrefix } from "./fixtures/runtimes/SharedPrefix.ts";
+import { Archive, CopyLive } from "./fixtures/server/archive.ts";
 import { LatestLive } from "./fixtures/server/http.ts";
 import HttpOnlyLive, { HttpOnly } from "./fixtures/server/HttpOnly.ts";
 import { PublishLive } from "./fixtures/server/publish.ts";
+import TwoLayersLive, { OtherLive, TwoLayers } from "./fixtures/server/TwoLayers.ts";
 import VaultLive from "./fixtures/server/Vault.ts";
 
 const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
@@ -180,6 +182,27 @@ test.provider(
       );
       expect(yield* plan(Root.make(source, Box.make(source, PublishLive)))).toContain(
         '"box" does not list everything that its Layers implement. Add "press:publish" to `functions`, or remove the extra Layers.',
+      );
+    }),
+  local,
+);
+
+test.provider(
+  "a Layer that is not the default export of its file stops the plan",
+  (stack) =>
+    Effect.gen(function* () {
+      const refused = refusedBy(stack);
+      const deploy = TwoLayers.deploy({ backend });
+      expect(yield* refused(deploy.pipe(Effect.provide(TwoLayersLive)))).toBe("planned");
+      expect(yield* refused(deploy.pipe(Effect.provide(OtherLive)))).toContain(
+        'TwoLayers.ts has another Layer for "TwoLayers" as its default export, and Convex would run that one.',
+      );
+      const Root = Convex.Server("Root", { functions: [], components: [Archive] });
+      const { href: archive } = new URL("./fixtures/server/archive.ts", import.meta.url);
+      const otherArchive = Archive.make({ main: archive }, Layer.mergeAll(CopyLive, VaultLive));
+      const root = Root.make({ main: import.meta.url }, otherArchive);
+      expect(yield* refused(Root.deploy({ backend }).pipe(Effect.provide(root)))).toContain(
+        'archive.ts has another Layer for "archive" as its default export, and Convex would run that one.',
       );
     }),
   local,

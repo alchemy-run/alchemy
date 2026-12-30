@@ -73,7 +73,7 @@ export const ListMessagesLive = Layer.succeed(
 );
 ```
 
-Export the server by name and its implementation as the default export of the same module. A push replaces the function set, so list every path you want to keep.
+Export the server by name and its implementation as the default export of the same module. Convex runs that default export, so the deploy stops if the stack provides another Layer. To swap implementations, give each one its own file. A push replaces the function set, so list every path you want to keep.
 
 ```typescript title="src/Backend.ts"
 import * as Convex from "@alchemy.run/convex";
@@ -581,7 +581,7 @@ Rotating a self-hosted admin key triggers a push so Alchemy can verify and save 
 
 For a self-hosted backend, the URL path is part of its identity. If you reset the backend at the same address, change `backend.dataRevision`. Alchemy treats it as a fresh backend. Existing variables with different values need [explicit adoption](/convex/functions/environment-variables) again.
 
-When [renaming the resource](/infrastructure-as-code/renaming), use `.pipe(Alchemy.renamedFrom("Original"))` on the new declaration. Otherwise Alchemy creates a new resource and deletes the old one, which can remove variables still in use.
+When you rename a server, Alchemy pushes it under the new name and then cleans up after the old one. The variables that the new server sets too stay in place.
 
 If two proxy URLs reach the **same** self-hosted backend, keep the URL stable or use `.pipe(Alchemy.RemovalPolicy.retain())` for the switch. This skips cleanup of the old resource, including variables you dropped. Remove the policy after the switch if you want normal cleanup on destroy.
 

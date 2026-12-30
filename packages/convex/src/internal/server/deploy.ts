@@ -25,7 +25,13 @@ import { readDeclarationKey } from "../declare.ts";
 import { siteUrlOf } from "../deployment.ts";
 import { mountPath } from "../layers/modules.ts";
 import { push } from "../serverPush.ts";
-import type { Definition, Registration, DeclaredFunction, ServerFunction } from "./definition.ts";
+import type {
+  DeclaredFunction,
+  Definition,
+  Owner,
+  Registration,
+  ServerFunction,
+} from "./definition.ts";
 
 const isDeclaration = (fn: ServerFunction): fn is DeclaredFunction => !isServedFunction(fn);
 
@@ -167,8 +173,9 @@ const bundleOwner = Effect.fn(function* (
   if (!source.main)
     return yield* Effect.die(new Error("A Convex component needs main: import.meta.url."));
   const fileName = fileURLToPath(source.main);
+  const exports = yield* Effect.promise(() => import(source.main));
   // A name (e.g. "archive") need not be the name of the export ("Archive").
-  const declaration = Object.entries(yield* Effect.promise(() => import(source.main))).find(
+  const declaration = Object.entries(exports).find(
     ([, value]) =>
       Predicate.hasProperty(value, "registration") && value.registration === owner.registration,
   )?.[0];
@@ -177,6 +184,22 @@ const bundleOwner = Effect.fn(function* (
       new InvalidConvexProject({
         path: "make",
         message: `${fileName} does not export "${owner.name}". Export the server or component by name from the file that calls its \`make\`.`,
+      }),
+    );
+  // Convex loads the file, so it runs the default export whatever the stack provides.
+  const served: Layer.Layer<Owner<string, readonly ServerFunction[]>> | undefined = exports.default;
+  if (!served)
+    return yield* Effect.die(
+      new InvalidConvexProject({
+        path: "make",
+        message: `${fileName} has no default export. Export the Layer that \`make\` returns for "${owner.name}" as the default.`,
+      }),
+    );
+  if ((yield* Effect.provide(owner.registration, served)) !== live)
+    return yield* Effect.die(
+      new InvalidConvexProject({
+        path: "make",
+        message: `${fileName} has another Layer for "${owner.name}" as its default export, and Convex would run that one. Provide the default export, or make this Layer the default export of its own file.`,
       }),
     );
   const nodeFiles = new Map<string, string>();
