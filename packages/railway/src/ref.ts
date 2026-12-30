@@ -1,3 +1,8 @@
+import * as Output from "alchemy/Output";
+import { isRef, type Ref } from "alchemy/Ref";
+import type { ResourceLike } from "alchemy/Resource";
+import type { Variable } from "./Variable.ts";
+
 /**
  * A Railway variable-reference template (`${{Service.KEY}}` or
  * `${{shared.NAME}}`). Pass as {@link Variable} `value` or `Service.env`.
@@ -7,25 +12,31 @@
  */
 export type VariableRef = string;
 
-/**
- * Something `Railway.ref` can take a namespace from: `"shared"`, an
- * explicit service name, or a resource's `LogicalId`.
- */
-export type VariableRefSource =
+type LiteralNamespace =
   | string
   | {
       readonly LogicalId: string;
+      readonly Type?: never;
+      readonly name?: never;
     };
 
-const SHARED = "shared";
+type NamedResource =
+  | { readonly name: Output.Output<string> }
+  | Ref<ResourceLike<string, object, { readonly name: string }>>;
 
-const namespaceOf = (resource: VariableRefSource): string => {
-  if (typeof resource === "string") {
-    const trimmed = resource.trim();
-    return trimmed.length > 0 ? trimmed : SHARED;
-  }
-  const logical = typeof resource.LogicalId === "string" ? resource.LogicalId.trim() : "";
-  return logical.length > 0 ? logical : SHARED;
+/** A named resource, a literal namespace, or a plain LogicalId stub. */
+export type VariableRefSource = NamedResource | LiteralNamespace;
+
+const quoteName = (name: string) => (/^[\w-]+$/.test(name) ? name : JSON.stringify(name));
+
+// Resource.ref() already returns an Output whose proxy also answers isRef's symbol probe.
+const isRawRef = (value: unknown): value is Ref => !Output.isOutput(value) && isRef(value);
+
+const namespaceOf = (resource: VariableRefSource) => {
+  if (typeof resource === "string") return resource.trim() || "shared";
+  if (isRawRef(resource)) return Output.map(Output.of(resource), ({ name }) => quoteName(name));
+  if (resource.name !== undefined) return Output.map(resource.name, quoteName);
+  return resource.LogicalId.trim() || "shared";
 };
 
 /**
@@ -33,25 +44,22 @@ const namespaceOf = (resource: VariableRefSource): string => {
  * `${{shared.NAME}}`). Distinct from the unexported resource-prop
  * `Ref<T>` — never export that `Ref`.
  *
- * `Railway.ref(Db, "DATABASE_URL")` returns `${{LogicalName.DATABASE_URL}}`
- * where `LogicalName` is `resource.LogicalId` (`Postgres("Db")` → `Db`).
- * Shared variables use the `"shared"` namespace:
- * `Railway.ref("shared", "SENTRY_DSN")` returns `${{shared.SENTRY_DSN}}`.
+ * Passing a resource returns an Output that depends on its Railway name.
+ * A service named `My API` produces `${{"My API".PORT}}` for the key `PORT`.
+ * The key can also be an Output, such as a service variable's `name`.
+ * Literal namespaces with literal keys still return plain strings.
  *
  * Store the string as a {@link Variable} `value` (or on `Service.env`).
  * Railway keeps the template (`unrendered: true`) and interpolates it at
- * build/runtime — it is not a resolved URI. Use {@link ConnectPostgres}
- * when you want a typed client inside an Effect-native Service.
- *
- * Railway interpolates by service name. Set `name` on Postgres/Service to
- * the LogicalId if you need the template to resolve to that service.
+ * build/runtime. Use {@link ConnectPostgres} to read a connection string
+ * inside an Effect-native Service.
  *
  * @see https://docs.railway.com/variables/reference#template-syntax
  * @see https://docs.railway.com/infrastructure-as-code/reference
  *
  * ### Reference a service variable
- * Pass a resource (or its LogicalId) and the variable key. The result is
- * a template string, not a URI.
+ * Pass the resource and the variable key. Use `Output.interpolate` when
+ * composing the reference with other strings.
  *
  * **Example:** Reference Postgres DATABASE_URL
  * ```typescript
@@ -64,18 +72,63 @@ const namespaceOf = (resource: VariableRefSource): string => {
  * });
  * ```
  *
+ * **Example:** Use the name of a service-scoped Variable
+ * ```typescript
+ * const port = yield* Railway.Variable("Port", {
+ *   project: site, service: api, name: "PORT", value: "3000",
+ * });
+ * const apiPort = Railway.ref(api, port.name);
+ * ```
+ *
  * ### Shared variables
- * `"shared"` is the environment-wide namespace (IaC `ctx.shared.NAME`).
+ * Pass a shared Variable to depend on its creation. For an existing
+ * variable outside the stack, use the literal `"shared"` namespace.
  *
  * **Example:** Shared variable
  * ```typescript
- * env: {
- *   SENTRY_DSN: Railway.ref("shared", "SENTRY_DSN"),
- * }
+ * const dsn = yield* Railway.Variable("Dsn", {
+ *   project: site, name: "SENTRY_DSN", value: sentryDsn,
+ * });
+ * const env = {
+ *   SENTRY_DSN: Railway.ref(dsn),
+ *   REGION: Railway.ref("shared", "REGION"),
+ * };
  * ```
  *
  * @resource
  * @product Project
  */
-export const ref = (resource: VariableRefSource, key: string): VariableRef =>
-  `\${{${namespaceOf(resource)}.${key}}}`;
+export function ref(variable: Variable | Ref<Variable>): Output.Output<string>;
+export function ref(
+  resource: NamedResource,
+  key: string | Output.Output<string>,
+): Output.Output<string>;
+export function ref(resource: VariableRefSource, key: Output.Output<string>): Output.Output<string>;
+export function ref(resource: LiteralNamespace, key: string): VariableRef;
+export function ref(
+  resource: VariableRefSource,
+  key: string | Output.Output<string>,
+): Output.Output<string> | VariableRef;
+export function ref(
+  ...args: [Variable | Ref<Variable>] | [VariableRefSource, string | Output.Output<string>]
+): Output.Output<string> | VariableRef {
+  if (args.length === 1) {
+    const [variable] = args;
+    const attrs = isRawRef(variable)
+      ? Output.map(Output.of(variable), ({ name, serviceId }) => [name, serviceId] as const)
+      : Output.all(variable.name, variable.serviceId);
+    return Output.map(attrs, ([key, service]) => {
+      if (service !== undefined) {
+        throw new Error(
+          "Railway.ref(variable) requires a shared variable. Use Railway.ref(service, variable.name).",
+        );
+      }
+      return `\${{shared.${key}}}`;
+    });
+  }
+  const [resource, key] = args;
+  const namespace = namespaceOf(resource);
+  return typeof namespace === "string" && typeof key === "string"
+    ? `\${{${namespace}.${key}}}`
+    : Output.interpolate`\${{${namespace}.${key}}}`;
+}

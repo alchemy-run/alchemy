@@ -155,8 +155,8 @@ part of the graph.
 (`unrendered: true`) and interpolates it — it is not a resolved
 URI. Distinct from the unexported resource-prop `Ref<T>`.
 
-Use `ConnectPostgres` / `ConnectMySQL` / `ConnectMongo` for a typed
-client inside an Effect-native Service. Use `Railway.ref` when you
+Use `ConnectPostgres` / `ConnectMySQL` / `ConnectMongo` to read connection
+strings inside an Effect-native Service. Use `Railway.ref` when you
 want Railway's own interpolation (IaC `db.env.DATABASE_URL`,
 `ctx.shared.SENTRY_DSN`).
 
@@ -170,20 +170,30 @@ yield* Railway.Variable("DatabaseUrl", {
 });
 ```
 
-Shared variables use the `"shared"` namespace:
+Passing a resource returns an Output. Alchemy waits for the resource's
+Railway name and quotes it when needed: a database named `Primary Database`
+produces `${{"Primary Database".DATABASE_URL}}`. Use `Output.interpolate`
+to compose a URL from a reference.
+
+Pass a shared variable directly to depend on its creation:
 
 ```typescript
+const dsn = yield* Railway.Variable("Dsn", {
+  project: site,
+  name: "SENTRY_DSN",
+  value: sentryDsn,
+});
 yield* Railway.Variable("ApiSentry", {
   project: site,
   service: api,
   name: "SENTRY_DSN",
-  value: Railway.ref("shared", "SENTRY_DSN"),
+  value: Railway.ref(dsn),
 });
 ```
 
-Railway interpolates by service **name**. Set `name` on
-Postgres/Service to the LogicalId if the template must resolve to
-that service.
+For a service-scoped variable, use `Railway.ref(api, variable.name)`.
+For an existing shared variable outside the stack,
+`Railway.ref("shared", "SENTRY_DSN")` still returns a plain string.
 
 ## Environment
 
