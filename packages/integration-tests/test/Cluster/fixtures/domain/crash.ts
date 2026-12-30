@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
  * the other runner (and the one Swarm starts again) makes of it.
  */
 import { expect } from "@alchemy.run/test";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -252,6 +253,12 @@ export const crash = ({ test, url, stack }: CrashOptions) => {
       const watch = (id: string) =>
         api.CounterTotal.watch(id).pipe(
           Stream.runForEach((frame) => Effect.sync(() => pushed.set(id, frame.state?.total ?? 0))),
+          // A live read stays open: one that ends says why no commit reached it.
+          Effect.tapCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : Effect.log(`live read of ${id} ended: ${Cause.pretty(cause)}`),
+          ),
           Effect.ignore,
           Effect.forkScoped,
         );
