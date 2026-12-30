@@ -1,5 +1,6 @@
 import * as Azure from "@alchemy.run/azure";
 import type { AzureOpError } from "@distilled.cloud/azure";
+import type { DatadogMonitorCreationValidateFailed } from "@distilled.cloud/azure/datadog";
 import * as datadog from "@distilled.cloud/azure/datadog";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -46,7 +47,9 @@ export const acceptDatadogTerms = Effect.gen(function* () {
 });
 
 /** Poll an out-of-band GET until it reports a typed not-found. */
-export const waitGone = <A, R>(get: Effect.Effect<A, AzureOpError, R>) =>
+export const waitGone = <A, R>(
+  get: Effect.Effect<A, AzureOpError | DatadogMonitorCreationValidateFailed, R>,
+) =>
   get.pipe(
     Effect.as("found" as const),
     Effect.catchTag(["ResourceNotFound", "ResourceGroupNotFound", "NotFound"], () =>

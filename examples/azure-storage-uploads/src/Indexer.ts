@@ -63,7 +63,7 @@ export default class Indexer extends Azure.Functions.Function<Indexer>()(
         // handing the event back to Event Grid.
         Effect.retry({
           while: (e) =>
-            e._tag === "SchemaRegistryStorageAccessDenied" || e._tag === "TablePermissionDenied",
+            e._tag === "StorageAuthorizationFailure" || e._tag === "TablePermissionDenied",
           schedule: Schedule.spaced("5 seconds"),
           times: 5,
         }),

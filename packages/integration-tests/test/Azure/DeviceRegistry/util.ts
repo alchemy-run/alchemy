@@ -1,5 +1,6 @@
 import * as Azure from "@alchemy.run/azure";
 import type { AzureOpError } from "@distilled.cloud/azure";
+import type { SchemaRegistryStorageAccessDenied } from "@distilled.cloud/azure/deviceregistry";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -25,7 +26,9 @@ export const registryLocation = "centralus";
 export const subscription = Effect.map(Azure.AzureEnvironment.current, (env) => env.subscriptionId);
 
 /** Poll an out-of-band GET until it reports a typed not-found. */
-export const waitGone = <A, R>(get: Effect.Effect<A, AzureOpError, R>) =>
+export const waitGone = <A, R>(
+  get: Effect.Effect<A, AzureOpError | SchemaRegistryStorageAccessDenied, R>,
+) =>
   get.pipe(
     Effect.as("found" as const),
     Effect.catchTag(["ResourceNotFound", "ResourceGroupNotFound", "NotFound"], () =>

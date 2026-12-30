@@ -104,7 +104,7 @@ export const subsetMatches = (desired: unknown, observed: unknown): boolean => {
  */
 export const whileClusterBusy = {
   while: (e: { readonly _tag: string }) =>
-    e._tag === "OperationNotAllowed" || e._tag === "NetworkOperationInProgress",
+    e._tag === "OperationNotAllowed" || e._tag === "OperationInProgress",
   schedule: Schedule.spaced("15 seconds"),
   times: 40,
 } as const;
@@ -130,7 +130,7 @@ export const whileFleetBusy = {
   while: (e: { readonly _tag: string }) =>
     e._tag === "OperationNotAllowed" ||
     e._tag === "ResourceConflict" ||
-    e._tag === "NetworkOperationInProgress",
+    e._tag === "OperationInProgress",
   schedule: Schedule.spaced("10 seconds"),
   times: 30,
 } as const;
