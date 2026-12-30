@@ -135,13 +135,17 @@ const checked = (source: string, statement: Node): string | undefined | "left" =
     case "assert":
     case "assertTrue":
     case "assert.isTrue":
+    case "Assert.isTrue":
       return a === undefined ? "left" : fails(`(${a}) === true`);
     case "assertFalse":
     case "assert.isFalse":
+    case "Assert.isFalse":
       return a === undefined ? "left" : fails(`(${a}) === false`);
     case "assert.sameValue":
     case "strictEqual":
     case "assert.strictEqual":
+    // `effect/testing` compares with Object.is, as SAME does.
+    case "Assert.strictEquals":
       return b === undefined ? "left" : fails(`${SAME}(${a}, ${b})`);
     case "assert.notSameValue":
     case "notStrictEqual":
@@ -157,12 +161,16 @@ const checked = (source: string, statement: Node): string | undefined | "left" =
     case "assert.notDeepStrictEqual":
       return b === undefined ? "left" : fails(`!${DEEP}(${a}, ${b})`);
     case "assertSome":
+    case "Assert.some":
       return b === undefined ? "left" : fails(`${DEEP}(${a}, __Option.some(${b}))`);
     case "assertNone":
+    case "Assert.isNone":
       return a === undefined ? "left" : fails(`${DEEP}(${a}, __Option.none())`);
     case "assertSuccess":
+    case "Assert.success":
       return b === undefined ? "left" : fails(`${DEEP}(${a}, __Result.succeed(${b}))`);
     case "assertFailure":
+    case "Assert.failure":
       return b === undefined ? "left" : fails(`${DEEP}(${a}, __Result.fail(${b}))`);
     case "assertUndefined":
       return a === undefined ? "left" : fails(`(${a}) === undefined`);
@@ -172,6 +180,7 @@ const checked = (source: string, statement: Node): string | undefined | "left" =
     case "doesNotThrow":
     case "throwsAsync":
     case "assert.throws":
+    case "Assert.throws":
     case "assert.doesNotThrow":
     case "assertInstanceOf":
     case "assertInclude":
@@ -389,7 +398,9 @@ export const effectUnits = (
       (statement) =>
         statement.type === "ImportDeclaration" &&
         statement.importKind !== "type" &&
-        /^effect($|\/)/.test(String((statement.source as Node).value)),
+        /^effect($|\/)/.test(String((statement.source as Node).value)) &&
+        // Its assertions are written here as the checks they make: the module is not needed.
+        String((statement.source as Node).value) !== "effect/testing",
     )
     .map((statement) => source.slice(statement.start, statement.end));
   const units: Array<Unit> = [];

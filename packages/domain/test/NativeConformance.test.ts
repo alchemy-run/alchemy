@@ -155,6 +155,7 @@ const WITHIN: Readonly<Record<string, RegExp>> = {
 /** The tests of the library, at the commit each version of it was released from. */
 const EFFECT: Readonly<Record<string, string>> = {
   "4.2.0": "b16fde22dd9ade441a56c0b05006b171cf3a31a8",
+  "4.2.2": "41ae3ce37fa43400c9ec758dfaaaa07ee7708e82",
 };
 
 /** The modules of `effect` whose own tests the engine is held to: the ones it runs. */
