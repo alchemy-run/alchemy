@@ -31,7 +31,7 @@ export const globalDir = (home: string): string => path.join(home, "global");
 export const coordinatorDir = (home: string): string =>
   path.join(globalDir(home), "node_modules", "alchemy");
 
-/** The coordinator's launcher, run as `node <it> profile serve --stdio`. */
+/** The coordinator's launcher, run as `node <it> global serve --stdio`. */
 export const coordinatorCli = (home: string): string =>
   path.join(coordinatorDir(home), "bin", "cli.js");
 

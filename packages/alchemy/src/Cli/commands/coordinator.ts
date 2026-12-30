@@ -78,7 +78,7 @@ const serveCommand = Command.make(
   "serve",
   {
     stdio: Flag.Boolean("stdio").pipe(
-      Flag.withDescription("Serve the profile protocol on stdin/stdout"),
+      Flag.withDescription("Serve on stdin/stdout"),
       Flag.withDefault(false),
     ),
   },
@@ -88,8 +88,12 @@ const serveCommand = Command.make(
     }
     yield* serve;
   }),
-).pipe(
-  Command.withDescription("Serve profiles to project copies of alchemy (internal)"),
+).pipe(Command.withDescription("Serve the global install's services to other copies of alchemy"));
+
+/** `alchemy global serve --stdio`: what other copies start; not for people. */
+export const globalCommand = Command.make("global").pipe(
+  Command.withDescription("The global install's services (internal)"),
+  Command.withSubcommands([serveCommand]),
   Command.unlisted,
 );
 
@@ -380,7 +384,7 @@ export const keyCommand = Command.make("key", { profile: profileFlag }, ({ profi
   Command.withSubcommands([keyUseCommand, keyExportCommand]),
 );
 
-export const profileCoordinatorCommands = [serveCommand, keyCommand] as const;
+export const profileCoordinatorCommands = [keyCommand] as const;
 
 const coordinatorVersion = Effect.gen(function* () {
   const version = installedVersion(yield* rootDir);

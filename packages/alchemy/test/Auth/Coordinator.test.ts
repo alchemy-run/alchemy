@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,14 +10,14 @@ import packageJson from "../../package.json" with { type: "json" };
 import { fakeCoordinator, fakeInstall, inSandbox } from "../Util/fixtures/global/sandbox.ts";
 
 const packageDir = fileURLToPath(new URL("../../", import.meta.url));
+const vaultCaller = fileURLToPath(new URL("./fixtures/vault-caller.ts", import.meta.url));
 
 /** The fake coordinator, installed as the global install's alchemy. */
-const installFake = (home: string, version: string, stubProtocols?: ReadonlyArray<number>) =>
-  fakeInstall(
-    coordinatorDir(home),
-    { version, stubProtocols },
-    readFileSync(fakeCoordinator, "utf8"),
-  );
+const installFake = (
+  home: string,
+  version: string,
+  stub: { readonly stubProfiles?: ReadonlyArray<number>; readonly stubNoGlobal?: boolean } = {},
+) => fakeInstall(coordinatorDir(home), { version, ...stub }, readFileSync(fakeCoordinator, "utf8"));
 
 const starts = (home: string) => {
   try {
@@ -31,7 +32,7 @@ const failure = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.
 
 const sandboxed = { exclusive: true } as const;
 
-describe("coordinator protocol", { tags: ["unit", "local"] }, () => {
+describe("global services", { tags: ["unit", "local"] }, () => {
   it.live(
     "a project's copy reads and writes sealed profiles through the coordinator",
     () =>
@@ -83,11 +84,11 @@ describe("coordinator protocol", { tags: ["unit", "local"] }, () => {
   );
 
   it.live(
-    "upgrades a coordinator that speaks only an older protocol",
+    "upgrades a coordinator that serves only an older version of a service",
     () =>
       Effect.promise(() =>
         inSandbox(async ({ home, npmCalls }) => {
-          installFake(home, "0.0.1", [0]);
+          installFake(home, "0.0.1", { stubProfiles: [0] });
           await run(remoteVault(home).write("credentials/work/neon.json", "{}"));
           expect(installedVersion(home)).toBe(packageJson.version);
           expect(npmCalls()).toHaveLength(1);
@@ -98,14 +99,78 @@ describe("coordinator protocol", { tags: ["unit", "local"] }, () => {
   );
 
   it.live(
-    "asks to upgrade the project when the coordinator speaks only a newer protocol",
+    "upgrades a coordinator from before global services",
     () =>
       Effect.promise(() =>
         inSandbox(async ({ home, npmCalls }) => {
-          installFake(home, "99.0.0", [2]);
+          installFake(home, "2.0.0-beta.1", { stubNoGlobal: true });
+          await run(remoteVault(home).write("credentials/work/neon.json", "{}"));
+          expect(installedVersion(home)).toBe(packageJson.version);
+          expect(npmCalls()).toHaveLength(1);
+          expect(starts(home)).toBe(2);
+        }),
+      ),
+    sandboxed,
+  );
+
+  it.live(
+    "lets the caller exit once its calls are answered",
+    () =>
+      Effect.promise(() =>
+        inSandbox(async ({ home }) => {
+          installFake(home, packageJson.version);
+          const caller = spawnSync(process.execPath, [vaultCaller, home], {
+            encoding: "utf8",
+            timeout: 30_000,
+          });
+          expect(caller.signal).toBeNull();
+          expect(caller.status).toBe(0);
+          expect(caller.stdout.trim()).toBe(JSON.stringify({ _tag: "Found", text: "{}" }));
+        }),
+      ),
+    { ...sandboxed, timeout: 60_000 },
+  );
+
+  it.live(
+    "the coordinator answers, and exits once its caller's input ends",
+    () =>
+      Effect.promise(() =>
+        inSandbox(({ home }) => {
+          const hello = JSON.stringify({
+            _tag: "Request",
+            id: "0",
+            tag: "alchemy/Global.hello",
+            payload: { version: packageJson.version },
+            headers: [],
+          });
+          const env: Record<string, string | undefined> = { ...process.env, ALCHEMY_HOME: home };
+          delete env.CI;
+          const served = spawnSync(
+            process.execPath,
+            [join(packageDir, "bin/cli.js"), "global", "serve", "--stdio"],
+            { input: `${hello}\n`, env, encoding: "utf8", timeout: 30_000 },
+          );
+          expect(served.signal).toBeNull();
+          expect(served.status).toBe(0);
+          expect(JSON.parse(served.stdout)).toMatchObject({
+            _tag: "Exit",
+            requestId: "0",
+            exit: { _tag: "Success", value: { services: { "alchemy/Profiles": [1] } } },
+          });
+        }),
+      ),
+    { ...sandboxed, timeout: 60_000 },
+  );
+
+  it.live(
+    "asks to upgrade the project when the coordinator serves only a newer version",
+    () =>
+      Effect.promise(() =>
+        inSandbox(async ({ home, npmCalls }) => {
+          installFake(home, "99.0.0", { stubProfiles: [2] });
           const error = await failure(remoteVault(home).read("credentials/work/neon.json"));
-          expect(error.message).toContain("speaks protocol 2, this copy speaks 1");
-          expect(error.message).toContain("Upgrade alchemy in this project");
+          expect(error.message).toContain("serves alchemy/Profiles 2, this copy needs 1.");
+          expect(error.message).toContain("Upgrade alchemy in this project to use it.");
           expect(installedVersion(home)).toBe("99.0.0");
           expect(npmCalls()).toEqual([]);
         }),

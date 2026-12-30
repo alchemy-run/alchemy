@@ -42,7 +42,7 @@ import {
  *   are sealed with the profile key and kept in a {@link DocumentStore}
  *   (`~/.alchemy` itself, or a plugin's backend);
  * - **remote**, in a project's copy of alchemy: every call goes to the
- *   coordinator over stdio (see `Coordinator.ts`);
+ *   coordinator, over `alchemy/Global/Rpc` (see `Coordinator.ts`);
  * - **memory**, in a project's copy in CI: profiles don't exist there, and
  *   credential caches last for the process.
  */

@@ -49,6 +49,7 @@ const commandMetadata = [
   ["plugin", "Manage plugins in the global install (~/.alchemy/global)"],
   ["upgrade", "Upgrade the global install and its plugins"],
   ["unsafe", "Unsafe maintenance commands"],
+  ["global", "The global install's services (internal)"],
 ] as const;
 
 type CommandName = (typeof commandMetadata)[number][0];
@@ -56,7 +57,7 @@ type CommandName = (typeof commandMetadata)[number][0];
 const placeholderCommand = (name: CommandName, description: string) =>
   Command.make(name, {}, () => Effect.void).pipe(
     Command.withDescription(description),
-    name === "unsafe" ? Command.unlisted : (command) => command,
+    name === "unsafe" || name === "global" ? Command.unlisted : (command) => command,
   );
 
 // A broken provider shouldn't take the whole CLI down: warn and run without
@@ -98,6 +99,8 @@ const loadCommand = async (name: CommandName) => {
       return (await import("./commands/coordinator.ts")).upgradeCommand;
     case "unsafe":
       return (await import("./commands/nuke.ts")).unsafeCommand;
+    case "global":
+      return (await import("./commands/coordinator.ts")).globalCommand;
   }
 };
 
