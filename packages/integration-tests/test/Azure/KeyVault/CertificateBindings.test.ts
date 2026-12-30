@@ -233,7 +233,7 @@ const deployerSetIssuer = (issuerName: string, orgId: string) =>
         vaultBaseUrl: base,
         issuerName,
         provider: "DigiCert",
-        credentials: ISSUER_CREDENTIALS,
+        credentials: { ...ISSUER_CREDENTIALS, pwd: Redacted.make(ISSUER_CREDENTIALS.pwd) },
         org_details: { id: orgId },
       }),
     ),

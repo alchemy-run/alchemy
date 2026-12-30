@@ -68,7 +68,7 @@ test.provider(
 
       const error = yield* Effect.flip(
         bigqueryreservation.createProjectsLocationsCapacityCommitments({
-          slotCount: "50",
+          slotCount: 50n,
           plan: "FLEX_FLAT_RATE",
           edition: "ENTERPRISE",
           parent: `projects/${project}/locations/us-central1`,
@@ -121,7 +121,7 @@ test.provider.skipIf(!runLifecycle)(
         name: created.name,
       });
       expect(fetched.name).toEqual(created.name);
-      expect(fetched.slotCount).toEqual("50");
+      expect(fetched.slotCount).toEqual(50n);
       expect(fetched.plan).toEqual("FLEX_FLAT_RATE");
 
       const listed = yield* bigqueryreservation.listProjectsLocationsCapacityCommitments({

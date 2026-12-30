@@ -2,6 +2,7 @@ import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as AWSBindings from "../AWSBindings.ts";
 import { AWSEnvironment } from "../Environment.ts";
+import type { PolicyStatement } from "../IAM/Policy.ts";
 import { partitionOf } from "../Partition.ts";
 import type { AgentAlias } from "./AgentAlias.ts";
 import type { DataSource } from "./DataSource.ts";
@@ -38,6 +39,8 @@ export const makeModelScopedHttpBinding = <I extends { modelId: string }, A, E, 
   operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
   /** IAM actions granted on the bound model ARNs. */
   actions: readonly string[];
+  /** What the operation is granted beside its models. */
+  statements?: (env: { accountId: string; region: string }) => PolicyStatement[];
 }) =>
   Effect.gen(function* () {
     const bind = yield* AWSBindings.Bind;
@@ -58,6 +61,7 @@ export const makeModelScopedHttpBinding = <I extends { modelId: string }, A, E, 
                 ...new Set(sorted.flatMap((id) => bedrockModelArns(region, accountId, id))),
               ],
             },
+            ...(options.statements?.({ accountId, region }) ?? []),
           ],
         });
       }

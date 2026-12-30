@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   ALCHEMY_LABEL_PREFIX,
@@ -221,7 +222,7 @@ const toResponsePolicyName = (id: string, name: string | undefined, existing?: s
 const toAttrs = (policy: dns.ResponsePolicy, project: string) => ({
   responsePolicyName: policy.responsePolicyName ?? "",
   project,
-  id: policy.id,
+  id: int64Strings(policy.id),
   description: policy.description && policy.description.length > 0 ? policy.description : undefined,
   labels: userLabels(policy.labels),
   networks: observedNetworks(policy),

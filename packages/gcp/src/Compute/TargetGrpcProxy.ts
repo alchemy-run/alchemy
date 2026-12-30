@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -207,14 +208,14 @@ const toUrlMapRef = (project: string, urlMap: string): string => {
 const toAttrs = (proxy: compute.TargetGrpcProxy, project: string) => {
   const parsed = parseDescription(proxy.description);
   return {
-    targetGrpcProxyName: proxy.name ?? proxy.id ?? "",
+    targetGrpcProxyName: proxy.name ?? int64Strings(proxy.id) ?? "",
     project,
     description: parsed.description,
     urlMap: proxy.urlMap ?? "",
     validateForProxyless: proxy.validateForProxyless === true,
     selfLink: proxy.selfLink,
     selfLinkWithId: proxy.selfLinkWithId,
-    targetGrpcProxyId: proxy.id,
+    targetGrpcProxyId: int64Strings(proxy.id),
     fingerprint: proxy.fingerprint,
     creationTimestamp: proxy.creationTimestamp,
     kind: proxy.kind,

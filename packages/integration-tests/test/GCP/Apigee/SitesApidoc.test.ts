@@ -94,7 +94,7 @@ test.provider.skipIf(!runLifecycle)(
       const fetched = yield* apigee.getOrganizationsSitesApidocs({
         name: created.name,
       });
-      expect(fetched.data?.id).toEqual(created.apiDocId);
+      expect(String(fetched.data?.id)).toEqual(created.apiDocId);
       expect(fetched.data?.description).toEqual("place orders");
 
       const updated = yield* stack.deploy(

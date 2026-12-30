@@ -100,7 +100,7 @@ test.provider(
       });
       expect(fetched.name).toEqual(created.name);
       expect(fetched.displayName).toEqual("cap");
-      expect(fetched.amount?.specifiedAmount?.units).toEqual("10");
+      expect(fetched.amount?.specifiedAmount?.units).toEqual(10n);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -130,7 +130,7 @@ test.provider(
       const fetchedUpdate = yield* billingbudgets.getBillingAccountsBudgets({
         name: created.name,
       });
-      expect(fetchedUpdate.amount?.specifiedAmount?.units).toEqual("25");
+      expect(fetchedUpdate.amount?.specifiedAmount?.units).toEqual(25n);
       expect(fetchedUpdate.thresholdRules?.length).toEqual(2);
 
       yield* stack.destroy();

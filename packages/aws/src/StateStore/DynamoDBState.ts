@@ -122,7 +122,7 @@ const S3_DELETE_BATCH_SIZE = 1000;
 /** Backoff for the writes a BatchWriteItem call leaves unprocessed. */
 const unprocessedBackoff = Schedule.exponential("200 millis").pipe(
   Schedule.modifyDelay(({ duration }) =>
-    Effect.succeed(Duration.min(duration, Duration.seconds(5))),
+    duration.pipe(Duration.min(Duration.seconds(5)), Effect.succeed),
   ),
   Schedule.upTo({ times: 8 }),
 );
@@ -598,10 +598,9 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
 
   // Secrets are encrypted with the StateEncryption provided to the store,
   // and otherwise with data keys from the store's KMS key.
-  const codec = makeSealingCodec(
-    Option.getOrElse(encryption, () =>
-      kmsKeyring(target.pipe(Effect.flatMap(({ keyArn }) => keyArn)), run),
-    ),
+  const codec = encryption.pipe(
+    Option.getOrElse(() => kmsKeyring(target.pipe(Effect.flatMap(({ keyArn }) => keyArn)), run)),
+    makeSealingCodec,
   );
 
   const parse = <T>(scope: SealingScope, text: string, what: string) =>

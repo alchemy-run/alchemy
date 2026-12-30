@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import {
   createInternalLabels,
   hasAlchemyLabels,
@@ -28,7 +29,7 @@ import { waitForOperation } from "./operations.ts";
 
 export type TrainingPipelineEncryptionSpec = aiplatform.GoogleCloudAiplatformV1EncryptionSpec;
 export type TrainingPipelineInputDataConfig = aiplatform.GoogleCloudAiplatformV1InputDataConfig;
-export type TrainingPipelineModel = aiplatform.GoogleCloudAiplatformV1Model;
+export type TrainingPipelineModel = Int64Strings<aiplatform.GoogleCloudAiplatformV1Model>;
 
 export type TrainingPipelineProps = {
   /**
@@ -207,7 +208,7 @@ const toAttrs = (pipeline: aiplatform.GoogleCloudAiplatformV1TrainingPipeline, p
     trainingTaskInputs: pipeline.trainingTaskInputs,
     trainingTaskMetadata: pipeline.trainingTaskMetadata,
     inputDataConfig: pipeline.inputDataConfig,
-    modelToUpload: pipeline.modelToUpload,
+    modelToUpload: int64Strings(pipeline.modelToUpload),
     parentModel: pipeline.parentModel,
     modelId: pipeline.modelId,
     encryptionSpec: pipeline.encryptionSpec,
@@ -263,17 +264,19 @@ const toBody = (
   displayName: string,
   labels: Record<string, string>,
 ): aiplatform.GoogleCloudAiplatformV1TrainingPipeline =>
-  compact({
-    displayName,
-    trainingTaskDefinition: news.trainingTaskDefinition,
-    trainingTaskInputs: news.trainingTaskInputs,
-    inputDataConfig: news.inputDataConfig,
-    modelToUpload: news.modelToUpload,
-    parentModel: news.parentModel,
-    modelId: news.modelId,
-    encryptionSpec: news.encryptionSpec,
-    labels,
-  });
+  int64Input(
+    compact({
+      displayName,
+      trainingTaskDefinition: news.trainingTaskDefinition,
+      trainingTaskInputs: news.trainingTaskInputs,
+      inputDataConfig: news.inputDataConfig,
+      modelToUpload: news.modelToUpload,
+      parentModel: news.parentModel,
+      modelId: news.modelId,
+      encryptionSpec: news.encryptionSpec,
+      labels,
+    }),
+  );
 
 export const TrainingPipelineProvider = () =>
   Provider.succeed(TrainingPipeline, {

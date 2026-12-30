@@ -5,7 +5,6 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
-import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -204,11 +203,7 @@ export const FunctionKeyProvider = () =>
           ...siteWhere(subscriptionId, resourceGroup, functionAppName),
           functionName,
           keyName,
-          // The API takes the key value as a plain string.
-          properties: {
-            name: keyName,
-            value: reveal(desired),
-          },
+          properties: { name: keyName, value: desired },
         };
         yield* slot === undefined
           ? web.WebAppsCreateOrUpdateFunctionSecret(request)

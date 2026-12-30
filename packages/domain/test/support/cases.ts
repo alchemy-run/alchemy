@@ -106,6 +106,77 @@ const Pin = Schema.TaggedStruct("Pin", { at: Schema.Number, note: Schema.optiona
 `;
 
 export const cases: ReadonlyArray<Case> = [
+  // What a list and a text are asked.
+  {
+    rows: ["method:findIndex"],
+    js: "s.list.findIndex((item) => item < 3) === 1 && s.list.findIndex((item, at) => item > 9 || at > 9) === -1",
+  },
+  {
+    rows: ["method:findLast"],
+    js: "s.list.findLast((item) => item < 3) === 2 && s.list.findLast((item) => item > 9) === undefined",
+  },
+  {
+    rows: ["method:findLastIndex"],
+    js: "s.list.findLastIndex((item) => item < 3) === 2 && s.none.findLastIndex(() => true) === -1",
+  },
+  {
+    rows: ["method:at"],
+    js: "s.list.at(0) === 3 && s.list.at(-1) === 2 && s.list.at(9) === undefined && s.text.at(-1) === 'c' && s.text.at(5) === undefined",
+  },
+  {
+    rows: ["method:indexOf"],
+    js: "s.list.indexOf(1) === 1 && s.list.indexOf(9) === -1 && s.text.indexOf('c') === 2 && s.text.indexOf('z') === -1 && s.text.indexOf('a', 1) === -1",
+  },
+  {
+    rows: ["method:join"],
+    js: "s.list.join('-') === '3-1-2' && s.list.join() === '3,1,2' && [1, null, undefined, 'a'].join('') === '1a' && s.none.join('-') === ''",
+  },
+  {
+    rows: ["method:split"],
+    js: "s.text.split('b').length === 2 && s.text.split('')[2] === 'c' && s.text.split('z')[0] === 'abc' && 'a,b,c'.split(',', 2).length === 2 && s.empty.split('').length === 0 && s.empty.split(',').length === 1 && s.text.split()[0] === 'abc'",
+  },
+  {
+    rows: ["method:text.slice"],
+    js: "s.text.slice(1) === 'bc' && s.text.slice(-2, -1) === 'b' && s.text.slice(2, 1) === '' && s.text.slice() === 'abc'",
+  },
+  {
+    rows: ["method:substring"],
+    js: "s.text.substring(1) === 'bc' && s.text.substring(2, 0) === 'ab' && s.text.substring(-1, 1) === 'a'",
+  },
+  {
+    rows: ["method:lastIndexOf"],
+    js: "'abcabc'.lastIndexOf('b') === 4 && 'abcabc'.lastIndexOf('b', 3) === 1 && s.text.lastIndexOf('z') === -1",
+  },
+  {
+    rows: ["method:charAt"],
+    js: "s.text.charAt(1) === 'b' && s.text.charAt(9) === '' && s.text.charAt() === 'a'",
+  },
+  {
+    rows: ["method:charCodeAt"],
+    js: "s.text.charCodeAt(0) === 97 && s.text.charCodeAt(9) !== s.text.charCodeAt(9)",
+  },
+  {
+    rows: ["method:codePointAt"],
+    js: "s.text.codePointAt(1) === 98 && s.text.codePointAt(9) === undefined",
+  },
+  {
+    rows: ["method:padStart"],
+    js: "s.text.padStart(5) === '  abc' && s.text.padStart(6, 'xy') === 'xyxabc' && s.text.padStart(2) === 'abc'",
+  },
+  {
+    rows: ["method:padEnd"],
+    js: "s.text.padEnd(5, '-') === 'abc--' && s.text.padEnd(1) === 'abc'",
+  },
+  { rows: ["method:repeat"], js: "s.text.repeat(2) === 'abcabc' && s.text.repeat(0) === ''" },
+  {
+    rows: ["method:replace"],
+    js: "'aXbXc'.replace('X', '-') === 'a-bXc' && s.text.replace('z', '-') === 'abc'",
+  },
+  {
+    rows: ["method:replaceAll"],
+    js: "'aXbXc'.replaceAll('X', '-') === 'a-b-c' && s.text.replaceAll('', '-') === '-a-b-c-'",
+  },
+  { rows: ["method:text.concat"], js: "s.text.concat('d', 1) === 'abcd1'" },
   // Expressions.
   {
     rows: ["syntax:ArrayExpression", "syntax:SpreadElement"],
@@ -291,8 +362,67 @@ export const cases: ReadonlyArray<Case> = [
   { rows: ["literal:boolean", "syntax:Literal"], js: "true !== false" },
   { rows: ["literal:null", "syntax:Literal"], js: "null === s.nothing" },
   { rows: ["literal:undefined"], js: "undefined === s.list[9] && undefined !== null" },
-  { rows: ["literal:bigint"], js: "1n === 1n", refused: true },
-  { rows: ["literal:regex"], js: "/a/.test('a')", refused: true },
+  { rows: ["literal:bigint"], js: "1n === 1n && 1n !== 2n && 0x10n === 16n && 1_000n === 1000n" },
+  { rows: ["literal:bigint"], js: "2n + 3n === 5n && 2n - 3n === -1n && 4n * 5n === 20n" },
+  {
+    rows: ["literal:bigint"],
+    js: "2n ** 200n === 1606938044258990275541962092341162602522202993782792835301376n && (-3n) ** 3n === -27n && 5n ** 0n === 1n",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "Number(2n ** 64n) === 18446744073709552000 && Number(9007199254740993n) === 9007199254740992 && Number(9007199254740995n) === 9007199254740996 && Number(-(2n ** 1100n)) === -1 / 0",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "BigInt(1e21) === 1000000000000000000000n && BigInt(-1180591620717411303424) === -1180591620717411303424n && 10n ** 30n > 1e29 && 10n ** 30n < 1e31 && 2n ** 1100n > 1.7976931348623157e308 && 2n ** 1100n < 1 / 0",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "`${10n ** 40n}` === '10000000000000000000000000000000000000000' && (10n ** 40n) / 3n === 3333333333333333333333333333333333333333n && -(10n ** 40n) % 7n === -4n",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "7n / 2n === 3n && -7n / 2n === -3n && 7n % 3n === 1n && -7n % 3n === -1n",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "1n < 2n && 2n >= 2n && 1n < 1.5 && 2n > 1.5 && 1 <= 1n && !(1n < NaN)",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "typeof 1n === 'bigint' && `${12n}` === '12' && String(-3n) === '-3'",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "BigInt(3) === 3n && BigInt('12') === 12n && BigInt(true) === 1n",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "Number(9n) === 9 && Number(-9n) === -9 && (0n ? 1 : 2) === 2 && (1n ? 1 : 2) === 1",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "9007199254740993n * 9007199254740993n === 81129638414606699710187514626049n",
+  },
+  { rows: ["literal:regex"], js: "/a/.test('a') && !/^b/.test('ab') && /^a.c$/.test('abc')" },
+  {
+    rows: ["literal:regex"],
+    js: "`${/(\\d+)-(\\d+)/.exec('tel 12-345 x')}` === '12-345,12,345' && /x/.exec('abc') === null",
+  },
+  {
+    rows: ["literal:regex"],
+    js: "'a1b22c'.replace(/\\d+/g, '#') === 'a#b#c' && 'a1b22c'.replace(/(\\d)/, '[$1]') === 'a[1]b22c' && 'aXbxc'.split(/x/i).join('|') === 'a|b|c'",
+  },
+  {
+    rows: ["literal:regex"],
+    js: "`${'a1b22'.match(/\\d+/g)}` === '1,22' && 'abc'.search(/c/) === 2 && [...'a1b2'.matchAll(/[a-z](\\d)/g)].map((m) => m[1]).join('') === '12'",
+  },
+  {
+    rows: ["literal:regex"],
+    js: "/^(?<y>\\d{4})-(?<m>\\d\\d)$/.test('2024-02') && /(a|ab)(c|bcd)(d*)/.exec('abcd')[2] === 'bcd' && /(?<=\\$)\\d+/.exec('cost $42')[0] === '42' && new RegExp('a+', 'i').test('xAAy')",
+  },
+  { rows: ["literal:regex"], js: "/a/g.test('a')", refused: true },
+  { rows: ["literal:regex"], js: "/\\p{L}/u.test('a')", refused: true },
 
   // Operators: one of each here, and every pairing of kinds in the matrix the test makes.
   { rows: ["binary:===", "syntax:BinaryExpression"], js: "s.one === 1 && !(s.one === s.two)" },
@@ -350,7 +480,10 @@ export const cases: ReadonlyArray<Case> = [
     js: "+s.one === 1 && +s.flag === 1 && +s.nothing === 0 && same(+s.list[9], 0 / 0)",
   },
   { rows: ["unary:void", "syntax:UnaryExpression"], js: "void s.one === undefined" },
-  { rows: ["unary:typeof"], js: "typeof s.one === 'number'", refused: true },
+  {
+    rows: ["unary:typeof"],
+    js: "typeof s.one === 'number' && typeof s.text === 'string' && typeof s.flag === 'boolean' && typeof s.nothing === 'object' && typeof s.list === 'object' && typeof s.pair === 'object' && typeof undefined === 'undefined' && typeof inc === 'function' && typeof Math.abs === 'function'",
+  },
   {
     rows: ["unary:delete"],
     js: "(() => { const o = { a: 1 }; delete o.a; return o.a === undefined; })()",
@@ -622,6 +755,40 @@ export const cases: ReadonlyArray<Case> = [
   {
     rows: ["library:Schema.*"],
     js: "!Named.guards.Tag({ _tag: 'Tag', name: 'a' })",
+    refused: true,
+  },
+  // What a schema is asked that gives no schema is run or not run: it does not come back as
+  // the function that was called.
+  {
+    rows: ["library:Schema.*"],
+    js: "Schema.decodeUnknownSync(Schema.NumberFromString.check(Schema.isGreaterThan(0)))('1') === 1",
+    refused: true,
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Option.isSome(Schema.decodeUnknownOption(Schema.String.check(Schema.isLowercased()))('\\u00e9'))",
+    refused: true,
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Schema.is(Schema.Number.check(Schema.isMultipleOf(0.5)))(1.5)",
+    refused: true,
+  },
+  // A value the schema refuses fails with the schema's error, which is not made here, and
+  // what the library made holds keys a record is not followed over.
+  {
+    rows: ["library:Schema.*"],
+    js: "Result.isFailure(Schema.decodeUnknownResult(Schema.String)(1))",
+    refused: true,
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Option.isSome(Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))(Option.some(1)))",
+    refused: true,
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Schema.decodeUnknownSync(Schema.Number)(1, { errors: 'all' }) === 1",
     refused: true,
   },
   {

@@ -241,16 +241,18 @@ export const make = Effect.fn(function* ({
         timedShutdownStep(`stopped sidecar pid ${handle.pid}`),
       ),
     );
-    const url = yield* Effect.raceFirst(
-      Deferred.await(stdout.address),
-      // `exitCode` fails when a signal killed the child, so map both outcomes.
-      handle.exitCode.pipe(
-        Effect.exit,
-        Effect.flatMap(
-          (exit) =>
-            new RpcServerExitedBeforeReady({
-              message: `RPC server "${serverEntryUrl}" ${Exit.isSuccess(exit) ? `exited with code ${exit.value}` : "was killed"} before reporting its address.`,
-            }),
+    const url = yield* stdout.address.pipe(
+      Deferred.await,
+      Effect.raceFirst(
+        // `exitCode` fails when a signal killed the child, so map both outcomes.
+        handle.exitCode.pipe(
+          Effect.exit,
+          Effect.flatMap(
+            (exit) =>
+              new RpcServerExitedBeforeReady({
+                message: `RPC server "${serverEntryUrl}" ${Exit.isSuccess(exit) ? `exited with code ${exit.value}` : "was killed"} before reporting its address.`,
+              }),
+          ),
         ),
       ),
     );

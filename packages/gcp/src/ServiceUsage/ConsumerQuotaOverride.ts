@@ -9,6 +9,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { DeleteNotConfirmed } from "../Errors.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { waitForOperation } from "../Operation.ts";
 import type { Providers } from "../Providers.ts";
@@ -282,7 +283,7 @@ const dimensionsEqual = (
 // a returned QuotaOverride represents "0".
 const observedOverrideValue = (
   override: Pick<serviceusage.QuotaOverride, "overrideValue">,
-): string => override.overrideValue ?? "0";
+): string => int64Strings(override.overrideValue) ?? "0";
 
 const matchOverride = (
   overrides: readonly serviceusage.QuotaOverride[],
@@ -521,7 +522,7 @@ export const ConsumerQuotaOverrideProvider = () =>
         const operation = yield* serviceusage
           .createServicesConsumerQuotaMetricsLimitsConsumerOverrides({
             parent: limitName(scope),
-            overrideValue,
+            overrideValue: int64Input(overrideValue),
             dimensions: Object.keys(dimensions).length > 0 ? dimensions : undefined,
             force,
             forceOnly: news.forceOnly,
@@ -544,7 +545,7 @@ export const ConsumerQuotaOverrideProvider = () =>
         const operation =
           yield* serviceusage.patchServicesConsumerQuotaMetricsLimitsConsumerOverrides({
             name,
-            overrideValue,
+            overrideValue: int64Input(overrideValue),
             updateMask: "overrideValue",
             force,
             forceOnly: news.forceOnly,

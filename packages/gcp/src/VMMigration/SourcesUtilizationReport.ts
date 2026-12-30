@@ -7,6 +7,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -30,7 +31,7 @@ import {
 
 export type UtilizationReportTimeFrame = vm.UtilizationReportTimeFrameEnum | (string & {});
 export type UtilizationReportState = vm.UtilizationReportStateEnum | (string & {});
-export type VmUtilizationInfo = vm.VmUtilizationInfo;
+export type VmUtilizationInfo = Int64Strings<vm.VmUtilizationInfo>;
 
 export type SourcesUtilizationReportProps = {
   /**
@@ -186,7 +187,7 @@ const toAttrs = (report: vm.UtilizationReport, project: string, region: string) 
     location: parsed.location,
     displayName: ownership.text,
     timeFrame: report.timeFrame,
-    vms: report.vms,
+    vms: int64Strings(report.vms),
     vmCount: report.vmCount,
     state: report.state,
     frameEndTime: report.frameEndTime,
@@ -307,7 +308,7 @@ export const SourcesUtilizationReportProvider = () =>
           .createProjectsLocationsSourcesUtilizationReports({
             displayName,
             timeFrame,
-            vms: news.vms,
+            vms: int64Input(news.vms),
             parent: source,
             utilizationReportId,
           })

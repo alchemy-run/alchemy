@@ -55,6 +55,7 @@ test.provider.skipIf(runLifecycle)(
           description: "alchemy entitlement probe",
           autoDeleteAutoCreatedReservations: false,
           ...draftProps,
+          specificSkuProperties: { ...draftProps.specificSkuProperties, totalCount: 1n },
           project,
           zone,
         }),

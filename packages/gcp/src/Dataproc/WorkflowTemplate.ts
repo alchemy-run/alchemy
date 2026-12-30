@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -56,7 +57,7 @@ export type WorkflowTemplateProps = {
    * 2-worker managed cluster template; creating the workflow does not
    * provision the cluster until the template is instantiated.
    */
-  placement?: dataproc.WorkflowTemplatePlacement;
+  placement?: Int64Strings<dataproc.WorkflowTemplatePlacement>;
   /**
    * DAG timeout (JSON Duration, 10m-24h).
    */
@@ -208,11 +209,14 @@ const desiredBody = (
   labels: desiredLabels,
   version,
   jobs: news.jobs ?? defaultWorkflowJobs(),
-  placement:
+  placement: int64Input(
     news.placement ??
-    defaultWorkflowPlacement(
-      rfc1035(`${templateId}-c`, MAX_MANAGED_CLUSTER_PREFIX_LENGTH, "cluster"),
-    ),
+      int64Strings(
+        defaultWorkflowPlacement(
+          rfc1035(`${templateId}-c`, MAX_MANAGED_CLUSTER_PREFIX_LENGTH, "cluster"),
+        ),
+      ),
+  ),
   dagTimeout: news.dagTimeout,
   parameters: news.parameters,
   encryptionConfig: news.kmsKey ? { kmsKey: news.kmsKey } : undefined,
@@ -242,7 +246,8 @@ const listLocation = (project: string, location: string) =>
 
 const templateChanged = (current: dataproc.WorkflowTemplate, desired: dataproc.WorkflowTemplate) =>
   stablePrunedJson(current.jobs) !== stablePrunedJson(desired.jobs) ||
-  stablePrunedJson(current.placement) !== stablePrunedJson(desired.placement) ||
+  stablePrunedJson(int64Strings(current.placement)) !==
+    stablePrunedJson(int64Strings(desired.placement)) ||
   (current.dagTimeout ?? "") !== (desired.dagTimeout ?? "") ||
   stablePrunedJson(current.parameters) !== stablePrunedJson(desired.parameters) ||
   (current.encryptionConfig?.kmsKey ?? "") !== (desired.encryptionConfig?.kmsKey ?? "");

@@ -90,7 +90,9 @@ const b1 = yield* throttle.limit({ key: "bob" });   // { success: true }
 Counting is approximate and local to the Cloudflare location serving
 the request. The binding is built for cheap, fast abuse protection,
 not globally consistent quotas. For exact global counting, put the
-counter in a [Durable Object](/cloudflare/compute/durable-objects).
+counter in a [Durable Object](/cloudflare/compute/durable-objects). To
+block a client before your Worker runs, use a
+[rate limiting rule](#limit-requests-before-they-reach-the-worker).
 
 ## Handle failures as typed errors
 
@@ -145,6 +147,66 @@ export default {
 };
 ```
 
+## Limit requests before they reach the Worker
+
+A rate limiting rule runs in Cloudflare's firewall on your own domain, so
+a blocked request never invokes the Worker. Declare it in the zone's
+`http_ratelimit` phase:
+
+```typescript
+const zone = yield* Cloudflare.Zone.Zone("Zone", { name: "example.com" });
+
+yield* Cloudflare.Ruleset.Ruleset("RateLimits", {
+  zone,
+  phase: "http_ratelimit",
+  rules: [
+    {
+      description: "10 logins per IP every 10 seconds",
+      expression: `http.request.uri.path eq "/login"`,
+      action: "block",
+      ratelimit: {
+        characteristics: ["cf.colo.id", "ip.src"],
+        period: 10,
+        requestsPerPeriod: 10,
+        mitigationTimeout: 10,
+      },
+    },
+  ],
+});
+```
+
+Requests with the same `characteristics` share a count. `cf.colo.id` is
+the data center, so each one counts an IP separately. The `Ruleset` owns
+every rule in its phase, so keep a zone's rate limits in one resource.
+
+## Count across every data center
+
+A client spread over many data centers can stay under the limit in each
+one. Leave `cf.colo.id` out of `characteristics` and Cloudflare keeps
+[one count for its whole network](https://blog.cloudflare.com/global-rate-limiting):
+
+```diff lang="typescript"
+ratelimit: {
+-  characteristics: ["cf.colo.id", `http.request.headers["x-api-key"]`],
++  characteristics: [`http.request.headers["x-api-key"]`],
+  period: 60,
+  requestsPerPeriod: 100,
+  mitigationTimeout: 60,
+},
+```
+
+Counts replicate between data centers asynchronously, so a sharp spike
+can briefly pass the limit. Each data center still enforces the limit on
+its own count.
+
+Global counting works for any characteristic except `ip.src` and
+`cf.unique_visitor_id`. Those need `cf.colo.id`, and the deploy fails with
+`InvalidRateLimitCharacteristics` without it.
+
+Cloudflare offers global counting in early access to Advanced Rate
+Limiting customers, through your account team. On a zone without it, the
+deploy fails with `GlobalRateLimitNotEntitled`.
+
 ## Where next
 
 - [Workers](/cloudflare/compute/workers) — the two-phase Worker model
@@ -153,3 +215,5 @@ export default {
   globally consistent counters when approximate isn't enough.
 - [RateLimit API reference](/providers/cloudflare/workers/ratelimit) —
   props and client types.
+- [Ruleset API reference](/providers/cloudflare/ruleset/ruleset) — rate
+  limiting and WAF rules on a zone.

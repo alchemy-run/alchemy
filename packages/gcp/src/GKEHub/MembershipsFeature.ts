@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -27,8 +28,8 @@ import {
   waitUntilGone,
 } from "./internal.ts";
 
-export type FeatureSpec = gkehub.FeatureSpec;
-export type FeatureState = gkehub.FeatureState;
+export type FeatureSpec = Int64Strings<gkehub.FeatureSpec>;
+export type FeatureState = Int64Strings<gkehub.FeatureState>;
 
 export type MembershipsFeatureProps = {
   /**
@@ -213,10 +214,10 @@ const toAttrs = (item: gkehub.MembershipFeature, project: string) => {
     membershipId: parsed.membershipId,
     project: parsed.project || project,
     location: parsed.location,
-    spec: item.spec,
+    spec: int64Strings(item.spec),
     labels: userLabels(item.labels),
     lifecycleState: item.lifecycleState?.state,
-    state: item.state,
+    state: int64Strings(item.state),
     createTime: item.createTime,
     updateTime: item.updateTime,
     deleteTime: item.deleteTime,
@@ -336,7 +337,7 @@ export const MembershipsFeatureProvider = () =>
         const created = yield* gkehub
           .createProjectsLocationsMembershipsFeatures({
             labels: desiredLabels,
-            spec: news.spec,
+            spec: int64Input(news.spec),
             parent: membership,
             featureId,
           })
@@ -359,7 +360,8 @@ export const MembershipsFeatureProvider = () =>
       const observedLabels = tagRecord(current.labels);
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const specChanged =
-        news.spec !== undefined && stablePrunedJson(current.spec) !== stablePrunedJson(news.spec);
+        news.spec !== undefined &&
+        stablePrunedJson(int64Strings(current.spec)) !== stablePrunedJson(news.spec);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         specChanged && "spec",
@@ -368,7 +370,7 @@ export const MembershipsFeatureProvider = () =>
       if (mask.length > 0) {
         const operation = yield* gkehub.patchProjectsLocationsMembershipsFeatures({
           labels: desiredLabels,
-          spec: news.spec,
+          spec: int64Input(news.spec),
           name: current.name ?? name,
           updateMask: mask,
         });

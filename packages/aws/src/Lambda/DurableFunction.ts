@@ -18,6 +18,7 @@ import type { Scope } from "effect/Scope";
 import type { DurableExecutionContext, DurableStep } from "./Durable.ts";
 import { DURABLE_SDK_MODULE, encodeDurableEnvelope, makeDurableListener } from "./DurableBridge.ts";
 import { Function, type FunctionProps, type FunctionServices } from "./Function.ts";
+import { durableExecutionStatements } from "./internal.ts";
 import type { HandlerContext } from "./InvocationDeadline.ts";
 import { qualifierOf } from "./QualifiedArn.ts";
 
@@ -341,10 +342,11 @@ const resolveDurableHandle = (id: string) => (instance: unknown) => {
 
 /**
  * Compose the user's orchestrator init effect into the owned Function's init
- * effect: resolve the durable management-plane clients, self-bind the
- * checkpoint-protocol IAM onto the function's own execution role, register
- * the durable listener on the owned entrypoint, and stash the typed handle
- * for `yield* MyDurableFunction`.
+ * effect: resolve the durable management-plane clients, self-bind the durable
+ * IAM (checkpoint, invoke, management, and callback actions, scoped to the
+ * function) onto the function's own execution role, register the durable
+ * listener on the owned entrypoint, and stash the typed handle for
+ * `yield* MyDurableFunction`.
  */
 const composeDurableImpl = (
   name: string,
@@ -388,35 +390,20 @@ const composeDurableImpl = (
       // reconcile applies the collected bindings).
       yield* host.bind`Allow(${host}, AWS.Lambda.DurableFunction(${name}))`({
         policyStatements: [
-          // The checkpoint/replay protocol the Durable Execution SDK
-          // drives from inside the handler.
-          {
-            Effect: "Allow",
-            Action: ["lambda:CheckpointDurableExecution", "lambda:GetDurableExecutionState"],
-            Resource: [host.functionArn, Output.interpolate`${host.functionArn}:*`],
-          },
-          // Self-start (handle.start) and chained self-invokes.
-          {
-            Effect: "Allow",
-            Action: ["lambda:InvokeFunction"],
-            Resource: [host.functionArn, Output.interpolate`${host.functionArn}:*`],
-          },
-          // Management-plane handle methods. Durable execution ARNs are
-          // a distinct resource shape from the function ARN, so these
-          // stay account-wide for now.
+          // The checkpoint/replay protocol the Durable Execution SDK drives
+          // from inside the handler, and the handle's callback heartbeats.
           {
             Effect: "Allow",
             Action: [
-              "lambda:GetDurableExecution",
-              "lambda:GetDurableExecutionHistory",
-              "lambda:ListDurableExecutionsByFunction",
-              "lambda:StopDurableExecution",
-              "lambda:SendDurableExecutionCallbackSuccess",
-              "lambda:SendDurableExecutionCallbackFailure",
+              "lambda:CheckpointDurableExecution",
+              "lambda:GetDurableExecutionState",
               "lambda:SendDurableExecutionCallbackHeartbeat",
             ],
-            Resource: ["*"],
+            Resource: [Output.interpolate`${host.functionArn}:*`],
           },
+          // Self-start (handle.start), chained self-invokes and the
+          // management-plane handle methods.
+          ...durableExecutionStatements(host.functionArn),
         ],
       });
     }
@@ -505,10 +492,10 @@ const composeDurableImpl = (
  * wrapper of {@link Function}: it owns the underlying Lambda function,
  * configures its `DurableConfig` at `CreateFunction` (durability is a
  * create-time property — a DurableFunction is always durable), registers the
- * durable-execution listener on the owned entrypoint, self-binds the
- * checkpoint-protocol IAM (`lambda:CheckpointDurableExecution`,
- * `lambda:GetDurableExecutionState`) onto the execution role, and vendors the
- * open-source `@aws/durable-execution-sdk-js` into the artifact (install it
+ * durable-execution listener on the owned entrypoint, self-binds the durable
+ * IAM (checkpoint, invoke, management, and callback actions, scoped to the
+ * function) onto the execution role, and vendors the open-source
+ * `@aws/durable-execution-sdk-js` into the artifact (install it
  * in your project: `npm i @aws/durable-execution-sdk-js`).
  *
  * Executions progress by checkpoint + replay: a `Durable.sleep` or

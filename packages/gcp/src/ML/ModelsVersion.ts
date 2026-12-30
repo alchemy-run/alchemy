@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -34,7 +35,7 @@ export type AutoScaling = ml.GoogleCloudMlV1__AutoScaling;
 export type ManualScaling = ml.GoogleCloudMlV1__ManualScaling;
 export type ContainerSpec = ml.GoogleCloudMlV1__ContainerSpec;
 export type RequestLoggingConfig = ml.GoogleCloudMlV1__RequestLoggingConfig;
-export type AcceleratorConfig = ml.GoogleCloudMlV1__AcceleratorConfig;
+export type AcceleratorConfig = Int64Strings<ml.GoogleCloudMlV1__AcceleratorConfig>;
 export type ExplanationConfig = ml.GoogleCloudMlV1__ExplanationConfig;
 export type RouteMap = ml.GoogleCloudMlV1__RouteMap;
 export type VersionFramework = ml.GoogleCloudMlV1__VersionFrameworkEnum | (string & {});
@@ -397,7 +398,7 @@ export const ModelsVersionProvider = () =>
             packageUris: news.packageUris,
             predictionClass: news.predictionClass,
             serviceAccount: news.serviceAccount,
-            acceleratorConfig: news.acceleratorConfig,
+            acceleratorConfig: int64Input(news.acceleratorConfig),
             explanationConfig: news.explanationConfig,
             routes: news.routes,
             requestLoggingConfig: news.requestLoggingConfig,

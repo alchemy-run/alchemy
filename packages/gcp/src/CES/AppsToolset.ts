@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -66,7 +67,7 @@ export type AppsToolsetProps = {
    */
   openApiToolset?: ces.OpenApiToolset;
   /** MCP toolset. */
-  mcpToolset?: ces.McpToolset;
+  mcpToolset?: Int64Strings<ces.McpToolset>;
   /** Integration Connectors toolset. */
   connectorToolset?: ces.ConnectorToolset;
 };
@@ -96,7 +97,7 @@ export type AppsToolset = Resource<
     /** OpenAPI toolset. */
     openApiToolset: ces.OpenApiToolset | undefined;
     /** MCP toolset. */
-    mcpToolset: ces.McpToolset | undefined;
+    mcpToolset: Int64Strings<ces.McpToolset> | undefined;
     /** Connector toolset. */
     connectorToolset: ces.ConnectorToolset | undefined;
     /** RFC3339 creation timestamp. */
@@ -219,7 +220,7 @@ const toAttrs = (toolset: ces.Toolset, project: string, region: string, appHint?
     executionType: toolset.executionType,
     toolFakeConfig: toolset.toolFakeConfig,
     openApiToolset: toolset.openApiToolset,
-    mcpToolset: toolset.mcpToolset,
+    mcpToolset: int64Strings(toolset.mcpToolset),
     connectorToolset: toolset.connectorToolset,
     createTime: toolset.createTime,
     updateTime: toolset.updateTime,
@@ -302,7 +303,7 @@ export const AppsToolsetProvider = () =>
       const openApiToolset = openApiOf(news);
       const kind = toolsetKind({
         openApiToolset,
-        mcpToolset: news.mcpToolset,
+        mcpToolset: int64Strings(news.mcpToolset),
         connectorToolset: news.connectorToolset,
       });
 
@@ -316,7 +317,7 @@ export const AppsToolsetProvider = () =>
             executionType: news.executionType,
             toolFakeConfig: news.toolFakeConfig,
             openApiToolset,
-            mcpToolset: news.mcpToolset,
+            mcpToolset: int64Input(news.mcpToolset),
             connectorToolset: news.connectorToolset,
             parent: app,
             toolsetId,
@@ -338,7 +339,7 @@ export const AppsToolsetProvider = () =>
         kind === "openApiToolset"
           ? !sameJson(current.openApiToolset, openApiToolset)
           : kind === "mcpToolset"
-            ? !sameJson(current.mcpToolset, news.mcpToolset)
+            ? !sameJson(int64Strings(current.mcpToolset), news.mcpToolset)
             : !sameJson(current.connectorToolset, news.connectorToolset);
 
       if (
@@ -355,7 +356,7 @@ export const AppsToolsetProvider = () =>
             executionType: news.executionType,
             toolFakeConfig: news.toolFakeConfig,
             openApiToolset,
-            mcpToolset: news.mcpToolset,
+            mcpToolset: int64Input(news.mcpToolset),
             connectorToolset: news.connectorToolset,
             name: currentName,
             updateMask: updateMaskOf(

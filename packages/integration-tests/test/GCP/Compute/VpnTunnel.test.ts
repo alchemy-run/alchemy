@@ -150,7 +150,7 @@ test.provider(
       });
       expect(fetchedUpdated.labels?.env).toEqual("prod");
       expect(fetchedUpdated.labels?.role).toEqual("vpn");
-      expect(fetchedUpdated.id).toEqual(created.tunnel.vpnTunnelId);
+      expect(String(fetchedUpdated.id)).toEqual(created.tunnel.vpnTunnelId);
 
       yield* stack.destroy();
 

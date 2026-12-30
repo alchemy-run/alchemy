@@ -420,7 +420,10 @@ const kindOf = (v: V): string | undefined => {
  * An interpreter with the plugins the prover runs with: see `Plugin.layer`.
  */
 export const make = (loader: Loader, run: Run): Effect.Effect<Interpreter> =>
-  Effect.map(Effect.service(Plugin.Plugins), (plugins) => makeUnsafe(loader, run, plugins));
+  Plugin.Plugins.pipe(
+    Effect.service,
+    Effect.map((plugins) => makeUnsafe(loader, run, plugins)),
+  );
 
 /**
  * Runs TypeScript on symbolic values. It follows calls into the code it is
@@ -1437,9 +1440,9 @@ export const makeUnsafe = (
         _tag: "Native",
         name: "super",
         call: (given, at) =>
-          Effect.as(
-            Effect.andThen(initialise(parent, self, given, at), fieldsOf(cls, read, self)),
-            Value.undef,
+          initialise(parent, self, given, at).pipe(
+            Effect.andThen(fieldsOf(cls, read, self)),
+            Effect.as(Value.undef),
           ),
       });
     yield* invoke(

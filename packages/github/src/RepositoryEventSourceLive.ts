@@ -65,19 +65,14 @@ export const RepositoryEventSourceLive = Layer.effect(
       // Namespaced under the host so the webhook's logical identity matches the
       // previous Binding.Policy.
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        yield* Namespace.push(
-          ctx.LogicalId,
-          Effect.asVoid(
-            createWebhook(`${props.owner}/${props.repository}`, {
-              owner: props.owner,
-              repository: props.repository,
-              url: Output.interpolate`${ctx.url}${path}`,
-              events: [...(props.events ?? ["push"])],
-              secret: webhookSecret,
-              contentType: "json",
-            }),
-          ),
-        );
+        yield* createWebhook(`${props.owner}/${props.repository}`, {
+          owner: props.owner,
+          repository: props.repository,
+          url: Output.interpolate`${ctx.url}${path}`,
+          events: [...(props.events ?? ["push"])],
+          secret: webhookSecret,
+          contentType: "json",
+        }).pipe(Effect.asVoid, Namespace.push(ctx.LogicalId));
       }
 
       // Bind the webhook secret as an env accessor under a deterministic key.

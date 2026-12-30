@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -39,7 +40,7 @@ export type EnvironmentDeploymentType =
 
 export type EnvironmentClientIPResolutionConfig =
   apigee.GoogleCloudApigeeV1EnvironmentClientIPResolutionConfig;
-export type EnvironmentNodeConfig = apigee.GoogleCloudApigeeV1NodeConfig;
+export type EnvironmentNodeConfig = Int64Strings<apigee.GoogleCloudApigeeV1NodeConfig>;
 
 export type EnvironmentProps = {
   /**
@@ -228,11 +229,11 @@ const toAttrs = (environment: apigee.GoogleCloudApigeeV1Environment, organizatio
     forwardProxyUri: environment.forwardProxyUri,
     clientIpResolutionConfig: environment.clientIpResolutionConfig,
     properties: userProperties(environment.properties),
-    nodeConfig: environment.nodeConfig,
+    nodeConfig: int64Strings(environment.nodeConfig),
     hasAttachedFlowHooks: environment.hasAttachedFlowHooks,
     state: environment.state,
-    createdAt: environment.createdAt,
-    lastModifiedAt: environment.lastModifiedAt,
+    createdAt: int64Strings(environment.createdAt),
+    lastModifiedAt: int64Strings(environment.lastModifiedAt),
   };
 };
 
@@ -358,7 +359,7 @@ export const EnvironmentProvider = () =>
             forwardProxyUri: news.forwardProxyUri,
             clientIpResolutionConfig: news.clientIpResolutionConfig,
             properties: recordToProperties(properties),
-            nodeConfig: news.nodeConfig,
+            nodeConfig: int64Input(news.nodeConfig),
             parent: organization,
             name: environmentId,
           })
@@ -379,7 +380,7 @@ export const EnvironmentProvider = () =>
       const proxyUriChanged = (current.forwardProxyUri ?? "") !== (news.forwardProxyUri ?? "");
       const ipChanged = !jsonEqual(current.clientIpResolutionConfig, news.clientIpResolutionConfig);
       const propertiesChanged = !sameRecord(observedProperties, properties);
-      const nodeChanged = !jsonEqual(current.nodeConfig, news.nodeConfig);
+      const nodeChanged = !jsonEqual(int64Strings(current.nodeConfig), news.nodeConfig);
 
       if (
         displayChanged ||
@@ -398,7 +399,7 @@ export const EnvironmentProvider = () =>
           forwardProxyUri: news.forwardProxyUri,
           clientIpResolutionConfig: news.clientIpResolutionConfig,
           properties: recordToProperties(properties),
-          nodeConfig: news.nodeConfig ?? current.nodeConfig,
+          nodeConfig: int64Input(news.nodeConfig ?? int64Strings(current.nodeConfig)),
           name,
         });
       }

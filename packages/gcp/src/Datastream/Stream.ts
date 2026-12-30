@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -32,9 +33,9 @@ import {
 } from "./internal.ts";
 
 export type StreamState = ds.StreamStateEnum | (string & {});
-export type SourceConfig = ds.SourceConfig;
+export type SourceConfig = Int64Strings<ds.SourceConfig>;
 export type DestinationConfig = ds.DestinationConfig;
-export type BackfillAllStrategy = ds.BackfillAllStrategy;
+export type BackfillAllStrategy = Int64Strings<ds.BackfillAllStrategy>;
 export type BigQueryDestinationConfig = ds.BigQueryDestinationConfig;
 export type GcsDestinationConfig = ds.GcsDestinationConfig;
 export type MysqlSourceConfig = ds.MysqlSourceConfig;
@@ -42,11 +43,11 @@ export type PostgresqlSourceConfig = ds.PostgresqlSourceConfig;
 export type OracleSourceConfig = ds.OracleSourceConfig;
 export type SqlServerSourceConfig = ds.SqlServerSourceConfig;
 export type MongodbSourceConfig = ds.MongodbSourceConfig;
-export type SpannerSourceConfig = ds.SpannerSourceConfig;
+export type SpannerSourceConfig = Int64Strings<ds.SpannerSourceConfig>;
 export type SalesforceSourceConfig = ds.SalesforceSourceConfig;
 export type SalesforceMarketingCloudSourceConfig = ds.SalesforceMarketingCloudSourceConfig;
 export type ServiceNowSourceConfig = ds.ServiceNowSourceConfig;
-export type RuleSet = ds.RuleSet;
+export type RuleSet = Int64Strings<ds.RuleSet>;
 export type DatastreamError = ds.Datastream_Error;
 
 export type StreamProps = {
@@ -278,12 +279,12 @@ const toAttrs = (item: ds.Stream, project: string, region: string) => {
     location: parsed.location,
     displayName: item.displayName,
     labels: userLabels(item.labels),
-    sourceConfig: item.sourceConfig,
+    sourceConfig: int64Strings(item.sourceConfig),
     destinationConfig: item.destinationConfig,
-    backfillAll: item.backfillAll,
+    backfillAll: int64Strings(item.backfillAll),
     backfillNone: emptyMessage(item.backfillNone),
     customerManagedEncryptionKey: item.customerManagedEncryptionKey,
-    ruleSets: item.ruleSets,
+    ruleSets: int64Strings(item.ruleSets),
     state: item.state,
     errors: item.errors,
     lastRecoveryTime: item.lastRecoveryTime,
@@ -431,7 +432,7 @@ export const StreamProvider = () =>
         backfillAll,
         backfillNone: backfillAll === undefined ? backfillNone : undefined,
         customerManagedEncryptionKey: news.customerManagedEncryptionKey,
-        ruleSets: news.ruleSets ? [...news.ruleSets] : undefined,
+        ruleSets: int64Input(news.ruleSets ? [...news.ruleSets] : undefined),
         state: news.state,
       };
 
@@ -465,15 +466,15 @@ export const StreamProvider = () =>
         stablePrunedJson(destinationConfigWithoutProfile(destinationConfig));
       const backfillChanged =
         stablePrunedJson({
-          backfillAll: current.backfillAll,
+          backfillAll: int64Strings(current.backfillAll),
           backfillNone: emptyMessage(current.backfillNone),
         }) !==
         stablePrunedJson({
-          backfillAll,
+          backfillAll: int64Strings(backfillAll),
           backfillNone: backfillAll === undefined ? backfillNone : undefined,
         });
       const ruleSetsChanged =
-        stablePrunedJson(current.ruleSets) !== stablePrunedJson(news.ruleSets);
+        stablePrunedJson(int64Strings(current.ruleSets)) !== stablePrunedJson(news.ruleSets);
       const stateChanged = news.state !== undefined && (current.state ?? "") !== news.state;
       const mask = fieldMask([
         labelsChanged && "labels",
@@ -496,7 +497,7 @@ export const StreamProvider = () =>
           patch.backfillNone = backfillAll === undefined ? backfillNone : undefined;
         }
         if (ruleSetsChanged) {
-          patch.ruleSets = news.ruleSets ? [...news.ruleSets] : undefined;
+          patch.ruleSets = int64Input(news.ruleSets ? [...news.ruleSets] : undefined);
         }
         if (stateChanged) patch.state = news.state;
         const operation = yield* ds.patchProjectsLocationsStreams({

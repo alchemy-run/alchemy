@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -258,8 +259,8 @@ const toName = (id: string, name: string | undefined, existing?: string) =>
   });
 
 const toAttrs = (snapshot: compute.Snapshot, project: string) => ({
-  snapshotName: snapshot.name ?? snapshot.id ?? "",
-  snapshotId: snapshot.id,
+  snapshotName: snapshot.name ?? int64Strings(snapshot.id) ?? "",
+  snapshotId: int64Strings(snapshot.id),
   project,
   region: (lastSegment(snapshot.region) ?? "").toLowerCase(),
   sourceDisk: snapshot.sourceDisk,
@@ -270,8 +271,8 @@ const toAttrs = (snapshot: compute.Snapshot, project: string) => ({
   chainName: snapshot.chainName,
   description: snapshot.description,
   status: snapshot.status,
-  diskSizeGb: snapshot.diskSizeGb,
-  storageBytes: snapshot.storageBytes,
+  diskSizeGb: int64Strings(snapshot.diskSizeGb),
+  storageBytes: int64Strings(snapshot.storageBytes),
   labels: userLabels(snapshot.labels),
   selfLink: snapshot.selfLink,
   creationTimestamp: snapshot.creationTimestamp,

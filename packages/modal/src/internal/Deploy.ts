@@ -102,7 +102,7 @@ export const entrypointMount = Effect.fn(function* (appId: string) {
     objectCreationType: "OBJECT_CREATION_TYPE_ANONYMOUS_OWNED_BY_APP",
     appId,
     files: [
-      { filename: ENTRYPOINT_PATH, sha256Hex: hash, size: String(bytes.length), mode: 0o100644 },
+      { filename: ENTRYPOINT_PATH, sha256Hex: hash, size: BigInt(bytes.length), mode: 0o100644 },
     ],
   });
   if (!mountId) {

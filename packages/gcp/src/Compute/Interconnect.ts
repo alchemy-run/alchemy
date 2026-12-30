@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -347,7 +348,7 @@ const toAttrs = (
   peerIpAddress: interconnect.peerIpAddress,
   interconnectAttachments: interconnect.interconnectAttachments ?? [],
   interconnectGroups: interconnect.interconnectGroups ?? [],
-  interconnectId: interconnect.id,
+  interconnectId: int64Strings(interconnect.id),
   selfLink: interconnect.selfLink,
   labelFingerprint: interconnect.labelFingerprint,
   creationTimestamp: interconnect.creationTimestamp,

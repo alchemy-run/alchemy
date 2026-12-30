@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import { orgIdOf, orgParent } from "./ownership.ts";
 
@@ -126,7 +127,7 @@ const toAttrs = (category: apigee.GoogleCloudApigeeV1ApiCategory, org: string, s
     organization: org,
     siteId: category.siteId ?? siteId,
     categoryName: category.name,
-    updateTime: category.updateTime,
+    updateTime: int64Strings(category.updateTime),
   };
 };
 

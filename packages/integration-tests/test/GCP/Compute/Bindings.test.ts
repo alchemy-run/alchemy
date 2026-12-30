@@ -118,7 +118,7 @@ describe.skipIf(!runLifecycle)(
               instance: vm.instanceName,
             });
             expect(live.name).toEqual(vm.instanceName);
-            expect(live.id).toEqual(expected.id);
+            expect(live.id).toEqual(String(expected.id));
             expect(live.status).toEqual(expected.status);
             yield* expectInstanceGrants;
           }),

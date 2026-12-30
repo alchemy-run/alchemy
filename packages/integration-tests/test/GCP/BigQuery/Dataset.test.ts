@@ -97,7 +97,7 @@ test.provider(
       expect(fetchedUpdate.labels?.role).toEqual("analytics");
       expect(fetchedUpdate.description).toEqual("updated analytics");
       expect(fetchedUpdate.friendlyName).toEqual("analytics");
-      expect(fetchedUpdate.defaultTableExpirationMs).toEqual("3600000");
+      expect(fetchedUpdate.defaultTableExpirationMs).toEqual(3600000n);
 
       yield* stack.destroy();
 

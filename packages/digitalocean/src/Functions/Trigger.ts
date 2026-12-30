@@ -88,7 +88,7 @@ export const TriggerProvider = () =>
     read: Effect.fn(function* ({ id, olds, output }) {
       const name = output?.name ?? olds.name ?? (yield* physicalName(id));
       const observed = yield* observe(olds.namespaceId, name);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

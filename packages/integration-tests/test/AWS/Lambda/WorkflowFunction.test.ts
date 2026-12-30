@@ -3,6 +3,7 @@ import { executionNameOf } from "@alchemy.run/aws/Lambda/WorkflowFunction";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import * as iam from "@distilled.cloud/aws/iam";
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { Status } from "alchemy/Workflows";
 import * as Data from "effect/Data";
@@ -59,6 +60,8 @@ describe(
               functionName: host.functionName,
               version: host.version,
               url: caller.functionUrl,
+              hostRoleArn: host.roleArn,
+              callerRoleArn: caller.roleArn,
             };
           }).pipe(Effect.provide(Layer.mergeAll(HostLive, CallerLive))),
         );
@@ -67,7 +70,13 @@ describe(
         yield* request(`${url}/ready`).pipe(
           Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 30 }),
         );
-        return { functionName: outputs.functionName, aliasVersion: outputs.version!, url };
+        return {
+          functionName: outputs.functionName,
+          aliasVersion: outputs.version!,
+          url,
+          hostRoleArn: outputs.hostRoleArn,
+          callerRoleArn: outputs.callerRoleArn,
+        };
       }),
       { timeout: 600_000 },
     );
@@ -135,6 +144,72 @@ describe(
           });
           // The version the alias serves, not `$LATEST`.
           expect(Version).toBe(aliasVersion);
+        }),
+      { timeout: 120_000 },
+    );
+
+    // #4116: both roles could read, stop and signal every durable execution in
+    // the account.
+    test.provider(
+      "the host and its caller reach the host's executions and no other function's",
+      (_stack) =>
+        Effect.gen(function* () {
+          const { functionName, hostRoleArn, callerRoleArn } = yield* deployed;
+          const run = yield* greet(yield* freshId("scope"));
+          const [execution] = yield* executionsOf("Greet", run.executionId);
+          const executionArn = execution!.DurableExecutionArn;
+          const functionArn = executionArn.slice(
+            0,
+            executionArn.indexOf(functionName) + functionName.length,
+          );
+          // A function whose name starts the same.
+          const neighbour = (arn: string) => arn.replace(functionName, `${functionName}-2`);
+
+          /** The actions IAM allows a role on a resource. */
+          const allowed = (roleArn: string, actions: string[], resourceArn: string) =>
+            iam
+              .simulatePrincipalPolicy({
+                PolicySourceArn: roleArn,
+                ActionNames: actions,
+                ResourceArns: [resourceArn],
+              })
+              .pipe(
+                Effect.map((result) =>
+                  (result.EvaluationResults ?? [])
+                    .filter((evaluation) => evaluation.EvalDecision === "allowed")
+                    .map((evaluation) => evaluation.EvalActionName),
+                ),
+              );
+
+          const functionActions = [
+            "lambda:InvokeFunction",
+            "lambda:ListDurableExecutionsByFunction",
+          ];
+          const callerActions = [
+            "lambda:GetDurableExecution",
+            "lambda:GetDurableExecutionHistory",
+            "lambda:StopDurableExecution",
+            "lambda:SendDurableExecutionCallbackSuccess",
+            "lambda:SendDurableExecutionCallbackFailure",
+          ];
+          const hostOnlyActions = [
+            "lambda:SendDurableExecutionCallbackHeartbeat",
+            "lambda:CheckpointDurableExecution",
+            "lambda:GetDurableExecutionState",
+          ];
+          const executionActions = [...callerActions, ...hostOnlyActions];
+
+          for (const [roleArn, expected] of [
+            [hostRoleArn, executionActions],
+            [callerRoleArn, callerActions],
+          ] as const) {
+            expect(yield* allowed(roleArn, executionActions, executionArn)).toEqual(expected);
+            expect(yield* allowed(roleArn, executionActions, neighbour(executionArn))).toEqual([]);
+            for (const arn of [functionArn, `${functionArn}:live`]) {
+              expect(yield* allowed(roleArn, functionActions, arn)).toEqual(functionActions);
+              expect(yield* allowed(roleArn, functionActions, neighbour(arn))).toEqual([]);
+            }
+          }
         }),
       { timeout: 120_000 },
     );

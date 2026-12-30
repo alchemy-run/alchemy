@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -230,7 +231,7 @@ const toAttrs = (address: compute.Address, project: string) => ({
   addressName: address.name ?? "",
   project,
   address: address.address,
-  id: address.id,
+  id: int64Strings(address.id),
   selfLink: address.selfLink,
   // `status` and `users` are left out on purpose: both change when something
   // attaches to the address, which would read as drift on an untouched address.

@@ -10,6 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -307,7 +308,7 @@ const toAttrs = (cert: compute.SslCertificate, project: string) => {
   const parsed = parseDescription(cert.description);
   const type = asType(cert.type);
   return {
-    sslCertificateName: cert.name ?? cert.id ?? "",
+    sslCertificateName: cert.name ?? int64Strings(cert.id) ?? "",
     project,
     type,
     description: parsed.description,
@@ -319,7 +320,7 @@ const toAttrs = (cert: compute.SslCertificate, project: string) => {
     subjectAlternativeNames: type === "SELF_MANAGED" ? (cert.subjectAlternativeNames ?? []) : [],
     managedDomains: cert.managed?.domains ?? [],
     selfLink: cert.selfLink,
-    sslCertificateId: cert.id,
+    sslCertificateId: int64Strings(cert.id),
     creationTimestamp: cert.creationTimestamp,
     kind: cert.kind,
   };

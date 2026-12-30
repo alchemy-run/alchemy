@@ -86,6 +86,20 @@ export const settingsMatch = (
   return [...keys].every((key) => desired[key] === have[key]);
 };
 
+/** App settings as the API takes them: the SDK marks every value sensitive. */
+export const redactSettings = (settings: Record<string, string>) =>
+  Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, Redacted.make(value)]));
+
+/** App settings the API returned, as plain strings. */
+export const revealSettings = (
+  settings: Record<string, Redacted.Redacted<string> | undefined> | undefined,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(settings ?? {}).flatMap(([key, value]) =>
+      value === undefined ? [] : [[key, Redacted.value(value)]],
+    ),
+  );
+
 /** The desired keys whose value the observed object does not satisfy. */
 export const changedKeys = <T extends object>(
   desired: T,

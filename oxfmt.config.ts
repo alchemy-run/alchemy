@@ -23,6 +23,9 @@ export default defineConfig({
     "**/mdx/**",
     "**/*.mdx",
     "**/*.md",
+    // oxfmt 0.83 formats Astro natively and breaks inline elements across
+    // lines, which renders the added whitespace. Astro was never formatted.
+    "**/*.astro",
     "**/__snapshots__/**",
     "**/.svelte-kit/**",
     "**/routeTree.gen.ts",

@@ -73,9 +73,22 @@ More: [Verifying a model: Refine the model from its report](https://alchemy.run/
       BookSeat {"_tag":"BookSeat","id":"seat-1"}
         ↳ Issue
         ↳ Issue, handling its event again
+      ▸ which leaves
+          Seat seat-1: {"booked":true}
+          Ticket ticket-1: {"seat":"seat-1"}
+          Ticket ticket-2: {"seat":"seat-1"}
+        Tickets.OneTicketPerSeat is false of that (Tickets.model.ts:77)
+        to fix it: Issue can be given one event twice: have what it sends the second time be refused, or come to the same
+        or: if the business allows this, Tickets.OneTicketPerSeat says too much: change it (Tickets.model.ts:77)
 ```
 
-`rule.trace` is the shortest sequence that breaks it, with what reacted (`↳`). Decide which is wrong. If the sequence is something the business forbids, fix `decide` (refuse it) or the policy (make it idempotent). If the business allows it, the rule said too much: fix the rule, and tell the user you changed what the model promises. Never weaken a rule just to get a pass.
+`rule.trace` is the shortest sequence that breaks it, with what reacted (`↳`). `rule.why` says the rest: `after` is what was left, `state` what the last command found, `by` which command it was, `rule` where the rule is written, and `fixes` where to change it. Start at `why.fixes[0]`: `refuse` names the `decide` to change, `react` the reaction, and `settle` says a step is missing. `relax` is the other choice, and only the business can make it.
+
+Decide which is wrong. If the sequence is something the business forbids, fix `decide` (refuse it) or the policy (make it idempotent). If the business allows it, the rule said too much: fix the rule, and tell the user you changed what the model promises. Never weaken a rule just to get a pass.
+
+A line names what a reaction did: `↳ Admission reads Room` is a read, and anything can land before its next `↳ Admission`. When two of one policy's reactions interleave, give the policy a `key`: it handles one key's events one at a time. A key does not order two policies, or two sagas, so a rule that must hold whoever sends the command belongs in the aggregate. `⇄ Sign hears of Closed before Raised` is a view given two instances' events in the other order: fold each source into its own field.
+
+More: [Verifying a model: Two things happen at once](https://alchemy.run/domain/verifying-models#two-things-happen-at-once).
 
 More: [Verifying a model: Fix what breaks](https://alchemy.run/domain/verifying-models#fix-what-breaks).
 
@@ -103,7 +116,7 @@ More: [Verifying a model: Pin a proof that rests on an inferred rule](https://al
 ```text
   ✓ Clock.NeverSeven: checked, not proved: one step does not keep it
       ▸ fails from  count = 5, by Tick with id = "", where it records Ticked
-        that state is not reached: the search reached every model its values make (249), and it is none of them
+        that state is not reached: the search reached every model its values make (128), and it is none of them
         in the search, count was 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20
         no inferred rule rules it out: these hold, and allow it: (clock) => clock.count >= 0
         to prove it: declare a rule of Clock that rules that state out
@@ -113,7 +126,7 @@ One step (`why.by`, taking the branch in `why.way`) breaks the rule starting fro
 
 - **`reached: false`**: the search reached every model its values make, and this state is not among them. The rule holds; a second invariant is missing. Compare `why.state` (`count = 5`) with `why.seen` (`0, 2, 4, …`): what is true of every value seen and false of the failing state is the rule to declare (`count % 2 === 0`). `why.tried` lists what already holds and does not exclude it, so do not declare those.
 - **`reached` absent** (the search stopped at `depth` or `limit`): unknown. Do not invent an invariant yet. If `why.seen` gives an obvious reason the state is impossible, declare it. Otherwise search further (leave `depth` out, raise `limit`): the rule may simply be false further out, and the search will then report it `broken`.
-- **`reached: true`**: the state happens (`why.reachedBy` gets there), and the rule survived only because the search did not send the input that breaks it. Treat it as a likely bug: send `why.input` from that state in a story.
+- **`reached: true`**: the state happens (`why.reachedBy` gets there), and the rule survived only because the search did not send the input that breaks it. Treat it as a likely bug: do the `try` fix, and send `why.input` from that state in a story. No true rule excludes a state that is reached, so do not declare one.
 
 For a rule of the model (`kind` `invariant`, `eventually`, `relation`), the state is one instance among many and `reached` is not given. Declare what carries it on the aggregates it reads, or widen the search with `values`.
 
@@ -121,8 +134,10 @@ More: [Verifying a model: Rule out a state that is never reached](https://alchem
 
 ## `checked`, the other reasons
 
-- **`unbounded-whole-number`**: a command takes a whole number with no most, so sums can pass `Number.MAX_SAFE_INTEGER`, where `n + 1 === n`. Apply the `bound` fix: add `check` to `field` of `command` (`Schema.Int.check(Schema.isLessThanOrEqualTo(4294967296))`), or refuse in `decide` what would pass a limit. Pass `exact: true` only if the user accepts that numbers never get that large.
-- **`not-followed`**: the proof does not follow the code at `why.at` (`file`, `line`, `code`). The `rewrite` fix says what to write where the engine knows. Common ones: `.length` of a text (keep a count in the state), `/` (multiply the other side), a loop over a list from the state (use `every`, `some`, `filter`, `map`, or a `reduce` that adds). If the rule needs that code, accept `checked` and say so.
+- **`unbounded-whole-number`** (only with `strict: true`): a command takes a whole number with no most, so sums can pass `Number.MAX_SAFE_INTEGER`, where `n + 1 === n`. Apply the `bound` fix: add `check` to `field` of `command` (`Schema.Int.check(Schema.isLessThanOrEqualTo(4294967296))`), or refuse in `decide` what would pass a limit. Without `strict`, such a rule is `proved` with `given: "exact-numbers"`: it holds while whole numbers stay below 2^53, and the same bound drops the condition.
+- **`order-matters`**: what a view holds goes by which of two instances' events it is given first, and a platform says nothing of that order. Fold each instance into a field or a key of its own.
+- **`not-run`** (the rule stands `skipped`): the engine could not run the rule itself. Rewrite the line at `why.at`.
+- **`not-followed`**: the proof does not follow the code at `why.at` (`file`, `line`, `code`). The `rewrite` fix says what to write. Common ones: `/` (multiply the other side), a loop over a list from the state whose turns read what earlier turns did (one that adds up, sets a flag, pushes or returns is followed). If the rule needs that code, accept `checked` and say so.
 - **`starts-false`**: the rule is false of `initial`. Fix `initial`, or guard the rule by kind (`state._tag !== "Open" || …`).
 - **`schema-not-kept`**: a command can leave a state its schema refuses. Refuse that input in `decide`, or bound the command's field.
 - **`solver-gave-up`**: no answer in time. Split the rule, remove multiplication of two unknowns, or accept `checked`.
@@ -133,7 +148,7 @@ More: [Verifying a model: Give a whole number a most](https://alchemy.run/domain
 
 ```text
   – Bells.ABellIsRungFiveHundredTimes: not reached
-      the search reached every model its values make (18), and none makes it
+      the search reached every model its values make (9), and none makes it
       tried Ring with id = "bell-1" | "bell-2", times = 1 | 1000
 ```
 
@@ -149,7 +164,7 @@ It did not run
       instead: multiply it out, a * a
 ```
 
-`report.notRun[]` is `{ file, line, code, instead? }`. Rewrite the line; `instead` says how where the engine knows. This fails `Verify.model`, because nothing is known about code that was not run. Never route around it by deleting the rule that reaches it.
+`report.notRun[]` is `{ file, line, code, kind, instead }`. `kind` says whose fault it is. `throws`: the real code throws there too, so fix the model. `unsupported`: the code may be right, and `instead` is how to write it so the engine runs it. `left-out`: pass `Verify` what `instead` names. This fails `Verify.model`, because nothing is known about code that was not run. Never route around it by deleting the rule that reaches it.
 
 More: [Verifying a model: Write handlers the prover can read](https://alchemy.run/domain/verifying-models#write-handlers-the-prover-can-read).
 

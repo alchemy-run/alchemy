@@ -241,6 +241,7 @@ it.effect(
         source: new URL("./fixtures/Odometer.model.ts", import.meta.url),
         apis: [garage.GarageApi],
         require: { proved: "all" },
+        strict: true,
         // An odometer only goes up: a search of every number of drives never runs out.
         depth: 2,
       } as const;
@@ -254,9 +255,9 @@ it.effect(
         "Odometer.ADriveMoves is required to be proved, and is only checked",
       );
       // Its numbers taken as exact, every rule is proved, and nothing is left undone.
-      const exact = yield* Verify.report(garage.Garage, { ...options, exact: true });
+      const exact = yield* Verify.report(garage.Garage, { ...options, strict: false });
       expect(exact.undone).toEqual([]);
-      yield* Verify.model(garage.Garage, { ...options, exact: true });
+      yield* Verify.model(garage.Garage, { ...options, strict: false });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );

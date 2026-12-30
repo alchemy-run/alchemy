@@ -2,6 +2,7 @@ import type * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type { Int64Strings } from "../internal/Int64.ts";
 import type { Bucket } from "./Bucket.ts";
 import type { ObjectNotFound, ObjectRequestFailed, PutObjectContent } from "./ObjectMedia.ts";
 
@@ -44,7 +45,11 @@ export interface PutObject extends Binding.Service<
   ) => Effect.Effect<
     (
       request: PutObjectRequest,
-    ) => Effect.Effect<storage.Storage_Object, ObjectNotFound | ObjectRequestFailed, RuntimeContext>
+    ) => Effect.Effect<
+      Int64Strings<storage.Storage_Object>,
+      ObjectNotFound | ObjectRequestFailed,
+      RuntimeContext
+    >
   >
 > {}
 

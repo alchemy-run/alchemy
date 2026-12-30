@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -36,7 +37,7 @@ export type RegionNotificationEndpointGrpcSettings = {
    * How often to resend a full update of unhealthy backends (600–3600s).
    * Regional endpoints only.
    */
-  resendInterval?: compute.Duration;
+  resendInterval?: Int64Strings<compute.Duration>;
 };
 
 export type RegionNotificationEndpointProps = {
@@ -88,7 +89,7 @@ export type RegionNotificationEndpoint = Resource<
     /** Optional authority header. */
     authority: string | undefined;
     /** Full-update resend interval, if set. */
-    resendInterval: compute.Duration | undefined;
+    resendInterval: Int64Strings<compute.Duration> | undefined;
     /** Server-defined URL. */
     selfLink: string | undefined;
     /** Server-assigned numeric id. */
@@ -239,13 +240,15 @@ const parseDescription = (
 const hasOwnershipMarker = (description: string | undefined) =>
   Object.keys(parseDescription(description).labels).some((key) => key.startsWith("alchemy-"));
 
-const sameInterval = (left: compute.Duration | undefined, right: compute.Duration | undefined) =>
-  (left?.seconds ?? "") === (right?.seconds ?? "") && (left?.nanos ?? 0) === (right?.nanos ?? 0);
+const sameInterval = (
+  left: Int64Strings<compute.Duration> | undefined,
+  right: Int64Strings<compute.Duration> | undefined,
+) => (left?.seconds ?? "") === (right?.seconds ?? "") && (left?.nanos ?? 0) === (right?.nanos ?? 0);
 
 const toAttrs = (endpoint: compute.NotificationEndpoint, project: string) => {
   const parsed = parseDescription(endpoint.description);
   return {
-    notificationEndpointName: endpoint.name ?? endpoint.id ?? "",
+    notificationEndpointName: endpoint.name ?? int64Strings(endpoint.id) ?? "",
     project,
     region: lastSegment(endpoint.region).toLowerCase(),
     description: parsed.description,
@@ -253,9 +256,9 @@ const toAttrs = (endpoint: compute.NotificationEndpoint, project: string) => {
     retryDurationSec: endpoint.grpcSettings?.retryDurationSec,
     payloadName: endpoint.grpcSettings?.payloadName,
     authority: endpoint.grpcSettings?.authority,
-    resendInterval: endpoint.grpcSettings?.resendInterval,
+    resendInterval: int64Strings(endpoint.grpcSettings?.resendInterval),
     selfLink: endpoint.selfLink,
-    notificationEndpointId: endpoint.id,
+    notificationEndpointId: int64Strings(endpoint.id),
     creationTimestamp: endpoint.creationTimestamp,
     kind: endpoint.kind,
   };
@@ -401,7 +404,7 @@ export const RegionNotificationEndpointProvider = () =>
           grpcSettings.authority = news.grpcSettings.authority;
         }
         if (news.grpcSettings.resendInterval !== undefined) {
-          grpcSettings.resendInterval = news.grpcSettings.resendInterval;
+          grpcSettings.resendInterval = int64Input(news.grpcSettings.resendInterval);
         }
         yield* compute
           .insertRegionNotificationEndpoints({

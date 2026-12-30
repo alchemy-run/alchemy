@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -273,7 +274,7 @@ const toPscConfig = (
     subnetworks: (config.subnetworks ?? []).map((subnetwork) =>
       toSubnetworkResource(project, location, subnetwork),
     ),
-    limit: config.limit,
+    limit: int64Strings(config.limit),
     producerInstanceLocation: config.producerInstanceLocation,
     allowedGoogleProducersResourceHierarchyLevel:
       config.allowedGoogleProducersResourceHierarchyLevel
@@ -418,7 +419,7 @@ export const ServiceConnectionPolicyProvider = () =>
           .createProjectsLocationsServiceConnectionPolicies({
             network,
             serviceClass: news.serviceClass,
-            pscConfig,
+            pscConfig: int64Input(pscConfig),
             description: news.description,
             labels: desiredLabels,
             parent: parentOf(env.project, location),
@@ -489,7 +490,7 @@ export const ServiceConnectionPolicyProvider = () =>
             labels: desiredLabels,
             description: news.description,
             serviceClass: news.serviceClass,
-            pscConfig,
+            pscConfig: int64Input(pscConfig),
             etag: current.etag,
             name: current.name ?? name,
             updateMask: updateMask.join(","),

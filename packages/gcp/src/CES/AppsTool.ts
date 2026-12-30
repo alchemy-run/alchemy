@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -58,7 +59,7 @@ export type AppsToolProps = {
   /**
    * Client-side function. Used when no other tool variant is set.
    */
-  clientFunction?: ces.ClientFunction;
+  clientFunction?: Int64Strings<ces.ClientFunction>;
   /** Python function tool. */
   pythonFunction?: ces.PythonFunction;
   /** Google Search grounding tool. */
@@ -66,7 +67,7 @@ export type AppsToolProps = {
   /** OpenAPI tool. */
   openApiTool?: ces.OpenApiTool;
   /** Widget tool. */
-  widgetTool?: ces.WidgetTool;
+  widgetTool?: Int64Strings<ces.WidgetTool>;
   /** File-search tool. */
   fileSearchTool?: ces.FileSearchTool;
   /** Vertex AI Search data-store tool. */
@@ -104,7 +105,7 @@ export type AppsTool = Resource<
     /** Fake-mode configuration. */
     toolFakeConfig: ces.ToolFakeConfig | undefined;
     /** Client function (ownership prefix stripped from description). */
-    clientFunction: ces.ClientFunction | undefined;
+    clientFunction: Int64Strings<ces.ClientFunction> | undefined;
     /** Python function. */
     pythonFunction: ces.PythonFunction | undefined;
     /** Google Search tool. */
@@ -112,7 +113,7 @@ export type AppsTool = Resource<
     /** OpenAPI tool. */
     openApiTool: ces.OpenApiTool | undefined;
     /** Widget tool. */
-    widgetTool: ces.WidgetTool | undefined;
+    widgetTool: Int64Strings<ces.WidgetTool> | undefined;
     /** File-search tool. */
     fileSearchTool: ces.FileSearchTool | undefined;
     /** Data-store tool. */
@@ -247,11 +248,11 @@ const toBody = (news: AppsToolProps): ces.Tool => ({
   executionType: news.executionType,
   timeout: news.timeout,
   toolFakeConfig: news.toolFakeConfig,
-  clientFunction: news.clientFunction,
+  clientFunction: int64Input(news.clientFunction),
   pythonFunction: news.pythonFunction,
   googleSearchTool: news.googleSearchTool,
   openApiTool: news.openApiTool,
-  widgetTool: news.widgetTool,
+  widgetTool: int64Input(news.widgetTool),
   fileSearchTool: news.fileSearchTool,
   dataStoreTool: news.dataStoreTool,
   agentTool: news.agentTool,
@@ -274,11 +275,11 @@ const toAttrs = (tool: ces.Tool, project: string, region: string, appHint?: stri
     executionType: tool.executionType,
     timeout: tool.timeout,
     toolFakeConfig: tool.toolFakeConfig,
-    clientFunction: unstamped.clientFunction,
+    clientFunction: int64Strings(unstamped.clientFunction),
     pythonFunction: unstamped.pythonFunction,
     googleSearchTool: unstamped.googleSearchTool,
     openApiTool: unstamped.openApiTool,
-    widgetTool: unstamped.widgetTool,
+    widgetTool: int64Strings(unstamped.widgetTool),
     fileSearchTool: unstamped.fileSearchTool,
     dataStoreTool: unstamped.dataStoreTool,
     agentTool: unstamped.agentTool,

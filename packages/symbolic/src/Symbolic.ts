@@ -1109,9 +1109,9 @@ export const concretize = (
           if (
             fraction &&
             Option.isSome(precise) &&
-            BigDecimal.equals(
-              BigDecimal.multiply(precise.value, BigDecimal.fromBigInt(fraction.denominator)),
-              BigDecimal.fromBigInt(fraction.numerator),
+            precise.value.pipe(
+              BigDecimal.multiply(BigDecimal.fromBigInt(fraction.denominator)),
+              BigDecimal.equals(BigDecimal.fromBigInt(fraction.numerator)),
             )
           )
             return precise.value;

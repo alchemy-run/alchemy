@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -99,7 +100,7 @@ export type CollectionsEngineProps = {
   /**
    * Media recommendation configuration.
    */
-  mediaRecommendationEngineConfig?: discoveryengine.GoogleCloudDiscoveryengineV1EngineMediaRecommendationEngineConfig;
+  mediaRecommendationEngineConfig?: Int64Strings<discoveryengine.GoogleCloudDiscoveryengineV1EngineMediaRecommendationEngineConfig>;
   /**
    * Disable analytics for searches on this engine.
    * @default false
@@ -414,7 +415,7 @@ export const CollectionsEngineProvider = () =>
             searchEngineConfig,
             commonConfig: news.commonConfig,
             chatEngineConfig: news.chatEngineConfig,
-            mediaRecommendationEngineConfig: news.mediaRecommendationEngineConfig,
+            mediaRecommendationEngineConfig: int64Input(news.mediaRecommendationEngineConfig),
             disableAnalytics: disableAnalytics ? true : undefined,
             appType: news.appType,
             parent,

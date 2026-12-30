@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { RotationRules } from "./RotationSchedule.ts";
 import type { Secret } from "./Secret.ts";
 
@@ -42,7 +43,7 @@ export type RotationEventSourceService = <Req = never>(
   secret: Secret,
   props: RotationEventSourceProps,
   process: (event: SecretRotationEvent) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Register the current Lambda function as the rotation function for a
@@ -78,19 +79,19 @@ export type RotationEventSourceService = <Req = never>(
 export function onSecretRotation<S extends Secret, Req = never>(
   secret: S,
   process: (event: SecretRotationEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, RotationEventSource>;
+): Effect.Effect<void, never, RotationEventSource | HandlerRequirements<Req>>;
 export function onSecretRotation<S extends Secret, Req = never>(
   secret: S,
   props: RotationEventSourceProps,
   process: (event: SecretRotationEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, RotationEventSource>;
+): Effect.Effect<void, never, RotationEventSource | HandlerRequirements<Req>>;
 export function onSecretRotation<S extends Secret, Req = never>(
   secret: S,
   propsOrProcess:
     | RotationEventSourceProps
     | ((event: SecretRotationEvent) => Effect.Effect<void, never, Req>),
   maybeProcess?: (event: SecretRotationEvent) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, RotationEventSource> {
+): Effect.Effect<void, never, RotationEventSource | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as RotationEventSourceProps, propsOrProcess]

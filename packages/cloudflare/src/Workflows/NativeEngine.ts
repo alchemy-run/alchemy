@@ -55,10 +55,13 @@ class CurrentRun extends Context.Service<
 >()("alchemy/Cloudflare/Workflows/NativeEngine/CurrentRun") {}
 
 const currentRun = (operation: string) =>
-  Effect.flatMap(Effect.serviceOption(CurrentRun), (run) =>
-    Option.isSome(run)
-      ? Effect.succeed(run.value)
-      : Effect.die(new Error(`NativeEngine: ${operation} only runs inside a workflow run`)),
+  CurrentRun.pipe(
+    Effect.serviceOption,
+    Effect.flatMap((run) =>
+      Option.isSome(run)
+        ? Effect.succeed(run.value)
+        : Effect.die(new Error(`NativeEngine: ${operation} only runs inside a workflow run`)),
+    ),
   );
 
 /**

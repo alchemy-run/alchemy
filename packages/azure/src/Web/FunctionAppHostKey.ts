@@ -121,7 +121,13 @@ const readKey = (
     slot === undefined
       ? web.ListWebAppHostKeys(where)
       : web.ListWebAppHostKeysSlot({ ...where, slot }),
-  ).pipe(Effect.map((keys) => keys?.[keyType]?.[keyName]));
+  ).pipe(
+    // Compared and waited on as a plain string; the attributes redact it again.
+    Effect.map((keys) => {
+      const key = keys?.[keyType]?.[keyName];
+      return key === undefined ? undefined : Redacted.value(key);
+    }),
+  );
 };
 
 export const FunctionAppHostKeyProvider = () =>
@@ -186,7 +192,6 @@ export const FunctionAppHostKeyProvider = () =>
       const { resourceGroup, functionAppName, slot } = news;
       const keyType = news.keyType ?? "functionKeys";
       const keyName = news.name ?? output?.keyName ?? (yield* createKeyName(id));
-      // The API takes and returns the key value as a plain string.
       const desired = reveal(news.value);
       const where = {
         subscriptionId,
@@ -205,7 +210,10 @@ export const FunctionAppHostKeyProvider = () =>
           ...where,
           keyType,
           keyName,
-          properties: { name: keyName, value: desired },
+          properties: {
+            name: keyName,
+            value: desired === undefined ? undefined : Redacted.make(desired),
+          },
         };
         yield* slot === undefined
           ? web.WebAppsCreateOrUpdateHostSecret(request)

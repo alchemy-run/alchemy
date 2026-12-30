@@ -62,7 +62,7 @@ test.provider.skipIf(!runLifecycle)(
         name: created.name,
       });
       expect(fetched.name).toEqual(created.name);
-      expect(fetched.throughputCapacity).toEqual("4");
+      expect(fetched.throughputCapacity).toEqual(4n);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -80,7 +80,7 @@ test.provider.skipIf(!runLifecycle)(
       const refetched = yield* pubsublite.getAdminProjectsLocationsReservations({
         name: created.name,
       });
-      expect(refetched.throughputCapacity).toEqual("8");
+      expect(refetched.throughputCapacity).toEqual(8n);
 
       yield* stack.destroy();
 

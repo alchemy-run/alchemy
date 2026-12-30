@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   accountOf,
@@ -136,7 +137,7 @@ export type AccountTypesUserList = Resource<
     /** Whether the list is read-only for this account. */
     readOnly: boolean | undefined;
     /** Estimated member counts by network. */
-    sizeInfo: datamanager.SizeInfo | undefined;
+    sizeInfo: Int64Strings<datamanager.SizeInfo> | undefined;
   },
   never,
   Providers
@@ -230,7 +231,7 @@ const toAttrs = (row: datamanager.UserList, project: string) => {
   const parent = parentOf(name);
   return {
     name,
-    userListId: row.id ?? lastSegment(name),
+    userListId: int64Strings(row.id) ?? lastSegment(name),
     parent,
     accountType: accountTypeOf(parent) || DEFAULT_ACCOUNT_TYPE,
     account: accountOf(parent),
@@ -246,7 +247,7 @@ const toAttrs = (row: datamanager.UserList, project: string) => {
     accessReason: row.accessReason,
     closingReason: row.closingReason,
     readOnly: row.readOnly,
-    sizeInfo: row.sizeInfo,
+    sizeInfo: int64Strings(row.sizeInfo),
   };
 };
 

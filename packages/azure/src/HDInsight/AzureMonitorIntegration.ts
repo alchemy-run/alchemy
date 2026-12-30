@@ -189,7 +189,7 @@ export const AzureMonitorIntegrationProvider = () =>
           resourceGroupName: resourceGroup,
           clusterName: cluster,
           workspaceId: news.workspaceId,
-          primaryKey: Redacted.value(news.primaryKey),
+          primaryKey: news.primaryKey,
           selectedConfigurations: news.selectedConfigurations,
         });
       }

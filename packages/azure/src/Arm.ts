@@ -1,4 +1,5 @@
 import type { AzureOpError } from "@distilled.cloud/azure";
+import type { ApiManagementServiceNotFound } from "@distilled.cloud/azure/apimanagement";
 import * as resources from "@distilled.cloud/azure/resources";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
@@ -32,8 +33,16 @@ export const NOT_FOUND_TAGS = [
   "BlobInventoryPolicyNotFound",
   "AdvancedPlatformMetricsRuleNotFound",
   "ObjectReplicationPolicyNotFound",
-  "ApiManagementServiceNotFound",
+  "ServiceNotFound",
   "NotFound",
+] as const;
+
+type NotFoundSource<E> = E | AzureOpError | ApiManagementServiceNotFound;
+
+const ABSENT_TAGS = [
+  ...NOT_FOUND_TAGS,
+  "ApiManagementServiceNotFound",
+  "MissingRegistration",
 ] as const;
 
 /**
@@ -44,11 +53,8 @@ export const NOT_FOUND_TAGS = [
  * (Azure refuses to unregister a namespace that still has resources).
  */
 export const orUndefinedIfNotFound = <A, E extends { readonly _tag: string }, R>(
-  effect: Effect.Effect<A, E | AzureOpError, R>,
-) =>
-  Effect.catchTag(effect, [...NOT_FOUND_TAGS, "MissingRegistration"], () =>
-    Effect.succeed(undefined),
-  );
+  effect: Effect.Effect<A, NotFoundSource<E>, R>,
+) => Effect.catchTag(effect, ABSENT_TAGS, () => Effect.succeed(undefined));
 
 /** Namespaces already confirmed registered, keyed by `subscription/namespace`. */
 const registered = new Set<string>();
@@ -99,7 +105,7 @@ export const ensureRegistered = (subscriptionId: string, namespace: string) =>
 
 /** Ignore a not-found failure of an Azure operation (idempotent deletes). */
 export const ignoreNotFound = <A, E extends { readonly _tag: string }, R>(
-  effect: Effect.Effect<A, E | AzureOpError, R>,
+  effect: Effect.Effect<A, NotFoundSource<E>, R>,
 ) => effect.pipe(orUndefinedIfNotFound, Effect.asVoid);
 
 export class ProvisioningFailed extends Data.TaggedError("Azure.ProvisioningFailed")<{
@@ -120,6 +126,10 @@ export class DeleteTimedOut extends Data.TaggedError("Azure.DeleteTimedOut")<{
 }> {}
 
 const TERMINAL_FAILURES = new Set(["Failed", "Canceled", "Cancelled"]);
+
+/** Whether provisioning ended without succeeding, so only a new write can fix it. */
+export const provisioningFailed = (state: string | undefined) =>
+  state !== undefined && TERMINAL_FAILURES.has(state);
 
 export interface WaitBudget {
   /** Poll interval. @default 3 seconds */
@@ -154,7 +164,7 @@ export const waitForProvisioned = <A, E, R>(
         if (state === undefined || state === "Succeeded") {
           return Effect.succeed(value);
         }
-        if (TERMINAL_FAILURES.has(state)) {
+        if (provisioningFailed(state)) {
           return Effect.fail(
             new ProvisioningFailed({
               resource,

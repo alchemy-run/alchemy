@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -34,8 +35,8 @@ export type MySqlConnectionProfile = dm.MySqlConnectionProfile;
 export type PostgreSqlConnectionProfile = dm.PostgreSqlConnectionProfile;
 export type OracleConnectionProfile = dm.OracleConnectionProfile;
 export type SqlServerConnectionProfile = dm.SqlServerConnectionProfile;
-export type CloudSqlConnectionProfile = dm.CloudSqlConnectionProfile;
-export type CloudSqlSettings = dm.CloudSqlSettings;
+export type CloudSqlConnectionProfile = Int64Strings<dm.CloudSqlConnectionProfile>;
+export type CloudSqlSettings = Int64Strings<dm.CloudSqlSettings>;
 export type AlloyDbConnectionProfile = dm.AlloyDbConnectionProfile;
 export type AlloyDbSettings = dm.AlloyDbSettings;
 export type SslConfig = dm.SslConfig;
@@ -407,7 +408,7 @@ const toAttrs = (profile: dm.ConnectionProfile, project: string) => {
     postgresql: publicPostgresql(profile.postgresql),
     oracle: publicOracle(profile.oracle),
     sqlserver: publicSqlserver(profile.sqlserver),
-    cloudsql: publicCloudsql(profile.cloudsql),
+    cloudsql: publicCloudsql(int64Strings(profile.cloudsql)),
     alloydb: publicAlloydb(profile.alloydb),
     error: profile.error,
     createTime: profile.createTime,
@@ -554,7 +555,7 @@ export const ConnectionProfileProvider = () =>
         postgresql: news.postgresql,
         oracle: news.oracle,
         sqlserver: news.sqlserver,
-        cloudsql: news.cloudsql,
+        cloudsql: int64Input(news.cloudsql),
         alloydb: news.alloydb,
       };
 

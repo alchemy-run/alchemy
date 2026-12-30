@@ -13,9 +13,10 @@ export const inMemoryState = (
   initialState: Record<StackId, Record<StageId, Record<Fqn, ResourceState>>> = {},
   initialOutputs: Record<StackId, Record<StageId, unknown>> = {},
 ) =>
-  Layer.effect(
-    State,
-    Effect.cached(InMemoryService(initialState, initialOutputs).pipe(recordStateStoreInit)),
+  InMemoryService(initialState, initialOutputs).pipe(
+    recordStateStoreInit,
+    Effect.cached,
+    Layer.effect(State),
   );
 
 export const InMemoryService = (

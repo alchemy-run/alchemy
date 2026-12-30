@@ -23,7 +23,7 @@ const waitUntilGone = (projectId: string, rolloutPlan: string) =>
     }),
   );
 
-const wave = (locations: string[]): compute.RolloutPlanWave => ({
+const wave = (locations: string[]): NonNullable<GCP.Compute.RolloutPlanProps["waves"]>[number] => ({
   displayName: "central",
   selectors: [
     {

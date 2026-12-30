@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -251,9 +252,9 @@ const toAttrs = (backup: spanner.Backup, project: string): InstancesBackup["Attr
     expireTime: backup.expireTime,
     versionTime: backup.versionTime,
     createTime: backup.createTime,
-    sizeBytes: backup.sizeBytes,
-    freeableSizeBytes: backup.freeableSizeBytes,
-    exclusiveSizeBytes: backup.exclusiveSizeBytes,
+    sizeBytes: int64Strings(backup.sizeBytes),
+    freeableSizeBytes: int64Strings(backup.freeableSizeBytes),
+    exclusiveSizeBytes: int64Strings(backup.exclusiveSizeBytes),
     state: backup.state,
     referencingDatabases: backup.referencingDatabases ?? [],
     encryptionInfo: backup.encryptionInfo,

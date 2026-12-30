@@ -7,6 +7,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -31,7 +32,7 @@ import {
 } from "./internal.ts";
 
 export type DiscoveryTarget = dlp.GooglePrivacyDlpV2DiscoveryTarget;
-export type OrgConfig = dlp.GooglePrivacyDlpV2OrgConfig;
+export type OrgConfig = Int64Strings<dlp.GooglePrivacyDlpV2OrgConfig>;
 export type ProcessingLocation = dlp.GooglePrivacyDlpV2ProcessingLocation;
 export type OtherCloudDiscoveryStartingLocation =
   dlp.GooglePrivacyDlpV2OtherCloudDiscoveryStartingLocation;
@@ -194,7 +195,7 @@ const toAttrs = (
     project,
     displayName: ownership.text,
     status: config.status ?? DEFAULT_STATUS,
-    orgConfig: config.orgConfig,
+    orgConfig: int64Strings(config.orgConfig),
     targets: config.targets ?? [],
     inspectTemplates: config.inspectTemplates ?? [],
     processingLocation: config.processingLocation,
@@ -300,7 +301,7 @@ export const OrganizationsLocationsDiscoveryConfigProvider = () =>
             discoveryConfig: {
               displayName,
               status,
-              orgConfig,
+              orgConfig: int64Input(orgConfig),
               targets,
               inspectTemplates,
               processingLocation,
@@ -319,7 +320,8 @@ export const OrganizationsLocationsDiscoveryConfigProvider = () =>
       const currentName = current.name ?? name;
       const displayChanged = !sameText(current.displayName, displayName);
       const statusChanged = !sameText(current.status, status);
-      const orgChanged = stablePrunedJson(current.orgConfig) !== stablePrunedJson(orgConfig);
+      const orgChanged =
+        stablePrunedJson(int64Strings(current.orgConfig)) !== stablePrunedJson(orgConfig);
       const targetsChanged = stablePrunedJson(current.targets) !== stablePrunedJson(targets);
       const templatesChanged =
         stablePrunedJson(current.inspectTemplates) !== stablePrunedJson(inspectTemplates);
@@ -344,7 +346,7 @@ export const OrganizationsLocationsDiscoveryConfigProvider = () =>
           discoveryConfig: {
             displayName,
             status,
-            orgConfig,
+            orgConfig: int64Input(orgConfig),
             targets,
             inspectTemplates,
             processingLocation,

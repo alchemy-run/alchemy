@@ -141,7 +141,7 @@ describe(
 
             // Out of band: the file landed in the bucket as an object.
             const object = yield* objectOf(buckets.mountWrite, MOUNT_WRITE_KEY);
-            expect(object?.size).toEqual(String(MOUNT_WRITE_TEXT.length));
+            expect(object?.size).toEqual(BigInt(MOUNT_WRITE_TEXT.length));
             expect(yield* bucketRoles(buckets.mountWrite)).toEqual(["roles/storage.objectUser"]);
           }),
         {
@@ -190,7 +190,7 @@ describe(
             const put = yield* expectProbe<{ name: string }>(baseUrl, "writeBucketPut");
             expect(put.name).toEqual("written.txt");
             const written = yield* objectOf(buckets.write, "written.txt");
-            expect(written?.size).toEqual(String("hello from WriteBucket".length));
+            expect(written?.size).toEqual(BigInt("hello from WriteBucket".length));
             expect(written?.contentType).toEqual("text/plain");
             expect(written?.metadata).toEqual({ source: "write-bucket" });
 
@@ -221,7 +221,7 @@ describe(
             expect(out.text).toEqual("hello from ReadWriteBucket");
             expect(out.listed).toEqual(["round-trip.txt"]);
             const written = yield* objectOf(buckets.readWrite, "round-trip.txt");
-            expect(written?.size).toEqual(String("hello from ReadWriteBucket".length));
+            expect(written?.size).toEqual(BigInt("hello from ReadWriteBucket".length));
 
             const deleted = yield* expectProbe<{ gone: boolean }>(baseUrl, "readWriteBucketDelete");
             expect(deleted.gone).toEqual(true);
@@ -275,7 +275,7 @@ describe(
             expect(out.metadata).toEqual({ source: "put-object" });
 
             const written = yield* objectOf(buckets.put, "put.bin");
-            expect(written?.size).toEqual(String("hello from PutObject".length));
+            expect(written?.size).toEqual(BigInt("hello from PutObject".length));
             expect(written?.contentType).toEqual("application/octet-stream");
             expect(written?.metadata).toEqual({ source: "put-object" });
 

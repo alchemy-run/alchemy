@@ -68,12 +68,12 @@ export const waitForPipelineSettled = <E extends { readonly _tag: string }, R>(
   pipelineName: string,
   read: Effect.Effect<osis.Pipeline | undefined, E, R>,
 ): Effect.Effect<osis.Pipeline | undefined, E | PipelineOperationFailed, R> =>
-  Effect.flatMap(
-    Effect.repeat(read, {
+  read.pipe(
+    Effect.repeat({
       schedule: Schedule.max([Schedule.fixed("15 seconds"), Schedule.recurs(60)]),
       until: (pipeline) => pipeline === undefined || !isTransitional(pipeline.Status),
     }),
-    (pipeline): Effect.Effect<osis.Pipeline | undefined, PipelineOperationFailed> =>
+    Effect.flatMap((pipeline): Effect.Effect<osis.Pipeline | undefined, PipelineOperationFailed> =>
       pipeline !== undefined && isFailedStatus(pipeline.Status)
         ? Effect.fail(
             new PipelineOperationFailed({
@@ -83,6 +83,7 @@ export const waitForPipelineSettled = <E extends { readonly _tag: string }, R>(
             }),
           )
         : Effect.succeed(pipeline),
+    ),
   );
 
 /**

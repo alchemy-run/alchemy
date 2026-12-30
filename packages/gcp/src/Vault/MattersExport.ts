@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   encodeOwnershipLine,
@@ -77,9 +78,9 @@ export type MattersExport = Resource<
     /** Parent export id when this is a child export. */
     parentExportId: string | undefined;
     /** Cloud Storage sink for export files. */
-    cloudStorageSink: vault.CloudStorageSink | undefined;
+    cloudStorageSink: Int64Strings<vault.CloudStorageSink> | undefined;
     /** Progress and size. */
-    stats: vault.ExportStats | undefined;
+    stats: Int64Strings<vault.ExportStats> | undefined;
   },
   never,
   Providers
@@ -142,8 +143,8 @@ const toAttrs = (item: vault.Export, project: string) => ({
   status: item.status,
   createTime: item.createTime,
   parentExportId: item.parentExportId,
-  cloudStorageSink: item.cloudStorageSink,
-  stats: item.stats,
+  cloudStorageSink: int64Strings(item.cloudStorageSink),
+  stats: int64Strings(item.stats),
 });
 
 export const MattersExportProvider = () =>

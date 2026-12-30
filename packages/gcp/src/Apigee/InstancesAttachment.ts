@@ -6,6 +6,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import { lastSegment, orgParent, organizationFromName } from "./names.ts";
 import { waitForOperation } from "./operations.ts";
@@ -102,7 +103,7 @@ const toAttrs = (
     instanceId,
     environment: attachment.environment ?? "",
     organization: organizationFromName(name) ?? organization,
-    createdAt: attachment.createdAt,
+    createdAt: int64Strings(attachment.createdAt),
   };
 };
 

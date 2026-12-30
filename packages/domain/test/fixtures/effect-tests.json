@@ -1,0 +1,150 @@
+{
+  "Array": {
+    "units": 646,
+    "run": 469
+  },
+  "BigDecimal": {
+    "units": 265,
+    "run": 257
+  },
+  "BigInt": {
+    "units": 73,
+    "run": 72
+  },
+  "Boolean": {
+    "units": 82,
+    "run": 79
+  },
+  "Brand": {
+    "units": 34,
+    "run": 33
+  },
+  "Cause": {
+    "units": 169,
+    "run": 123
+  },
+  "Chunk": {
+    "units": 214,
+    "run": 182
+  },
+  "Combiner": {
+    "units": 9,
+    "run": 9
+  },
+  "Context": {
+    "units": 70,
+    "run": 8
+  },
+  "Data": {
+    "units": 37,
+    "run": 15
+  },
+  "DateTime": {
+    "units": 99,
+    "run": 25
+  },
+  "Duration": {
+    "units": 408,
+    "run": 388
+  },
+  "Equal": {
+    "units": 38,
+    "run": 0
+  },
+  "Equivalence": {
+    "units": 55,
+    "run": 40
+  },
+  "Exit": {
+    "units": 9,
+    "run": 0
+  },
+  "Filter": {
+    "units": 2,
+    "run": 2
+  },
+  "Function": {
+    "units": 54,
+    "run": 40
+  },
+  "Graph": {
+    "units": 179,
+    "run": 2
+  },
+  "HashMap": {
+    "units": 13,
+    "run": 0
+  },
+  "HashSet": {
+    "units": 0,
+    "run": 0
+  },
+  "Iterable": {
+    "units": 192,
+    "run": 30
+  },
+  "Match": {
+    "units": 40,
+    "run": 23
+  },
+  "Number": {
+    "units": 179,
+    "run": 134
+  },
+  "Option": {
+    "units": 201,
+    "run": 180
+  },
+  "Order": {
+    "units": 62,
+    "run": 52
+  },
+  "Ordering": {
+    "units": 15,
+    "run": 15
+  },
+  "Predicate": {
+    "units": 0,
+    "run": 0
+  },
+  "Rational": {
+    "units": 73,
+    "run": 62
+  },
+  "Record": {
+    "units": 110,
+    "run": 32
+  },
+  "Redacted": {
+    "units": 14,
+    "run": 5
+  },
+  "Reducer": {
+    "units": 3,
+    "run": 3
+  },
+  "Result": {
+    "units": 158,
+    "run": 129
+  },
+  "String": {
+    "units": 263,
+    "run": 219
+  },
+  "Struct": {
+    "units": 42,
+    "run": 36
+  },
+  "Trie": {
+    "units": 99,
+    "run": 56
+  },
+  "Tuple": {
+    "units": 28,
+    "run": 24
+  },
+  "UndefinedOr": {
+    "units": 24,
+    "run": 23
+  }
+}

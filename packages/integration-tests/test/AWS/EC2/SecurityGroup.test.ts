@@ -866,3 +866,103 @@ test.provider(
     }).pipe(logLevel),
   { tags: ["provider:aws", "provider:aws:ec2", "live"], timeout: 120000 },
 );
+
+test.provider(
+  "keeps the old rule when authorizing its replacement fails",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const allowed: SecurityGroupRuleData = {
+        ipProtocol: "tcp",
+        fromPort: 443,
+        toPort: 443,
+        cidrIpv4: "10.0.0.0/16",
+      };
+      // Well-formed, but no such group exists, so EC2 rejects the rule.
+      const rejected: SecurityGroupRuleData = {
+        ipProtocol: "tcp",
+        fromPort: 443,
+        toPort: 443,
+        referencedGroupId: "sg-00000000000000000",
+      };
+      const makeStack = (ingress: SecurityGroupRuleData, egress: SecurityGroupRuleData) =>
+        Effect.gen(function* () {
+          const vpc = yield* Vpc("FailedSwapVpc", { cidrBlock: "10.0.0.0/16" });
+          const sg = yield* SecurityGroup("FailedSwapSg", {
+            vpcId: vpc.vpcId,
+            ingress: [ingress],
+            egress: [egress],
+          });
+          return { vpc, sg };
+        });
+      const created = yield* stack.deploy(makeStack(allowed, allowed));
+      const initial = yield* describeRules(created.sg.groupId);
+      expect(initial).toHaveLength(2);
+
+      for (const failing of [makeStack(rejected, allowed), makeStack(allowed, rejected)]) {
+        const error = yield* stack.deploy(failing).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "InvalidGroup.NotFound" });
+        const rules = yield* describeRules(created.sg.groupId);
+        expect(rules).toHaveLength(2);
+        expect(rules).toEqual(expect.arrayContaining(initial));
+      }
+
+      yield* stack.destroy();
+      yield* assertSecurityGroupGone(created.sg.groupId);
+      yield* assertVpcGone(created.vpc.vpcId);
+    }).pipe(logLevel),
+  { tags: ["provider:aws", "provider:aws:ec2", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "replaces every rule of a group whose old and new rules exceed the quota together",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      // 40 rules fit the default quota of 60 per direction; 80 do not.
+      const rules = (firstPort: number, count = 40): SecurityGroupRuleData[] =>
+        Array.from({ length: count }, (_, i) => ({
+          ipProtocol: "tcp",
+          fromPort: firstPort + i,
+          toPort: firstPort + i,
+          cidrIpv4: "10.0.0.0/16",
+        }));
+      const makeStack = (firstPort: number, count?: number) =>
+        Effect.gen(function* () {
+          const vpc = yield* Vpc("RuleQuotaVpc", { cidrBlock: "10.0.0.0/16" });
+          const sg = yield* SecurityGroup("RuleQuotaSg", {
+            vpcId: vpc.vpcId,
+            ingress: rules(firstPort, count),
+            egress: rules(firstPort, count),
+          });
+          return { vpc, sg };
+        });
+      const created = yield* stack.deploy(makeStack(1000));
+      expect(yield* describeRules(created.sg.groupId)).toHaveLength(80);
+
+      const updated = yield* stack.deploy(makeStack(2000));
+      expect(updated.sg.groupId).toBe(created.sg.groupId);
+      const replaced = yield* describeRules(created.sg.groupId);
+      for (const isEgress of [false, true]) {
+        expect(
+          replaced
+            .filter((rule) => rule.IsEgress === isEgress)
+            .map((rule) => rule.FromPort!)
+            .sort((a, b) => a - b),
+        ).toEqual(rules(2000).map((rule) => rule.fromPort));
+      }
+
+      // Rules that can never fit are rejected without closing the group.
+      const error = yield* stack.deploy(makeStack(3000, 61)).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "RulesPerSecurityGroupLimitExceeded" });
+      const kept = yield* describeRules(created.sg.groupId);
+      const ports = (all: EC2.SecurityGroupRule[]) =>
+        all.map((rule) => `${rule.IsEgress} ${rule.FromPort}`).sort();
+      expect(ports(kept)).toEqual(ports(replaced));
+
+      yield* stack.destroy();
+      yield* assertSecurityGroupGone(created.sg.groupId);
+      yield* assertVpcGone(created.vpc.vpcId);
+    }).pipe(logLevel),
+  { tags: ["provider:aws", "provider:aws:ec2", "live"], timeout: 120_000 },
+);

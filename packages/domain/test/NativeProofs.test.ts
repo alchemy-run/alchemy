@@ -4,9 +4,16 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Baskets, BasketsApi } from "./fixtures/Basket.model.ts";
+import { Jars, JarsApi, Safes, SafesApi } from "./fixtures/Cents.model.ts";
 import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
+import { Cubbies, CubbiesApi, Grabby, GrabbyApi } from "./fixtures/Cubby.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
+import { Mall, MallApi } from "./fixtures/Mall.model.ts";
+import { Post, PostApi } from "./fixtures/Parcel.model.ts";
+import { Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
+import { Meters, MetersApi, Tabs, TabsApi } from "./fixtures/Tab.model.ts";
+import { Volumes, VolumesApi } from "./fixtures/Volume.model.ts";
 
 // What a proof follows, each with a rule beside it that is not so: one proved where the
 // other is broken is a proof that reads the code, and not one that says yes to anything.
@@ -45,9 +52,8 @@ it.effect(
         "Basket.TotalIsTheSum": "proved",
         "Basket.NoItemIsThree": "broken",
         "Basket.HoldsAtMostOne": "broken",
-        // One rule a proof does not follow no longer stops the rest.
-        "Basket.TheFirstIsAbove":
-          "checked: the proof is not followed through the rule: line 43, a value read by its place, `list[i]` is something only a search runs",
+        // The first of a list is one of its items, whichever that is.
+        "Basket.TheFirstIsAbove": "proved",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
   // A basket holds a list with no most to it: a search of one never runs out, and stops at its limit.
@@ -70,9 +76,7 @@ it.effect(
         "Face.LeftIsWithinFive": "proved",
         "Face.LeftIsNotBelowNothing": "broken",
         "Face.LabelSaysDial": "proved",
-        // How long a text is counts halves of sixteen bits, which the solver does not.
-        "Face.LabelIsShort":
-          "checked: the proof is not followed through the rule: line 36, `.length` is something only a search runs",
+        "Face.LabelIsShort": "proved",
         "Face.LabelIsOnlyTheWord": "broken",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -165,7 +169,7 @@ it.effect(
         "Meter.FeesAreNoMoreThanSixACharge": "broken",
         // The tally's loop ends on what a command says: no proof follows it, and it says so.
         "Tally.NeverBelowNothing":
-          "checked: the proof is not followed through Count: a loop that ends on a value that is not known is something only a search runs",
+          "checked: the proof stops in Count: Loops.model.ts:85: a loop that ends on a value that is not known",
       });
       // The real code charges what the search says it does.
       const real = (
@@ -296,4 +300,155 @@ it.effect(
       expect(said(report)).toEqual({ "Tally.ATallyIsNeverNegative": "proved" });
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
+);
+
+it.effect(
+  "a rule is proved through the library where a contract says what its functions do",
+  () =>
+    Effect.gen(function* () {
+      // `Number.clamp`, `Option.map`, `Option.filter`, `Option.getOrElse` and the `Result`
+      // functions are read from their contracts (`crates/symbolic/contracts`), which a test holds to effect itself.
+      const report = yield* Native.check(Volumes, {
+        source: fixture("Volume.model.ts"),
+        apis: [VolumesApi],
+        proofs: true,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      const standing = said(report);
+      expect({
+        ...standing,
+        "Volume.BetweenBounds": standing["Volume.BetweenBounds"]?.split(":")[0],
+      }).toEqual({
+        "Volume.InRange": "proved",
+        "Volume.TurnedOrAtStart": "proved",
+        "Volume.BigTurnsKeepItInRange": "proved",
+        "Volume.AtMostFive": "broken",
+        "Volume.NeverTurned": "broken",
+        "Volume.ReadBackInRange": "proved",
+        "Volume.ReadBackFails": "broken",
+        "Volume.TaggedTurn": "proved",
+        "Volume.TaggedTurnOnce": "broken",
+        // A function of the library with no contract is run only on what is known whole: the
+        // rule is held by the search alone.
+        "Volume.BetweenBounds": "checked",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a rule over a bigint is proved for every whole number, past what a number holds",
+  () =>
+    Effect.gen(function* () {
+      const safes = yield* Native.check(Safes, {
+        source: fixture("Cents.model.ts"),
+        apis: [SafesApi],
+        proofs: true,
+      });
+      expect(safes.unread ?? []).toEqual([]);
+      expect(said(safes)).toEqual({ "Safe.NeverNegative": "proved" });
+      // A fee taken from an empty jar leaves it below nothing: a proof cannot keep the
+      // rule, and a search breaks it.
+      const jars = yield* Native.check(Jars, {
+        source: fixture("Cents.model.ts"),
+        apis: [JarsApi],
+        proofs: true,
+      });
+      expect(said(jars)).toEqual({
+        "Jar.NeverNegative": "broken",
+        "Jar.WholeAfterHalving": "proved",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a rule over decimals is proved of the exact numbers they are",
+  () =>
+    Effect.gen(function* () {
+      const tabs = yield* Native.check(Tabs, {
+        source: fixture("Tab.model.ts"),
+        apis: [TabsApi],
+        proofs: true,
+        // A tab doubled without end has no last state: the search goes this far.
+        limit: 20_000,
+      });
+      expect(tabs.unread ?? []).toEqual([]);
+      expect(said(tabs)).toEqual({
+        "Tab.NeverNegative": "proved",
+        "Tab.AtMostOneAndAHalf": "broken",
+      });
+      const meters = yield* Native.check(Meters, {
+        source: fixture("Tab.model.ts"),
+        apis: [MetersApi],
+        proofs: true,
+        limit: 20_000,
+      });
+      expect(said(meters)).toEqual({
+        "Meter.InRange": "proved",
+        "Meter.BelowTen": "broken",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a rule written with effect/Match is proved through the matcher's contract",
+  () =>
+    Effect.gen(function* () {
+      const cubbies = yield* Native.check(Cubbies, {
+        source: fixture("Cubby.model.ts"),
+        apis: [CubbiesApi],
+        proofs: true,
+        limit: 20_000,
+      });
+      expect(cubbies.unread ?? []).toEqual([]);
+      expect(said(cubbies)).toEqual({
+        "Cubby.NeverNegative": "proved",
+        "Cubby.AtMostFiveHundred": "broken",
+        "Cubby.SealedKeepsItsHold": "proved",
+      });
+      // A grab never asks whether the cubby holds enough.
+      const grabby = yield* Native.check(Grabby, {
+        source: fixture("Cubby.model.ts"),
+        apis: [GrabbyApi],
+        proofs: true,
+        limit: 20_000,
+      });
+      expect(said(grabby)).toEqual({ "GrabbyCubby.NeverNegative": "broken" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a rule that joins two lists by id is proved of the one item under each id",
+  () =>
+    Effect.gen(function* () {
+      const standing = (report: Pick<Native.Report, "rules">, name: string) =>
+        said(report)[name]?.split(":")[0];
+      // Between two aggregates: a printed label has a shipped parcel under its id.
+      const post = yield* Native.check(Post, {
+        source: fixture("Parcel.model.ts"),
+        apis: [PostApi],
+        proofs: true,
+      });
+      expect(standing(post, "APrintedLabelHasAShippedParcel")).toBe("proved");
+      expect(standing(post, "APrintedLabelHasAParcelThatIsNotLost")).toBe("broken");
+      // Between an aggregate and a view, and an aggregate and what a projection was given.
+      const mall = yield* Native.check(Mall, {
+        source: fixture("Mall.model.ts"),
+        apis: [MallApi],
+        proofs: true,
+      });
+      expect(standing(mall, "AShopWithASaleHasTakings")).toBe("proved");
+      expect(standing(mall, "EverySaleHasAReceipt")).toBe("proved");
+      // Between a view and an aggregate.
+      const shop = yield* Native.check(Shop, {
+        source: fixture("Shop.model.ts"),
+        apis: [ShopApi],
+        proofs: true,
+      });
+      expect(standing(shop, "SpendIsTheTotal")).toBe("proved");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
 );

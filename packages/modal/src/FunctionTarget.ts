@@ -72,7 +72,7 @@ const serializeParameters = Effect.fn(function* (
       typeof value === "string"
         ? { name, type: PARAM_TYPE.string, stringValue: value }
         : typeof value === "number"
-          ? { name, type: PARAM_TYPE.number, intValue: String(Math.trunc(value)) }
+          ? { name, type: PARAM_TYPE.number, intValue: BigInt(Math.trunc(value)) }
           : typeof value === "boolean"
             ? { name, type: PARAM_TYPE.boolean, boolValue: value }
             : {

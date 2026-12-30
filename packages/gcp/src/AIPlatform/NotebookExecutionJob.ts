@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -378,7 +379,7 @@ export const NotebookExecutionJobProvider = () =>
             displayName: news.displayName ?? jobId,
             labels: desiredLabels,
             notebookRuntimeTemplateResourceName: news.notebookRuntimeTemplateResourceName,
-            customEnvironmentSpec: news.customEnvironmentSpec,
+            customEnvironmentSpec: int64Input(news.customEnvironmentSpec),
             directNotebookSource: news.directNotebookSource,
             gcsNotebookSource: news.gcsNotebookSource,
             dataformRepositorySource: news.dataformRepositorySource,

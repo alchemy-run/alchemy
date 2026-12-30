@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Modal from "@alchemy.run/modal";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as image from "@distilled.cloud/modal/image";
 import * as sandbox from "@distilled.cloud/modal/sandbox";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -170,4 +171,36 @@ test.provider(
       yield* stack.destroy();
     }).pipe(Effect.asVoid),
   { tags: tags, timeout: 600_000 },
+);
+
+test.provider(
+  "destroying a sandbox program leaves the image another one shares",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const main = new URL("./fixtures/async-program.ts", import.meta.url).pathname;
+      const keep = Effect.gen(function* () {
+        const app = yield* Modal.App("KeepSandboxApp", {});
+        return yield* Modal.Sandbox("Keep", { main, app, env: { GREETING: "keep" } });
+      });
+
+      const both = yield* stack.deploy(
+        Effect.gen(function* () {
+          const app = yield* Modal.App("DropSandboxApp", {});
+          return {
+            keep: yield* keep,
+            drop: yield* Modal.Sandbox("Drop", { main, app, env: { GREETING: "drop" } }),
+          };
+        }),
+      );
+      // Env is a secret, not part of the image, so both programs build the same one.
+      expect(both.drop.imageId).toBe(both.keep.imageId);
+
+      yield* stack.deploy(keep);
+      expect((yield* image.imageFromId({ imageId: both.keep.imageId })).imageId).toBe(
+        both.keep.imageId,
+      );
+      yield* stack.destroy();
+    }),
+  { tags, timeout: 300_000 },
 );

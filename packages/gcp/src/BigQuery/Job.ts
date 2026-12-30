@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -22,10 +23,10 @@ import type { Providers } from "../Providers.ts";
 
 const MAX_JOB_ID_LENGTH = 1024;
 
-export type JobQuery = bigquery.JobConfigurationQuery;
-export type JobLoad = bigquery.JobConfigurationLoad;
+export type JobQuery = Int64Strings<bigquery.JobConfigurationQuery>;
+export type JobLoad = Int64Strings<bigquery.JobConfigurationLoad>;
 export type JobCopy = bigquery.JobConfigurationTableCopy;
-export type JobExtract = bigquery.JobConfigurationExtract;
+export type JobExtract = Int64Strings<bigquery.JobConfigurationExtract>;
 export type JobError = bigquery.ErrorProto;
 
 export type JobProps = {
@@ -259,9 +260,10 @@ const toAttrs = (
     query: job.configuration?.query?.query,
     selfLink: full.selfLink,
     userEmail: full.user_email ?? (job as bigquery.JobListJobsItem).user_email,
-    creationTime: full.statistics?.creationTime ?? job.statistics?.creationTime,
-    startTime: full.statistics?.startTime ?? job.statistics?.startTime,
-    endTime: full.statistics?.endTime ?? job.statistics?.endTime,
+    creationTime:
+      int64Strings(full.statistics?.creationTime) ?? int64Strings(job.statistics?.creationTime),
+    startTime: int64Strings(full.statistics?.startTime) ?? int64Strings(job.statistics?.startTime),
+    endTime: int64Strings(full.statistics?.endTime) ?? int64Strings(job.statistics?.endTime),
   };
 };
 
@@ -300,11 +302,11 @@ const toJobBody = (
   jobReference: { projectId, jobId, location },
   configuration: {
     labels,
-    query: news.query !== undefined ? queryBody(news.query) : undefined,
-    load: news.load,
+    query: news.query !== undefined ? int64Input(queryBody(news.query)) : undefined,
+    load: int64Input(news.load),
     copy: news.copy,
-    extract: news.extract,
-    jobTimeoutMs: news.jobTimeoutMs,
+    extract: int64Input(news.extract),
+    jobTimeoutMs: int64Input(news.jobTimeoutMs),
     reservation: news.reservation,
   },
 });

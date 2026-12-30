@@ -89,9 +89,9 @@ const toolOf = (api: string) => (op: Operation) => {
   return { tool, op, wrapped };
 };
 
-const requestHeaders: Effect.Effect<Headers.Input | undefined> = Effect.map(
-  Effect.serviceOption(HttpServerRequest),
-  Option.match({ onNone: () => undefined, onSome: (request) => request.headers }),
+const requestHeaders: Effect.Effect<Headers.Input | undefined> = HttpServerRequest.pipe(
+  Effect.serviceOption,
+  Effect.map(Option.match({ onNone: () => undefined, onSome: (request) => request.headers })),
 );
 
 /**

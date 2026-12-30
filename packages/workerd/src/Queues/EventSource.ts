@@ -1,4 +1,5 @@
 import * as Namespace from "alchemy/Namespace";
+import type { HandlerRequirements, HandlerServices } from "alchemy/Runtime/HandlerRequirements";
 import * as DurationUtil from "alchemy/Util/Duration";
 import { listenQueue, type QueueMessage } from "alchemy/Workers/Workerd/EventSources";
 import * as Context from "effect/Context";
@@ -77,36 +78,44 @@ export type Message<Body = unknown> = QueueMessage<Body>;
  * @product Queues
  * @category Messaging
  */
-export function consumeQueueMessages<Body = unknown>(
+export function consumeQueueMessages<Body = unknown, Req = never>(
   queue: Queue,
-  process: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
-): Effect.Effect<void, never, EventSource>;
-export function consumeQueueMessages<Body = unknown>(
+  process: (
+    stream: Stream.Stream<Message<Body>>,
+  ) => Effect.Effect<void, unknown, Req | HandlerServices>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeQueueMessages<Body = unknown, Req = never>(
   queue: Queue,
   props: MessagesProps,
-  process: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
-): Effect.Effect<void, never, EventSource>;
-export function consumeQueueMessages<Body = unknown>(
+  process: (
+    stream: Stream.Stream<Message<Body>>,
+  ) => Effect.Effect<void, unknown, Req | HandlerServices>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>>;
+export function consumeQueueMessages<Body = unknown, Req = never>(
   queue: Queue,
   propsOrProcess:
     | MessagesProps
-    | ((stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>),
-  maybeProcess?: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
-): Effect.Effect<void, never, EventSource> {
+    | ((
+        stream: Stream.Stream<Message<Body>>,
+      ) => Effect.Effect<void, unknown, Req | HandlerServices>),
+  maybeProcess?: (
+    stream: Stream.Stream<Message<Body>>,
+  ) => Effect.Effect<void, unknown, Req | HandlerServices>,
+): Effect.Effect<void, never, EventSource | HandlerRequirements<Req>> {
   const [props, process] =
     typeof propsOrProcess === "function"
       ? [{} as MessagesProps, propsOrProcess]
       : [propsOrProcess, maybeProcess!];
-  return EventSource.use((source) => source<Body>(queue, props, process));
+  return EventSource.use((source) => source<Body, Req>(queue, props, process));
 }
 
-// The handler's requirements are met by the Worker's runtime when a batch
-// is dispatched, not when it subscribes, so they are left out of the return.
-export type EventSourceService = <Body = unknown>(
+export type EventSourceService = <Body = unknown, Req = never>(
   queue: Queue,
   props: MessagesProps,
-  process: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
-) => Effect.Effect<void, never, never>;
+  process: (
+    stream: Stream.Stream<Message<Body>>,
+  ) => Effect.Effect<void, unknown, Req | HandlerServices>,
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /** Service tag for the queue event source. Provided by {@link EventSourceLive}. */
 export class EventSource extends Context.Service<EventSource, EventSourceService>()(
@@ -129,7 +138,9 @@ export const EventSourceLive = Layer.effect(
     return Effect.fn(function* <Body, Req>(
       queue: Queue,
       props: MessagesProps,
-      process: (stream: Stream.Stream<Message<Body>>) => Effect.Effect<void, unknown, any>,
+      process: (
+        stream: Stream.Stream<Message<Body>>,
+      ) => Effect.Effect<void, unknown, Req | HandlerServices>,
     ) {
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const deadLetterQueue =
@@ -155,7 +166,7 @@ export const EventSourceLive = Layer.effect(
       }
       // A queue's name is an Output while deploying; the Worker reads it
       // from its environment, where the binding put it.
-      yield* listenQueue<Body, Req>(yield* queue.queueName, process);
+      yield* listenQueue<Body, Req | HandlerServices>(yield* queue.queueName, process);
     }) as EventSourceService;
   }),
 );

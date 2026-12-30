@@ -347,10 +347,9 @@ export const launch = (providers: ProviderLayer | ProviderGroupLoader) =>
     // terminal decodes and renders them, so structure (level, resource,
     // text as written) survives the pipe.
     Effect.provide(
-      Layer.unwrap(
-        Effect.map(optionalEnv(LOG_FORMAT_ENV), (format) =>
-          format === "json" ? childJsonLogLayer : Layer.empty,
-        ),
+      optionalEnv(LOG_FORMAT_ENV).pipe(
+        Effect.map((format) => (format === "json" ? childJsonLogLayer : Layer.empty)),
+        Layer.unwrap,
       ),
     ),
     Effect.provideService(LogProcess, "sidecar"),

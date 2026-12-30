@@ -4,9 +4,22 @@ import { fileURLToPath } from "node:url";
 import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import * as BigDecimal from "effect/BigDecimal";
+import * as Cause from "effect/Cause";
+import * as Chunk from "effect/Chunk";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Graph from "effect/Graph";
+import * as HashMap from "effect/HashMap";
+import * as HashSet from "effect/HashSet";
+import * as Option from "effect/Option";
+import * as Rational from "effect/Rational";
+import * as Result from "effect/Result";
 import { cases, helpers, state } from "./support/cases.ts";
 import { effectCases, effectHelpers } from "./support/effects.ts";
+import { endless, library, libraryHelpers, modules, pool, unfuzzed } from "./support/library.ts";
 import { states } from "./support/real.ts";
 
 // What the engine runs is one table (`symbolic --support`). These tests hold every row
@@ -29,18 +42,31 @@ const idOf = (row: Row) => `${row.kind}:${row.name}`;
 
 const dir = new URL("./.generated/", import.meta.url);
 
-/** A model with one rule for each expression, and one for its opposite. */
-const modelOf = (name: string, rules: ReadonlyArray<string>, opposite: boolean) => `// @ts-nocheck
-import * as Domain from "@alchemy.run/domain";
-import * as Array from "effect/Array";
+/** What a generated model imports where it is not told otherwise. */
+const imports = `import * as Array from "effect/Array";
 import * as Arr from "effect/Array";
 import * as Optic from "effect/Optic";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as SchemaIssue from "effect/SchemaIssue";
-${helpers}
+import * as SchemaIssue from "effect/SchemaIssue";`;
+
+/** Every module of the library the engine runs any of, each under its own name. */
+const libraryImports = `${modules.map((module) => `import * as ${module} from "effect/${module}";`).join("\n")}
+import * as Schema from "effect/Schema";
+import * as Arr from "effect/Array";
+import { pipe, flow, identity } from "effect/Function";`;
+
+/** A model with one rule for each expression, and one for its opposite. */
+const modelOf = (
+  name: string,
+  rules: ReadonlyArray<string>,
+  opposite: boolean,
+  header = `${imports}\n${helpers}`,
+) => `// @ts-nocheck
+import * as Domain from "@alchemy.run/domain";
+${header}
 export class Lit extends Domain.Event("Lit", {}) {}
 export class Light extends Domain.Command("Light", {
   input: { truthId: Schema.String },
@@ -105,10 +131,11 @@ const make = async (
   name: string,
   rules: ReadonlyArray<string>,
   opposite: boolean,
+  header?: string,
 ): Promise<Made> => {
   const source = new URL(`${name}.model.ts`, dir);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(source, modelOf(name, rules, opposite));
+  fs.writeFileSync(source, modelOf(name, rules, opposite, header));
   const module = (await import(fileURLToPath(source))) as Record<string, unknown>;
   const asked = (aggregate: unknown) => {
     const { initial, invariants } = (
@@ -223,12 +250,17 @@ it("every form of code has a row, and every row has a case of what it says", () 
   expect([...syntax].sort()).toEqual([...forms].sort());
   expect(new Set(table.map(idOf)).size).toBe(table.length);
   const known = new Set(table.map(idOf));
+  // What the cases of the library call, by name: `Array.take`.
+  const named = new Set(
+    library.flatMap((one) => one.match(/\b[A-Z][A-Za-z]*\.[A-Za-z_$][\w$]*/g) ?? []),
+  );
   // A case names only rows there are.
   expect(cases.flatMap((one) => one.rows).filter((row) => !known.has(row))).toEqual([]);
   // A row that is run has a case that is run, and a row that is refused a case that is refused.
   const covered = (row: Row) =>
     cases.some((one) => one.rows.includes(idOf(row)) && (one.refused === true) === !row.runs) ||
-    (row.runs && effectCases.some((one) => one.rows.includes(idOf(row))));
+    (row.runs && effectCases.some((one) => one.rows.includes(idOf(row)))) ||
+    (row.runs && row.kind === "library" && named.has(row.name));
   expect(effectCases.flatMap((one) => one.rows).filter((row) => !known.has(row))).toEqual([]);
   expect(
     table.filter((row) => !elsewhere(row) && !covered(row)).map(idOf),
@@ -299,6 +331,419 @@ it.effect(
   300_000,
 );
 
+/**
+ * A value JavaScript came to, as a model writes it: what the engine has to come to as well.
+ * Nothing for a value a model cannot write: a function, a class of the library.
+ */
+/** Whether a value is only something to loop over: what the library gives lazily. */
+const lazy = (value: unknown): value is Iterable<unknown> =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Symbol.iterator in value &&
+  !Option.isOption(value) &&
+  !Result.isResult(value) &&
+  !Exit.isExit(value) &&
+  Object.getPrototypeOf(value) === Object.prototype;
+
+/** What something to loop over gives, where it ends before long: nothing where it does not. */
+const itemsOf = (value: Iterable<unknown>): ReadonlyArray<unknown> | undefined => {
+  const out: Array<unknown> = [];
+  try {
+    for (const item of value) {
+      if (out.length >= 1_000) return undefined;
+      out.push(item);
+    }
+  } catch {
+    return undefined;
+  }
+  return out;
+};
+
+const literal = (value: unknown): string | undefined => {
+  const plain = written(value);
+  if (plain !== undefined) return plain;
+  if (typeof value !== "object" || value === null) return undefined;
+  const all = (parts: ReadonlyArray<string | undefined>) =>
+    parts.every((part) => part !== undefined) ? (parts as ReadonlyArray<string>) : undefined;
+  if (Array.isArray(value)) {
+    // A place nothing was put in is not `undefined` to everything that reads it.
+    if (Object.keys(value).length !== value.length) return undefined;
+    const items = all(value.map(literal));
+    return items && `[${items.join(", ")}]`;
+  }
+  if (Option.isOption(value)) {
+    if (Option.isNone(value)) return "Option.none()";
+    const held = literal(value.value);
+    return held && `Option.some(${held})`;
+  }
+  if (Result.isResult(value)) {
+    const held = literal(Result.isSuccess(value) ? value.success : value.failure);
+    return held && `Result.${Result.isSuccess(value) ? "succeed" : "fail"}(${held})`;
+  }
+  // A copy of what the library made, field by field, is not what it made: no model writes it.
+  if (
+    Object.getPrototypeOf(value) === Object.prototype &&
+    (Cause.isCause(value) ||
+      Exit.isExit(value) ||
+      Cause.isReason(value) ||
+      Duration.isDuration(value))
+  ) {
+    return undefined;
+  }
+  // A hash map and a hash set, as the library makes one that holds the same.
+  if (HashMap.isHashMap(value) || HashSet.isHashSet(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    let held: ReadonlyArray<unknown>;
+    try {
+      held = [...(value as Iterable<unknown>)];
+    } catch {
+      return undefined;
+    }
+    const items = literal(held);
+    return items && `${HashMap.isHashMap(value) ? "HashMap" : "HashSet"}.fromIterable(${items})`;
+  }
+  // A decimal, as the library makes one of the same digits and scale.
+  if (BigDecimal.isBigDecimal(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    return typeof value.value === "bigint" && Number.isSafeInteger(value.scale)
+      ? `BigDecimal.make(${written(value.value)}, ${written(value.scale)})`
+      : undefined;
+  }
+  // A fraction, as the library makes one of the same two whole numbers.
+  if (Rational.isRational(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    return typeof value.numerator === "bigint" &&
+      typeof value.denominator === "bigint" &&
+      value.denominator !== 0n
+      ? `Rational.makeUnsafe(${written(value.numerator)}, ${written(value.denominator)})`
+      : undefined;
+  }
+  // A trie, as the library makes one of the same pairs.
+  if (typeof value === "object" && "~effect/Trie" in value) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    let held: ReadonlyArray<unknown>;
+    try {
+      held = [...(value as unknown as Iterable<unknown>)];
+    } catch {
+      return undefined;
+    }
+    // One made of what is no trie holds a count that is not what it gives: no model writes it.
+    if ((value as { readonly _count?: unknown })._count !== held.length) return undefined;
+    const items = literal(held);
+    return items && `Trie.fromIterable(${items})`;
+  }
+  // A graph, as the library makes one of the same nodes and edges.
+  if (Graph.isGraph(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype || value.mutable) return undefined;
+    let held: unknown;
+    try {
+      held = Graph.toSnapshot(value);
+    } catch {
+      return undefined;
+    }
+    const snapshot = literal(held);
+    return snapshot && `Graph.fromSnapshot(${snapshot})`;
+  }
+  // A chunk, as the library makes one of the same items.
+  if (Chunk.isChunk(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    // One made of what is no list is not one a model writes.
+    let held: unknown;
+    try {
+      held = Chunk.toReadonlyArray(value);
+    } catch {
+      return undefined;
+    }
+    if (!Array.isArray(held) || held.length !== value.length) return undefined;
+    const items = literal(held);
+    return items && (held.length === 0 ? "Chunk.empty()" : `Chunk.fromIterable(${items})`);
+  }
+  // An error the library fails with, and what ends a run of values.
+  if (Cause.isDone(value)) {
+    // A copy of one, with some of its fields gone or changed, is not one a model writes.
+    const copied = value as { readonly _tag?: unknown };
+    if (Object.keys(value).length !== 3 || !("value" in value) || copied._tag !== "Done") {
+      return undefined;
+    }
+    const held = literal((value as { readonly value: unknown }).value);
+    return held && `Cause.Done(${held})`;
+  }
+  for (const [name, is] of [
+    ["NoSuchElementError", Cause.isNoSuchElementError],
+    ["TimeoutError", Cause.isTimeoutError],
+    ["IllegalArgumentError", Cause.isIllegalArgumentError],
+    ["ExceededCapacityError", Cause.isExceededCapacityError],
+  ] as const) {
+    if (is(value)) {
+      if (!(value instanceof Error)) return undefined;
+      const message = literal(value.message);
+      return message && `new Cause.${name}(${message})`;
+    }
+  }
+  if (Cause.isUnknownError(value)) return undefined;
+  // A moment, as the library makes one at the same time, in UTC or a fixed time from it.
+  if (DateTime.isDateTime(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    // One at no time is the same as nothing but itself: no model writes it again.
+    if (typeof value.epochMilliseconds !== "number" || Number.isNaN(value.epochMilliseconds)) {
+      return undefined;
+    }
+    const at = written(value.epochMilliseconds);
+    if (value._tag === "Utc") return `DateTime.mapEpochMillis(DateTime.makeUnsafe(0), () => ${at})`;
+    const zone = value.zone;
+    return DateTime.isTimeZoneOffset(zone) &&
+      typeof zone.offset === "number" &&
+      !Number.isNaN(zone.offset)
+      ? `DateTime.mapEpochMillis(DateTime.makeZonedUnsafe(0, { timeZone: DateTime.zoneMakeOffset(${written(zone.offset)}) }), () => ${at})`
+      : undefined;
+  }
+  if (DateTime.isTimeZone(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    return DateTime.isTimeZoneOffset(value) &&
+      typeof value.offset === "number" &&
+      !Number.isNaN(value.offset)
+      ? `DateTime.zoneMakeOffset(${written(value.offset)})`
+      : undefined;
+  }
+  // A length of time, as the library makes one that holds the same.
+  if (Duration.isDuration(value)) {
+    const held = value.value;
+    // One made of what is no number is not one a model writes.
+    if (held._tag === "Millis") {
+      return typeof held.millis === "number"
+        ? `Duration.millis(${written(held.millis)})`
+        : undefined;
+    }
+    if (held._tag === "Nanos") {
+      return typeof held.nanos === "bigint" ? `Duration.nanos(${written(held.nanos)})` : undefined;
+    }
+    return held._tag === "Infinity" ? "Duration.infinity" : "Duration.negativeInfinity";
+  }
+  // How an effect ended, and why it failed: each reason as the library makes it.
+  if (Cause.isCause(value)) {
+    // One made of something that is no list of reasons is not one a model writes.
+    if (!Array.isArray(value.reasons) || !value.reasons.every(Cause.isReason)) return undefined;
+    const reasons = all(
+      value.reasons.map((reason) => {
+        if (reason._tag === "Interrupt") return undefined;
+        const held = literal(reason._tag === "Fail" ? reason.error : reason.defect);
+        return held && `Cause.make${reason._tag}Reason(${held})`;
+      }),
+    );
+    return reasons && `Cause.fromReasons([${reasons.join(", ")}])`;
+  }
+  if (Exit.isExit(value)) {
+    const held = literal(Exit.isSuccess(value) ? value.value : value.cause);
+    return held && `Exit.${Exit.isSuccess(value) ? "succeed" : "failCause"}(${held})`;
+  }
+  if (Cause.isReason(value)) {
+    if (value._tag === "Interrupt") return undefined;
+    const held = literal(value._tag === "Fail" ? value.error : value.defect);
+    return held && `Cause.make${value._tag}Reason(${held})`;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  const fields = all(
+    Object.entries(value).map(([key, held]) => {
+      const made = literal(held);
+      return made && `${JSON.stringify(key)}: ${made}`;
+    }),
+  );
+  return fields && `({ ${fields.join(", ")} })`;
+};
+
+it.effect(
+  "every function of the library comes to what the real library makes of it",
+  () =>
+    Effect.gen(function* () {
+      const header = `${libraryImports}\n${libraryHelpers}`;
+      fs.mkdirSync(dir, { recursive: true });
+      // The real library first: each expression is run, and what it came to is written down.
+      const asked = new URL("Library.asked.ts", dir);
+      fs.writeFileSync(
+        asked,
+        `// @ts-nocheck\n${header}\nconst s = (${state});\nexport const asked = [\n${library
+          .map((one) => `  () => (${one}),`)
+          .join("\n")}\n];\n`,
+      );
+      const real = (yield* Effect.promise(() => import(fileURLToPath(asked)))) as {
+        readonly asked: ReadonlyArray<() => unknown>;
+      };
+      const rules = library.map((one, at) => {
+        let value: unknown;
+        try {
+          value = real.asked[at]!();
+        } catch (error) {
+          return { one, rule: undefined, why: `threw ${String(error)}` };
+        }
+        // What is only to loop over is held to the list it gives.
+        if (lazy(value)) {
+          const given = itemsOf(value);
+          const items = given && literal(given);
+          return items === undefined
+            ? { one, rule: undefined, why: "came to what no model writes" }
+            : { one, rule: `Equal.equals([...(${one})], ${items})`, why: "" };
+        }
+        const made = literal(value);
+        if (made === undefined)
+          return { one, rule: undefined, why: "came to what no model writes" };
+        return {
+          one,
+          rule:
+            written(value) === undefined
+              ? `Equal.equals(${one}, ${made})`
+              : `same(${one}, ${made})`,
+          why: "",
+        };
+      });
+      expect(
+        rules.filter((rule) => rule.rule === undefined).map((rule) => `${rule.one}: ${rule.why}`),
+        "a case the real library gives no value a model can write",
+      ).toEqual([]);
+      const made = yield* Effect.promise(() =>
+        make(
+          "Library",
+          rules.map((rule) => rule.rule!),
+          true,
+          header,
+        ),
+      );
+      expect(
+        rules
+          .filter((_, at) => made.truths[at] !== true)
+          .map((rule, at) => [rule.rule, made.truths[at]]),
+        "not true in JavaScript",
+      ).toEqual([]);
+      for (const proofs of [false, true]) {
+        const report = yield* Native.check(made.model, {
+          source: made.source,
+          apis: [made.api],
+          proofs,
+        });
+        const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+        const unread = report.unread ?? [];
+        const wrong = rules.flatMap((rule, at) => {
+          const truth = found[`Truth.r${at}`];
+          const lie = found[`Lie.r${at}`];
+          if ((truth === "checked" || truth === "proved") && lie === "broken") return [];
+          const why = unread.find((note) => note.startsWith(`Truth.r${at} `));
+          return [
+            `${rule.rule}  →  the rule ${truth}, its opposite ${lie}${why ? `: ${why}` : ""}`,
+          ];
+        });
+        expect(wrong, `proofs: ${proofs}`).toEqual([]);
+        expect(unread, "what it did not run").toEqual([]);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  600_000,
+);
+
+it.effect(
+  "no function of the library gives another answer than the real one, whatever it is given",
+  () =>
+    Effect.gen(function* () {
+      const header = `${libraryImports}\n${libraryHelpers}`;
+      fs.mkdirSync(dir, { recursive: true });
+      // Every function the table says is run, called with one, two and three of the pool:
+      // each alone, and of the pairings as many as a fixed sequence draws.
+      const next = seeded(7919);
+      const draw = () => pool[Math.floor(next() * pool.length)]!;
+      const functions = table
+        .filter((row) => row.kind === "library" && row.runs)
+        .map((row) => row.name)
+        .filter((name) => {
+          const [module, member] = name.split(".");
+          return (
+            modules.includes(module!) &&
+            !unfuzzed.includes(module!) &&
+            !endless.includes(name) &&
+            member !== "*"
+          );
+        });
+      expect(functions.length).toBeGreaterThan(400);
+      const calls = functions.flatMap((name) => [
+        ...pool.map((a) => `${name}(${a})`),
+        ...Array.from({ length: 36 }, () => `${name}(${draw()}, ${draw()})`),
+        ...Array.from({ length: 16 }, () => `${name}(${draw()}, ${draw()}, ${draw()})`),
+        // Written without the value it works on, and then given it.
+        ...Array.from({ length: 16 }, () => `${name}(${draw()})(${draw()})`),
+        ...Array.from({ length: 8 }, () => `${name}(${draw()}, ${draw()})(${draw()})`),
+      ]);
+      const asked = new URL("Fuzz.asked.ts", dir);
+      fs.writeFileSync(
+        asked,
+        `// @ts-nocheck\n${header}\nexport const asked = [\n${calls
+          .map((one) => `  () => (${one}),`)
+          .join("\n")}\n];\n`,
+      );
+      const real = (yield* Effect.promise(() => import(fileURLToPath(asked)))) as {
+        readonly asked: ReadonlyArray<() => unknown>;
+      };
+      // What the real library gives each call. One that throws, or gives what a model
+      // cannot write, says nothing the engine can be held to.
+      const rules = calls.flatMap((one, at) => {
+        let value: unknown;
+        try {
+          value = real.asked[at]!();
+        } catch {
+          return [];
+        }
+        let asked = one;
+        if (lazy(value)) {
+          value = itemsOf(value);
+          if (value === undefined) return [];
+          asked = `[...(${one})]`;
+        }
+        const made = literal(value);
+        // A function written out as text is its source, which is not the same text twice.
+        if (made === undefined || made.includes("=>")) return [];
+        return [
+          {
+            one,
+            rule:
+              written(value) === undefined
+                ? `Equal.equals(${asked}, ${made})`
+                : `same(${asked}, ${made})`,
+          },
+        ];
+      });
+      expect(rules.length).toBeGreaterThan(5_000);
+      const made = yield* Effect.promise(() =>
+        make(
+          "Fuzz",
+          rules.map((rule) => rule.rule),
+          false,
+          header,
+        ),
+      );
+      expect(
+        rules.filter((_, at) => made.truths[at] !== true).map((rule) => rule.rule),
+        "not true in JavaScript",
+      ).toEqual([]);
+      const report = yield* Native.check(made.model, {
+        source: made.source,
+        apis: [made.api],
+        proofs: false,
+      });
+      const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      expect(
+        rules
+          .filter((_, at) => !["checked", "skipped"].includes(found[`Truth.r${at}`]!))
+          .map((rule) => `${found[`Truth.r${rules.indexOf(rule)}`]}: ${rule.rule}`),
+        "another answer than the real library's",
+      ).toEqual([]);
+      // And it runs most of what the real library answers, so the calls it is held to
+      // are not a few: what it refuses is a value of a kind a function was not written for.
+      const ran = rules.filter((_, at) => found[`Truth.r${at}`] === "checked").length;
+      process.stderr.write(
+        `fuzz: ${calls.length} calls, ${rules.length} the real library answers, ${ran} of them run\n`,
+      );
+      expect(ran / rules.length).toBeGreaterThan(0.6);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  900_000,
+);
+
 /** One value of each kind an operator can be given, as it is written. */
 const kinds: Record<string, string> = {
   undefined: "undefined",
@@ -335,19 +780,23 @@ const written = (value: unknown): string | undefined =>
         ? String(value)
         : typeof value === "string"
           ? JSON.stringify(value)
-          : typeof value !== "number"
-            ? undefined
-            : Number.isNaN(value)
-              ? "(0 / 0)"
-              : value === Number.POSITIVE_INFINITY
-                ? "(1 / 0)"
-                : value === Number.NEGATIVE_INFINITY
-                  ? "(-1 / 0)"
-                  : Object.is(value, -0)
-                    ? "(0 * -1)"
-                    : value < 0
-                      ? `(${value})`
-                      : String(value);
+          : typeof value === "bigint"
+            ? value < 0n
+              ? `(${value}n)`
+              : `${value}n`
+            : typeof value !== "number"
+              ? undefined
+              : Number.isNaN(value)
+                ? "(0 / 0)"
+                : value === Number.POSITIVE_INFINITY
+                  ? "(1 / 0)"
+                  : value === Number.NEGATIVE_INFINITY
+                    ? "(-1 / 0)"
+                    : Object.is(value, -0)
+                      ? "(0 * -1)"
+                      : value < 0
+                        ? `(${value})`
+                        : String(value);
 
 interface Asked {
   readonly rule: string;
@@ -633,9 +1082,25 @@ const listed = (): string => {
     ["library", "The library"],
   ];
   const code = (row: Row) => `\`${row.name}\``;
+  // The library is long: each module is written once, with what is run of it after.
+  const byModule = (rows: ReadonlyArray<Row>): string => {
+    const modules = new Map<string, Array<string>>();
+    for (const row of rows) {
+      const [module, ...member] = row.name.split(".");
+      modules.set(module!, [...(modules.get(module!) ?? []), member.join(".")]);
+    }
+    return [...modules]
+      .map(
+        ([module, members]) =>
+          `\`${module}\` (${members.map((member) => `\`${member}\``).join(", ")})`,
+      )
+      .join("; ");
+  };
   return kinds
     .map(([kind, title]) => {
       const rows = table.filter((row) => row.kind === kind);
+      if (kind === "library")
+        return `**${title}.** Run: ${byModule(rows.filter((row) => row.runs))}.`;
       const refused = rows.filter((row) => !row.runs);
       return [
         `**${title}.** Run: ${rows
@@ -678,6 +1143,11 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Exit from "effect/Exit";
+import { pipe } from "effect/Function";
 export class Nope extends Domain.Rejection("Nope", {}) {}
 export class Other extends Domain.Rejection("Other", {}) {}
 ${effectHelpers}

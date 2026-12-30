@@ -8,6 +8,7 @@ import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -39,7 +40,7 @@ export type QueueStackdriverLoggingConfig = {
   samplingRatio?: number;
 };
 
-export type QueueHttpTarget = cloudtasks.HttpTarget;
+export type QueueHttpTarget = Int64Strings<cloudtasks.HttpTarget>;
 export type QueueAppEngineRouting = cloudtasks.AppEngineRouting;
 
 export type QueueState = "RUNNING" | "PAUSED";
@@ -321,7 +322,7 @@ const toAttrs = (queue: cloudtasks.Queue, project: string): Queue["Attributes"] 
     retryConfig: queue.retryConfig,
     rateLimits: toUserRateLimits(queue.rateLimits),
     stackdriverLoggingConfig: queue.stackdriverLoggingConfig,
-    httpTarget: queue.httpTarget,
+    httpTarget: int64Strings(queue.httpTarget),
     appEngineRoutingOverride: queue.appEngineRoutingOverride,
     purgeTime: queue.purgeTime,
   };
@@ -332,15 +333,18 @@ const getByName = (name: string) =>
     .getProjectsLocationsQueues({ name })
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
-const sameHttpTarget = (left: cloudtasks.HttpTarget, right: cloudtasks.HttpTarget | undefined) => {
-  const normalize = (target: cloudtasks.HttpTarget | undefined) => {
+const sameHttpTarget = (
+  left: Int64Strings<cloudtasks.HttpTarget>,
+  right: cloudtasks.HttpTarget | undefined,
+) => {
+  const normalize = (target: Int64Strings<cloudtasks.HttpTarget> | undefined) => {
     if (target === undefined) return undefined;
     return {
       ...target,
       headerOverrides: sortHeaderOverrides(target.headerOverrides),
     };
   };
-  return stableJson(normalize(left)) === stableJson(normalize(right));
+  return stableJson(normalize(left)) === stableJson(normalize(int64Strings(right)));
 };
 
 export const QueueProvider = () =>
@@ -397,7 +401,7 @@ export const QueueProvider = () =>
       if (current === undefined) {
         const body: cloudtasks.Queue = {
           name,
-          httpTarget: desiredHttpTarget,
+          httpTarget: int64Input(desiredHttpTarget),
         };
         if (news.retryConfig !== undefined) {
           body.retryConfig = news.retryConfig;
@@ -459,7 +463,7 @@ export const QueueProvider = () =>
         desiredHttpTarget !== undefined &&
         !sameHttpTarget(desiredHttpTarget, current.httpTarget)
       ) {
-        patchBody.httpTarget = desiredHttpTarget;
+        patchBody.httpTarget = int64Input(desiredHttpTarget);
         mask.push("httpTarget");
       }
 

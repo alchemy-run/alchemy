@@ -137,24 +137,30 @@ interface ObjectNamespaceBinding {
 
 /** The namespace bound under `key` in the Worker this runs in, if any. */
 const objectNamespace = (key: string | undefined) =>
-  Effect.map(Effect.serviceOption(WorkerEnvironment), (env) => {
-    const namespace = key === undefined ? undefined : Option.getOrUndefined(env)?.[key];
-    return typeof namespace?.getByName === "function"
-      ? (namespace as ObjectNamespaceBinding)
-      : undefined;
-  });
+  WorkerEnvironment.pipe(
+    Effect.serviceOption,
+    Effect.map((env) => {
+      const namespace = key === undefined ? undefined : Option.getOrUndefined(env)?.[key];
+      return typeof namespace?.getByName === "function"
+        ? (namespace as ObjectNamespaceBinding)
+        : undefined;
+    }),
+  );
 
 /**
  * The `fetch` of the service binding under `key`, inside a Worker that has
  * one; otherwise the global `fetch`.
  */
 export const gatewayFetch = (key: string | undefined) =>
-  Effect.map(Effect.serviceOption(WorkerEnvironment), (env) => {
-    const service = key === undefined ? undefined : Option.getOrUndefined(env)?.[key];
-    return typeof service?.fetch === "function"
-      ? (service.fetch.bind(service) as typeof globalThis.fetch)
-      : globalThis.fetch;
-  });
+  WorkerEnvironment.pipe(
+    Effect.serviceOption,
+    Effect.map((env) => {
+      const service = key === undefined ? undefined : Option.getOrUndefined(env)?.[key];
+      return typeof service?.fetch === "function"
+        ? (service.fetch.bind(service) as typeof globalThis.fetch)
+        : globalThis.fetch;
+    }),
+  );
 
 type AnyEntity = Entity.Entity<string, Rpc.Any>;
 
@@ -284,14 +290,15 @@ export const makeNamespace = (entity: AnyEntity, target: GatewayTarget) => {
           });
         methods[tag] = isStream
           ? (payload: unknown, options?: CallOptions) =>
-              Stream.unwrap(
-                Effect.map(gatewayFetch(target.service), (fetch) =>
+              gatewayFetch(target.service).pipe(
+                Effect.map((fetch) =>
                   Stream.unwrap(send(payload, options)).pipe(
                     Stream.scoped,
                     Stream.provide(protocol),
                     Stream.provideService(FetchHttpClient.Fetch, fetch),
                   ),
                 ),
+                Stream.unwrap,
               )
           : (payload: unknown, options?: CallOptions) =>
               Effect.flatMap(send(payload, options), (result) => result).pipe(

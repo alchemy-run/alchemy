@@ -27,7 +27,7 @@ const waitUntilGone = (instance: string, backupRunId: string) =>
         .getBackupRuns({
           project,
           instance,
-          id: backupRunId,
+          id: BigInt(backupRunId),
         })
         .pipe(
           Effect.as("found" as const),
@@ -52,7 +52,7 @@ test.provider(
         sqladmin.getBackupRuns({
           project,
           instance: "alchemy-sql-instance-does-not-exist",
-          id: "1",
+          id: 1n,
         }),
       );
       // Cloud SQL hides unknown instances behind 403 rather than 404.
@@ -111,7 +111,7 @@ test.provider.skipIf(!runLifecycle)(
       const fetched = yield* sqladmin.getBackupRuns({
         project: created.project,
         instance: created.instance,
-        id: created.backupRunId,
+        id: BigInt(created.backupRunId),
       });
       expect(String(fetched.id)).toEqual(created.backupRunId);
       expect(fetched.instance).toEqual(instance);
@@ -132,7 +132,7 @@ test.provider.skipIf(!runLifecycle)(
       const refetched = yield* sqladmin.getBackupRuns({
         project: updated.project,
         instance: updated.instance,
-        id: updated.backupRunId,
+        id: BigInt(updated.backupRunId),
       });
       expect(String(refetched.id)).toEqual(updated.backupRunId);
 

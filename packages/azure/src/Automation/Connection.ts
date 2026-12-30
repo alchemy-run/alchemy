@@ -5,7 +5,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -134,6 +134,10 @@ const toAttrs = (
 const plainValues = (values: ConnectionProps["fieldDefinitionValues"]): Record<string, string> =>
   Object.fromEntries(Object.entries(values ?? {}).map(([k, v]) => [k, reveal(v) as string]));
 
+/** The values as the API takes them: every field value is sensitive. */
+const redactedValues = (values: Record<string, string>) =>
+  Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Redacted.make(v)]));
+
 /** Entries ordered by key (keys are unique). */
 const byKey = ([a]: [string, string], [b]: [string, string]) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -203,7 +207,7 @@ export const ConnectionProvider = () =>
           name,
           properties: {
             connectionType: { name: news.connectionType },
-            fieldDefinitionValues: values,
+            fieldDefinitionValues: redactedValues(values),
             description: news.description,
           },
         });
@@ -217,8 +221,8 @@ export const ConnectionProvider = () =>
         // Sync. Encrypted values are not returned, so compare the observed
         // plain values and fall back to the previous props for the rest.
         const observedValues = Object.fromEntries(
-          Object.entries(observed.properties?.fieldDefinitionValues ?? {}).filter(
-            (entry): entry is [string, string] => entry[1] !== undefined,
+          Object.entries(observed.properties?.fieldDefinitionValues ?? {}).flatMap(([k, v]) =>
+            v === undefined ? [] : [[k, reveal(v)] as const],
           ),
         );
         const visible = Object.fromEntries(
@@ -235,7 +239,7 @@ export const ConnectionProvider = () =>
             name,
             properties: {
               description: news.description ?? "",
-              fieldDefinitionValues: valuesChanged ? values : undefined,
+              fieldDefinitionValues: valuesChanged ? redactedValues(values) : undefined,
             },
           });
         }

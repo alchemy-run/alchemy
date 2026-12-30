@@ -8,6 +8,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -236,8 +237,8 @@ const toAttrs = (item: netapp.Backup, project: string, region: string) => {
     backupType: item.backupType,
     backupRegion: item.backupRegion,
     volumeRegion: item.volumeRegion,
-    volumeUsageBytes: item.volumeUsageBytes,
-    chainStorageBytes: item.chainStorageBytes,
+    volumeUsageBytes: int64Strings(item.volumeUsageBytes),
+    chainStorageBytes: int64Strings(item.chainStorageBytes),
     enforcedRetentionEndTime: item.enforcedRetentionEndTime,
     description: item.description,
     labels: userLabels(item.labels),

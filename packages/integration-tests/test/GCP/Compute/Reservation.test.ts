@@ -97,7 +97,7 @@ test.provider.skipIf(!runLifecycle)(
       expect(fetched.status).toEqual("READY");
       expect(fetched.description).toContain("[alchemy ");
       expect(fetched.description).toContain("burst capacity");
-      expect(fetched.specificReservation?.count).toEqual("1");
+      expect(fetched.specificReservation?.count).toEqual(1n);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -122,7 +122,7 @@ test.provider.skipIf(!runLifecycle)(
         zone: updated.zone,
         reservation: updated.reservationName,
       });
-      expect(fetchedUpdated.specificReservation?.count).toEqual("2");
+      expect(fetchedUpdated.specificReservation?.count).toEqual(2n);
 
       yield* stack.destroy();
       const gone = yield* waitUntilGone(created.project, created.zone, created.reservationName);

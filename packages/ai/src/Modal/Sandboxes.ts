@@ -24,8 +24,9 @@ export interface SandboxesOptions {
  * Run a harness's sandboxes on Modal, each started from `base`. A sandbox
  * is named by its key. Modal has no pause, so `suspend` does nothing unless
  * the files are kept elsewhere: Modal ends an idle sandbox, and the next
- * `open` creates an empty one. Provide `AIModal.VolumeWorkspaces` and
- * `suspend` ends the sandbox, whose files the next one finds.
+ * `open` creates an empty one. Provide `AIModal.VolumeWorkspaces`,
+ * `AIModal.BucketWorkspaces` or `AIModal.SnapshotWorkspaces` and `suspend`
+ * ends the sandbox, whose files the next one finds.
  *
  * **Example:** Sandboxes from an image
  * ```typescript
@@ -58,20 +59,45 @@ export const Sandboxes = <E, R>(
       // What a sandbox starts from is what its workspaces mount on.
       const workspaces = yield* mountWorkspaces(USE, image);
       const sandboxes = yield* Modal.CreateSandbox(image);
+      // Snapshot workspaces keep a sandbox's disk as an image of the App.
+      const images = workspaces.native === undefined ? undefined : yield* Modal.CreateImage(image);
+      const appId = sandboxes.appId;
+      // The tag a sandbox's snapshot is published under, in the App's environment.
+      const tagOf = (key: string) => Effect.map(appId, (app) => `${app}-${key}`);
 
-      // Modal mounts a volume only as it creates a sandbox.
+      // Modal mounts a volume or a bucket only as it creates a sandbox.
       const mounts = workspaces.mounts?.entries as ReadonlyArray<Modal.SandboxMount> | undefined;
-      const create = (key: string) =>
-        sandboxes.create({
+      const create = Effect.fn(function* (key: string) {
+        const snapshot =
+          images === undefined ? undefined : yield* images.fromTag(yield* tagOf(key));
+        return yield* sandboxes.create({
           name: key,
+          image: snapshot,
           mounts,
           idleTimeout: options.idleTimeout ?? "10 minutes",
         });
+      });
 
       // A sandbox keeps its name, and `fromName` finds it, until it has
       // ended: wait, so the next `open` makes a new one.
       const end = (sandbox: Modal.SandboxHandle) =>
         Effect.andThen(sandbox.terminate(), sandbox.wait("1 minute"));
+
+      // Save the sandbox's disk under its key's tag. The snapshot it
+      // replaces is deleted once the tag has moved.
+      const save = Effect.fn(function* (
+        client: Modal.ImagesClient,
+        key: string,
+        sandbox: Modal.SandboxHandle,
+      ) {
+        const tag = yield* tagOf(key);
+        const previous = yield* client.fromTag(tag);
+        const snapshot = yield* sandbox.snapshotFilesystem("5 minutes");
+        yield* client.publish(snapshot, tag);
+        if (previous !== undefined && previous.imageId !== snapshot.imageId) {
+          yield* client.delete(previous);
+        }
+      });
 
       return {
         open: Effect.fn(function* (key) {
@@ -83,10 +109,21 @@ export const Sandboxes = <E, R>(
         suspend: Effect.fn(function* (key) {
           if (!workspaces.lasting) return;
           const sandbox = yield* sandboxes.fromName(key);
-          if (sandbox !== undefined) yield* end(sandbox);
+          if (sandbox === undefined) return;
+          if (images !== undefined) yield* save(images, key, sandbox);
+          yield* end(sandbox);
         }),
         remove: Effect.fn(function* (key) {
           const running = yield* sandboxes.fromName(key);
+          if (images !== undefined) {
+            if (running !== undefined) yield* end(running);
+            const tag = yield* tagOf(key);
+            const snapshot = yield* images.fromTag(tag);
+            if (snapshot === undefined) return;
+            yield* images.unpublish(tag);
+            yield* images.delete(snapshot);
+            return;
+          }
           // The workspace outlives the sandbox, so a sandbox that has
           // already ended is made again to empty it.
           const sandbox = running ?? (workspaces.lasting ? yield* create(key) : undefined);
@@ -96,4 +133,4 @@ export const Sandboxes = <E, R>(
         }),
       };
     }),
-  ).pipe(Layer.provide(Modal.CreateSandboxHttp));
+  ).pipe(Layer.provide(Layer.mergeAll(Modal.CreateSandboxHttp, Modal.CreateImageHttp)));

@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -295,7 +296,7 @@ const toAttrs = (item: baremetalsolution.NfsShare, project: string, region: stri
     nfsShareId: parsed.id || item.nfsShareId || item.id || "",
     project: parsed.project || project,
     location: parsed.location,
-    requestedSizeGib: item.requestedSizeGib,
+    requestedSizeGib: int64Strings(item.requestedSizeGib),
     storageType: item.storageType,
     pod: item.pod,
     allowedClients: (item.allowedClients ?? []).map(toAllowedClient),
@@ -406,7 +407,7 @@ export const NfsShareProvider = () =>
         const created = yield* baremetalsolution
           .createProjectsLocationsNfsShares({
             name,
-            requestedSizeGib: size,
+            requestedSizeGib: int64Input(size),
             storageType,
             pod: news.pod,
             allowedClients: desiredClients,
@@ -444,7 +445,7 @@ export const NfsShareProvider = () =>
         })),
         desiredClients,
       );
-      const sizeChanged = !sameText(ready.requestedSizeGib, size);
+      const sizeChanged = !sameText(int64Strings(ready.requestedSizeGib), size);
       const mask = fieldMask([
         labelsChanged && "labels",
         clientsChanged && "allowedClients",
@@ -455,7 +456,7 @@ export const NfsShareProvider = () =>
         const operation = yield* baremetalsolution.patchProjectsLocationsNfsShares({
           labels: desiredLabels,
           allowedClients: desiredClients,
-          requestedSizeGib: size,
+          requestedSizeGib: int64Input(size),
           name: ready.name ?? name,
           updateMask: mask,
         });

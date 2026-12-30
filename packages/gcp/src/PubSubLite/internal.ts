@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 
 // Zonal default is left fixed: zones are not derivable from `GcpEnvironment.region` without assuming a suffix.
@@ -233,7 +234,7 @@ export const partitionBody = (input: {
     subscribeMibPerSec?: number;
   };
 }): pubsublite.PartitionConfig => ({
-  count: String(countOf(input.count)),
+  count: int64Input(String(countOf(input.count))),
   capacity: {
     publishMibPerSec: input.capacity?.publishMibPerSec ?? DEFAULT_PUBLISH_MIB,
     subscribeMibPerSec: input.capacity?.subscribeMibPerSec ?? DEFAULT_SUBSCRIBE_MIB,
@@ -245,7 +246,7 @@ export const retentionBody = (input: {
   period?: string;
 }): pubsublite.RetentionConfig => {
   const body: pubsublite.RetentionConfig = {
-    perPartitionBytes: input.perPartitionBytes ?? DEFAULT_PER_PARTITION_BYTES,
+    perPartitionBytes: int64Input(input.perPartitionBytes ?? DEFAULT_PER_PARTITION_BYTES),
   };
   if (input.period !== undefined) body.period = input.period;
   return body;
@@ -253,14 +254,14 @@ export const retentionBody = (input: {
 
 export const partitionKey = (config: pubsublite.PartitionConfig | undefined) =>
   JSON.stringify({
-    count: String(countOf(config?.count)),
+    count: String(countOf(int64Strings(config?.count))),
     publish: config?.capacity?.publishMibPerSec ?? DEFAULT_PUBLISH_MIB,
     subscribe: config?.capacity?.subscribeMibPerSec ?? DEFAULT_SUBSCRIBE_MIB,
   });
 
 export const retentionKey = (config: pubsublite.RetentionConfig | undefined) =>
   JSON.stringify({
-    perPartitionBytes: config?.perPartitionBytes ?? DEFAULT_PER_PARTITION_BYTES,
+    perPartitionBytes: int64Strings(config?.perPartitionBytes) ?? DEFAULT_PER_PARTITION_BYTES,
     period: config?.period ?? "",
   });
 

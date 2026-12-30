@@ -10,6 +10,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -278,8 +279,8 @@ const toAttrs = (
     latestRevisionId: flow.latestRevisionId,
     revision: [...(flow.revision ?? [])],
     description: parsed.text,
-    createdAt: flow.metaData?.createdAt,
-    lastModifiedAt: flow.metaData?.lastModifiedAt,
+    createdAt: int64Strings(flow.metaData?.createdAt),
+    lastModifiedAt: int64Strings(flow.metaData?.lastModifiedAt),
   };
 };
 

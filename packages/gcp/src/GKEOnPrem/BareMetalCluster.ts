@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -169,7 +170,7 @@ export type BareMetalCluster = Resource<
     /** Network configuration. */
     networkConfig: gkeonprem.BareMetalNetworkConfig | undefined;
     /** Load balancer configuration. */
-    loadBalancer: gkeonprem.BareMetalLoadBalancerConfig | undefined;
+    loadBalancer: Int64Strings<gkeonprem.BareMetalLoadBalancerConfig> | undefined;
     /** User description with the Alchemy ownership prefix stripped. */
     description: string | undefined;
     /** Security configuration. */
@@ -185,7 +186,7 @@ export type BareMetalCluster = Resource<
     /** Binary Authorization configuration. */
     binaryAuthorization: gkeonprem.BinaryAuthorization | undefined;
     /** Workload node defaults. */
-    nodeConfig: gkeonprem.BareMetalWorkloadNodeConfig | undefined;
+    nodeConfig: Int64Strings<gkeonprem.BareMetalWorkloadNodeConfig> | undefined;
     /** Cluster operations configuration. */
     clusterOperations: gkeonprem.BareMetalClusterOperationsConfig | undefined;
     /** OS environment configuration. */
@@ -338,7 +339,7 @@ const toAttrs = (item: gkeonprem.BareMetalCluster, project: string, region: stri
     controlPlane: item.controlPlane,
     storage: item.storage,
     networkConfig: item.networkConfig,
-    loadBalancer: item.loadBalancer,
+    loadBalancer: int64Strings(item.loadBalancer),
     description: ownership.text,
     securityConfig: item.securityConfig,
     proxy: item.proxy,
@@ -346,7 +347,7 @@ const toAttrs = (item: gkeonprem.BareMetalCluster, project: string, region: stri
     nodeAccessConfig: item.nodeAccessConfig,
     maintenanceConfig: item.maintenanceConfig,
     binaryAuthorization: item.binaryAuthorization,
-    nodeConfig: item.nodeConfig,
+    nodeConfig: int64Strings(item.nodeConfig),
     clusterOperations: item.clusterOperations,
     osEnvironmentConfig: item.osEnvironmentConfig,
     annotations,
@@ -400,7 +401,7 @@ const toBody = (
   controlPlane: news.controlPlane,
   storage: news.storage,
   networkConfig: news.networkConfig,
-  loadBalancer: news.loadBalancer,
+  loadBalancer: int64Input(news.loadBalancer),
   description,
   securityConfig: news.securityConfig,
   proxy: news.proxy,
@@ -408,7 +409,7 @@ const toBody = (
   nodeAccessConfig: news.nodeAccessConfig,
   maintenanceConfig: news.maintenanceConfig,
   binaryAuthorization: news.binaryAuthorization,
-  nodeConfig: news.nodeConfig,
+  nodeConfig: int64Input(news.nodeConfig),
   clusterOperations: news.clusterOperations,
   osEnvironmentConfig: news.osEnvironmentConfig,
   annotations,
@@ -513,14 +514,14 @@ export const BareMetalClusterProvider = () =>
         differs(current.controlPlane, news.controlPlane) && "controlPlane",
         differs(current.storage, news.storage) && "storage",
         differs(current.networkConfig, news.networkConfig) && "networkConfig",
-        differs(current.loadBalancer, news.loadBalancer) && "loadBalancer",
+        differs(int64Strings(current.loadBalancer), news.loadBalancer) && "loadBalancer",
         differs(current.securityConfig, news.securityConfig) && "securityConfig",
         differs(current.proxy, news.proxy) && "proxy",
         differs(current.upgradePolicy, news.upgradePolicy) && "upgradePolicy",
         differs(current.nodeAccessConfig, news.nodeAccessConfig) && "nodeAccessConfig",
         differs(current.maintenanceConfig, news.maintenanceConfig) && "maintenanceConfig",
         differs(current.binaryAuthorization, news.binaryAuthorization) && "binaryAuthorization",
-        differs(current.nodeConfig, news.nodeConfig) && "nodeConfig",
+        differs(int64Strings(current.nodeConfig), news.nodeConfig) && "nodeConfig",
         differs(current.clusterOperations, news.clusterOperations) && "clusterOperations",
         differs(current.osEnvironmentConfig, news.osEnvironmentConfig) && "osEnvironmentConfig",
       ]);

@@ -346,7 +346,7 @@ export const make = (kit: Kit) => {
       a.pipe(BigDecimal.toNumberUnsafe, Value.num),
     ),
     "effect/BigDecimal:scale": computed("BigDecimal.scale", (a, [scale]) =>
-      scale?._tag === "Num" ? Brands.decimal(BigDecimal.scale(a, scale.value)) : undefined,
+      scale?._tag === "Num" ? a.pipe(BigDecimal.scale(scale.value), Brands.decimal) : undefined,
     ),
   };
 

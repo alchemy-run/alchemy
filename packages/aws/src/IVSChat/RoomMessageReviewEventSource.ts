@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Room } from "./Room.ts";
 
 /**
@@ -70,7 +71,7 @@ export type RoomMessageReviewEventSourceService = <Req = never>(
   room: Room,
   handler: RoomMessageReviewHandlerFn<Req>,
   props?: RoomMessageReviewProps,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting an IVS Chat {@link Room}'s message review handler
@@ -155,6 +156,6 @@ export function onReviewMessage<Req = never>(
   room: Room,
   handler: RoomMessageReviewHandlerFn<Req>,
   props?: RoomMessageReviewProps,
-): Effect.Effect<void, never, RoomMessageReviewEventSource> {
+): Effect.Effect<void, never, RoomMessageReviewEventSource | HandlerRequirements<Req>> {
   return RoomMessageReviewEventSource.use((source) => source(room, handler, props));
 }
