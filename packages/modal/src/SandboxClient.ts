@@ -821,13 +821,13 @@ export const sandboxHandle = (
       yield* stdinWrite({
         taskId: id,
         execId,
-        offset: "0",
+        offset: 0n,
         data: yield* encodeBase64(options.stdin),
         eof: true,
       });
     }
     const read = (fileDescriptor: router.TaskExecStdioFileDescriptor) =>
-      Stream.runCollect(stdioRead({ taskId: id, execId, offset: "0", fileDescriptor })).pipe(
+      Stream.runCollect(stdioRead({ taskId: id, execId, offset: 0n, fileDescriptor })).pipe(
         Effect.map(streamText),
       );
     const [stdout, stderr, exit] = yield* Effect.all(
@@ -893,14 +893,14 @@ export const sandboxHandle = (
         yield* stdinWrite({
           taskId: id,
           execId,
-          offset: String(offset),
+          offset: BigInt(offset),
           data: yield* encodeBase64(bytes),
           eof,
         });
       });
     /** One output of the command, each chunk as it arrives. */
     const output = (fileDescriptor: router.TaskExecStdioFileDescriptor) =>
-      follow({ taskId: id, execId, offset: "0", fileDescriptor }).pipe(
+      follow({ taskId: id, execId, offset: 0n, fileDescriptor }).pipe(
         Stream.map((item) => new Uint8Array(Buffer.from(item.data, "base64"))),
         Stream.filter((bytes) => bytes.length > 0),
       );
@@ -1116,7 +1116,7 @@ export const sandboxHandle = (
         Effect.flatMap(
           Effect.sync(() => SecureRandom.uuidV4Unsafe()),
           // -1: the snapshot image never expires.
-          (snapshotId) => op({ taskId: task, snapshotId, ttlSeconds: "-1" }),
+          (snapshotId) => op({ taskId: task, snapshotId, ttlSeconds: -1n }),
         ),
       ).pipe(
         Effect.flatMap((response) =>
@@ -1191,7 +1191,7 @@ export const sandboxHandle = (
       const read = yield* routerOps.mainStdio(at);
       const chunks = yield* read({
         taskId: id,
-        offset: "0",
+        offset: 0n,
         fileDescriptor: "SANDBOX_STDIO_FILE_DESCRIPTOR_STDOUT",
       }).pipe(
         Stream.map((item) => Buffer.from(item.data, "base64")),
