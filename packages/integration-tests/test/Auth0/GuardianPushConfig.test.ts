@@ -15,7 +15,14 @@ const tags = ["provider:auth0", "provider:auth0:guardianpushconfig", "live"];
 const settings = Effect.all({
   provider: auth0.getPnProviders({}).pipe(Effect.map((selected) => selected.provider)),
   apns: auth0.getApns({}),
-  sns: auth0.getSns({}),
+  // Auth0 answers no fields before SNS was ever set, and nulls once cleared.
+  sns: auth0
+    .getSns({})
+    .pipe(
+      Effect.map((sns) =>
+        Object.fromEntries(Object.entries(sns).filter(([, value]) => value !== null)),
+      ),
+    ),
 });
 
 // Syntactically valid, obviously fake credentials: Auth0 doesn't check SNS

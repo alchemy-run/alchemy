@@ -12,6 +12,15 @@ const tags = ["provider:auth0", "provider:auth0:guardianpolicy", "live"];
 
 const policies = auth0.getPolicies({});
 
+/** Adaptive MFA turns risk assessment on for the tenant: put it back. */
+const keepRiskAssessment = <A, E, R>(body: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const { enabled } = yield* auth0.getRiskAssessmentsSettings({});
+    return yield* body.pipe(
+      Effect.ensuring(auth0.updateRiskAssessmentsSettings({ enabled }).pipe(Effect.orDie)),
+    );
+  });
+
 test.provider(
   "set the MFA policy, update it, and restore it on destroy",
   (stack) =>
@@ -39,6 +48,6 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* settled(policies, before)).toEqual(before);
-    }),
+    }).pipe(keepRiskAssessment),
   { tags, timeout: 120_000, exclusive: "auth0:tenant" },
 );

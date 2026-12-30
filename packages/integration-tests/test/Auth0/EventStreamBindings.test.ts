@@ -148,8 +148,9 @@ const tokenClaims = (input: {
  * Request tokens until the deployed Action reports its bindings (or an
  * error): a new deployment takes a few seconds to run on every token
  * request. Each attempt mints one token, so attempts stay few. Under load a
- * just-created stream can read as missing for a few seconds
- * (`EventStreamNotFound`), so that error alone keeps polling.
+ * just-created stream, or the delivery of an event it accepted, can read as
+ * missing for a few seconds (`EventStreamNotFound`), so that error alone
+ * keeps polling.
  */
 const claimsOnceDeployed = (input: Parameters<typeof tokenClaims>[0]) =>
   tokenClaims(input).pipe(
@@ -157,8 +158,9 @@ const claimsOnceDeployed = (input: Parameters<typeof tokenClaims>[0]) =>
     Effect.repeat({
       schedule: Schedule.spaced("4 seconds"),
       until: (claims) =>
-        claims.testEventId !== undefined ||
-        (claims.error !== undefined && !claims.error.startsWith("EventStreamNotFound")),
+        claims.error === undefined
+          ? claims.testEventId !== undefined
+          : !claims.error.startsWith("EventStreamNotFound"),
       times: 10,
     }),
   );

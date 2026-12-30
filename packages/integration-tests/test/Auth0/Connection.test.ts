@@ -241,11 +241,45 @@ test.provider(
   { tags, timeout: 120_000 },
 );
 
+/** The tenant's own Google login, unless it has none or a stack made it. */
+const defaultGoogle = Effect.gen(function* () {
+  const found = yield* auth0.getConnections
+    .items({ strategy: ["google-oauth2"], name: "google-oauth2" })
+    .pipe(Stream.runCollect);
+  const id = (Array.from(found) as auth0.ConnectionForList[])[0]?.id;
+  if (id === undefined) return undefined;
+  const connection = yield* auth0.getConnection({ id });
+  if (connection.metadata?.[Auth0.alchemyMetadataKeys.id] !== undefined) return undefined;
+  return { connection, enabledClients: yield* enabledClientsOf(id) };
+});
+
+/** Create the tenant's Google login again, as it was before a test took it over. */
+const putBackGoogle = Effect.fn(function* (before: Effect.Success<typeof defaultGoogle>) {
+  if (before === undefined) return;
+  const { connection, enabledClients } = before;
+  const created = yield* auth0.createConnection({
+    name: "google-oauth2",
+    strategy: "google-oauth2",
+    options: connection.options as auth0.ConnectionPropertiesOptions,
+    display_name: connection.display_name,
+    is_domain_connection: connection.is_domain_connection,
+    show_as_button: connection.show_as_button,
+    metadata: connection.metadata,
+  });
+  if (enabledClients.length > 0) {
+    yield* auth0.patchClients({
+      id: created.id!,
+      body: enabledClients.map((client_id) => ({ client_id, status: true })),
+    });
+  }
+});
+
 test.provider(
   "adopt and update the tenant's google-oauth2 connection",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
+      const before = yield* defaultGoogle;
 
       // Google sign-in on your own OAuth client keeps the default's name.
       // Adopted when the tenant still has its default, created otherwise.
@@ -261,17 +295,27 @@ test.provider(
           }).pipe(adopt(true)),
         );
 
-      const first = yield* deployWith("first.apps.googleusercontent.com");
-      expect(first.name).toEqual("google-oauth2");
-      const second = yield* deployWith("second.apps.googleusercontent.com");
-      expect(second.connectionId).toEqual(first.connectionId);
-      const fetched = yield* auth0.getConnection({ id: second.connectionId });
-      expect(fetched.options?.client_id).toEqual("second.apps.googleusercontent.com");
-      expect(fetched.metadata?.[Auth0.alchemyMetadataKeys.id]).toEqual("Google");
+      yield* Effect.gen(function* () {
+        const first = yield* deployWith("first.apps.googleusercontent.com");
+        expect(first.name).toEqual("google-oauth2");
+        const second = yield* deployWith("second.apps.googleusercontent.com");
+        expect(second.connectionId).toEqual(first.connectionId);
+        const fetched = yield* auth0.getConnection({ id: second.connectionId });
+        expect(fetched.options?.client_id).toEqual("second.apps.googleusercontent.com");
+        expect(fetched.metadata?.[Auth0.alchemyMetadataKeys.id]).toEqual("Google");
 
-      // This stack's own connection now: destroy deletes it.
-      yield* stack.destroy();
-      expect(yield* waitUntilGone(second.connectionId)).toEqual("gone");
+        // This stack's own connection now: destroy deletes it.
+        yield* stack.destroy();
+        expect(yield* waitUntilGone(second.connectionId)).toEqual("gone");
+      }).pipe(
+        // Whatever happened, the tenant gets its own Google login back.
+        Effect.ensuring(stack.destroy().pipe(Effect.andThen(putBackGoogle(before)), Effect.orDie)),
+      );
+      if (before !== undefined) {
+        const after = yield* defaultGoogle;
+        expect(after?.connection.options).toEqual(before.connection.options);
+        expect(after?.enabledClients).toEqual(before.enabledClients);
+      }
     }),
   { tags, exclusive: "auth0:google-oauth2", timeout: 120_000 },
 );

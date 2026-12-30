@@ -53,6 +53,10 @@ export type GuardianPolicy = Resource<
  * On the first deploy it records the current policy, and destroying the
  * stack writes it back. `alchemy nuke` never resets it.
  *
+ * Auth0 turns the tenant's risk assessment on when the policy becomes
+ * `["confidence-score"]`, and leaves it on when the policy changes back or
+ * the stack is destroyed.
+ *
  * @see https://auth0.com/docs/secure/multi-factor-authentication/enable-mfa
  *
  * ### Requiring MFA

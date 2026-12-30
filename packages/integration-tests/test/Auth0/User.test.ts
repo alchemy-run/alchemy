@@ -16,9 +16,13 @@ const { test } = Test.make({ limit: auth0Api, providers: Auth0.providers() });
 
 const tags = ["provider:auth0", "provider:auth0:user", "live"];
 
-/** An email unique to this test and the user running it. */
+/**
+ * An email unique to this test and the user running it. The part before the
+ * `@` holds at most 64 characters, so a long stage keeps its end, where a
+ * worktree's name is.
+ */
 const emailOf = (label: string, stage: string) =>
-  `alchemy-${label}-${stage.replace(/[^a-zA-Z0-9]+/g, "-")}@example.com`.toLowerCase();
+  `${label}-${stage.replace(/[^a-zA-Z0-9]+/g, "-").slice(-48)}@example.com`.toLowerCase();
 
 const waitUntilGone = (userId: string) =>
   auth0.getUser({ id: userId }).pipe(

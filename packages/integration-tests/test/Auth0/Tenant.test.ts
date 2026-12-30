@@ -11,15 +11,19 @@ const { test } = Test.make({ limit: auth0Api, providers: Auth0.providers() });
 
 const tags = ["provider:auth0", "provider:auth0:tenant", "live"];
 
-/** The settings the test changes, as Auth0 holds them. */
+/**
+ * The settings the test changes, as Auth0 holds them. A tenant that never set
+ * a lifetime leaves it out and uses the default, which is what restoring it
+ * writes.
+ */
 const settingsOf = auth0.tenantSettingsRoute({}).pipe(
   Effect.map((settings) => ({
     friendly_name: settings.friendly_name,
     picture_url: settings.picture_url,
     support_email: settings.support_email,
     support_url: settings.support_url,
-    session_lifetime: settings.session_lifetime,
-    idle_session_lifetime: settings.idle_session_lifetime,
+    session_lifetime: settings.session_lifetime ?? 168,
+    idle_session_lifetime: settings.idle_session_lifetime ?? 72,
   })),
 );
 
