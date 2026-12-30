@@ -149,22 +149,24 @@ export default class BraintrustWorker extends Cloudflare.Worker<BraintrustWorker
             return yield* respond(restore({ version: url.searchParams.get("version") ?? "" }));
           case "/logs/write":
             return yield* respond(
-              Effect.all({
-                inserted: logWriter.insert({ events: [{ id: "worker-write-log", input: "q" }] }),
-                feedback: logWriter.feedback({
-                  feedback: [{ id: "worker-write-log", scores: { helpful: 1 } }],
-                }),
+              logWriter.insert({ events: [{ id: "worker-write-log", input: "q" }] }),
+            );
+          case "/logs/feedback":
+            return yield* respond(
+              logWriter.feedback({
+                feedback: [{ id: "worker-write-log", scores: { helpful: 1 } }],
               }),
             );
           case "/experiment/write":
             return yield* respond(
-              Effect.all({
-                inserted: experimentWriter.insert({
-                  events: [{ id: "worker-result", input: "q", output: "a", scores: { ok: 1 } }],
-                }),
-                feedback: experimentWriter.feedback({
-                  feedback: [{ id: "worker-result", comment: "checked" }],
-                }),
+              experimentWriter.insert({
+                events: [{ id: "worker-result", input: "q", output: "a", scores: { ok: 1 } }],
+              }),
+            );
+          case "/experiment/feedback":
+            return yield* respond(
+              experimentWriter.feedback({
+                feedback: [{ id: "worker-result", comment: "checked" }],
               }),
             );
           case "/invoke":

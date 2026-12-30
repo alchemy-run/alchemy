@@ -254,9 +254,12 @@ describe.sequential(
     test(
       "WriteProjectLogs logs an event and feedback",
       Effect.gen(function* () {
-        const body = yield* call("/logs/write");
-        expectOk(body);
-        expect(body.result.inserted.row_ids).toEqual(["worker-write-log"]);
+        const inserted = yield* call("/logs/write");
+        expectOk(inserted);
+        expect(inserted.result.row_ids).toEqual(["worker-write-log"]);
+        // An insert that lands after the feedback replaces the row and drops its scores.
+        yield* logRow("worker-write-log", (row) => expect(row?.input).toBe("q"));
+        expectOk(yield* call("/logs/feedback"));
         yield* logRow("worker-write-log", (row) => expect(row?.scores).toEqual({ helpful: 1 }));
       }),
     );
@@ -264,9 +267,11 @@ describe.sequential(
     test(
       "WriteExperiment records a result and feedback",
       Effect.gen(function* () {
-        const body = yield* call("/experiment/write");
-        expectOk(body);
-        expect(body.result.inserted.row_ids).toEqual(["worker-result"]);
+        const inserted = yield* call("/experiment/write");
+        expectOk(inserted);
+        expect(inserted.result.row_ids).toEqual(["worker-result"]);
+        yield* experimentRow("worker-result", (row) => expect(row?.output).toBe("a"));
+        expectOk(yield* call("/experiment/feedback"));
         yield* experimentRow("worker-result", (row) =>
           expect(commentsOf(row)).toContain("checked"),
         );
