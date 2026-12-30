@@ -106,7 +106,7 @@ export const viteDev = (
 ) =>
   Effect.gen(function* () {
     yield* Effect.sync(() => {
-      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
+      // oxlint-disable-next-line node/no-process-env -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
       process.env[ALCHEMY_CLOUDFLARE_VITE_INJECTED] = "1";
     });
     const vite = yield* Effect.promise(() => loadVite(rootDir));
@@ -209,7 +209,7 @@ export const viteBuildInProcess = (
     });
     const context = yield* Effect.context<never>();
     yield* Effect.promise(async () => {
-      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
+      // oxlint-disable-next-line node/no-process-env -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
       process.env[ALCHEMY_CLOUDFLARE_VITE_INJECTED] = "1";
       const vite = await loadVite(rootDir);
       const builder = await vite.createBuilder(

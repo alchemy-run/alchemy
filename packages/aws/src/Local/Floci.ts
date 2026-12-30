@@ -374,7 +374,10 @@ export const resolveImage = (config?: FlociConfig): Effect.Effect<string> =>
   // treats empty strings as missing.
   Config.option(Config.String("ALCHEMY_FLOCI_IMAGE")).pipe(
     Effect.map((override) =>
-      Option.getOrUndefined(Option.filter(override, (image) => image !== "")),
+      override.pipe(
+        Option.filter((image) => image !== ""),
+        Option.getOrUndefined,
+      ),
     ),
     Effect.orElseSucceed(() => undefined),
     Effect.map((override) => override ?? config?.image ?? DEFAULT_FLOCI_IMAGE),

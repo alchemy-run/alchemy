@@ -39,12 +39,9 @@ const alchemy = (overrides?: { dev?: boolean }) =>
   Layer.mergeAll(
     // optional
     overrides?.dev
-      ? Layer.provide(
-          Layer.effect(
-            AlchemyContext,
-            AlchemyContext.useSync((ctx) => ({ ...ctx, dev: overrides.dev! })),
-          ),
-          AlchemyContextLive,
+      ? AlchemyContext.useSync((ctx) => ({ ...ctx, dev: overrides.dev! })).pipe(
+          Layer.effect(AlchemyContext),
+          Layer.provide(AlchemyContextLive),
         )
       : AlchemyContextLive,
   );

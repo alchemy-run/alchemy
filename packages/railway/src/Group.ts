@@ -12,9 +12,8 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
-import * as Stream from "effect/Stream";
 import {
+  createGroup,
   environmentPatchCommit,
   waitUntilDeleted,
   projectServices as fetchProjectServices,
@@ -23,7 +22,7 @@ import {
   environmentVolumes,
 } from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
-import { ownedProjects, type Project } from "./Project.ts";
+import { ownedProjects, projectEnvironmentIds, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 
@@ -212,9 +211,9 @@ const GroupResource = Resource<Group>("Railway.Group");
  * A Railway.Group organizes services, databases, volumes, and buckets on
  * the project canvas. IaC parity with `group("Backend", [api, worker, db])`.
  *
- * Groups have no dedicated create/delete mutation. Alchemy writes
- * `EnvironmentConfig.groups` (and `services[id].groupId`) via
- * `environmentPatchCommit`, matching Railway's own IaC compiler. Volume
+ * Alchemy creates a group with `environmentApplyChangeSet`, as Railway's own
+ * CLI does, then writes `EnvironmentConfig.groups` (and
+ * `services[id].groupId`) via `environmentPatchCommit`. Volume
  * membership is observed from `environment.canvasGroupRefs`. When Railway
  * does not persist a first-class Group id, the resource still records
  * member service/volume/bucket ids. `canvasViewMerge` /
@@ -316,9 +315,9 @@ export class GroupEnvironmentRequired extends Data.TaggedError("Railway.GroupEnv
   message: string;
 }> {}
 
-class GroupPending extends Data.TaggedError("Railway.GroupPending")<{
-  groupId: string;
-  state: string;
+/** Railway accepted the request to create a group and returned no group. */
+export class GroupNotCreated extends Data.TaggedError("Railway.GroupNotCreated")<{
+  message: string;
 }> {}
 
 type GroupConfig = {
@@ -327,7 +326,6 @@ type GroupConfig = {
   icon?: string | null;
   isCollapsed?: boolean | null;
   isDeleted?: boolean | null;
-  isCreated?: boolean | null;
   groupId?: string | null;
 };
 
@@ -562,33 +560,41 @@ const getEnvironment = (environmentId: string, projectId: string) =>
     return { ...environment, volumeInstances: volumes } satisfies EnvironmentResponse;
   }).pipe(Effect.catchTag("RailwayNotFound", () => Effect.undefined));
 
-const _getEnvironmentConfig = (environmentId: string, projectId: string) =>
+const getEnvironmentConfig = (environmentId: string, projectId: string) =>
   getEnvironment(environmentId, projectId).pipe(
     Effect.map((env) =>
       env === undefined ? ({} as EnvironmentConfigShape) : parseEnvironmentConfig(env.config),
     ),
   );
 
-const _listEnvironmentIds = (project: { projectId: string; environmentId: string }) =>
-  Query.items(
-    Railway.environments({ projectId: project.projectId, first: 50 }).pipe(
-      Query.map((env) => ({ id: env.id, deletedAt: env.deletedAt })),
-    ),
-  ).pipe(
-    Stream.filter((env) => env.deletedAt == null),
-    Stream.map((env) => env.id),
-    Stream.runCollect,
-    Effect.map((ids) => {
-      const set = new Set(Array.from(ids));
-      if (project.environmentId.length > 0) {
-        set.add(project.environmentId);
-      }
-      return Array.from(set);
+const createEmptyGroup = Effect.fn(function* (input: {
+  environmentId: string;
+  name: string;
+  color?: string;
+  icon?: string;
+  collapsed: boolean;
+}) {
+  const created = yield* withEnvironmentConfigLock(
+    input.environmentId,
+    createGroup({
+      environmentId: input.environmentId,
+      commitMessage: `Alchemy: create group ${input.name}`,
+      group: {
+        name: input.name,
+        ...(input.color !== undefined ? { color: input.color } : {}),
+        ...(input.icon !== undefined ? { icon: input.icon } : {}),
+        isCollapsed: input.collapsed,
+      },
     }),
-    Effect.catchTag("RailwayNotFound", () =>
-      Effect.succeed(project.environmentId.length > 0 ? [project.environmentId] : []),
-    ),
   );
+  const output = (created.outputs as ReadonlyArray<{ groupId?: unknown } | null>)[0];
+  if (typeof output?.groupId !== "string") {
+    return yield* new GroupNotCreated({
+      message: `Railway did not create group "${input.name}" (status ${created.status}): ${JSON.stringify(created.diagnostics)}`,
+    });
+  }
+  return output.groupId;
+});
 
 const commitPatch = (input: {
   environmentId: string;
@@ -721,42 +727,6 @@ const observe = Effect.fn(function* (input: {
   } satisfies CloudGroup;
 });
 
-const waitUntilPresent = (input: {
-  projectId: string;
-  environmentId: string;
-  groupId: string;
-  name: string;
-  volumeIds?: readonly string[];
-}) =>
-  observe({
-    projectId: input.projectId,
-    environmentId: input.environmentId,
-    groupId: input.groupId,
-    name: input.name,
-    volumeIds: input.volumeIds,
-  }).pipe(
-    Effect.flatMap((group) => {
-      if (group === undefined) {
-        return Effect.fail(new GroupPending({ groupId: input.groupId, state: "creating" }));
-      }
-      return Effect.succeed(group);
-    }),
-    Effect.retry({
-      while: (e) => e._tag === "Railway.GroupPending",
-      times: 4,
-      schedule: Schedule.spaced("1 second"),
-    }),
-    Effect.catchTag("Railway.GroupPending", () =>
-      observe({
-        projectId: input.projectId,
-        environmentId: input.environmentId,
-        groupId: input.groupId,
-        name: input.name,
-        volumeIds: input.volumeIds,
-      }),
-    ),
-  );
-
 const waitUntilGone = (input: {
   projectId: string;
   environmentId: string;
@@ -781,7 +751,6 @@ const groupPatch = (input: {
   color?: string;
   icon?: string;
   collapsed: boolean;
-  create: boolean;
   remove?: boolean;
 }): Record<string, GroupConfig> => ({
   [input.groupId]: input.remove
@@ -791,7 +760,6 @@ const groupPatch = (input: {
         ...(input.color !== undefined ? { color: input.color } : {}),
         ...(input.icon !== undefined ? { icon: input.icon } : {}),
         isCollapsed: input.collapsed,
-        ...(input.create ? { isCreated: true } : {}),
       },
 });
 
@@ -821,7 +789,6 @@ const membershipPatch = (input: {
   color?: string;
   icon?: string;
   collapsed: boolean;
-  create: boolean;
   remove?: boolean;
   services?: ReadonlyArray<{ serviceId: string; groupId: string | null }>;
   buckets?: ReadonlyArray<{ bucketId: string; groupId: string | null }>;
@@ -903,28 +870,43 @@ export const GroupProvider = () =>
     list: Effect.fn(function* () {
       const projects = yield* ownedProjects();
       const rows = yield* Effect.forEach(projects, (project) =>
-        fetchProjectGroups(project.projectId, groupSelection).pipe(
-          Effect.map((live) =>
-            live.flatMap((group) => {
-              const name = group.name ?? "";
-              if (!matchesAlchemyPhysicalName(name)) return [];
-              return [
-                toAttrs(
-                  {
-                    groupId: group.id,
-                    name,
-                    color: group.color ?? undefined,
-                    icon: group.icon ?? undefined,
-                    collapsed: group.isCollapsed === true,
-                    serviceIds: [] as string[],
-                    volumeIds: [] as string[],
-                    bucketIds: [] as string[],
-                  },
-                  { projectId: project.projectId, environmentId: project.environmentId },
-                ),
-              ];
-            }),
-          ),
+        Effect.gen(function* () {
+          const live = yield* fetchProjectGroups(project.projectId, groupSelection);
+          const owned = live.filter((group) => matchesAlchemyPhysicalName(group.name ?? ""));
+          if (owned.length === 0) return [];
+          // A group belongs to the project; each environment's config says
+          // whether the group is on its canvas.
+          const environments = yield* Effect.forEach(
+            yield* projectEnvironmentIds(project),
+            (environmentId) =>
+              getEnvironmentConfig(environmentId, project.projectId).pipe(
+                Effect.map((config) => ({ environmentId, groups: config.groups ?? {} })),
+              ),
+          );
+          return owned.flatMap((group) => {
+            const on = environments.filter(({ groups }) => {
+              const row = groups[group.id];
+              return row != null && row.isDeleted !== true;
+            });
+            const ids =
+              on.length > 0 ? on.map((env) => env.environmentId) : [project.environmentId];
+            return ids.map((environmentId) =>
+              toAttrs(
+                {
+                  groupId: group.id,
+                  name: group.name ?? "",
+                  color: group.color ?? undefined,
+                  icon: group.icon ?? undefined,
+                  collapsed: group.isCollapsed === true,
+                  serviceIds: [] as string[],
+                  volumeIds: [] as string[],
+                  bucketIds: [] as string[],
+                },
+                { projectId: project.projectId, environmentId },
+              ),
+            );
+          });
+        }).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.succeed([] as Group["Attributes"][])),
         ),
       );
@@ -969,98 +951,80 @@ export const GroupProvider = () =>
         volumeIds: desired.volumeIds,
       });
 
-      // Railway IaC keys new groups by name (`isCreated: true`) and stamps
-      // `service.groupId = name`. After apply, Railway remaps the key to a
-      // UUID — observe-by-name picks that up.
-      const groupId = current?.groupId ?? output?.groupId ?? name;
-
+      // Create the group empty; its members are assigned below, like any
+      // other difference.
       if (current === undefined) {
-        yield* commitPatch({
+        const groupId = yield* createEmptyGroup({
           environmentId,
-          commitMessage: `Alchemy: create group ${name}`,
-          patch: membershipPatch({
-            groupId,
-            name,
-            color: props.color,
-            icon: props.icon,
-            collapsed,
-            create: true,
-            services: desired.serviceIds.map((serviceId) => ({ serviceId, groupId })),
-          }),
+          name,
+          color: props.color,
+          icon: props.icon,
+          collapsed,
         });
-        if (desired.bucketIds.length > 0) {
-          yield* commitPatch({
-            environmentId,
-            commitMessage: `Alchemy: assign buckets to group ${name}`,
-            patch: {
-              buckets: bucketPatch(desired.bucketIds.map((bucketId) => ({ bucketId, groupId }))),
-            },
-          });
-        }
-        current =
-          (yield* waitUntilPresent({
-            projectId,
-            environmentId,
-            groupId,
-            name,
-            volumeIds: desired.volumeIds,
-          })) ?? undefined;
+        current = fallbackGroup({
+          groupId,
+          name,
+          color: props.color,
+          icon: props.icon,
+          collapsed,
+          serviceIds: [],
+          volumeIds: [],
+          bucketIds: [],
+        });
       }
 
-      if (current !== undefined) {
-        const nameChanged = current.name !== name;
-        const colorChanged = props.color !== undefined && props.color !== current.color;
-        const iconChanged = props.icon !== undefined && props.icon !== current.icon;
-        const collapsedChanged = props.collapsed !== undefined && collapsed !== current.collapsed;
-        const servicesChanged = !sameIds(current.serviceIds, desired.serviceIds);
-        const bucketsChanged = !sameIds(current.bucketIds, desired.bucketIds);
-        if (
-          nameChanged ||
-          colorChanged ||
-          iconChanged ||
-          collapsedChanged ||
-          servicesChanged ||
-          bucketsChanged
-        ) {
-          const services = [
-            ...desired.serviceIds
-              .filter((serviceId) => !current!.serviceIds.includes(serviceId))
-              .map((serviceId) => ({ serviceId, groupId: current!.groupId })),
-            ...current.serviceIds
-              .filter((serviceId) => !desired.serviceIds.includes(serviceId))
-              .map((serviceId) => ({ serviceId, groupId: null })),
-          ];
-          const buckets = [
-            ...desired.bucketIds
-              .filter((bucketId) => !current!.bucketIds.includes(bucketId))
-              .map((bucketId) => ({ bucketId, groupId: current!.groupId })),
-            ...current.bucketIds
-              .filter((bucketId) => !desired.bucketIds.includes(bucketId))
-              .map((bucketId) => ({ bucketId, groupId: null })),
-          ];
-          yield* commitPatch({
+      const existing = current;
+      const nameChanged = existing.name !== name;
+      const colorChanged = props.color !== undefined && props.color !== existing.color;
+      const iconChanged = props.icon !== undefined && props.icon !== existing.icon;
+      const collapsedChanged = props.collapsed !== undefined && collapsed !== existing.collapsed;
+      const servicesChanged = !sameIds(existing.serviceIds, desired.serviceIds);
+      const bucketsChanged = !sameIds(existing.bucketIds, desired.bucketIds);
+      if (
+        nameChanged ||
+        colorChanged ||
+        iconChanged ||
+        collapsedChanged ||
+        servicesChanged ||
+        bucketsChanged
+      ) {
+        const services = [
+          ...desired.serviceIds
+            .filter((serviceId) => !existing.serviceIds.includes(serviceId))
+            .map((serviceId) => ({ serviceId, groupId: existing.groupId })),
+          ...existing.serviceIds
+            .filter((serviceId) => !desired.serviceIds.includes(serviceId))
+            .map((serviceId) => ({ serviceId, groupId: null })),
+        ];
+        const buckets = [
+          ...desired.bucketIds
+            .filter((bucketId) => !existing.bucketIds.includes(bucketId))
+            .map((bucketId) => ({ bucketId, groupId: existing.groupId })),
+          ...existing.bucketIds
+            .filter((bucketId) => !desired.bucketIds.includes(bucketId))
+            .map((bucketId) => ({ bucketId, groupId: null })),
+        ];
+        yield* commitPatch({
+          environmentId,
+          commitMessage: `Alchemy: update group ${name}`,
+          patch: membershipPatch({
+            groupId: current.groupId,
+            name,
+            color: props.color ?? current.color,
+            icon: props.icon ?? current.icon,
+            collapsed,
+            services,
+            buckets,
+          }),
+        });
+        current =
+          (yield* observe({
+            projectId,
             environmentId,
-            commitMessage: `Alchemy: update group ${name}`,
-            patch: membershipPatch({
-              groupId: current.groupId,
-              name,
-              color: props.color ?? current.color,
-              icon: props.icon ?? current.icon,
-              collapsed,
-              create: false,
-              services,
-              buckets,
-            }),
-          });
-          current =
-            (yield* observe({
-              projectId,
-              environmentId,
-              groupId: current.groupId,
-              name,
-              volumeIds: desired.volumeIds,
-            })) ?? current;
-        }
+            groupId: current.groupId,
+            name,
+            volumeIds: desired.volumeIds,
+          })) ?? current;
       }
 
       const preview = yield* previewCanvas(environmentId);
@@ -1071,7 +1035,7 @@ export const GroupProvider = () =>
       const observed = yield* observe({
         projectId,
         environmentId,
-        groupId: current?.groupId ?? groupId,
+        groupId: current.groupId,
         name,
         volumeIds: desired.volumeIds,
       });
@@ -1079,7 +1043,7 @@ export const GroupProvider = () =>
       const resolved = observed ?? current;
       return toAttrs(
         fallbackGroup({
-          groupId: resolved?.groupId ?? groupId,
+          groupId: resolved.groupId,
           name: resolved?.name || name,
           color: props.color ?? resolved?.color,
           icon: props.icon ?? resolved?.icon,
@@ -1115,7 +1079,6 @@ export const GroupProvider = () =>
           groupId,
           name: output.name,
           collapsed: false,
-          create: false,
           remove: true,
           services: current.serviceIds.map((serviceId) => ({ serviceId, groupId: null })),
           buckets: current.bucketIds.map((bucketId) => ({ bucketId, groupId: null })),

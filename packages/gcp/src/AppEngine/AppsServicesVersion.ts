@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   catchMissing,
@@ -244,7 +245,7 @@ const toAttrs = (
     versionUrl: version.versionUrl,
     createTime: version.createTime,
     createdBy: version.createdBy,
-    diskUsageBytes: version.diskUsageBytes,
+    diskUsageBytes: int64Strings(version.diskUsageBytes),
     automaticScaling: version.automaticScaling,
     basicScaling: version.basicScaling,
     manualScaling: version.manualScaling,

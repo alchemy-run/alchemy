@@ -233,7 +233,7 @@ const exportedBlobs = Effect.gen(function* () {
     .pipe(
       // The deployer's data role trails the deploy by a few minutes.
       Effect.retry({
-        while: (e) => e._tag === "SchemaRegistryStorageAccessDenied",
+        while: (e) => e._tag === "StorageAuthorizationFailure",
         schedule: Schedule.spaced("10 seconds"),
         times: 18,
       }),

@@ -750,6 +750,8 @@ version = "0.0.0"
 dependencies = [
  "indexmap",
  "mimalloc",
+ "num-bigint",
+ "num-traits",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",

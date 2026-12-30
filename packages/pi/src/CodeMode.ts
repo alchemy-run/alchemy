@@ -80,12 +80,9 @@ export const makeExtension = (
 ): Effect.Effect<PiExtension, PiError, RuntimeContext> =>
   evaluator.vm === undefined
     ? Effect.succeed(evaluated(evaluator, convention, programmed, context))
-    : Effect.flatMap(
-        Effect.mapError(
-          evaluator.vm,
-          (cause) => new PiError({ message: `Code mode: ${cause.message}`, cause }),
-        ),
-        (sandbox) => journaled(sandbox, convention, programmed),
+    : evaluator.vm.pipe(
+        Effect.mapError((cause) => new PiError({ message: `Code mode: ${cause.message}`, cause })),
+        Effect.flatMap((sandbox) => journaled(sandbox, convention, programmed)),
       );
 
 /** A `codemode` tool of our own: the program runs once, where `evaluator` runs it. */

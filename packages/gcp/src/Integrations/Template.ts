@@ -7,6 +7,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { findTemplateByDescription, listTemplates } from "./internal.ts";
@@ -57,7 +58,8 @@ export type TemplateComponent = {
   name?: string;
 };
 
-export type TemplateBundle = integrations.GoogleCloudIntegrationsV1alphaTemplateBundle;
+export type TemplateBundle =
+  Int64Strings<integrations.GoogleCloudIntegrationsV1alphaTemplateBundle>;
 
 export type TemplateProps = {
   /**
@@ -256,14 +258,14 @@ const toAttrs = (
     description: parseOwnership(template.description).text,
     usageInfo: template.usageInfo,
     docLink: template.docLink,
-    templateBundle: template.templateBundle,
+    templateBundle: int64Strings(template.templateBundle),
     components: [...(template.components ?? [])],
     tags: [...(template.tags ?? [])],
     categories: [...(template.categories ?? [])],
     author: template.author,
     visibility: template.visibility,
     sharedWith: [...(template.sharedWith ?? [])],
-    usageCount: template.usageCount,
+    usageCount: int64Strings(template.usageCount),
     lastUsedTime: template.lastUsedTime,
     createTime: template.createTime,
     updateTime: template.updateTime,
@@ -347,7 +349,7 @@ export const TemplateProvider = () =>
         description,
         usageInfo: news.usageInfo,
         docLink: news.docLink,
-        templateBundle,
+        templateBundle: int64Input(templateBundle),
         components,
         tags,
         categories,
@@ -381,7 +383,7 @@ export const TemplateProvider = () =>
       const usageChanged = !sameText(current.usageInfo, news.usageInfo);
       const docChanged = !sameText(current.docLink, news.docLink);
       const bundleChanged =
-        stablePrunedJson(current.templateBundle) !== stablePrunedJson(templateBundle);
+        stablePrunedJson(int64Strings(current.templateBundle)) !== stablePrunedJson(templateBundle);
       const componentsChanged =
         stablePrunedJson(current.components) !== stablePrunedJson(components);
       const tagsChanged = stablePrunedJson(current.tags) !== stablePrunedJson(tags);

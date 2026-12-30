@@ -44,11 +44,9 @@ const main = Effect.gen(function* () {
   return res;
 });
 
-const services = Layer.unwrap(
-  Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
-    RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
-  ),
-).pipe(
+const services = optionalEnv("CLOUDFLARE_ACCOUNT_ID").pipe(
+  Effect.map((accountId) => RuntimeServices.layerRuntime({ api: { accountId: accountId! } })),
+  Layer.unwrap,
   Layer.provideMerge(
     Layer.mergeAll(
       Credentials.fromEnv(),

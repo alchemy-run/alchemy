@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -45,11 +46,11 @@ export type TuningJobProps = {
    * Supervised fine-tuning spec. Required unless `preferenceOptimizationSpec`
    * or `preTunedModel` is set.
    */
-  supervisedTuningSpec?: aiplatform.GoogleCloudAiplatformV1SupervisedTuningSpec;
+  supervisedTuningSpec?: Int64Strings<aiplatform.GoogleCloudAiplatformV1SupervisedTuningSpec>;
   /**
    * Preference-optimization spec.
    */
-  preferenceOptimizationSpec?: aiplatform.GoogleCloudAiplatformV1PreferenceOptimizationSpec;
+  preferenceOptimizationSpec?: Int64Strings<aiplatform.GoogleCloudAiplatformV1PreferenceOptimizationSpec>;
   /**
    * Pre-tuned model for continuous tuning.
    */
@@ -280,8 +281,8 @@ export const TuningJobProvider = () =>
             description: news.description,
             tunedModelDisplayName,
             baseModel: news.baseModel,
-            supervisedTuningSpec: news.supervisedTuningSpec,
-            preferenceOptimizationSpec: news.preferenceOptimizationSpec,
+            supervisedTuningSpec: int64Input(news.supervisedTuningSpec),
+            preferenceOptimizationSpec: int64Input(news.preferenceOptimizationSpec),
             preTunedModel: news.preTunedModel,
             serviceAccount: news.serviceAccount,
             labels: desiredLabels,

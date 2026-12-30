@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -494,27 +495,31 @@ const toServiceDirectory = (
 
 const toGithub = (config: GitHubConfig | undefined): developerconnect.GitHubConfig | undefined => {
   if (config === undefined) return undefined;
-  return compact({
-    githubApp: config.githubApp ?? "DEVELOPER_CONNECT",
-    authorizerCredential: toOAuthCredential(config.authorizerCredential),
-    appInstallationId: config.appInstallationId,
-  });
+  return int64Input(
+    compact({
+      githubApp: config.githubApp ?? "DEVELOPER_CONNECT",
+      authorizerCredential: toOAuthCredential(config.authorizerCredential),
+      appInstallationId: config.appInstallationId,
+    }),
+  );
 };
 
 const toGithubEnterprise = (
   config: GitHubEnterpriseConfig | undefined,
 ): developerconnect.GitHubEnterpriseConfig | undefined => {
   if (config === undefined) return undefined;
-  return compact({
-    hostUri: config.hostUri,
-    appInstallationId: config.appInstallationId,
-    sslCaCertificate: config.sslCaCertificate,
-    organization: config.organization,
-    privateKeySecretVersion: config.privateKeySecretVersion,
-    appId: config.appId,
-    webhookSecretSecretVersion: config.webhookSecretSecretVersion,
-    serviceDirectoryConfig: toServiceDirectory(config.serviceDirectoryConfig),
-  });
+  return int64Input(
+    compact({
+      hostUri: config.hostUri,
+      appInstallationId: config.appInstallationId,
+      sslCaCertificate: config.sslCaCertificate,
+      organization: config.organization,
+      privateKeySecretVersion: config.privateKeySecretVersion,
+      appId: config.appId,
+      webhookSecretSecretVersion: config.webhookSecretSecretVersion,
+      serviceDirectoryConfig: toServiceDirectory(config.serviceDirectoryConfig),
+    }),
+  );
 };
 
 const toGitlab = (config: GitLabConfig | undefined): developerconnect.GitLabConfig | undefined => {
@@ -584,7 +589,7 @@ const fromGithub = (
           oauthTokenSecretVersion: config.authorizerCredential.oauthTokenSecretVersion,
         })
       : undefined,
-    appInstallationId: config.appInstallationId,
+    appInstallationId: int64Strings(config.appInstallationId),
   });
 };
 
@@ -594,11 +599,11 @@ const fromGithubEnterprise = (
   if (config === undefined) return undefined;
   return compact({
     hostUri: config.hostUri,
-    appInstallationId: config.appInstallationId,
+    appInstallationId: int64Strings(config.appInstallationId),
     sslCaCertificate: config.sslCaCertificate,
     organization: config.organization,
     privateKeySecretVersion: config.privateKeySecretVersion,
-    appId: config.appId,
+    appId: int64Strings(config.appId),
     webhookSecretSecretVersion: config.webhookSecretSecretVersion,
     serviceDirectoryConfig: config.serviceDirectoryConfig
       ? compact({ service: config.serviceDirectoryConfig.service })
@@ -991,7 +996,8 @@ export const ConnectionProvider = () =>
         bitbucketDataCenterConfig: toBitbucketDataCenter(news.bitbucketDataCenterConfig),
         secureSourceManagerInstanceConfig: toSsm(news.secureSourceManagerInstanceConfig),
       });
-      const scmChanged = stablePrunedJson(observedScm) !== stablePrunedJson(desiredScm);
+      const scmChanged =
+        stablePrunedJson(observedScm) !== stablePrunedJson(int64Strings(desiredScm));
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         stablePrunedJson(userAnnotations(current.annotations)) !==

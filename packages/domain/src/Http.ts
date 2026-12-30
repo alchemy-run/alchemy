@@ -248,12 +248,12 @@ const cacheControlOf = (operation: Operation): HttpEffect.PreResponseHandler => 
       ? undefined
       : operation.served.annotations.httpApiCacheControl;
   return (_request, response) =>
-    Effect.succeed(
+    response.pipe(
       HttpServerResponse.setHeader(
-        response,
         "cache-control",
         annotated !== undefined && response.status < 300 ? annotated : NO_STORE,
       ),
+      Effect.succeed,
     );
 };
 

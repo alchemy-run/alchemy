@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
@@ -171,8 +172,8 @@ const toAttrs = (
   scope: subscription.properties?.scope ?? "",
   displayName: subscription.properties?.displayName,
   state: subscription.properties?.state ?? "active",
-  primaryKey: secrets?.primaryKey ? Redacted.make(secrets.primaryKey) : undefined,
-  secondaryKey: secrets?.secondaryKey ? Redacted.make(secrets.secondaryKey) : undefined,
+  primaryKey: secrets?.primaryKey,
+  secondaryKey: secrets?.secondaryKey,
 });
 
 export const SubscriptionProvider = () =>
@@ -236,8 +237,8 @@ export const SubscriptionProvider = () =>
         displayName: news.displayName ?? name,
         state: news.state ?? "active",
         allowTracing: news.allowTracing,
-        primaryKey: news.primaryKey ? Redacted.value(news.primaryKey) : undefined,
-        secondaryKey: news.secondaryKey ? Redacted.value(news.secondaryKey) : undefined,
+        primaryKey: news.primaryKey,
+        secondaryKey: news.secondaryKey,
       };
 
       // Observe: GET omits the keys, so read them via listSecrets.
@@ -255,8 +256,10 @@ export const SubscriptionProvider = () =>
           props.state === desired.state &&
           (desired.allowTracing === undefined ||
             (props.allowTracing ?? false) === desired.allowTracing) &&
-          (desired.primaryKey === undefined || secrets?.primaryKey === desired.primaryKey) &&
-          (desired.secondaryKey === undefined || secrets?.secondaryKey === desired.secondaryKey);
+          (desired.primaryKey === undefined ||
+            sameValue(secrets?.primaryKey, desired.primaryKey)) &&
+          (desired.secondaryKey === undefined ||
+            sameValue(secrets?.secondaryKey, desired.secondaryKey));
       }
 
       // Ensure + sync with one upsert; never email the owner.

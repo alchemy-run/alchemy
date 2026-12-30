@@ -293,10 +293,8 @@ const listKeys = (
     })
     .pipe(
       Effect.map((keys) => ({
-        // The list-keys API returns the access keys as plain strings.
-        primaryKey: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
-        secondaryKey:
-          keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+        primaryKey: keys.primaryKey,
+        secondaryKey: keys.secondaryKey,
       })),
     );
 

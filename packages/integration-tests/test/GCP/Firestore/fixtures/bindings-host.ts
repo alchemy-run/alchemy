@@ -59,7 +59,7 @@ export default class FirestoreBindingsHost extends GCP.Function<FirestoreBinding
               fieldFilter: {
                 field: { fieldPath: "n" },
                 op: "GREATER_THAN",
-                value: { integerValue: "1" },
+                value: { integerValue: 1n },
               },
             },
           });

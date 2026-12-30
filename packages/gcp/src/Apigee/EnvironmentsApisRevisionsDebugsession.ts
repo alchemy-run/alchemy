@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   emptyOnMissing,
@@ -180,7 +181,7 @@ const toAttrs = (
     environmentId: parsed.environmentId || environmentId,
     api: parsed.api || api,
     revision: parsed.revision || revision,
-    timeout: session.timeout,
+    timeout: int64Strings(session.timeout),
     filter: session.filter,
     validity: session.validity,
     count: session.count,
@@ -355,7 +356,7 @@ export const EnvironmentsApisRevisionsDebugsessionProvider = () =>
             count: news.count,
             tracesize: news.tracesize,
             parent,
-            timeout: news.timeout,
+            timeout: int64Input(news.timeout),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

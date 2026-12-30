@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -298,7 +299,7 @@ const toBody = (
 const toAttrs = (policy: compute.SslPolicy, project: string): RegionSslPolicy["Attributes"] => {
   const parsed = parseDescription(policy.description);
   return {
-    sslPolicyName: policy.name ?? policy.id ?? "",
+    sslPolicyName: policy.name ?? int64Strings(policy.id) ?? "",
     project,
     region: lastSegment(policy.region).toLowerCase(),
     description: parsed.description,
@@ -308,7 +309,7 @@ const toAttrs = (policy: compute.SslPolicy, project: string): RegionSslPolicy["A
     enabledFeatures: featuresOf(policy.enabledFeatures),
     postQuantumKeyExchange: policy.postQuantumKeyExchange,
     selfLink: policy.selfLink,
-    sslPolicyId: policy.id,
+    sslPolicyId: int64Strings(policy.id),
     fingerprint: policy.fingerprint,
     creationTimestamp: policy.creationTimestamp,
     kind: policy.kind,

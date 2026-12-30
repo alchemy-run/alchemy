@@ -401,7 +401,7 @@ export const SchemaRegistriesSubjectsVersionProvider = () =>
       let current = yield* getSchemaVersion(name);
 
       if (current === undefined) {
-        const created = yield* retryTransient(
+        yield* retryTransient(
           kafka
             .createProjectsLocationsSchemaRegistriesSubjectsVersions({
               schemaType: news.schemaType,
@@ -425,7 +425,6 @@ export const SchemaRegistriesSubjectsVersionProvider = () =>
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         current =
           lookedUp ?? (yield* getSchemaVersion(versionName(parent, news.version ?? "latest")));
-        void created;
       }
 
       if (current === undefined) {

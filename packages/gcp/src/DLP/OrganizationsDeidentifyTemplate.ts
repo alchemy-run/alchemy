@@ -7,6 +7,7 @@ import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -27,7 +28,7 @@ import {
   updateMaskOf,
 } from "./internal.ts";
 
-export type DeidentifyConfig = dlp.GooglePrivacyDlpV2DeidentifyConfig;
+export type DeidentifyConfig = Int64Strings<dlp.GooglePrivacyDlpV2DeidentifyConfig>;
 
 export type OrganizationsDeidentifyTemplateProps = {
   /**
@@ -201,7 +202,7 @@ const toAttrs = (
     project,
     displayName: template.displayName,
     description: ownership.text,
-    deidentifyConfig: template.deidentifyConfig,
+    deidentifyConfig: int64Strings(template.deidentifyConfig),
     createTime: template.createTime,
     updateTime: template.updateTime,
   };
@@ -285,7 +286,7 @@ export const OrganizationsDeidentifyTemplateProvider = () =>
             deidentifyTemplate: {
               displayName,
               description,
-              deidentifyConfig,
+              deidentifyConfig: int64Input(deidentifyConfig),
             },
             parent: organization,
           })
@@ -301,7 +302,8 @@ export const OrganizationsDeidentifyTemplateProvider = () =>
       const displayChanged = !sameText(current.displayName, displayName);
       const descriptionChanged = !sameText(current.description, description);
       const configChanged =
-        stablePrunedJson(current.deidentifyConfig) !== stablePrunedJson(deidentifyConfig);
+        stablePrunedJson(int64Strings(current.deidentifyConfig)) !==
+        stablePrunedJson(deidentifyConfig);
       const updateMask = updateMaskOf(
         displayChanged ? "displayName" : undefined,
         descriptionChanged ? "description" : undefined,
@@ -314,7 +316,7 @@ export const OrganizationsDeidentifyTemplateProvider = () =>
           deidentifyTemplate: {
             displayName,
             description,
-            deidentifyConfig,
+            deidentifyConfig: int64Input(deidentifyConfig),
           },
           name: currentName,
         });

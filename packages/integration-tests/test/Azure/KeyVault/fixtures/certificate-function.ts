@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { distilledFromSource } from "./distilled-source.ts";
 
@@ -149,7 +150,7 @@ export default class KvCertificatesFunction extends Azure.Functions.Function<KvC
       "CertificateWrite.import": route((request: { name: string; pem: string }) =>
         Effect.map(
           write.import(request.name, {
-            value: request.pem,
+            value: Redacted.make(request.pem),
             policy: { secret_props: { contentType: "application/x-pem-file" } },
           }),
           (cert) => cert.x5t,

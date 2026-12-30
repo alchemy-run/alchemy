@@ -10,6 +10,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { makeObjectMedia } from "./ObjectMedia.ts";
@@ -199,7 +200,11 @@ const publicUrl = (bucketName: string, key: string) =>
     .map(encodeURIComponent)
     .join("/")}`;
 
-const toAttrs = (bucketName: string, key: string, object: storage.Storage_Object) => ({
+const toAttrs = (
+  bucketName: string,
+  key: string,
+  object: Int64Strings<storage.Storage_Object>,
+) => ({
   bucketName,
   key,
   generation: object.generation,
@@ -253,7 +258,7 @@ export const ObjectProvider = () =>
           if (bucketName === undefined || key === undefined) return undefined;
           const object = yield* observe(bucketName, key);
           if (object === undefined) return undefined;
-          const attrs = toAttrs(bucketName, key, object);
+          const attrs = toAttrs(bucketName, key, int64Strings(object));
           return (yield* hasAlchemyLabels(fqn, tagRecord(object.metadata)))
             ? attrs
             : Unowned(attrs);
@@ -274,7 +279,7 @@ export const ObjectProvider = () =>
             current.cacheControl === news.cacheControl &&
             sameMetadata(tagRecord(current.metadata), ownership);
           if (current !== undefined && inSync) {
-            return toAttrs(news.bucketName, news.key, current);
+            return toAttrs(news.bucketName, news.key, int64Strings(current));
           }
 
           // Ensure — a multipart upload replaces content and metadata in

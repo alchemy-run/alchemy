@@ -342,8 +342,9 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
       const tools = hostTools.forSession(session.tools);
       const allowed = [...tools.natives, ...tools.definitions.map((tool) => hostName(tool.name))];
 
-      const identity = Effect.cached(
-        Effect.map(sha256(name), (hex) => ({ id: uuidOf(hex), key: `cc-${hex.slice(0, 40)}` })),
+      const identity = sha256(name).pipe(
+        Effect.map((hex) => ({ id: uuidOf(hex), key: `cc-${hex.slice(0, 40)}` })),
+        Effect.cached,
       );
 
       /** The session's sandbox, with what its process was granted on every command. */
@@ -391,7 +392,13 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
             .pipe(Effect.mapError(failed("Sandbox"))),
         );
 
-      kept.push({ id: Effect.map(Effect.flatten(identity), ({ id }) => id), run });
+      kept.push({
+        id: identity.pipe(
+          Effect.flatten,
+          Effect.map(({ id }) => id),
+        ),
+        run,
+      });
 
       const exists = Effect.gen(function* () {
         if (state.started !== undefined) return state.started;
@@ -534,7 +541,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         // Claude Code calls the model itself: the model's middleware runs
         // around the run the host starts.
         const result = yield* (
-          hosted ? Effect.scoped(Effect.raceFirst(working, serving(id, asking))) : working
+          hosted ? working.pipe(Effect.raceFirst(serving(id, asking)), Effect.scoped) : working
         ).pipe(throughModel(guards.get((model ?? session.model).modelName), values, id));
         state.started = true;
         const answer = yield* Effect.try({
@@ -617,9 +624,12 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
             if (at >= 0) state.queue.splice(at, 1);
           }),
         prompt: (text, sent) =>
-          Effect.map(Effect.flatMap(submit(text, sent), Deferred.await), (answer) => ({
-            text: answer,
-          })),
+          submit(text, sent).pipe(
+            Effect.flatMap(Deferred.await),
+            Effect.map((answer) => ({
+              text: answer,
+            })),
+          ),
         interrupt: Effect.gen(function* () {
           if (!state.working) return;
           const { id } = yield* yield* identity;
@@ -650,7 +660,9 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
           // Claude Code writes its session file as it goes: it is read again while a turn runs.
           return Stream.fromEffect(round).pipe(
             Stream.concat(
-              Stream.fromEffect(Effect.andThen(Effect.sleep("2 seconds"), round)).pipe(
+              Effect.sleep("2 seconds").pipe(
+                Effect.andThen(round),
+                Stream.fromEffect,
                 Stream.repeat(Schedule.forever),
               ),
             ),

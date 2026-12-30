@@ -9,6 +9,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Schedule from "effect/Schedule";
 import * as GCPBindings from "../GCPBindings.ts";
+import type { Int64Strings } from "../internal/Int64.ts";
 
 /**
  * Object content transfer over the Cloud Storage JSON API media endpoints
@@ -204,7 +205,7 @@ export const makeObjectMedia = Effect.gen(function* () {
       );
       // The upload endpoint answers with the same `Object` resource
       // `objects.insert` documents.
-      return json as storage.Storage_Object;
+      return json as Int64Strings<storage.Storage_Object>;
     }).pipe(
       Effect.retry({
         while: isRetryable,

@@ -168,7 +168,9 @@ export const resolveModel = (
         Stream.filter((m) => m.name === model || m.id === model),
         Stream.runHead,
         Effect.flatMap((found) =>
-          Effect.fromOption(Option.flatMapNullishOr(found, (m) => m.uuid)).pipe(
+          found.pipe(
+            Option.flatMapNullishOr((m) => m.uuid),
+            Effect.fromOption,
             Effect.mapError(() => new ModelNotFound({ model })),
           ),
         ),
@@ -210,7 +212,7 @@ export const AgentProvider = () =>
       if (olds.name !== undefined) return undefined;
       const generatedName = yield* physicalName(id);
       const named = yield* observeByName(generatedName);
-      return Option.getOrUndefined(Option.map(named, toAttrs));
+      return named.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

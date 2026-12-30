@@ -7,12 +7,21 @@
  * @internal
  */
 import type { ModelOptions } from "@alchemy.run/ai/Model";
+import { cacheBreakpoint } from "@alchemy.run/ai/PromptCache";
+import {
+  CurrentRoundSettings,
+  DEFAULT_MAX_TOKENS,
+  maxTokensOf,
+  type RoundSettings,
+} from "@alchemy.run/ai/RoundSettings";
 import type {
   AssistantMessage,
   AssistantMessageEvent,
+  CacheRetention,
   Message,
   Model,
   Provider,
+  SimpleStreamOptions,
   StopReason,
   TextContent,
   ThinkingContent,
@@ -21,12 +30,22 @@ import type {
   TranscriptContext,
   Usage,
 } from "@earendil-works/pi-ai";
+import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { applyOpenRouterReportedCost } from "@earendil-works/pi-ai/utils/openrouter-cost";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { messageOf } from "alchemy/Util/error";
-import { LanguageModel, Tool as AiTool, type Prompt, Response, type Toolkit } from "effect/ai";
+import {
+  AiError,
+  LanguageModel,
+  Tool as AiTool,
+  type Prompt,
+  Response,
+  type Toolkit,
+} from "effect/ai";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -59,26 +78,71 @@ const emptyUsage = (): Usage => ({
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 });
 
-const usageOf = (usage: Response.Usage): Usage => {
-  const input = usage.inputTokens.total ?? usage.inputTokens.uncached ?? 0;
-  const output = usage.outputTokens.total ?? 0;
-  return {
+// Effect allows omitted cost details and upstream totals. Pi uses null for both.
+const decodeOpenRouter = Schema.decodeUnknownOption(
+  Schema.Struct({
+    usage: Schema.Struct({
+      cost: Schema.Number,
+      is_byok: Schema.Boolean,
+      cost_details: Schema.NullOr(
+        Schema.Struct({
+          upstream_inference_cost: Schema.NullOr(Schema.Number).pipe(
+            Schema.withDecodingDefaultKey(Effect.succeed(null)),
+          ),
+          upstream_inference_prompt_cost: Schema.Number,
+          upstream_inference_completions_cost: Schema.Number,
+        }),
+      ).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+    }),
+  }),
+);
+
+const usageOf = ({ usage, metadata }: Response.FinishPartEncoded): Usage => {
+  const { total, uncached, cacheRead = 0, cacheWrite = 0 } = usage.inputTokens;
+  // OpenAI and OpenRouter count cache writes as uncached, Anthropic does not, so
+  // Pi's input comes from the total, which includes both for all of them.
+  const input = total === undefined ? (uncached ?? 0) : Math.max(0, total - cacheRead - cacheWrite);
+  const { total: output = 0, reasoning } = usage.outputTokens;
+  const result: Usage = {
     ...emptyUsage(),
     input,
     output,
-    cacheRead: usage.inputTokens.cacheRead ?? 0,
-    cacheWrite: usage.inputTokens.cacheWrite ?? 0,
-    ...(usage.outputTokens.reasoning !== undefined
-      ? { reasoning: usage.outputTokens.reasoning }
-      : {}),
-    totalTokens: input + output,
+    cacheRead,
+    cacheWrite,
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    totalTokens: input + cacheRead + cacheWrite + output,
   };
+  if (metadata?.openrouter != null) {
+    const reported = decodeOpenRouter(metadata.openrouter);
+    if (Option.isSome(reported)) applyOpenRouterReportedCost(result, reported.value.usage);
+  }
+  return result;
 };
 
 const stopOf = (
   reason: Response.FinishReason,
-): Extract<StopReason, "stop" | "length" | "toolUse"> =>
-  reason === "tool-calls" ? "toolUse" : reason === "length" ? "length" : "stop";
+): Extract<StopReason, "stop" | "length" | "toolUse" | "error"> => {
+  if (reason === "tool-calls") return "toolUse";
+  if (reason === "length" || reason === "error") return reason;
+  return "stop";
+};
+
+/**
+ * Pi decides whether to retry from the error's text alone, and its patterns
+ * miss some errors Effect knows are transient (an HTTP 529, a failure with no
+ * status). They always match this sentence.
+ */
+const retryable = (message: string): string =>
+  `${message.trimEnd().replace(/\.$/, "")}. Please retry your request.`;
+
+const failureMessage = (cause: Cause.Cause<unknown>): string => {
+  const error = Cause.squash(cause);
+  if (!AiError.isAiError(error)) return messageOf(error);
+  const reason = error.reason;
+  const status = "http" in reason ? reason.http?.response?.status : undefined;
+  const message = `${reason._tag}${status === undefined ? "" : ` (HTTP ${status})`}: ${reason.message}`;
+  return error.isRetryable ? retryable(message) : message;
+};
 
 /** Pi's system prompt with the latest version of each named section. */
 const systemOf = (messages: ReadonlyArray<Message>) => {
@@ -134,10 +198,23 @@ const optionsOf = (signature: string | undefined): { readonly options?: Prompt.P
     onSome: (kept) => ({ options: kept[API] }),
   });
 
-export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Prompt.RawInput => {
+/**
+ * Pi says how long to cache for (`cacheRetention`) and leaves where to its
+ * providers. The breakpoints are where Pi's own Anthropic provider puts them:
+ * the system prompt, which the tools come before, and the newest message.
+ */
+export const promptOf = (
+  messages: ReadonlyArray<Message>,
+  provider: string,
+  cacheRetention: CacheRetention = "short",
+): Prompt.RawInput => {
+  const breakpoint =
+    cacheRetention === "none"
+      ? {}
+      : { options: cacheBreakpoint(cacheRetention === "long" ? "1h" : undefined) };
   const prompt = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
-  if (prompt.length > 0) out.push({ role: "system", content: prompt });
+  if (prompt.length > 0) out.push({ role: "system", content: prompt, ...breakpoint });
   for (const message of messages) {
     switch (message.role) {
       case "system":
@@ -198,6 +275,10 @@ export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Pr
         break;
     }
   }
+  const newest = out.at(-1);
+  if (newest?.role === "user" || newest?.role === "tool") {
+    out[out.length - 1] = { ...newest, ...breakpoint };
+  }
   return out;
 };
 
@@ -221,7 +302,11 @@ const contentKeyOf = (part: Response.StreamPartEncoded): string | undefined => {
   }
 };
 
-/** The tools Pi offers, as an Effect toolkit that is declared but never run. */
+/**
+ * The tools Pi offers, as an Effect toolkit that is declared but never run.
+ * They are not `strict`, as Pi's own providers send them: a provider refuses
+ * a strict tool whose schema leaves anything open, as an MCP server's may.
+ */
 const toolkitOf = (
   tools: ReadonlyArray<PiTool>,
 ): Toolkit.WithHandler<Record<string, AiTool.Any>> => ({
@@ -231,7 +316,7 @@ const toolkitOf = (
       AiTool.dynamic(tool.name, {
         description: tool.description,
         parameters: tool.parameters as never,
-      }),
+      }).annotate(AiTool.Strict, false),
     ]),
   ) as Record<string, AiTool.Any>,
   handle: (() => Effect.die(new Error("Pi runs tool calls itself"))) as never,
@@ -359,11 +444,18 @@ export const makeAssistant = (
         push({ type: "toolcall_end", contentIndex: index, toolCall: call, partial });
         return;
       }
+      case "response-metadata": {
+        if (part.id !== undefined) partial.responseId = part.id;
+        if (part.modelId !== undefined) partial.responseModel = part.modelId;
+        return;
+      }
       case "finish": {
-        partial.usage = usageOf(part.usage as Response.Usage);
+        partial.usage = usageOf(part);
         partial.stopReason = stopOf(part.reason);
         // Pi has no stop reason for a model that would not answer: kept as the model said it.
-        if (part.reason === "content-filter") partial.rawStopReason = part.reason;
+        if (part.reason === "content-filter" || part.reason === "error") {
+          partial.rawStopReason = part.reason;
+        }
         return;
       }
       case "error": {
@@ -383,16 +475,33 @@ export const makeAssistant = (
   };
 };
 
+/** What Pi asks of a round, as the model's Layer reads it. */
+const settingsOf = (
+  model: Model<string>,
+  context: TranscriptContext,
+  limits: ModelOptions,
+  options: SimpleStreamOptions = {},
+): RoundSettings => {
+  const maxTokens = maxTokensOf(options.maxTokens, limits);
+  return {
+    maxTokens:
+      maxTokens === undefined ? undefined : clampMaxTokensToContext(model, context, maxTokens),
+    temperature: options.temperature,
+    reasoning: options.reasoning,
+  };
+};
+
 /**
  * Stream one answer from an Effect `LanguageModel` as Pi's events.
  */
 const streamWith =
-  (languageModel: LanguageModel.LanguageModel, run: RunModel, round: RoundModel | undefined) =>
   (
-    model: Model<string>,
-    context: TranscriptContext,
-    options?: { readonly signal?: AbortSignal; readonly sessionId?: string },
-  ) => {
+    languageModel: LanguageModel.LanguageModel,
+    run: RunModel,
+    limits: ModelOptions,
+    round: RoundModel | undefined,
+  ) =>
+  (model: Model<string>, context: TranscriptContext, options?: SimpleStreamOptions) => {
     const events = createAssistantMessageEventStream();
     const push = (event: AssistantMessageEvent) => events.push(event);
     const { partial, onPart } = makeAssistant(model, push);
@@ -401,8 +510,9 @@ const streamWith =
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
     const streamed = languageModel
       .streamText({
-        prompt: promptOf(context.messages, model.provider),
+        prompt: promptOf(context.messages, model.provider, options?.cacheRetention),
         toolkit: toolkitOf(tools),
+        toolChoice: options?.toolChoice ?? "auto",
         disableToolCallResolution: true,
         toolCallValidation: "deferred",
       })
@@ -410,31 +520,27 @@ const streamWith =
         Stream.runForEach((part) =>
           Effect.sync(() => onPart(part as unknown as Response.StreamPartEncoded)),
         ),
+        Effect.provideService(CurrentRoundSettings, settingsOf(model, context, limits, options)),
       ) as Effect.Effect<void, unknown>;
     const request = round === undefined ? streamed : round(options?.sessionId)(streamed);
 
     push({ type: "start", partial });
     void run(request, options?.signal).then((exit) => {
-      if (Exit.isSuccess(exit)) {
-        if (partial.stopReason === "pending") {
-          partial.stopReason = partial.content.some((part) => part.type === "toolCall")
-            ? "toolUse"
-            : "stop";
-        }
-        push({
-          type: "done",
-          reason: partial.stopReason as Extract<StopReason, "stop" | "length" | "toolUse">,
-          message: partial,
-        });
-      } else {
-        const aborted = options?.signal?.aborted === true;
-        const error: AssistantMessage = {
-          ...partial,
-          stopReason: aborted ? "aborted" : "error",
-          errorMessage: messageOf(exit.cause),
-        };
-        push({ type: "error", reason: aborted ? "aborted" : "error", error });
+      const reason = partial.stopReason;
+      if (
+        Exit.isSuccess(exit) &&
+        (reason === "stop" || reason === "length" || reason === "toolUse")
+      ) {
+        push({ type: "done", reason, message: partial });
+        return;
       }
+      const stopReason = options?.signal?.aborted ? "aborted" : "error";
+      const errorMessage = Exit.isFailure(exit)
+        ? failureMessage(exit.cause)
+        : reason === "pending"
+          ? retryable("The model stream ended without a finish part")
+          : retryable("The model finished with an error");
+      push({ type: "error", reason: stopReason, error: { ...partial, stopReason, errorMessage } });
     });
     return events;
   };
@@ -447,7 +553,7 @@ export const makeProvider = (
   options: ModelOptions = {},
   round?: RoundModel,
 ): Provider => {
-  const stream = streamWith(languageModel, run, round);
+  const stream = streamWith(languageModel, run, options, round);
   return createProvider({
     id: name,
     name,
@@ -468,7 +574,7 @@ export const makeProvider = (
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         reasoning: false,
         contextWindow: options.contextWindow ?? 128_000,
-        maxTokens: options.maxTokens ?? 8192,
+        maxTokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
       },
     ],
     api: { stream, streamSimple: stream },

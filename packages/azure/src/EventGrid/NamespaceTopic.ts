@@ -145,7 +145,7 @@ const toAttrs = (
   namespace: string,
   name: string,
   topic: Pick<eventgrid.NamespaceTopic, "id" | "properties">,
-  keys: { key1?: string; key2?: string } | undefined,
+  keys: { key1?: Redacted.Redacted<string>; key2?: Redacted.Redacted<string> } | undefined,
   topicsHostname: string,
 ): NamespaceTopic["Attributes"] => ({
   namespaceTopicName: name,

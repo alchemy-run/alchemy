@@ -84,7 +84,7 @@ test.provider.skipIf(!runLifecycle)(
       expect(fetched.description).toEqual("alchemy-test-nfs");
       expect(fetched.labels?.env).toEqual("test");
       expect(fetched.fileShares?.[0]?.name).toEqual("share1");
-      expect(fetched.fileShares?.[0]?.capacityGb).toEqual("1024");
+      expect(fetched.fileShares?.[0]?.capacityGb).toEqual(1024n);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {

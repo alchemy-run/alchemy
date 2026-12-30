@@ -36,6 +36,7 @@ import { runsLocal, stackResourceGroup, stackResourceGroupName } from "../StackR
 import { BlobContainer } from "../Storage/BlobContainer.ts";
 import { StorageAccount } from "../Storage/StorageAccount.ts";
 import { AppServicePlan } from "../Web/AppServicePlan.ts";
+import { redactSettings, revealSettings } from "../Web/common.ts";
 import { getSite } from "../Web/Site.ts";
 import {
   collectBindings,
@@ -676,11 +677,10 @@ const syncAppSettings = Effect.fn(function* (options: {
   desired: Record<string, string>;
   previousKeys: string[];
 }) {
-  const observed = (yield* web.ListWebAppApplicationSettings(options.where)).properties ?? {};
-  const next: Record<string, string> = {};
-  for (const [key, value] of Object.entries(observed)) {
-    if (value !== undefined) next[key] = value;
-  }
+  const observed = revealSettings(
+    (yield* web.ListWebAppApplicationSettings(options.where)).properties,
+  );
+  const next: Record<string, string> = { ...observed };
   for (const key of options.previousKeys) {
     if (!(key in options.desired)) delete next[key];
   }
@@ -689,7 +689,10 @@ const syncAppSettings = Effect.fn(function* (options: {
     Object.keys(next).length !== Object.keys(observed).length ||
     Object.entries(next).some(([key, value]) => observed[key] !== value);
   if (changed) {
-    yield* web.UpdateWebAppApplicationSettings({ ...options.where, properties: next });
+    yield* web.UpdateWebAppApplicationSettings({
+      ...options.where,
+      properties: redactSettings(next),
+    });
   }
 });
 
@@ -1005,11 +1008,11 @@ export const FunctionProvider = () =>
           const observed = yield* orUndefinedIfNotFound(web.ListWebAppApplicationSettings(where));
           if (observed === undefined) return;
           const next: Record<string, string> = {};
-          for (const [key, value] of Object.entries(observed.properties ?? {})) {
-            if (value !== undefined && !output.settingKeys.includes(key)) next[key] = value;
+          for (const [key, value] of Object.entries(revealSettings(observed.properties))) {
+            if (!output.settingKeys.includes(key)) next[key] = value;
           }
           yield* ignoreNotFound(
-            web.UpdateWebAppApplicationSettings({ ...where, properties: next }),
+            web.UpdateWebAppApplicationSettings({ ...where, properties: redactSettings(next) }),
           );
         }),
       });

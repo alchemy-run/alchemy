@@ -2,6 +2,7 @@ import * as Binding from "alchemy/Binding";
 import type * as lambda from "aws-lambda";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { Topic } from "./Topic.ts";
 
 export type TopicNotification = lambda.SNSMessage;
@@ -56,7 +57,7 @@ export type TopicEventSourceService = <StreamReq = never, Req = never>(
   process: (
     stream: Stream.Stream<TopicNotification, never, StreamReq>,
   ) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 type TopicEventSourceHandler<Req, StreamReq> = (
   stream: Stream.Stream<TopicNotification, never, StreamReq>,
@@ -86,12 +87,12 @@ type TopicEventSourceHandler<Req, StreamReq> = (
 export function consumeTopicNotifications<T extends Topic, Req = never, StreamReq = never>(
   topic: T,
   process: TopicEventSourceHandler<Req, StreamReq>,
-): Effect.Effect<void, never, TopicEventSource>;
+): Effect.Effect<void, never, TopicEventSource | HandlerRequirements<Req>>;
 export function consumeTopicNotifications<T extends Topic, Req = never, StreamReq = never>(
   topic: T,
   props: TopicEventSourceProps,
   process: TopicEventSourceHandler<Req, StreamReq>,
-): Effect.Effect<void, never, TopicEventSource>;
+): Effect.Effect<void, never, TopicEventSource | HandlerRequirements<Req>>;
 export function consumeTopicNotifications<T extends Topic, Req = never, StreamReq = never>(
   topic: T,
   propsOrProcess: TopicEventSourceProps | TopicEventSourceHandler<Req, StreamReq>,

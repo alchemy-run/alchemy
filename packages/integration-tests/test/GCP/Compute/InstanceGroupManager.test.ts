@@ -159,7 +159,7 @@ test.provider(
         instanceGroupManager: replaced.manager.managerName,
       });
       expect(replacedFetched.zone).toContain(replaceZone);
-      expect(replacedFetched.id).toEqual(replaced.manager.id);
+      expect(String(replacedFetched.id)).toEqual(replaced.manager.id);
 
       const oldGone = yield* waitUntilGone(zone, created.manager.managerName);
       expect(oldGone).toEqual("gone");

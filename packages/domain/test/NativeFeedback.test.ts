@@ -25,6 +25,7 @@ const STEPS = [
   "each",
   "across",
   "tally",
+  "earned",
   "settled",
   "kinds",
   "decisions",
@@ -363,7 +364,7 @@ it.effect(
         [
           "  ✓ Clock.NeverSeven: checked, not proved: one step does not keep it",
           '      ▸ fails from  count = 5, by Tick with id = "", where it records Ticked',
-          "        that state is not reached: the search reached every model its values make (249), and it is none of them",
+          "        that state is not reached: the search reached every model its values make (128), and it is none of them",
           "        in the search, count was 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20",
           "        no inferred rule rules it out: these hold, and allow it: (clock) => clock.count >= 0",
           "        to prove it: declare a rule of Clock that rules that state out",
@@ -380,7 +381,7 @@ it.effect(
       const file = new URL("Feedback.model.ts", fixtures);
 
       // A whole number a command can take past the ones held exactly: the field, and the check.
-      const boards = yield* check(file, "Boards");
+      const boards = yield* check(file, "Boards", { strict: true });
       const loose = boards.rules["Board.PointsNeedPlays"]!;
       expect(loose.standing).toBe("checked");
       expect(loose.why).toEqual({
@@ -409,6 +410,7 @@ it.effect(
           ),
         ),
         "Boards",
+        { strict: true },
       );
       expect(bounded.rules["Board.PointsNeedPlays"]?.standing).toBe("proved");
 
@@ -416,12 +418,12 @@ it.effect(
       const strides = yield* check(new URL("Stride.model.ts", fixtures), "Strides");
       expect(strides.rules["Tag.NeverLong"]?.why).toEqual({
         reason: "not-followed",
-        at: { file: "Stride.model.ts", line: 43, code: ".length" },
+        at: { file: "Stride.model.ts", line: 43, code: "/" },
         fixes: [
           {
             fix: "rewrite",
-            at: { file: "Stride.model.ts", line: 43, code: ".length" },
-            instead: expect.stringContaining("how long a text is is not followed"),
+            at: { file: "Stride.model.ts", line: 43, code: "/" },
+            instead: expect.stringContaining("dividing is not followed"),
           },
         ],
       });
@@ -476,7 +478,7 @@ it.effect(
       expect(Verify.render(bells)).toContain(
         [
           "  – Bells.ABellIsRungFiveHundredTimes: not reached",
-          "      the search reached every model its values make (18), and none makes it",
+          "      the search reached every model its values make (9), and none makes it",
           '      tried Ring with id = "bell-1" | "bell-2", times = 1 | 1000',
           "        to reach it: name the values that make it with `values`",
         ].join("\n"),
@@ -502,6 +504,7 @@ it.effect(
           file: "Feedback.model.ts",
           line: expect.any(Number),
           code: "the operator **",
+          kind: "unsupported",
           instead: "multiply it out, a * a",
         },
       ]);

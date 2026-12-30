@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -219,7 +220,7 @@ const toAttrs = (group: networksecurity.SecurityProfileGroup, project: string) =
     urlFilteringProfile: group.urlFilteringProfile,
     customMirroringProfile: group.customMirroringProfile,
     customInterceptProfile: group.customInterceptProfile,
-    dataPathId: group.dataPathId,
+    dataPathId: int64Strings(group.dataPathId),
     etag: group.etag,
     createTime: group.createTime,
     updateTime: group.updateTime,

@@ -132,8 +132,9 @@ export const TriggerProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observe(output.triggerId);
-      return Option.getOrUndefined(
-        Option.map(observed, (trigger) => toAttrs(trigger, output.webhookSecret)),
+      return observed.pipe(
+        Option.map((trigger) => toAttrs(trigger, output.webhookSecret)),
+        Option.getOrUndefined,
       );
     }),
     diff: Effect.fn(function* ({ olds, news }) {

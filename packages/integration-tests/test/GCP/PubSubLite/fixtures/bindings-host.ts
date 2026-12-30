@@ -19,7 +19,7 @@ export const Capacity = GCP.PubSubLite.AdminReservation("Capacity", {
   throughputCapacity: "4",
 });
 
-export const COMMITTED_OFFSET = "0";
+export const COMMITTED_OFFSET = 0n;
 
 /**
  * Effect-native Cloud Run service exercising every Pub/Sub Lite binding as
@@ -40,9 +40,9 @@ export default class PubSubLiteBindingsHost extends GCP.Function<PubSubLiteBindi
       fetch: serveProbes({
         getTopic: getTopic(),
         getPartitions: getPartitions(),
-        computeHeadCursor: computeHead({ partition: "0" }),
+        computeHeadCursor: computeHead({ partition: 0n }),
         getSubscription: getSubscription(),
-        commitCursor: commitCursor({ partition: "0", cursor: { offset: COMMITTED_OFFSET } }),
+        commitCursor: commitCursor({ partition: 0n, cursor: { offset: COMMITTED_OFFSET } }),
         getReservation: getReservation(),
       }),
     };

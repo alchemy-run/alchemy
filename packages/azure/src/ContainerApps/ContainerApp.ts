@@ -1033,7 +1033,7 @@ const toDesired = (props: ContainerAppProps, ctx: DesiredContext) => {
           {
             server: registry.loginServer,
             username: registry.tokenName,
-            passwordSecretRef: Redacted.make(REGISTRY_SECRET),
+            passwordSecretRef: REGISTRY_SECRET,
           },
         ],
       };
@@ -1073,27 +1073,6 @@ const toDesired = (props: ContainerAppProps, ctx: DesiredContext) => {
     template,
   };
   return { properties, configuration, secrets: wireSecrets };
-};
-
-/**
- * The observed properties with registry `passwordSecretRef`s as plain
- * names: the SDK marks them sensitive, but they only name a secret.
- */
-const withPlainSecretRefs = (properties: app.GetContainerAppResponse["properties"]) => {
-  const registries = properties?.configuration?.registries;
-  // ARM answers `null` for an app without registries.
-  return !Array.isArray(registries) || properties?.configuration === undefined
-    ? properties
-    : {
-        ...properties,
-        configuration: {
-          ...properties.configuration,
-          registries: registries.map((registry) => ({
-            ...registry,
-            passwordSecretRef: registry.passwordSecretRef,
-          })),
-        },
-      };
 };
 
 /** Identity with SystemAssigned enabled, as runtimes and binding grants need it. */
@@ -1383,7 +1362,7 @@ export const ContainerAppProvider = () =>
             const inSync =
               matchesDesired(
                 { ...desired.properties, configuration: desired.configuration },
-                withPlainSecretRefs(observed.properties),
+                observed.properties,
               ) &&
               secretsMatch(desired.secrets, observedSecrets) &&
               identityMatches(identity, observed.identity) &&

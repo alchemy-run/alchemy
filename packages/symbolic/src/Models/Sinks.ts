@@ -295,10 +295,9 @@ export const make = (
     ),
     "effect/Sink:find": both("Sink.find", "effect/Sink:find", (to, [test]) => finding(to, test)),
     "effect/Sink:take": both("Sink.take", "effect/Sink:take", (to, [n]) =>
-      Sink.unwrap(
-        Effect.map(to.read(tools.count("Sink.take", n, to.site)), (count) =>
-          Sink.map(Sink.take<V>(count), (all): V => arr(all)),
-        ),
+      to.read(tools.count("Sink.take", n, to.site)).pipe(
+        Effect.map((count) => Sink.map(Sink.take<V>(count), (all): V => arr(all))),
+        Sink.unwrap,
       ),
     ),
     "effect/Sink:forEach": both("Sink.forEach", "effect/Sink:forEach", (to, [f]) =>
@@ -350,9 +349,9 @@ export const make = (
                     ),
                     (effect): Effect.Effect<End, Held> =>
                       effect._tag === "Effect"
-                        ? Scope.provide(
-                            Effect.map(to.read(effect.run), (value): End => [value]),
-                            scope,
+                        ? to.read(effect.run).pipe(
+                            Effect.map((value): End => [value]),
+                            Scope.provide(scope),
                           )
                         : to.wrong(),
                   ),
@@ -388,15 +387,16 @@ export const make = (
             flows.channel((timeline) => {
               const to = handing(timeline, "Sink.toChannel", site);
               return Channel.mapInput(
-                Channel.mapDone(Sink.toChannel(built(to, self)), endOf),
+                built(to, self).pipe(Sink.toChannel, Channel.mapDone(endOf)),
                 // A list the prover cannot see into stops it, and stops are defects here.
                 (chunk: V) =>
-                  Effect.orDie(
-                    Effect.flatMap(to.read(tools.items(to.name, chunk, site)), (items) =>
+                  to.read(tools.items(to.name, chunk, site)).pipe(
+                    Effect.flatMap((items) =>
                       items.length > 0
                         ? Effect.succeed(items as unknown as Some)
                         : to.wrong<Some>(),
                     ),
+                    Effect.orDie,
                   ),
               ) as unknown as Channel.Channel<V, unknown, V>;
             }),
@@ -418,11 +418,17 @@ export const make = (
         : wrongSink(to);
     }),
     "effect/Sink:failSync": made("Sink.failSync", (to, [f]) =>
-      Sink.unwrap(Effect.map(straight(to, f)(), (error) => Sink.fail(rejected(error)))),
+      straight(to, f)().pipe(
+        Effect.map((error) => Sink.fail(rejected(error))),
+        Sink.unwrap,
+      ),
     ),
     "effect/Sink:failCause": made("Sink.failCause", (to, [cause]) => failingWith(to, cause)),
     "effect/Sink:failCauseSync": made("Sink.failCauseSync", (to, [f]) =>
-      Sink.unwrap(Effect.map(straight(to, f)(), (cause) => failingWith(to, cause))),
+      straight(to, f)().pipe(
+        Effect.map((cause) => failingWith(to, cause)),
+        Sink.unwrap,
+      ),
     ),
     "effect/Sink:die": made("Sink.die", (_, [defect]) =>
       Sink.die(new Timeline.Defect(defect ?? Value.undef)),
@@ -432,7 +438,10 @@ export const make = (
       Sink.fromEffect(to.eff(effect)),
     ),
     "effect/Sink:fromEffectEnd": made("Sink.fromEffectEnd", (to, [effect]) =>
-      Sink.fromEffectEnd(Effect.flatMap(to.eff(effect), (pair) => ended(to, pair))),
+      to.eff(effect).pipe(
+        Effect.flatMap((pair) => ended(to, pair)),
+        Sink.fromEffectEnd,
+      ),
     ),
     "effect/Sink:fromQueue": made("Sink.fromQueue", (to, [queue]) => {
       const held = tools.heldOf<Queue.Queue<V, Cause.Done>>("Queue", queue);
@@ -440,13 +449,19 @@ export const make = (
     }),
     "effect/Sink:fromPubSub": made("Sink.fromPubSub", (to, [pubsub]) => {
       const held = tools.heldOf<PubSub.PubSub<V>>("PubSub", pubsub);
-      return held ? Sink.as(Sink.fromPubSub(held), Value.undef) : wrongSink(to);
+      return held ? held.pipe(Sink.fromPubSub, Sink.as(Value.undef)) : wrongSink(to);
     }),
     "effect/Sink:suspend": made("Sink.suspend", (to, [f]) =>
-      Sink.unwrap(Effect.map(straight(to, f)(), (given) => built(to, given))),
+      straight(to, f)().pipe(
+        Effect.map((given) => built(to, given)),
+        Sink.unwrap,
+      ),
     ),
     "effect/Sink:unwrap": made("Sink.unwrap", (to, [effect]) =>
-      Sink.unwrap(Effect.map(to.eff(effect), (given) => built(to, given))),
+      to.eff(effect).pipe(
+        Effect.map((given) => built(to, given)),
+        Sink.unwrap,
+      ),
     ),
     "effect/Sink:findEffect": made("Sink.findEffect", (to, [test]) => finding(to, test)),
     "effect/Sink:takeWhile": made("Sink.takeWhile", (to, [test]) => taking(to, test, false)),
@@ -501,8 +516,8 @@ export const make = (
     ),
     // The state, and how many items it has taken: it stops at the count.
     "effect/Sink:foldUntil": made("Sink.foldUntil", (to, [initial, max, f]) =>
-      Sink.unwrap(
-        Effect.map(to.read(tools.count("Sink.foldUntil", max, to.site)), (count) =>
+      to.read(tools.count("Sink.foldUntil", max, to.site)).pipe(
+        Effect.map((count) =>
           count === 0
             ? Sink.fromEffect(straight(to, initial)())
             : folding<readonly [V, number]>({
@@ -514,6 +529,7 @@ export const make = (
                 out: ([state]) => state,
               }),
         ),
+        Sink.unwrap,
       ),
     ),
     "effect/Sink:forEachArray": made("Sink.forEachArray", (to, [f]) =>
@@ -649,10 +665,9 @@ export const make = (
         : wrongSink(to),
     ),
     "effect/Sink:provideContext": on("Sink.provideContext", (to, self, [given_]) =>
-      Sink.unwrap(
-        Effect.map(to.read(tools.provides("Sink.provideContext", given_, to.site)), (held) =>
-          providedSink(self, held),
-        ),
+      to.read(tools.provides("Sink.provideContext", given_, to.site)).pipe(
+        Effect.map((held) => providedSink(self, held)),
+        Sink.unwrap,
       ),
     ),
     "effect/Sink:ensuring": on("Sink.ensuring", (to, self, [effect]) =>
@@ -700,7 +715,7 @@ export const make = (
         const held = tools.scheduleOf(given);
         return held
           ? Stream.aggregateWithin(self, built(to, into), held)
-          : Stream.unwrap(Effect.as(to.wrong<never>(), Stream.empty));
+          : to.wrong<never>().pipe(Effect.as(Stream.empty), Stream.unwrap);
       },
     ),
     // What the sink leaves over, as a stream.
@@ -711,8 +726,11 @@ export const make = (
       Stream.tapSink(self, built(to, into)),
     ),
     "effect/Stream:peel": flows.scoped_("Stream.peel", (to, self, [into]) =>
-      Effect.map(Stream.peel(self, built(to, into)), ([value, rest]): V =>
-        arr([value, flows.flow(to.timeline, rest, to.site, (item) => item)]),
+      self.pipe(
+        Stream.peel(built(to, into)),
+        Effect.map(([value, rest]): V =>
+          arr([value, flows.flow(to.timeline, rest, to.site, (item) => item)]),
+        ),
       ),
     ),
   });

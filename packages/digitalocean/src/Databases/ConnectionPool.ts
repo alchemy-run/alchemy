@@ -114,8 +114,9 @@ export const ConnectionPoolProvider = () =>
       const name = output?.name ?? olds.name ?? (yield* physicalName(id));
       const clusterId = output?.clusterId ?? olds.clusterId;
       const observed = yield* observe(clusterId, name);
-      return Option.getOrUndefined(
-        Option.map(observed, (p) => toAttrs(clusterId, p, output?.caCertificate)),
+      return observed.pipe(
+        Option.map((p) => toAttrs(clusterId, p, output?.caCertificate)),
+        Option.getOrUndefined,
       );
     }),
     diff: Effect.fn(function* ({ olds, news, output }) {

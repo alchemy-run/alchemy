@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -57,7 +58,7 @@ export type BackendBucketProps = {
    * Cloud CDN policy. Only applied when set; omitted values leave the
    * observed policy in place.
    */
-  cdnPolicy?: compute.BackendBucketCdnPolicy;
+  cdnPolicy?: Int64Strings<compute.BackendBucketCdnPolicy>;
 };
 
 export type BackendBucket = Resource<
@@ -81,7 +82,7 @@ export type BackendBucket = Resource<
     /** Load balancing scheme, if set. */
     loadBalancingScheme: string | undefined;
     /** Cloud CDN policy, if configured. */
-    cdnPolicy: compute.BackendBucketCdnPolicy | undefined;
+    cdnPolicy: Int64Strings<compute.BackendBucketCdnPolicy> | undefined;
     /** Server-defined resource URL. */
     selfLink: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -228,10 +229,10 @@ const toAttrs = (bucket: compute.BackendBucket, project: string) => ({
   compressionMode: bucket.compressionMode,
   customResponseHeaders: bucket.customResponseHeaders ?? [],
   loadBalancingScheme: bucket.loadBalancingScheme,
-  cdnPolicy: bucket.cdnPolicy,
+  cdnPolicy: int64Strings(bucket.cdnPolicy),
   selfLink: bucket.selfLink,
   creationTimestamp: bucket.creationTimestamp,
-  id: bucket.id,
+  id: int64Strings(bucket.id),
 });
 
 const sameList = (
@@ -240,16 +241,16 @@ const sameList = (
 ): boolean => JSON.stringify(left ?? []) === JSON.stringify(right ?? []);
 
 const normalizeCdnPolicy = (
-  policy: compute.BackendBucketCdnPolicy | undefined,
-): compute.BackendBucketCdnPolicy | undefined => {
+  policy: Int64Strings<compute.BackendBucketCdnPolicy> | undefined,
+): Int64Strings<compute.BackendBucketCdnPolicy> | undefined => {
   if (policy === undefined) return undefined;
   const { signedUrlKeyNames: _signed, ...rest } = policy;
   return rest;
 };
 
 const sameCdnPolicy = (
-  left: compute.BackendBucketCdnPolicy | undefined,
-  right: compute.BackendBucketCdnPolicy | undefined,
+  left: Int64Strings<compute.BackendBucketCdnPolicy> | undefined,
+  right: Int64Strings<compute.BackendBucketCdnPolicy> | undefined,
 ): boolean =>
   JSON.stringify(normalizeCdnPolicy(left) ?? null) ===
   JSON.stringify(normalizeCdnPolicy(right) ?? null);
@@ -340,7 +341,7 @@ export const BackendBucketProvider = () =>
             compressionMode: news.compressionMode,
             customResponseHeaders: desiredHeaders.length > 0 ? desiredHeaders : undefined,
             loadBalancingScheme: news.loadBalancingScheme,
-            cdnPolicy: news.cdnPolicy,
+            cdnPolicy: int64Input(news.cdnPolicy),
             project: env.project,
           })
           .pipe(
@@ -367,7 +368,8 @@ export const BackendBucketProvider = () =>
         (current.compressionMode ?? "") !== news.compressionMode;
       const headersChanged = !sameList(current.customResponseHeaders, desiredHeaders);
       const policyChanged =
-        news.cdnPolicy !== undefined && !sameCdnPolicy(current.cdnPolicy, news.cdnPolicy);
+        news.cdnPolicy !== undefined &&
+        !sameCdnPolicy(int64Strings(current.cdnPolicy), news.cdnPolicy);
 
       if (
         descriptionChanged ||
@@ -384,7 +386,7 @@ export const BackendBucketProvider = () =>
             enableCdn,
             compressionMode: news.compressionMode,
             customResponseHeaders: desiredHeaders,
-            cdnPolicy: news.cdnPolicy,
+            cdnPolicy: int64Input(news.cdnPolicy),
             project: env.project,
             backendBucket: name,
           })

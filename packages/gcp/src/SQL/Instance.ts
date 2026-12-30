@@ -12,6 +12,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
@@ -805,7 +806,7 @@ const toAttrs = (instance: sqladmin.DatabaseInstance, project: string, defaultRe
     connectorEnforcement: settings?.connectorEnforcement,
     activationPolicy: settings?.activationPolicy,
     availabilityType: settings?.availabilityType,
-    dataDiskSizeGb: diskSizeOf(settings?.dataDiskSizeGb),
+    dataDiskSizeGb: diskSizeOf(int64Strings(settings?.dataDiskSizeGb)),
     backupEnabled: settings?.backupConfiguration?.enabled === true,
     backupLocation: settings?.backupConfiguration?.location,
     retainedBackups: settings?.backupConfiguration?.backupRetentionSettings?.retainedBackups,
@@ -947,7 +948,7 @@ const insertBody = (
       edition: normalizeEdition(news.edition),
       activationPolicy: normalizeActivation(news.activationPolicy),
       availabilityType: normalizeAvailability(news.availabilityType),
-      dataDiskSizeGb: String(news.dataDiskSizeGb ?? DEFAULT_DISK_SIZE_GB),
+      dataDiskSizeGb: int64Input(String(news.dataDiskSizeGb ?? DEFAULT_DISK_SIZE_GB)),
       dataDiskType: normalizeDiskType(news.dataDiskType),
       deletionProtectionEnabled: news.deletionProtectionEnabled === true,
       connectorEnforcement: news.connectorEnforcement,
@@ -1220,7 +1221,7 @@ export const InstanceProvider = () =>
         (settings?.storageAutoResize === true) !== news.storageAutoResize;
 
       const desiredDisk = news.dataDiskSizeGb;
-      const currentDisk = diskSizeOf(settings?.dataDiskSizeGb);
+      const currentDisk = diskSizeOf(int64Strings(settings?.dataDiskSizeGb));
       const diskChanged =
         desiredDisk !== undefined && currentDisk !== undefined && desiredDisk > currentDisk;
 
@@ -1275,7 +1276,7 @@ export const InstanceProvider = () =>
             availabilityType: news.availabilityType !== undefined ? desiredAvailability : undefined,
             deletionProtectionEnabled: desiredProtection,
             connectorEnforcement: connectorChanged ? desiredConnector : undefined,
-            dataDiskSizeGb: diskChanged ? String(desiredDisk) : undefined,
+            dataDiskSizeGb: int64Input(diskChanged ? int64Input(String(desiredDisk)) : undefined),
             ipConfiguration: ipChanged ? ipConfiguration : undefined,
             backupConfiguration: backupChanged
               ? backupConfiguration(desiredBackup, version, backup)

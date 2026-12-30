@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import type * as Api from "./Api.ts";
+import { replacer } from "./internal/Wire.ts";
 import type * as Model from "./Model.ts";
 
 /** The values a search tries for the fields of the commands it sends. */
@@ -150,6 +151,8 @@ export interface Options {
   /**
    * The most models to reach before giving up. Each one waiting to be gone on
    * from is held in memory, about two kilobytes of it on the example bank.
+   * Where it is met with a rule neither proved nor broken, longer sequences are
+   * then tried at random: the same ones every time.
    * @default 1000000
    */
   readonly limit?: number;
@@ -192,6 +195,14 @@ export interface Options {
    */
   readonly proofs?: boolean;
   /**
+   * How many calls of each `decide` and of each rule the search makes to
+   * write down in `Report.samples`, with what each was given and what it
+   * gave: `Verify` makes them again of the code itself, and says where the
+   * engine read it otherwise.
+   * @default 0
+   */
+  readonly samples?: number;
+  /**
    * Also report what the commands come to: each event a command records, each
    * rejection it is refused with and each state an instance comes to be in,
    * with the shortest sequence found that gets there. This is a search of
@@ -202,13 +213,19 @@ export interface Options {
   readonly reach?: boolean | { /** @default 2 */ readonly depth?: number };
   /**
    * The ways of proving to try, each by the engine's name for it: `own`,
-   * `relations`, `whole`, `each`, `across`, `tally`, `settled`, `kinds`,
-   * `decisions`. Left out, all of them are, which is what to check a model
+   * `relations`, `whole`, `each`, `across`, `tally`, `earned`, `settled`,
+   * `kinds`, `decisions`. Left out, all of them are, which is what to check a model
    * with. Naming some holds each to what it proves by itself: the engine's
    * own tests do, since a way that proves what another does too would
    * otherwise never be seen to fail.
    */
   readonly passes?: ReadonlyArray<string>;
+  /**
+   * Ways of proving to try each by itself as well, by the same names. Which
+   * rules each proves is in {@link Report.alone}, and nothing else of the
+   * report is changed by it: the engine's own tests hold each to what it proves.
+   */
+  readonly alone?: ReadonlyArray<string>;
   /**
    * How the engine finds which rules nobody declared a proof leans on. Left
    * out, the solver says with each answer which it used, and nothing is
@@ -219,14 +236,21 @@ export interface Options {
   readonly leans?: "named" | "proved";
   /**
    * Take whole numbers to stay ones JavaScript holds exactly, none past
-   * `Number.MAX_SAFE_INTEGER`, where no step is shown to keep them so. Left
-   * out, a rule of an aggregate whose whole numbers a command can take past
-   * there is not proved, and says which command: past it `n + 1 === n`, and
-   * a proof of whole numbers says nothing of the real code. A handler that
-   * refuses what would take a number past a limit of its own is shown to.
+   * `Number.MAX_SAFE_INTEGER`, and do not look for which proofs lean on it.
+   * Left out, each rule whose proof does has {@link Rule.given}.
    * @default false
    */
   readonly exact?: boolean;
+  /**
+   * Prove no rule that holds only while whole numbers stay ones JavaScript
+   * holds exactly. A rule of an aggregate whose whole numbers a command can
+   * take past there is then not proved, and says which command: past it
+   * `n + 1 === n`. It is searched for with the most that is exact, and is
+   * `broken` where rounding breaks it. A handler that refuses what would take
+   * a number past a limit of its own is shown to keep it exact.
+   * @default false
+   */
+  readonly strict?: boolean;
   /**
    * The solver's program. Left out, it is the one the engine carries where
    * it was built with one, then `z3` where that is on the path, and
@@ -238,6 +262,7 @@ export interface Options {
    * A directory the solver's answers are kept in, so a question it answered
    * on an earlier run is not asked again. An answer is kept by the question's
    * whole text: a change to the model that changes a question asks it anew.
+   * Each model has a file of its own there.
    * Left out, it is the one `SYMBOLIC_CACHE` names, or
    * `node_modules/.cache/symbolic` where there is a `node_modules`.
    * `false` keeps nothing.
@@ -272,6 +297,13 @@ export interface Rule {
    * as many commands as were searched.
    */
   readonly standing: "broken" | "checked" | "proved" | "reached" | "unreached" | "skipped";
+  /**
+   * What the proof of a rule that stands `proved` takes for granted.
+   * `exact-numbers`: that whole numbers stay ones JavaScript holds exactly,
+   * below 2^53, where a command can take one past there. Left out, it takes
+   * nothing. `Report.assumed` says which command, and what would show it.
+   */
+  readonly given?: "exact-numbers";
   readonly trace?: ReadonlyArray<string>;
   /**
    * Why a rule that stands `checked` is not proved: what could break it from
@@ -313,27 +345,46 @@ export interface At {
   readonly code?: string;
 }
 
-/** Why a rule is not proved, or not reached. */
+/** Why a rule is broken, not proved, or not reached. */
 export interface Why extends Example {
   /**
    * - `not-inductive`: one step does not keep the rule, from a state the
    *   rules proved allow. The state need not be one that is reached.
    * - `schema-not-kept`: a step is not shown to leave a state the schema allows.
    * - `starts-false`: it is false of where an instance starts.
-   * - `not-followed`: the proof does not follow some code, named in `at`.
+   * - `not-followed`: the proof does not follow some code, named in `at`. A
+   *   search ran it, and the rule held: it is only the proof that is missing.
+   * - `order-matters`: what a view holds goes by which of two instances'
+   *   events it is given first, and a platform says nothing of that order.
+   * - `not-run`: the engine could not run the rule, or the code it needs.
    * - `unbounded-whole-number`: a command can take a whole number past
    *   `Number.MAX_SAFE_INTEGER`.
    * - `solver-gave-up`: the solver gave no answer.
    * - `unreached`: a `sometimes` rule no sequence the search sent makes true.
+   * - `broken`: the commands in the rule's `trace` make it false. `state` is
+   *   what the last of them found, `after` what it left, and `by` which it was.
    */
   readonly reason:
+    | "broken"
     | "not-inductive"
     | "schema-not-kept"
     | "starts-false"
     | "not-followed"
+    | "order-matters"
+    | "not-run"
     | "unbounded-whole-number"
     | "solver-gave-up"
     | "unreached";
+  /**
+   * For `broken`, what the rule is false of. For a rule of an aggregate or a
+   * decision, the state the last command left. For one of the model's, each
+   * instance and view it is given, under its name and id: `Room room-1`.
+   */
+  readonly after?: Readonly<Record<string, unknown>>;
+  /** For `broken`, the instance that took the last command, by its id. */
+  readonly id?: string;
+  /** For `broken`, where the rule is written, and its text where it is one expression. */
+  readonly rule?: At;
   /**
    * Whether a search reached `state`: `true`, with `reachedBy`; `false` where
    * the search reached every model its values make and it was none of them.
@@ -425,7 +476,21 @@ export type Fix =
   /** Start an instance where the rule holds. */
   | { readonly fix: "initial"; readonly aggregate: string }
   /** Install a solver, or ask it less. */
-  | { readonly fix: "solver" };
+  | { readonly fix: "solver" }
+  /** Have `by` refuse `command` where it breaks the rule: `at` is where it is decided. */
+  | { readonly fix: "refuse"; readonly command: string; readonly by: string; readonly at?: At }
+  /** Change what happens at `step`, which no caller sent: a reaction, or time passing. */
+  | { readonly fix: "react"; readonly step: string }
+  /** Add what is missing: nothing is left to react, and an `eventually` rule is still false. */
+  | { readonly fix: "settle" }
+  /** Send this from `state`, which is reached: it breaks the rule, or does what the proof does not follow. */
+  | {
+      readonly fix: "try";
+      readonly command: string;
+      readonly input?: Readonly<Record<string, unknown>>;
+    }
+  /** Change the rule, where the business allows what breaks it. */
+  | { readonly fix: "relax"; readonly at?: At };
 
 /** Code the engine did not run. */
 export interface NotRun {
@@ -433,8 +498,17 @@ export interface NotRun {
   readonly line?: number;
   /** What it is: `the operator **`. */
   readonly code: string;
-  /** What to write in its place, where the engine's table of what it runs says. */
-  readonly instead?: string;
+  /**
+   * - `throws`: the real code throws there too, so it is the model that is
+   *   at fault.
+   * - `unsupported`: the engine has no way to run it. The code may be right.
+   * - `left-out`: a part of the model the search was not given what it needs for.
+   */
+  readonly kind: "throws" | "unsupported" | "left-out";
+  /** The rule that needs it, where it is a rule that did not run. */
+  readonly rule?: string;
+  /** What to do about it. There is always something. */
+  readonly instead: string;
 }
 
 export interface Report {
@@ -479,6 +553,8 @@ export interface Report {
    * the engine wrote it, and nothing is proved by it.
    */
   readonly refuted?: ReadonlyArray<string>;
+  /** The rules each way of proving {@link Options.alone} names proves by itself. */
+  readonly alone?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** With `Options.reach`: what a search of everything the callers can send came to. */
   readonly reach?: {
     readonly depth: number;
@@ -487,6 +563,8 @@ export interface Report {
     readonly complete: boolean;
     readonly reached: ReadonlyArray<Reached>;
   };
+  /** Calls of the model's handlers and rules the search made: see `Options.samples`. */
+  readonly samples?: ReadonlyArray<unknown>;
   /**
    * What a search sends: each command a caller can send, with the values tried
    * for each field of its input, and who sends them.
@@ -612,7 +690,11 @@ interface Writer {
 
 /** What a schema says a value is, as far as the engine's proofs read it. */
 type Type =
-  | { readonly t: "string" | "bool" | "null" | "undef" | "any" }
+  /** `decimal` is a `BigDecimal`: a proof reads it as the exact number it is, and its scale. */
+  /** `absent` is a field that may not be there, which is not one that holds `undefined`. */
+  | { readonly t: "bool" | "null" | "undef" | "absent" | "decimal" | "any" }
+  /** A text, and how long its schema holds it to be, as `text.length` counts it. */
+  | { readonly t: "string"; readonly min?: number; readonly max?: number }
   /** A list: `of` is what each thing in it is, or anything where its places differ. */
   | { readonly t: "list"; readonly of: Type }
   | { readonly t: "lit"; readonly value: string | number | boolean | null }
@@ -626,10 +708,18 @@ type Type =
       readonly xmin?: number;
       readonly xmax?: number;
     }
+  /** A `bigint`, with each bound its schema holds it to written out in full. */
+  | {
+      readonly t: "big";
+      readonly min?: string;
+      readonly max?: string;
+      readonly xmin?: string;
+      readonly xmax?: string;
+    }
   | { readonly t: "struct"; readonly fields: Readonly<Record<string, Type>> }
   | { readonly t: "union"; readonly of: ReadonlyArray<Type> };
 
-/** A check on a number, as the schema keeps it. */
+/** A check on a number or a text, as the schema keeps it. */
 interface Check {
   readonly annotations?: {
     readonly representation?: {
@@ -639,6 +729,8 @@ interface Check {
         readonly maximum?: number;
         readonly exclusiveMinimum?: number;
         readonly exclusiveMaximum?: number;
+        readonly minLength?: number;
+        readonly maxLength?: number;
       } | null;
     };
   };
@@ -668,8 +760,24 @@ const typeOf = (ast: unknown): Type => {
       }
     | undefined;
   switch (node?._tag) {
-    case "String":
-      return { t: "string" };
+    case "String": {
+      let min = 0;
+      let max = Infinity;
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        if (id === "effect/schema/isMinLength") min = Math.max(min, payload?.minLength ?? 0);
+        if (id === "effect/schema/isMaxLength") max = Math.min(max, payload?.maxLength ?? Infinity);
+        if (id === "effect/schema/isBetweenLength") {
+          min = Math.max(min, payload?.minimum ?? 0);
+          max = Math.min(max, payload?.maximum ?? Infinity);
+        }
+      }
+      return {
+        t: "string",
+        ...(min > 0 ? { min } : {}),
+        ...(max === Infinity ? {} : { max }),
+      };
+    }
     case "Boolean":
       return { t: "bool" };
     case "Null":
@@ -712,6 +820,31 @@ const typeOf = (ast: unknown): Type => {
       }
       return type;
     }
+    case "BigInt": {
+      const bounds: { min?: bigint; max?: bigint; xmin?: bigint; xmax?: bigint } = {};
+      const tighter = (key: keyof typeof bounds, given: unknown, below: boolean) => {
+        if (typeof given !== "string" && typeof given !== "bigint") return;
+        const bound = BigInt(given);
+        const held = bounds[key];
+        bounds[key] = held === undefined || (below ? bound > held : bound < held) ? bound : held;
+      };
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        if (!id?.endsWith("BigInt")) continue;
+        tighter("min", payload?.minimum, true);
+        tighter("xmin", payload?.exclusiveMinimum, true);
+        tighter("max", payload?.maximum, false);
+        tighter("xmax", payload?.exclusiveMaximum, false);
+      }
+      const written = (bound: bigint | undefined) => (bound === undefined ? undefined : `${bound}`);
+      return {
+        t: "big",
+        ...(bounds.min === undefined ? {} : { min: written(bounds.min) }),
+        ...(bounds.max === undefined ? {} : { max: written(bounds.max) }),
+        ...(bounds.xmin === undefined ? {} : { xmin: written(bounds.xmin) }),
+        ...(bounds.xmax === undefined ? {} : { xmax: written(bounds.xmax) }),
+      };
+    }
     case "Union":
       return { t: "union", of: (node.types ?? []).map(typeOf) };
     case "Objects":
@@ -727,7 +860,7 @@ const typeOf = (ast: unknown): Type => {
                     property.type.context?.isOptional === true
                       ? {
                           t: "union" as const,
-                          of: [{ t: "undef" as const }, typeOf(property.type)],
+                          of: [{ t: "absent" as const }, typeOf(property.type)],
                         }
                       : typeOf(property.type),
                   ],
@@ -761,6 +894,8 @@ const typeOf = (ast: unknown): Type => {
             },
           ],
         };
+      if (node.annotations?.representation?.id === "effect/schema/BigDecimal")
+        return { t: "decimal" };
       return { t: "any" };
     default:
       return { t: "any" };
@@ -838,6 +973,13 @@ const shapeOf = (ast: unknown): Shape => {
       const { t: _, ...bounds } = type as { readonly t: string };
       return { k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
     }
+    case "BigInt": {
+      const { t: _, ...bounds } = typeOf(ast) as { readonly t: string };
+      const opaque = (node.checks ?? []).some(
+        (check) => !(check.annotations?.representation?.id ?? "").endsWith("BigInt"),
+      );
+      return { k: "bigint", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+    }
     case "Boolean":
       return { k: "boolean" };
     case "Null":
@@ -881,6 +1023,11 @@ const shapeOf = (ast: unknown): Shape => {
       };
     case "TemplateLiteral":
       return { k: "template", parts: (node.parts ?? []).map(shapeOf) };
+    case "Declaration":
+      return (node.annotations as { readonly representation?: { readonly id?: string } })
+        ?.representation?.id === "effect/schema/BigDecimal"
+        ? { k: "decimal", ...given, ...((node.checks ?? []).length > 0 ? { opaque: true } : {}) }
+        : { k: "unknown", ...given };
     default:
       return { k: "unknown", ...given };
   }
@@ -1129,7 +1276,8 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
       readonly policies: ReadonlyArray<{
         readonly policyName: string;
         readonly definition: {
-          readonly from: { readonly aggregateName?: string; readonly viewName?: string };
+          readonly from: Source | ReadonlyArray<Source>;
+          readonly key?: Keyed;
           readonly on: ReadonlyArray<{ readonly name: string }>;
         };
       }>;
@@ -1293,9 +1441,12 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     })),
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
+    ...(options.samples === undefined ? {} : { samples: options.samples }),
     ...(options.passes === undefined ? {} : { passes: options.passes }),
+    ...(options.alone === undefined ? {} : { alone: options.alone }),
     ...(options.leans === "proved" ? { leans: "proved" } : {}),
     ...(options.exact === true ? { exact: true } : {}),
+    ...(options.strict === true ? { strict: true } : {}),
     ...(options.solver === undefined ? fallback() : { solver: options.solver }),
     ...(cacheOf(options.cache, kept) === undefined ? {} : { cache: cacheOf(options.cache, kept) }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),
@@ -1359,17 +1510,17 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
           ),
         }
       : {}),
-    policies: definitions.definitions.policies.flatMap((policy) => {
-      const from = policy.definition.from.aggregateName ?? policy.definition.from.viewName;
-      return from === undefined
-        ? []
-        : [
-            {
-              name: policy.policyName,
-              from,
-              on: policy.definition.on.map((event) => event.name),
-            },
-          ];
+    policies: definitions.definitions.policies.map((policy) => {
+      const { from, key, on } = policy.definition;
+      const sources = [from].flat() as ReadonlyArray<Source>;
+      return {
+        name: policy.policyName,
+        from: sources.map(sourceName),
+        // One with no key has a key for each source instance.
+        ...(key === undefined ? {} : { keyed: true, own: own({ from: sources, key }) }),
+        ...keyOf(key),
+        on: on.map((event) => event.name),
+      };
     }),
     sagas: (definitions.sagas ?? []).map((saga) => saga.sagaName),
     // A saga that takes nothing but its key can be started by an operator, under each id:
@@ -1419,7 +1570,7 @@ const run = (
             reason:
               program === undefined
                 ? `the engine has no program for ${process.platform}-${process.arch}: build one with \`cargo build --release\` in crates/ of github.com/alchemy-run/alchemy, and name it in SYMBOLIC_BINARY`
-                : `${program} is not there: the engine's program`,
+                : `${program} is not there: it is the engine's program, which SYMBOLIC_BINARY or \`binary\` names. Leave both out to use the one that is installed`,
           }),
         ),
       );
@@ -1432,7 +1583,13 @@ const run = (
     child.on("close", () => {
       const line = out.trim().split("\n").at(-1) ?? "";
       if (!line.startsWith("{"))
-        return resume(Effect.fail(new NativeError({ reason: err.trim() || "it gave no report" })));
+        return resume(
+          Effect.fail(
+            new NativeError({
+              reason: `the engine stopped before it gave a report. That is a fault of the engine: report it, and change nothing in the model for it${err.trim() === "" ? "" : `\n${err.trim()}`}`,
+            }),
+          ),
+        );
       const parsed = JSON.parse(line) as Report | { readonly failed: string };
       resume(
         "failed" in parsed
@@ -1440,11 +1597,7 @@ const run = (
           : Effect.succeed(parsed.depth === ANY ? { ...parsed, depth: "any" as const } : parsed),
       );
     });
-    // JSON has no way to write `NaN` or an infinity: a value given to try is named instead.
-    child.stdin.end(
-      JSON.stringify(request(model, options, kept), (_, value: unknown) =>
-        typeof value === "number" && !Number.isFinite(value) ? { $number: String(value) } : value,
-      ),
-    );
+    // JSON has no way to write `NaN`, a bigint or what the library makes: each is named.
+    child.stdin.end(JSON.stringify(request(model, options, kept), replacer));
     return Effect.sync(() => void child.kill());
   });

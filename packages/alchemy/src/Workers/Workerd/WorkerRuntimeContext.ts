@@ -1,14 +1,11 @@
 import type * as cf from "@cloudflare/workers-types";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import * as Scope from "effect/Scope";
-import * as Tracer from "effect/Tracer";
 import type { HttpEffect } from "../../Http.ts";
 import * as Output from "../../Output.ts";
+import { captureServices } from "../../Runtime/CaptureServices.ts";
 import type { FunctionContext, FunctionListener } from "../../Runtime/Function.ts";
 import { packEnvValueKeepRedacted, RuntimeContext, unpackEnvValue } from "../../RuntimeContext.ts";
 import { EventLifetime } from "../EventLifetime.ts";
@@ -45,7 +42,7 @@ const makeRequestHandler =
   <Req = never>(handler: HttpEffect<Req> | Effect.Effect<HttpEffect<Req>>) =>
   (event: any) =>
     isWorkerEvent(event) && event.type === "fetch"
-      ? makeRequestEffect(event.input, handler, event.context)
+      ? makeRequestEffect<Req>(event.input, handler, event.context)
       : undefined;
 
 /**
@@ -135,14 +132,14 @@ export const makeWorkerRuntimeContext = (
       const connect = shape?.connect as Parameters<typeof makeConnectHandler>[0] | undefined;
       return Effect.all(
         [
-          ctx.listen(makeRequestHandler(handler)),
+          ctx.listen<unknown, Req>(makeRequestHandler<Req>(handler)),
           ...(typeof connect === "function" ? [ctx.listen(makeConnectHandler(connect))] : []),
           ...EventHandlerMethods.filter((type) => shape?.[type] != null).map((type) =>
             ctx.listen(makeShapeEventHandler(type, shape![type])),
           ),
         ],
         { discard: true },
-      ) as Effect.Effect<void, never, Req>;
+      );
     },
     listen: ((handler: FunctionListener | Effect.Effect<FunctionListener>) =>
       Effect.gen(function* () {
@@ -150,21 +147,11 @@ export const makeWorkerRuntimeContext = (
         // registered inside the Worker's init effect, so their requirements
         // are met by whatever init provided to itself. Capture that context
         // and run each of the handler's events in it, minus what the bridge
-        // supplies per event. During plan, Init's `ConfigProvider` is
-        // Platform's config interceptor; handlers always read config through
-        // the bridge's runtime provider.
-        const services = (yield* Effect.context<never>()).pipe(
-          Context.omit(
-            ConfigProvider.ConfigProvider,
-            EventLifetime,
-            Layer.CurrentMemoMap,
-            Logger.CurrentLoggers,
-            RuntimeContext,
-            Scope.Scope,
-            Tracer.ParentSpan,
-            Tracer.Tracer,
-            ...(options.eventServices ?? []),
-          ),
+        // supplies per event.
+        const services = yield* captureServices(
+          EventLifetime,
+          RuntimeContext,
+          ...(options.eventServices ?? []),
         );
         const withServices =
           (listener: FunctionListener): FunctionListener =>
@@ -174,7 +161,7 @@ export const makeWorkerRuntimeContext = (
           };
         listeners.push(
           Effect.isEffect(handler)
-            ? Effect.map(Effect.provide(handler, services), withServices)
+            ? handler.pipe(Effect.provide(services), Effect.map(withServices))
             : Effect.succeed(withServices(handler)),
         );
       })) as any as FunctionContext["listen"],

@@ -65,7 +65,7 @@ test.provider(
 
       const live = yield* getObject(bucketName, "index.html");
       expect(live?.contentType).toEqual("text/html; charset=utf-8");
-      expect(live?.size).toEqual(String("<h1>v1</h1>".length));
+      expect(live?.size).toEqual(BigInt("<h1>v1</h1>".length));
       expect(live?.metadata?.["alchemy-id"]).toEqual("page");
 
       // Redeploying identical content leaves the live generation alone.

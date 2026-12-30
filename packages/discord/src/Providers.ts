@@ -120,7 +120,7 @@ const make = () =>
     Layer.provideMerge(Layer.succeed(DiscordRetry, DeployRetry.policy)),
     // The bot token comes from outside (`Discord.botToken`), and lifecycle
     // operations read it from the providers' outputs: pass it through.
-    Layer.provideMerge(Layer.effect(Credentials, Effect.service(Credentials))),
+    Layer.provideMerge(Credentials.pipe(Effect.service, Layer.effect(Credentials))),
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.orDie,
   );

@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -245,7 +246,7 @@ const conditionOf = (
     userAgents: config.userAgents,
     apiProducts: config.apiProducts,
     accessTokens: config.accessTokens,
-    asns: config.asns,
+    asns: int64Strings(config.asns),
     botReasons: config.botReasons,
     regionCodes: config.regionCodes,
     httpMethods: config.httpMethods,
@@ -305,7 +306,7 @@ const toBody = (
   name: securityActionId,
   description,
   state: news.state ?? DEFAULT_STATE,
-  conditionConfig: news.conditionConfig,
+  conditionConfig: int64Input(news.conditionConfig),
   deny: news.deny,
   allow: news.allow === true ? {} : undefined,
   flag: news.flag,

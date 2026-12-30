@@ -254,10 +254,11 @@ export const Postgres = <C extends AnyPostgresContract, E = never, R = never>(
     const stream = <Row>(plan: Plan<Row>): Stream.Stream<Row, ClientError | E, R> =>
       // unwrap re-evaluates per run, so each run gets a fresh
       // AsyncIterableResult (they are single-consumption).
-      Stream.unwrap(
-        Effect.map(client, (c) =>
+      client.pipe(
+        Effect.map((c) =>
           Stream.fromAsyncIterable(c.runtime().query(plan) as AsyncIterable<Row>, wrapPrismaError),
         ),
+        Stream.unwrap,
       );
 
     const makeTransactionScope = (txn: RuntimeTransaction, runtime: Runtime) => {
@@ -333,7 +334,7 @@ export const Postgres = <C extends AnyPostgresContract, E = never, R = never>(
             catch: wrapPrismaError,
           }),
         ),
-      orm: makeOrmProxy<C, ClientError | E, R>(Effect.map(client, (c) => c.orm)),
+      orm: makeOrmProxy<C, ClientError | E, R>(client.pipe(Effect.map((c) => c.orm))),
       sql: statics.sql,
       raw: statics.raw,
       prepare: makePrepare(

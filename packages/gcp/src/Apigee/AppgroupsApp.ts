@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -95,7 +96,7 @@ export type AppgroupsApp = Resource<
     /** Internal app id. */
     internalAppId: string | undefined;
     /** Credentials issued for the app. */
-    credentials: apigee.GoogleCloudApigeeV1Credential[];
+    credentials: Int64Strings<apigee.GoogleCloudApigeeV1Credential>[];
     /** Creation time in milliseconds since epoch. */
     createdAt: string | undefined;
     /** Last modification time in milliseconds since epoch. */
@@ -196,13 +197,13 @@ const toAttrs = (
     apiProducts: sortedStrings(app.apiProducts),
     status: app.status,
     callbackUrl: app.callbackUrl,
-    keyExpiresIn: app.keyExpiresIn,
+    keyExpiresIn: int64Strings(app.keyExpiresIn),
     scopes: sortedStrings(app.scopes),
     attributes,
     internalAppId: app.appId,
-    credentials: [...(app.credentials ?? [])],
-    createdAt: app.createdAt,
-    lastModifiedAt: app.lastModifiedAt,
+    credentials: int64Strings(app.credentials ?? []),
+    createdAt: int64Strings(app.createdAt),
+    lastModifiedAt: int64Strings(app.lastModifiedAt),
   };
 };
 
@@ -323,7 +324,7 @@ export const AppgroupsAppProvider = () =>
         name: appId,
         apiProducts: news.apiProducts,
         callbackUrl: news.callbackUrl,
-        keyExpiresIn: news.keyExpiresIn,
+        keyExpiresIn: int64Input(news.keyExpiresIn),
         scopes: news.scopes,
         attributes: desiredAttributes,
       };

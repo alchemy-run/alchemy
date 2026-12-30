@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import { lastSegment, orgParent, organizationFromName, sameJson, toResourceId } from "./names.ts";
@@ -263,8 +264,8 @@ const toAttrs = (report: apigee.GoogleCloudApigeeV1CustomReport, organization: s
     comments: parsed.comments,
     tags: [...(report.tags ?? [])],
     environment: report.environment,
-    createdAt: report.createdAt,
-    lastModifiedAt: report.lastModifiedAt,
+    createdAt: int64Strings(report.createdAt),
+    lastModifiedAt: int64Strings(report.lastModifiedAt),
   };
 };
 

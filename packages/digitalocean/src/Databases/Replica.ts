@@ -125,7 +125,10 @@ export const ReplicaProvider = () =>
       const name = output?.name ?? olds.name ?? (yield* physicalName(id));
       const clusterId = output?.clusterId ?? olds.clusterId;
       const observed = yield* observe(clusterId, name);
-      return Option.getOrUndefined(Option.map(observed, (r) => toAttrs(clusterId, r)));
+      return observed.pipe(
+        Option.map((r) => toAttrs(clusterId, r)),
+        Option.getOrUndefined,
+      );
     }),
     diff: Effect.fn(function* ({ olds, news }) {
       if (!isResolved(news)) return undefined;

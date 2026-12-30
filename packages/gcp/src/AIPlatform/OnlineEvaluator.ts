@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { listLocations } from "./names.ts";
@@ -145,7 +146,7 @@ const defaultConfig = (
   randomSampling: {
     percentage: config?.randomSampling?.percentage ?? 10,
   },
-  maxEvaluatedSamplesPerRun: config?.maxEvaluatedSamplesPerRun,
+  maxEvaluatedSamplesPerRun: int64Input(config?.maxEvaluatedSamplesPerRun),
 });
 
 const toAttrs = (evaluator: aiplatform.GoogleCloudAiplatformV1OnlineEvaluator, project: string) => {
@@ -304,8 +305,8 @@ export const OnlineEvaluatorProvider = () =>
       const observedName = current.name;
       const observedDisplay = parseDisplayName(current.displayName);
       const displayChanged = (observedDisplay.displayName ?? "") !== (news.displayName ?? "");
-      const configChanged = !jsonEqual(current.config, config);
-      const metricsChanged = !jsonEqual(current.metricSources, news.metricSources);
+      const configChanged = !jsonEqual(int64Strings(current.config), int64Strings(config));
+      const metricsChanged = !jsonEqual(int64Strings(current.metricSources), news.metricSources);
 
       if (displayChanged || configChanged || metricsChanged) {
         const updateMask = [

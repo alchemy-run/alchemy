@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -236,19 +237,21 @@ const resourceName = (project: string, location: string, id: string) =>
 const toPools = (
   pools: ResourcePool[] | undefined,
 ): aiplatform.GoogleCloudAiplatformV1ResourcePool[] =>
-  (pools ?? [{}]).map((pool, index) => ({
-    id: pool.id ?? `pool-${index}`,
-    replicaCount: pool.replicaCount ?? DEFAULT_REPLICA_COUNT,
-    machineSpec: {
-      machineType: pool.machineSpec?.machineType ?? DEFAULT_MACHINE_TYPE,
-      acceleratorType: pool.machineSpec?.acceleratorType,
-      acceleratorCount: pool.machineSpec?.acceleratorCount,
-      gpuPartitionSize: pool.machineSpec?.gpuPartitionSize,
-      tpuTopology: pool.machineSpec?.tpuTopology,
-    },
-    diskSpec: pool.diskSpec,
-    autoscalingSpec: pool.autoscalingSpec,
-  }));
+  int64Input(
+    (pools ?? [{}]).map((pool, index) => ({
+      id: pool.id ?? `pool-${index}`,
+      replicaCount: pool.replicaCount ?? DEFAULT_REPLICA_COUNT,
+      machineSpec: {
+        machineType: pool.machineSpec?.machineType ?? DEFAULT_MACHINE_TYPE,
+        acceleratorType: pool.machineSpec?.acceleratorType,
+        acceleratorCount: pool.machineSpec?.acceleratorCount,
+        gpuPartitionSize: pool.machineSpec?.gpuPartitionSize,
+        tpuTopology: pool.machineSpec?.tpuTopology,
+      },
+      diskSpec: pool.diskSpec,
+      autoscalingSpec: pool.autoscalingSpec,
+    })),
+  );
 
 const machineKey = (pools: ResourcePool[] | undefined) =>
   JSON.stringify(
@@ -481,8 +484,8 @@ export const PersistentResourceProvider = () =>
           ]),
         );
       const poolsChanged = !jsonEqual(
-        replicaCounts(current.resourcePools),
-        replicaCounts(resourcePools),
+        replicaCounts(int64Strings(current.resourcePools)),
+        replicaCounts(int64Strings(resourcePools)),
       );
 
       // Display name and labels are create-only; `diff` replaces the resource

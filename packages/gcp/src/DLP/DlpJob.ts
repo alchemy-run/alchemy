@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Input, int64Strings, type Int64Strings } from "../internal/Int64.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -36,7 +37,7 @@ export type DlpJobProps = {
    * Hybrid storage is the recommended test shape: Alchemy stamps
    * ownership into `hybridOptions.labels` for `list` / nuke.
    */
-  inspectJob?: dlp.GooglePrivacyDlpV2InspectJobConfig;
+  inspectJob?: Int64Strings<dlp.GooglePrivacyDlpV2InspectJobConfig>;
   /**
    * Risk-analysis job configuration. Mutually exclusive with
    * `inspectJob`.
@@ -59,7 +60,7 @@ export type DlpJob = Resource<
     /** Job state (`PENDING`, `RUNNING`, `DONE`, …). */
     state: string | undefined;
     /** Inspect-job snapshot, if this is an inspect job. */
-    inspectJob: dlp.GooglePrivacyDlpV2InspectJobConfig | undefined;
+    inspectJob: Int64Strings<dlp.GooglePrivacyDlpV2InspectJobConfig> | undefined;
     /** Trigger that created the job, if any. */
     jobTriggerName: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -155,7 +156,7 @@ const toAttrs = (job: dlp.GooglePrivacyDlpV2DlpJob, project: string) => {
     project: projectOf(name) || project,
     type: job.type,
     state: job.state,
-    inspectJob: observedInspectJob(job),
+    inspectJob: int64Strings(observedInspectJob(job)),
     jobTriggerName: job.jobTriggerName,
     createTime: job.createTime,
     startTime: job.startTime,
@@ -227,7 +228,7 @@ export const DlpJobProvider = () =>
       const risk = news.riskJob !== undefined;
       const name = resourceName(env.project, jobId, risk);
       const ownership = yield* createInternalLabels(id);
-      const inspectJob = stampInspectJob(news.inspectJob, ownership);
+      const inspectJob = stampInspectJob(int64Input(news.inspectJob), ownership);
 
       let current = yield* getByName(output?.name ?? name);
 

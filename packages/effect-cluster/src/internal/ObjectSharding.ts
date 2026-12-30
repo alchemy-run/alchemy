@@ -250,8 +250,8 @@ export const clientOf = (
       });
     methods[tag] = RpcSchema.isStreamSchema(rpc.successSchema)
       ? (payload: unknown, options?: { readonly headers?: Headers.Input }) =>
-          Stream.unwrap(
-            Effect.map(message(payload, options), (sent) =>
+          message(payload, options).pipe(
+            Effect.map((sent) =>
               stub()
                 .stream(JSON.stringify(sent))
                 .pipe(
@@ -276,6 +276,7 @@ export const clientOf = (
                   ),
                 ),
             ),
+            Stream.unwrap,
           )
       : (
           payload: unknown,
@@ -365,7 +366,7 @@ export const makeEntityObject = Effect.fn(function* (options: {
     hosted,
     address: addressOf(options.host, type, id),
     runnerAddress: RunnerAddress.make(options.name, 0),
-    context: Context.merge(withSharding(hosted.context), options.runtime),
+    context: hosted.context.pipe(withSharding, Context.merge(options.runtime)),
     storage: options.storage,
     maxEncodedBytes: options.maxEncodedBytes,
     waitUntil: options.waitUntil,
@@ -405,7 +406,7 @@ export const makeScheduledObject = Effect.fn(function* (options: {
   yield* exec(
     "CREATE TABLE IF NOT EXISTS cluster_schedule (key TEXT PRIMARY KEY, value INTEGER NOT NULL)",
   );
-  const context = Context.merge(withSharding(hosted.context), options.runtime);
+  const context = hosted.context.pipe(withSharding, Context.merge(options.runtime));
 
   if (hosted.kind === "singleton") {
     let fiber: Fiber.Fiber<unknown, unknown> | undefined;

@@ -428,7 +428,7 @@ export const EksKubernetesAdapter = () =>
       const withAws =
         (region: string | undefined) =>
         <A, E, R>(self: Effect.Effect<A, E, R>) =>
-          Effect.provideContext(withRegion(region)(self), context);
+          self.pipe(withRegion(region), Effect.provideContext(context));
 
       /**
        * Describe the cluster. NotFound is gone. DELETING is gone only when

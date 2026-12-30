@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -258,14 +259,14 @@ const toAttrs = (organization: apigee.GoogleCloudApigeeV1Organization, project: 
     apiConsumerDataEncryptionKeyName: organization.apiConsumerDataEncryptionKeyName,
     apiConsumerDataLocation: organization.apiConsumerDataLocation,
     portalDisabled: organization.portalDisabled === true,
-    addonsConfig: addons,
+    addonsConfig: int64Strings(addons),
     state: organization.state,
     apigeeProjectId: organization.apigeeProjectId,
     subscriptionPlan: organization.subscriptionPlan,
     subscriptionType: organization.subscriptionType,
     environments: [...(organization.environments ?? [])],
-    createdAt: organization.createdAt,
-    lastModifiedAt: organization.lastModifiedAt,
+    createdAt: int64Strings(organization.createdAt),
+    lastModifiedAt: int64Strings(organization.lastModifiedAt),
   };
 };
 
@@ -408,7 +409,7 @@ export const OrganizationProvider = () =>
         (current.networkEgressRestricted === true) !== (news.networkEgressRestricted === true) ||
         (current.portalDisabled === true) !== (news.portalDisabled === true) ||
         (current.apiConsumerDataLocation ?? "") !== (news.apiConsumerDataLocation ?? "") ||
-        !sameJson(current.addonsConfig ?? {}, news.addonsConfig ?? {});
+        !sameJson(int64Strings(current.addonsConfig ?? {}), news.addonsConfig ?? {});
 
       if (needsUpdate) {
         current = yield* apigee.updateOrganizations({

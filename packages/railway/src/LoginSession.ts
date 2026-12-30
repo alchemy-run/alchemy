@@ -1,6 +1,6 @@
 import { Query } from "@distilled.cloud/core/query";
 import {
-  CredentialsFromToken,
+  CredentialsFromApiToken,
   GraphQLLive,
   Railway,
   type GqlTransport,
@@ -52,7 +52,7 @@ export const loginSessionUrl = (
  * mutations are public: they run before the user has a token.
  */
 const anonymousRailwayCredentials = (apiBaseUrl?: string) =>
-  CredentialsFromToken({ token: Redacted.make(""), tokenKind: "account", apiBaseUrl });
+  CredentialsFromApiToken({ token: Redacted.make(""), apiBaseUrl });
 
 const anonymousRailway = (apiBaseUrl?: string) =>
   Layer.mergeAll(GraphQLLive, anonymousRailwayCredentials(apiBaseUrl), FetchHttpClient.layer);

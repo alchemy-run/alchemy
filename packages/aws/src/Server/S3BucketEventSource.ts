@@ -15,8 +15,8 @@ export const S3BucketEventSource = Layer.effect(
   Effect.gen(function* () {
     const Queue = yield* SQS.Queue;
 
-    // Cast below: the service type erases `process`'s requirements, so every
-    // event source implementation casts its client.
+    // Cast below: the service type leaves out the plan-time services this
+    // resolves, so every event source implementation casts its client.
     return Effect.fn(function* <Events extends S3EventType[], StreamReq = never, Req = never>(
       bucket: Bucket,
       props: NotificationsProps<Events>,

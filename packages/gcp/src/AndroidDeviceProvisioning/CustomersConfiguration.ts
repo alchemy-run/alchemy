@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_IS_DEFAULT,
@@ -210,7 +211,7 @@ const toAttrs = (row: androiddeviceprovisioning.Configuration, project: string) 
   const name = row.name ?? "";
   return {
     name,
-    configurationId: row.configurationId ?? lastSegment(name),
+    configurationId: int64Strings(row.configurationId) ?? lastSegment(name),
     parent: parentOf(name) || toCustomerName(name),
     project,
     configurationName: parseOwnership(row.configurationName).text,

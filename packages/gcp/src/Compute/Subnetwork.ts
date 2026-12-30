@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
@@ -434,7 +435,7 @@ const toAttrs = (subnetwork: compute.Subnetwork, project: string): Subnetwork["A
     gatewayAddress: subnetwork.gatewayAddress,
     state: subnetwork.state,
     selfLink: subnetwork.selfLink,
-    subnetworkId: subnetwork.id,
+    subnetworkId: int64Strings(subnetwork.id),
     creationTimestamp: subnetwork.creationTimestamp,
     fingerprint: subnetwork.fingerprint,
   };

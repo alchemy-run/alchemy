@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { int64Strings } from "../internal/Int64.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectionParent,
@@ -247,7 +248,7 @@ const toAttrs = (
           promptText: playbook.llmModelSettings.promptText,
         }
       : undefined,
-    tokenCount: playbook.tokenCount,
+    tokenCount: int64Strings(playbook.tokenCount),
     createTime: playbook.createTime,
     updateTime: playbook.updateTime,
   };

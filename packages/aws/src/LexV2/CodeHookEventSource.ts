@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
+import type { HandlerRequirements } from "../HandlerRequirements.ts";
 import type { BotAlias } from "./BotAlias.ts";
 
 /**
@@ -109,7 +110,7 @@ export type CodeHookEventSourceService = <Req = never>(
   alias: BotAlias,
   props: CodeHookProps,
   handler: CodeHookHandler<Req>,
-) => Effect.Effect<void, never, never>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting an Amazon Lex V2 bot alias's Lambda code hook
@@ -186,7 +187,7 @@ export function onCodeHook<Req = never>(
   alias: BotAlias,
   props: CodeHookProps,
   handler: CodeHookHandler<Req>,
-): Effect.Effect<void, never, CodeHookEventSource> {
+): Effect.Effect<void, never, CodeHookEventSource | HandlerRequirements<Req>> {
   return CodeHookEventSource.use((source) => source(alias, props, handler));
 }
 

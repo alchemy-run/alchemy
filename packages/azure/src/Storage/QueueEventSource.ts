@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import type { HandlerRequirements } from "alchemy/Runtime/HandlerRequirements";
 import * as Effect from "effect/Effect";
 import type { Queue } from "./Queue.ts";
 
@@ -28,7 +29,7 @@ export type QueueEventSourceService = <Req = never>(
   queue: Queue,
   props: QueueEventSourceProps,
   handler: (message: QueueMessage) => Effect.Effect<void, never, Req>,
-) => Effect.Effect<void>;
+) => Effect.Effect<void, never, HandlerRequirements<Req>>;
 
 /**
  * Event source connecting an Azure Storage {@link Queue} to the runtime
@@ -76,19 +77,19 @@ export const QueueEventSource = Binding.Service<QueueEventSource>("Azure.Storage
 export function consumeQueueMessages<Q extends Queue, Req = never, QueueReq = never>(
   queue: Q | Effect.Effect<Q, never, QueueReq>,
   handler: (message: QueueMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, QueueEventSource | QueueReq>;
+): Effect.Effect<void, never, QueueEventSource | QueueReq | HandlerRequirements<Req>>;
 export function consumeQueueMessages<Q extends Queue, Req = never, QueueReq = never>(
   queue: Q | Effect.Effect<Q, never, QueueReq>,
   props: QueueEventSourceProps,
   handler: (message: QueueMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, QueueEventSource | QueueReq>;
+): Effect.Effect<void, never, QueueEventSource | QueueReq | HandlerRequirements<Req>>;
 export function consumeQueueMessages<Q extends Queue, Req = never, QueueReq = never>(
   queue: Q | Effect.Effect<Q, never, QueueReq>,
   propsOrHandler:
     | QueueEventSourceProps
     | ((message: QueueMessage) => Effect.Effect<void, never, Req>),
   maybeHandler?: (message: QueueMessage) => Effect.Effect<void, never, Req>,
-): Effect.Effect<void, never, QueueEventSource | QueueReq> {
+): Effect.Effect<void, never, QueueEventSource | QueueReq | HandlerRequirements<Req>> {
   const [props, handler] =
     typeof propsOrHandler === "function"
       ? [{} as QueueEventSourceProps, propsOrHandler]

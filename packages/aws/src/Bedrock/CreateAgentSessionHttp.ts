@@ -101,13 +101,14 @@ const api = Effect.gen(function* () {
     return Effect.orDie(signed(request.method, url?.toString() ?? request.url, headers, body));
   });
 
-  const config = Effect.orDie(
-    Effect.map(region, (name) => ({
+  const config = region.pipe(
+    Effect.map((name) => ({
       // Never sent: the signature stands in for it.
       apiKey: Redacted.make("sigv4"),
       apiBaseUrl: `https://bedrock.${name}.amazonaws.com/anthropic`,
       version: HEADERS["anthropic-version"],
     })),
+    Effect.orDie,
   );
 
   /** Run one of the generated operations as the host. */
