@@ -96,8 +96,6 @@ test.provider(
         "@effect/sql-pg": expect.stringMatching(/^\d+\.\d+\.\d+/),
         effect: getCurrentVersion(),
       });
-      // Railway hashes the context's files, so the lockfile must be in one.
-      expect(manifest.alchemyLockfile).toEqual(expect.any(String));
       expect(yield* read("runner.mjs")).toContain('from "@effect/sql-pg"');
       expect(yield* read("Dockerfile")).toContain(
         "COPY package.json /app/package.json\nRUN npm install --omit=dev",

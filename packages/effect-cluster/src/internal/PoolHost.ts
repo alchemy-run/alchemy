@@ -13,7 +13,7 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import {
   externalizeInstalled,
   normalizeInstallTargets,
-  resolvePackageInstallIdentity,
+  resolvePackageInstallPlan,
   type PackageInstall,
 } from "alchemy/Bundle/InstalledPackages";
 import { findCwdForBundle } from "alchemy/Bundle/TempRoot";
@@ -404,12 +404,12 @@ const bundleProgram = Effect.fn(function* (
       if (
         installing &&
         customDockerfile !== undefined &&
-        !customDockerfile.includes("package.json")
+        !/package\.json|^\s*COPY\s+\.\s/m.test(customDockerfile)
       ) {
         // Without the install step every runner would fail on its first import.
         return yield* Effect.die(
           new Error(
-            `${id}: a custom dockerfile with build.install must COPY package.json into /app and run npm install`,
+            `${id}: a custom dockerfile with build.install must copy the generated package.json into /app and run npm install`,
           ),
         );
       }
@@ -449,10 +449,9 @@ const bundleProgram = Effect.fn(function* (
       const hashes = [runner.hash, dockerfile];
       if (installing) {
         // Versions come from the package of the external program, or of the
-        // pool's first class. Overrides pin nested dependencies to the lockfile. The
-        // lockfile fingerprint rides in the manifest: hosts hash the build
-        // context's files, not this hash, and the manifest change also reruns
-        // the image's npm install on a lockfile-only update.
+        // pool's first class. Overrides pin nested dependencies to the lockfile,
+        // so a lockfile change that reaches the runners changes this manifest,
+        // which the host hashes with the rest of the build context.
         const entry = program ?? entities[0]?.module;
         const cwd =
           entry === undefined
@@ -460,16 +459,13 @@ const bundleProgram = Effect.fn(function* (
             : yield* findCwdForBundle(
                 path.resolve(entry.startsWith("file:") ? fileURLToPath(entry) : entry),
               );
-        const identity = yield* resolvePackageInstallIdentity({ cwd, requested });
+        const plan = yield* resolvePackageInstallPlan({ cwd, requested });
         const manifest = `${JSON.stringify(
           {
             private: true,
             type: "module",
-            dependencies: identity.resolved,
-            ...(Object.keys(identity.overrides).length === 0
-              ? {}
-              : { overrides: identity.overrides }),
-            ...(identity.lockfile === undefined ? {} : { alchemyLockfile: identity.lockfile.hash }),
+            dependencies: plan.resolved,
+            ...(Object.keys(plan.overrides).length === 0 ? {} : { overrides: plan.overrides }),
           },
           null,
           2,
