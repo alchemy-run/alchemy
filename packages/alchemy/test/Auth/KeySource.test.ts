@@ -180,7 +180,7 @@ describe("the auto key source", () => {
           alchemy("working", "profile", "list");
           expect(Object.keys(keyring())).toEqual([`profile:work:${home}`]);
 
-          const moved = alchemy("working", "profile", "key", "move", "file");
+          const moved = alchemy("working", "profile", "key", "use", "file");
           expect(moved.status).toBe(0);
           expect(existsSync(path.join(home, "keys", "work.key"))).toBe(true);
           expect(keyring()).toEqual({});
@@ -200,8 +200,8 @@ describe("the auto key source", () => {
           const key = readFileSync(path.join(home, "keys", "work.key"), "utf8");
 
           // The empty `default` profile has no key anywhere; that is not an error.
-          const moved = alchemy("broken", "profile", "key", "move", "file");
-          expect(moved.output).toMatch(/profile keys? now live in 'file'/);
+          const moved = alchemy("broken", "profile", "key", "use", "file");
+          expect(moved.output).toMatch(/profile keys? now live in file/);
           expect(moved.status).toBe(0);
           expect(readFileSync(path.join(home, "keys", "work.key"), "utf8")).toBe(key);
         }),
@@ -272,11 +272,12 @@ describe("alchemy profile key", () => {
           const workKey = (yield* fs.readFileString(keyFilePath(home, "work"))).trim();
           const kid = (yield* importKey(Buffer.from(workKey, "hex"))).kid;
 
-          const shown = keyCommand(home, "show");
+          const shown = keyCommand(home);
           expect(shown.status).toBe(0);
-          expect(shown.stdout).toContain("default: auto");
-          expect(shown.stdout).toContain(`- work: auto (default), key id ${kid}`);
-          expect(shown.stdout).toContain("- home: auto (default), key id");
+          expect(shown.stdout).toContain("New profiles' keys go in: file");
+          expect(shown.stdout).toContain(`- work: file, key id ${kid}`);
+          expect(shown.stdout).toContain("- home: file, key id");
+          expect(shown.stdout).toContain("Places: file, keyring, or a command");
 
           const exported = keyCommand(home, "export", "--profile", "work");
           expect(exported.status).toBe(0);
@@ -284,32 +285,24 @@ describe("alchemy profile key", () => {
           yield* fs.writeFileString(path.join(external, "work"), exported.stdout);
 
           const command = `cat ${external}/{profile}`;
-          const moved = keyCommand(
-            home,
-            "move",
-            "command",
-            "--profile",
-            "work",
-            "--command",
-            command,
-          );
-          expect(moved.output).toContain("The key for profile 'work' now lives in 'command'.");
+          const moved = keyCommand(home, "use", command, "--profile", "work");
+          expect(moved.output).toContain(`The key for profile 'work' now lives in \`${command}\`.`);
           expect(yield* config(home)).toMatchObject({
             keys: { work: { source: "command", command } },
           });
           // A command may read the old copy, so it stays until the user removes it.
           expect(moved.output).toContain("The old copies are still there");
           expect(yield* fs.exists(keyFilePath(home, "work"))).toBe(true);
-          expect(keyCommand(home, "show", "--profile", "work").stdout).toContain(
-            `- work: command \`${command}\`, key id ${kid}`,
+          expect(keyCommand(home, "--profile", "work").stdout).toContain(
+            `- work: \`${command}\`, key id ${kid}`,
           );
           resetVaults();
           expect((yield* profiles.getProfile("work"))?.providers.Neon).toEqual({
             method: "token",
           });
 
-          const all = keyCommand(home, "move", "file");
-          expect(all.output).toMatch(/\d+ profile keys now live in 'file'/);
+          const all = keyCommand(home, "use", "file");
+          expect(all.output).toMatch(/\d+ profile keys now live in file/);
           expect(yield* config(home)).toEqual(
             expect.objectContaining({ key: { source: "file" }, keys: {} }),
           );
@@ -342,7 +335,7 @@ describe("alchemy profile key", () => {
 
           // `auto` already keeps this key in the file: moving it there must
           // not remove the old copy, which is the same file.
-          const moved = keyCommand(home, "move", "file", "--profile", "work");
+          const moved = keyCommand(home, "use", "file", "--profile", "work");
           expect(moved.status).toBe(0);
           expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
         }),
@@ -358,15 +351,7 @@ describe("alchemy profile key", () => {
           const fs = yield* FileSystem.FileSystem;
           const workKey = yield* fs.readFileString(keyFilePath(home, "work"));
           const command = `cat ${home}/keys/{profile}.key`;
-          const moved = keyCommand(
-            home,
-            "move",
-            "command",
-            "--profile",
-            "work",
-            "--command",
-            command,
-          );
+          const moved = keyCommand(home, "use", command, "--profile", "work");
           expect(moved.status).toBe(0);
           expect(moved.output).toContain("The old copies are still there: work (file).");
           expect(yield* fs.readFileString(keyFilePath(home, "work"))).toBe(workKey);
@@ -386,7 +371,7 @@ describe("alchemy profile key", () => {
           const before = (yield* fs.exists(path.join(home, "config.json")))
             ? yield* fs.readFileString(path.join(home, "config.json"))
             : undefined;
-          const moved = keyCommand(home, "move", "typo");
+          const moved = keyCommand(home, "use", "typo");
           expect(moved.status).not.toBe(0);
           expect(moved.output).toContain("The key source 'typo' is not installed.");
           const after = (yield* fs.exists(path.join(home, "config.json")))
@@ -405,9 +390,9 @@ describe("alchemy profile key", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           yield* fs.makeDirectory(path.join(home, "profiles", "old copy"), { recursive: true });
-          const moved = keyCommand(home, "move", "file");
+          const moved = keyCommand(home, "use", "file");
           expect(moved.status).toBe(0);
-          expect(moved.output).toMatch(/profile keys now live in 'file'/);
+          expect(moved.output).toMatch(/profile keys now live in file/);
         }),
       ),
     { ...options, timeout: 120_000 },
@@ -421,35 +406,24 @@ describe("alchemy profile key", () => {
           const fs = yield* FileSystem.FileSystem;
           const homeKey = yield* fs.readFileString(keyFilePath(home, "home"));
 
-          const noCommand = keyCommand(home, "move", "command", "--profile", "home");
+          const noCommand = keyCommand(home, "use", "command", "--profile", "home");
           expect(noCommand.status).not.toBe(0);
-          expect(noCommand.output).toContain("The command source needs `--command`");
+          expect(noCommand.output).toContain("Pass the command itself");
+
+          // Without a terminal there is no picker: it says where keys can go.
+          const nowhere = keyCommand(home, "use", "--profile", "home");
+          expect(nowhere.status).not.toBe(0);
+          expect(nowhere.output).toContain("Say where the keys go. Places: file, keyring");
 
           // Another key already lives where this one would go.
           yield* fs.writeFileString(path.join(external, "home"), "ef".repeat(32));
           const command = `cat ${external}/{profile}`;
-          const clash = keyCommand(
-            home,
-            "move",
-            "command",
-            "--profile",
-            "home",
-            "--command",
-            command,
-          );
+          const clash = keyCommand(home, "use", command, "--profile", "home");
           expect(clash.status).not.toBe(0);
           expect(clash.output).toContain("already holds a different key for profile 'home'");
 
           // A command that can't print the key yet.
-          const missing = keyCommand(
-            home,
-            "move",
-            "command",
-            "--profile",
-            "work",
-            "--command",
-            command,
-          );
+          const missing = keyCommand(home, "use", command, "--profile", "work");
           expect(missing.status).not.toBe(0);
           expect(missing.output).toContain(`cat ${external}/work\` exited with 1`);
 

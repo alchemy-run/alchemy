@@ -798,7 +798,7 @@ export const openCoordinatorVault = Effect.gen(function* () {
     ) => Effect.Effect<A, KeySourceError, FileSystem.FileSystem>,
     profile: string,
   ) =>
-    // The config is read on every call, so a `key move` in another process
+    // The config is read on every call, so a `key use` in another process
     // is seen at once.
     readConfig.pipe(
       Effect.mapError((cause) =>

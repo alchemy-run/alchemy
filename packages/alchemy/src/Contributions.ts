@@ -68,7 +68,7 @@ export interface Contributions {
    */
   readonly localDev?: Lazy<Effect.Effect<LocalDev, never, FileSystem.FileSystem | Path.Path>>;
   /**
-   * Places the profile key can live, by the name `alchemy profile key move`
+   * Places the profile key can live, by the name `alchemy profile key use`
    * takes, e.g. `{ "1password": ... }`. Only the coordinator (the global
    * install in `~/.alchemy/global`) loads them, so a project dependency that
    * declares one does nothing. `file`, `keyring` and `command` are built in.

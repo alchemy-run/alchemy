@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { serve } from "../../Auth/Coordinator.ts";
 import {
-  BUILTIN_KEY_SOURCES,
   type KeySpec,
   keySources,
   keySpecFor,
@@ -155,51 +154,54 @@ const holderOf = (spec: KeySpec, profile: string) =>
       : ({ source: "keyring" } satisfies KeySpec);
   });
 
-const keyShowCommand = Command.make(
-  "show",
-  { profile: profileFlag },
-  Effect.fn(function* ({ profile }) {
-    const config = yield* readConfig;
-    const sources = yield* keySources;
-    const describe = (source: string) =>
-      sources.get(source)?.description ?? "not installed (no plugin provides it)";
-    const sealed = yield* openSealed;
-    const profiles = profile === undefined ? yield* storedProfiles(sealed.vault) : [profile];
-    yield* Console.log(`default: ${config.key.source} (${describe(config.key.source)})`);
-    for (const name of profiles) {
-      const spec = keySpecFor(config, name);
-      // Read the source only: showing a key never creates one.
-      const kid = yield* Effect.result(
-        sourceFor(spec, name).pipe(
-          Effect.flatMap((source) => source.read),
-          Effect.flatMap((bytes) =>
-            bytes === undefined ? Effect.succeed(undefined) : importKey(bytes),
-          ),
-        ),
-      );
-      const where = spec.source === "command" ? `command \`${String(spec.command)}\`` : spec.source;
-      yield* Console.log(
-        `- ${name}: ${where}${config.keys[name] !== undefined ? "" : " (default)"}, ` +
-          (kid._tag === "Failure"
-            ? `unavailable (${kid.failure.message})`
-            : kid.success === undefined
-              ? "no key yet"
-              : `key id ${kid.success.kid}`),
-      );
-    }
-  }, inCoordinator),
-).pipe(Command.withDescription("Show where each profile's key lives"));
+/** A key's place, as the user names it: a command is the command itself. */
+const placeName = (spec: KeySpec) =>
+  spec.source === "command" ? `\`${String(spec.command)}\`` : spec.source;
 
-const keySourcesCommand = Command.make(
-  "sources",
-  {},
-  Effect.fn(function* () {
-    const current = (yield* readConfig).key.source;
-    for (const [name, source] of yield* keySources) {
-      yield* Console.log(`${name === current ? "*" : "-"} ${name}: ${source.description}`);
-    }
-  }, inCoordinator),
-).pipe(Command.withDescription("List the places profile keys can live"));
+/** Where `auto` puts keys in this home: the keyring, or the key file. */
+const autoPlace = Effect.map(keyringByDefault, (keyring) => (keyring ? "keyring" : "file"));
+
+/** The places `alchemy profile key use` takes, `auto` left out. */
+const places = Effect.gen(function* () {
+  const sources = yield* keySources;
+  return [...sources].filter(([name]) => name !== "auto");
+});
+
+const placesHint = Effect.gen(function* () {
+  const named = (yield* places).filter(([name]) => name !== "command").map(([name]) => name);
+  return (
+    `Places: ${named.join(", ")}, or a command that prints the key ` +
+    "(`alchemy profile key use 'op read op://Private/alchemy-{profile}/key'`)."
+  );
+});
+
+/** Where each profile's key lives, by the place that holds it. */
+const keyStatus = Effect.fn(function* ({ profile }: { profile: string | undefined }) {
+  const config = yield* readConfig;
+  const sealed = yield* openSealed;
+  const profiles = profile === undefined ? yield* storedProfiles(sealed.vault) : [profile];
+  const fallback = config.key.source === "auto" ? yield* autoPlace : placeName(config.key);
+  yield* Console.log(`New profiles' keys go in: ${fallback}`);
+  for (const name of profiles) {
+    const spec = keySpecFor(config, name);
+    // Read the source only: showing a key never creates one.
+    const found = yield* Effect.result(
+      Effect.gen(function* () {
+        const bytes = yield* (yield* sourceFor(spec, name)).read;
+        if (bytes === undefined) return undefined;
+        return { kid: (yield* importKey(bytes)).kid, holder: yield* holderOf(spec, name) };
+      }),
+    );
+    yield* Console.log(
+      found._tag === "Failure"
+        ? `- ${name}: ${placeName(spec)}, unavailable (${found.failure.message})`
+        : found.success === undefined
+          ? `- ${name}: no key yet`
+          : `- ${name}: ${placeName(found.success.holder)}, key id ${found.success.kid}`,
+    );
+  }
+  yield* Console.log(yield* placesHint);
+});
 
 const keyExportCommand = Command.make(
   "export",
@@ -226,33 +228,63 @@ const keyExportCommand = Command.make(
   }, inCoordinator),
 ).pipe(Command.withDescription("Print a profile's key, to store it somewhere else yourself"));
 
-const keyMoveCommand = Command.make(
-  "move",
-  {
-    source: Argument.String("source").pipe(
-      Argument.withDescription(
-        `Where the keys go: ${Object.keys(BUILTIN_KEY_SOURCES).join(", ")}, or a plugin's source`,
-      ),
-    ),
-    profile: profileFlag,
-    command: Flag.String("command").pipe(
-      Flag.withDescription(
-        "For the command source: the command that prints the key; `{profile}` is the profile's name",
-      ),
-      Flag.optional,
-      Flag.map(Option.getOrUndefined),
-    ),
-  },
-  Effect.fn(function* ({ source, profile, command }) {
-    if (source === "command" && command === undefined) {
+/**
+ * The place `use` was given: a value with whitespace is a command, a single
+ * word is a source's name, and nothing asks, in a terminal.
+ */
+const targetOf = (place: string | undefined) =>
+  Effect.gen(function* () {
+    if (place !== undefined && /\s/.test(place.trim())) {
+      return { source: "command", command: place.trim() } satisfies KeySpec;
+    }
+    if (place === "command") {
       return yield* new UserInputError({
         message:
-          "The command source needs `--command`, e.g. `--command 'op read op://Private/alchemy-{profile}/key'`.",
+          "Pass the command itself, e.g. `alchemy profile key use 'op read op://Private/alchemy-{profile}/key'`.",
       });
     }
-    const target: KeySpec = source === "command" ? { source, command } : { source };
+    if (place !== undefined) return { source: place } satisfies KeySpec;
+    if (!(yield* Interaction.Interaction).terminal.input) {
+      return yield* new UserInputError({
+        message: `Say where the keys go. ${yield* placesHint}`,
+      });
+    }
+    const chosen = yield* Interaction.select({
+      message: "Where should profile keys live?",
+      options: (yield* places).map(([name, source]) => ({
+        value: name,
+        label: name,
+        description: source.description,
+      })),
+    });
+    if (chosen !== "command") return { source: chosen } satisfies KeySpec;
+    const command = yield* Interaction.text({
+      message: "The command that prints the key",
+      description: "`{profile}` is replaced with the profile's name.",
+      placeholder: "op read op://Private/alchemy-{profile}/key",
+      validate: (value) => (value.trim() === "" ? "Enter a command." : undefined),
+    });
+    return { source: "command", command: command.trim() } satisfies KeySpec;
+  });
+
+const keyUseCommand = Command.make(
+  "use",
+  {
+    place: Argument.String("place").pipe(
+      Argument.withDescription(
+        "keyring, file, a plugin's source, or a command that prints the key " +
+          "(`{profile}` is the profile's name). Asks when left out, in a terminal.",
+      ),
+      Argument.optional,
+      Argument.map(Option.getOrUndefined),
+    ),
+    profile: profileFlag,
+  },
+  Effect.fn(function* ({ place, profile }) {
+    const target = yield* targetOf(place);
+    const where = placeName(target);
     // A source that doesn't exist must never become where keys live.
-    yield* openKeySource(source);
+    yield* openKeySource(target.source);
     const sealed = yield* openSealed;
     // Under the key lock: two moves, or a move and a first key being
     // created, can't interleave and lose every copy of a key. The profiles
@@ -271,7 +303,7 @@ const keyMoveCommand = Command.make(
           const key = yield* (yield* sourceFor(spec, name)).read;
           if (key === undefined && (yield* sealed.sealedDocumentExists(name))) {
             return yield* new UserInputError({
-              message: `There is no key for profile '${name}' in '${spec.source}', but its sealed documents exist. Nothing was changed.`,
+              message: `There is no key for profile '${name}' in ${placeName(spec)}, but its sealed documents exist. Nothing was changed.`,
             });
           }
           if (key !== undefined) {
@@ -284,7 +316,7 @@ const keyMoveCommand = Command.make(
             if (existing !== undefined && Buffer.compare(existing, key) !== 0) {
               return yield* new UserInputError({
                 message:
-                  `'${source}' already holds a different key for profile '${name}', which may be the only ` +
+                  `${where} already holds a different key for profile '${name}', which may be the only ` +
                   "copy of it. Nothing was changed; remove it yourself if you mean to replace it.",
               });
             }
@@ -292,7 +324,7 @@ const keyMoveCommand = Command.make(
               if (!to.writable) {
                 return yield* new UserInputError({
                   message:
-                    `'${source}' holds no key for profile '${name}'. Store it there first ` +
+                    `${where} holds no key for profile '${name}'. Store it there first ` +
                     `(\`alchemy profile key export --profile ${name}\`), then run this again.`,
                 });
               }
@@ -300,7 +332,7 @@ const keyMoveCommand = Command.make(
               const stored = yield* to.read;
               if (stored === undefined || Buffer.compare(stored, key) !== 0) {
                 return yield* new UserInputError({
-                  message: `'${source}' did not keep the key for profile '${name}'; nothing was changed.`,
+                  message: `${where} did not keep the key for profile '${name}'; nothing was changed.`,
                 });
               }
             }
@@ -322,7 +354,7 @@ const keyMoveCommand = Command.make(
           const to = yield* holderOf(target, name);
           if (JSON.stringify(to) === JSON.stringify(from)) continue;
           if (!removesOld) {
-            kept.push(`${name} (${from.source})`);
+            kept.push(`${name} (${placeName(from)})`);
             continue;
           }
           yield* (yield* sourceFor(from, name)).remove;
@@ -332,18 +364,20 @@ const keyMoveCommand = Command.make(
     );
     yield* Interaction.success(
       (profile === undefined
-        ? `${moved.count} profile key${moved.count === 1 ? "" : "s"} now live in '${source}', and new profiles' keys will too.`
-        : `The key for profile '${profile}' now lives in '${source}'.`) +
+        ? `${moved.count} profile key${moved.count === 1 ? "" : "s"} now live in ${where}, and new profiles' keys will too.`
+        : `The key for profile '${profile}' now lives in ${where}.`) +
         (moved.kept.length > 0
-          ? ` The old copies are still there: ${moved.kept.join(", ")}. Remove them yourself once '${source}' works.`
+          ? ` The old copies are still there: ${moved.kept.join(", ")}. Remove them yourself once ${where} works.`
           : ""),
     );
   }, inCoordinator),
-).pipe(Command.withDescription("Move profile keys to another place"));
+).pipe(Command.withDescription("Keep profile keys in another place"));
 
-export const keyCommand = Command.make("key").pipe(
-  Command.withDescription("Manage the keys profiles are sealed with"),
-  Command.withSubcommands([keyShowCommand, keySourcesCommand, keyMoveCommand, keyExportCommand]),
+export const keyCommand = Command.make("key", { profile: profileFlag }, ({ profile }) =>
+  inCoordinator(keyStatus({ profile })),
+).pipe(
+  Command.withDescription("Show where each profile's key lives"),
+  Command.withSubcommands([keyUseCommand, keyExportCommand]),
 );
 
 export const profileCoordinatorCommands = [serveCommand, keyCommand] as const;
@@ -415,44 +449,38 @@ const pluginRemoveCommand = Command.make(
   }, inCoordinator),
 ).pipe(Command.withDescription("Remove plugins from the global install"));
 
-const pluginListCommand = Command.make(
-  "list",
-  {},
-  Effect.fn(function* () {
-    const home = yield* rootDir;
-    const plugins = Object.entries(globalDependencies(home)).filter(
-      ([name]) => !BASE_PACKAGES.includes(name),
-    );
-    yield* Console.log(
-      `Global install: ${globalDir(home)} (alchemy ${installedVersion(home) ?? "none"})`,
-    );
-    if (plugins.length === 0) {
-      yield* Console.log("No plugins. Add one with `alchemy plugin add <package>`.");
-      return;
-    }
-    const providers = yield* Contributions.load(globalDirPath(home)).pipe(
-      Effect.provide(PlatformServices),
-      Effect.orElseSucceed(() => []),
-    );
-    for (const [name, version] of plugins) yield* Console.log(`- ${name}@${version}`);
-    for (const provider of providers) {
-      const parts = [
-        provider.auth ? "auth" : undefined,
-        provider.cli?.provider ? "commands" : undefined,
-        ...Object.keys(provider.stateStores ?? {}).map((store) => `state store ${store}`),
-        ...Object.keys(provider.keySources ?? {}).map((source) => `key source ${source}`),
-        ...Object.keys(provider.profileBackends ?? {}).map(
-          (backend) => `profile backend ${backend}`,
-        ),
-      ].filter((part) => part !== undefined);
-      if (parts.length > 0) yield* Console.log(`  ${provider.name}: ${parts.join(", ")}`);
-    }
-  }, inCoordinator),
-).pipe(Command.withDescription("List the plugins in the global install"));
+const listPlugins = Effect.fn(function* () {
+  const home = yield* rootDir;
+  const plugins = Object.entries(globalDependencies(home)).filter(
+    ([name]) => !BASE_PACKAGES.includes(name),
+  );
+  yield* Console.log(
+    `Global install: ${globalDir(home)} (alchemy ${installedVersion(home) ?? "none"})`,
+  );
+  if (plugins.length === 0) {
+    yield* Console.log("No plugins. Add one with `alchemy plugin add <package>`.");
+    return;
+  }
+  const providers = yield* Contributions.load(globalDirPath(home)).pipe(
+    Effect.provide(PlatformServices),
+    Effect.orElseSucceed(() => []),
+  );
+  for (const [name, version] of plugins) yield* Console.log(`- ${name}@${version}`);
+  for (const provider of providers) {
+    const parts = [
+      provider.auth ? "auth" : undefined,
+      provider.cli?.provider ? "commands" : undefined,
+      ...Object.keys(provider.stateStores ?? {}).map((store) => `state store ${store}`),
+      ...Object.keys(provider.keySources ?? {}).map((source) => `key source ${source}`),
+      ...Object.keys(provider.profileBackends ?? {}).map((backend) => `profile backend ${backend}`),
+    ].filter((part) => part !== undefined);
+    if (parts.length > 0) yield* Console.log(`  ${provider.name}: ${parts.join(", ")}`);
+  }
+}, inCoordinator);
 
-export const pluginCommand = Command.make("plugin").pipe(
-  Command.withDescription("Manage plugins in the global install (~/.alchemy/global)"),
-  Command.withSubcommands([pluginAddCommand, pluginRemoveCommand, pluginListCommand]),
+export const pluginCommand = Command.make("plugin", {}, () => listPlugins()).pipe(
+  Command.withDescription("List the plugins in the global install (~/.alchemy/global)"),
+  Command.withSubcommands([pluginAddCommand, pluginRemoveCommand]),
 );
 
 const npmView = (spec: string, field: string) => {
