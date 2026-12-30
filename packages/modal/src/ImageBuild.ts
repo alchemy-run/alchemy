@@ -126,7 +126,7 @@ const contextMount = Effect.fn(function* (
     entries.push({
       filename: `/${file.filename.replace(/^\/+/, "")}`,
       sha256Hex,
-      size: String(file.data.length),
+      size: BigInt(file.data.length),
       mode: 0o100000 | ((file.mode ?? 0o644) & 0o7777),
     });
   }

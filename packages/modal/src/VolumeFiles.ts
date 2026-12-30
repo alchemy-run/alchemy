@@ -133,7 +133,7 @@ export const writeVolumeFile = Effect.fn(function* (
       files: [
         {
           path,
-          size: String(bytes.length),
+          size: BigInt(bytes.length),
           mode: options.mode ?? 0o644,
           blocks: blocks.map((block, index) => ({
             contentsSha256: block.sha256,
