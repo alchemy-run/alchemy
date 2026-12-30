@@ -12,6 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { NODE_FETCH_LIMIT } from "../internal/PoolHost.ts";
 import type { Providers } from "../Providers.ts";
 import {
   type CloudAuth,
@@ -147,11 +148,15 @@ export class NoClusterRegion extends Data.TaggedError("RivetCloud.NoClusterRegio
 /** Still waiting: a build or a rollout that has not finished. */
 class Pending extends Data.TaggedError("RivetCloud.Pending")<{ readonly message: string }> {}
 
-/** The node image: Bun with RivetKit, the node program, and its environment. */
+/**
+ * The node image: Bun with RivetKit, the node program, and its environment.
+ * What Bun reads as it starts is set here, as the program loads the rest.
+ */
 const dockerfile = (rivetkitVersion: string) => `FROM --platform=linux/amd64 oven/bun:1
 WORKDIR /app
 RUN bun add rivetkit@${rivetkitVersion}
 COPY node.mjs env.json start.mjs ./
+ENV BUN_CONFIG_MAX_HTTP_REQUESTS=${NODE_FETCH_LIMIT.BUN_CONFIG_MAX_HTTP_REQUESTS}
 CMD ["bun", "start.mjs"]
 `;
 

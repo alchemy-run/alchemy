@@ -181,6 +181,16 @@ describe.skipIf(!!process.env.FAST)(
       );
 
       test(
+        "hundreds of calls at once, each waiting on another, all finish",
+        Effect.gen(function* () {
+          // Bun runs 256 fetches at a time unless told otherwise.
+          const result = yield* run<Outcome>("fan-out?calls=300");
+          expect(result).toMatchObject({ ok: true });
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
         "a transaction calling its own instance fails fast and rolls back",
         Effect.gen(function* () {
           const result = yield* run<{ result: Outcome; touched: number; tx: number }>("self");

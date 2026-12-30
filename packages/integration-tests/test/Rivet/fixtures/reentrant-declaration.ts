@@ -28,6 +28,7 @@ export interface ReentrantShape {
   read(key: string): Run<number>;
   touch(): Run<number>;
   forward(target: string): Run<number, RpcCallError>;
+  fanOut(calls: number): Run<Outcome>;
   constructed(): Run<Outcome | null>;
   selfCallInTransaction(): Run<Outcome>;
   peerCallInTransaction(peer: string): Run<Outcome>;

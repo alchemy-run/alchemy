@@ -41,6 +41,15 @@ import { stageRustProgram } from "./RustProgram.ts";
  */
 export const RIVETKIT_VERSION = "3.1.7";
 
+/**
+ * How many `fetch`es a node's Bun runs at once: its most, where the default
+ * is 256. A Durable Object's call to another is one, held until the other
+ * answers, and an object that answers by calling a third needs one more. At
+ * the default, 256 calls waiting on objects of the same node keep those from
+ * ever making theirs. Bun reads it once, as it starts.
+ */
+export const NODE_FETCH_LIMIT = { BUN_CONFIG_MAX_HTTP_REQUESTS: "65535" } as const;
+
 /** The version of the `rivetkit` that resolves from `from`, a file or `file:` URL. */
 const resolvedRivetKit = (from: string) =>
   Effect.try(() => {
@@ -216,6 +225,7 @@ export interface PoolNodes<Network> {
     readonly RIVET_NAMESPACE: ClusterShape["namespace"];
     readonly RIVET_POOL: Pool["name"];
     readonly RIVET_NODE_VERSION?: string;
+    readonly BUN_CONFIG_MAX_HTTP_REQUESTS: string;
   };
 }
 
@@ -307,6 +317,7 @@ const makeHost = <Network, Req>(options: {
           RIVET_TOKEN: cluster.token,
           RIVET_NAMESPACE: cluster.namespace,
           RIVET_POOL: pool.name,
+          ...NODE_FETCH_LIMIT,
           ...(options.settings.version === undefined
             ? {}
             : { RIVET_NODE_VERSION: String(options.settings.version) }),
@@ -466,6 +477,7 @@ const nodeValues = (
     environment.RIVET_POOL,
   ).pipe(
     Output.map(([env, url, token, namespace, poolName]) => ({
+      ...NODE_FETCH_LIMIT,
       ...env,
       RIVET_ENDPOINT: url,
       RIVET_TOKEN: token,

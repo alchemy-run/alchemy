@@ -393,6 +393,11 @@ export default class Front extends Docker.Service<Front>()(
         if (group === "reentrant" && name !== undefined) {
           const which = url.pathname.split("/").filter((segment) => segment.length > 0)[2];
           const instance = reentrants.getByName(name);
+          if (which === "fan-out") {
+            return yield* HttpServerResponse.json(
+              yield* instance.fanOut(Number(url.searchParams.get("calls"))),
+            );
+          }
           // An instance a deadlock wedged hangs every later call too.
           const bounded = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.timeoutOrElse(effect, {
