@@ -1,0 +1,57 @@
+---
+title: "Part 4: Build a dataset from traffic"
+description: Add each triaged question to the dataset with its queue as the expected answer.
+sidebar:
+  order: 4
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Logs show what happened. A dataset is what you evaluate against: add each question with the queue it went to.
+
+## Give the Worker the dataset binding
+
+```diff lang="typescript"
+-import { Classify, Support } from "./resources.ts";
++import { Classify, Support, Tickets } from "./resources.ts";
+
+Effect.gen(function* () {
+  const classify = yield* Braintrust.InvokeFunction(Classify);
+  const logs = yield* Braintrust.WriteProjectLogs(Support);
++  const tickets = yield* Braintrust.WriteDataset(Tickets);
+  return { fetch };
+}).pipe(
+  Effect.provide(
+    Layer.mergeAll(
+      Braintrust.InvokeFunctionHttp,
+      Braintrust.WriteProjectLogsHttp,
++      Braintrust.WriteDatasetHttp,
+    ),
+  ),
+),
+```
+
+`WriteDataset` adds `update` on `Tickets` to the Worker's grants.
+
+## Add the question to the dataset
+
+```diff lang="typescript"
+const logId = logged.row_ids[0];
++const added = yield* tickets.insert({
++  events: [{ input: question, expected: queue, metadata: { logId } }],
++});
+
+-return yield* HttpServerResponse.json({ queue, logId });
++return yield* HttpServerResponse.json({ queue, logId, recordId: added.row_ids[0] });
+```
+
+The queue becomes the record's `expected` answer, and `logId` links it back to the log row. Correct a wrong `expected` in the Braintrust UI, and the dataset becomes a test set for the next version of `Classify`.
+
+## Deploy and check the dataset
+
+<PackageManagers script={`{run} alchemy deploy
+curl -X POST "$URL/tickets" -d '{"question":"Can I get a refund?"}'`} />
+
+Open `Tickets`: the question is a record with `expected` set to `billing`. Run an experiment over it from **Experiments**, with `Classify` as the task.
+
+**Next:** [Part 5: Deploy to production](/braintrust/tutorial/part-5).

@@ -1055,6 +1055,39 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Braintrust",
+    intro:
+      "Braintrust evals as Stack resources: projects, datasets, experiments, prompts, functions, scores, automations, and roles, groups and ACLs.",
+    pages: {
+      slugs: [
+        "braintrust/index",
+        "braintrust/what-is-braintrust",
+        "braintrust/setup",
+        "braintrust/tutorial/part-1",
+        "braintrust/tutorial/part-2",
+        "braintrust/tutorial/part-3",
+        "braintrust/tutorial/part-4",
+        "braintrust/tutorial/part-5",
+      ],
+    },
+  },
+  {
+    heading: "Braintrust — Accounts & access",
+    pages: { directory: "braintrust/access" },
+  },
+  {
+    heading: "Braintrust — Evals",
+    pages: { directory: "braintrust/evals" },
+  },
+  {
+    heading: "Braintrust — Prompts & functions",
+    pages: { directory: "braintrust/functions" },
+  },
+  {
+    heading: "Braintrust — Observability",
+    pages: { directory: "braintrust/observability" },
+  },
+  {
     heading: "Discord",
     intro:
       "Discord guild channels, roles, webhooks, slash commands and AutoMod rules as Stack resources, bot bindings for runtimes, and verified interactions on Workers.",
