@@ -89,7 +89,7 @@
     "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
-    "mongodb": "catalog:",
+    "mongodb": "catalog:mongodb-peer",
     "mysql2": "catalog:",
     "pg": "catalog:"
   },

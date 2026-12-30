@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "astro": "7.1.0"
+    "astro": "7.5.2"
   }
 }
