@@ -1,5 +1,5 @@
 import * as Artifacts from "alchemy/Artifacts";
-import { isResolved } from "alchemy/Diff";
+import { havePropsChanged, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -328,6 +328,15 @@ export const ImageProvider = () =>
           }
           if (!sameDockerContextConnection(olds.context, news.context)) {
             return { action: "update" };
+          }
+          // The rebuilt image has the same id, so a change confined to `build`
+          // (a moved checkout's absolute context path) produced the same
+          // image and needs no update. Other props fall through to the
+          // engine's comparison: a new tag or registry still retags or pushes.
+          const { build: _oldBuild, ...oldRest } = olds;
+          const { build: _newBuild, ...newRest } = news;
+          if (!havePropsChanged(oldRest, newRest)) {
+            return { action: "noop" as const };
           }
         }),
         reconcile: Effect.fn(function* ({ id, instanceId, news, session }) {

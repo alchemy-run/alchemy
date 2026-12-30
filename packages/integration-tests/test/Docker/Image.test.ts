@@ -44,6 +44,50 @@ describe(
       }),
     );
 
+    test.provider("plans a noop when a moved build context rebuilds the same image", (stack) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const checkout = Effect.fn(function* (prefix: string, label: string) {
+          const root = yield* fs.makeTempDirectoryScoped({ prefix });
+          yield* fs.writeFileString(
+            path.join(root, "Dockerfile"),
+            `FROM scratch\nLABEL alchemy.test=${label}\n`,
+          );
+          return root;
+        });
+        // Two checkouts of the same app, as from a moved folder or a git worktree.
+        const first = yield* checkout("alchemy-docker-moved-a-", "moved-context");
+        const second = yield* checkout("alchemy-docker-moved-b-", "moved-context");
+        const changed = yield* checkout("alchemy-docker-moved-c-", "changed-context");
+        const image = (root: string, tag: string) =>
+          Docker.Image("moved-context-image", {
+            tag,
+            build: { context: root, options: ["--provenance=false"] },
+          });
+
+        yield* stack.destroy();
+        const deployed = yield* stack.deploy(image(first, "latest"));
+        expect(deployed.imageId).toMatch(/^sha256:/);
+
+        const moved = yield* stack.plan(image(second, "latest"));
+        expect(moved.resources["moved-context-image"]).toMatchObject({ action: "noop" });
+
+        // A checkout whose Dockerfile builds a different image still updates.
+        const rebuilt = yield* stack.plan(image(changed, "latest"));
+        expect(rebuilt.resources["moved-context-image"]).toMatchObject({ action: "update" });
+
+        // The same image under a new tag still needs the tag applied.
+        const retagged = yield* stack.plan(image(second, "v2"));
+        expect(retagged.resources["moved-context-image"]).toMatchObject({ action: "update" });
+
+        const redeployed = yield* stack.deploy(image(second, "latest"));
+        expect(redeployed.imageId).toBe(deployed.imageId);
+
+        yield* stack.destroy();
+      }),
+    );
+
     test.provider("plans a remote image without a local Docker context", (stack) =>
       Effect.gen(function* () {
         const docker = yield* Docker.Docker;
