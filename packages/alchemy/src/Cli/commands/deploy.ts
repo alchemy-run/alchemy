@@ -1,6 +1,9 @@
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Alchemist from "../../Alchemist/index.ts";
 import * as Interaction from "../../Interaction.ts";
@@ -8,7 +11,8 @@ import { Cli } from "../../Report.ts";
 import { renderApply } from "../../Report.ts";
 import { planDecisionScreen } from "../components/view/PlanDecision.tsx";
 import { stackOutputsView } from "../components/view/StackOutputs.tsx";
-import { exitDeclined } from "./errors.ts";
+import { RunLog } from "../GlobalLog.ts";
+import { exitDeclined, setExitCode } from "./errors.ts";
 import {
   configPath,
   dryRun as dryRunFlag,
@@ -26,6 +30,13 @@ import {
 import { instrumentCommand } from "./instrument.ts";
 import { renderPlanning } from "./render.ts";
 
+/**
+ * Exit code when `alchemy plan --detailed-exitcode` finds pending changes, so
+ * CI and scripts can distinguish changes (2) from a no-op plan (0) and a
+ * failed plan (1), matching `alchemy drift` and `terraform plan -detailed-exitcode`.
+ */
+export const EXIT_PLAN_CHANGES = 2;
+
 interface StackCommandOptions {
   readonly main: string;
   readonly stage: string;
@@ -40,6 +51,8 @@ interface StackCommandOptions {
   readonly adopt?: boolean;
   readonly detailed?: boolean;
   readonly detectDrift?: boolean;
+  readonly json?: boolean;
+  readonly detailedExitcode?: boolean;
 }
 
 const stackSpanAttrs = (args: StackCommandOptions) => ({
@@ -52,6 +65,8 @@ const stackSpanAttrs = (args: StackCommandOptions) => ({
   "alchemy.adopt": !!args.adopt,
   "alchemy.detailed": !!args.detailed,
   "alchemy.detect_drift": !!args.detectDrift,
+  "alchemy.json": !!args.json,
+  "alchemy.detailed_exitcode": !!args.detailedExitcode,
 });
 
 const adopt = Flag.Boolean("adopt").pipe(
@@ -71,6 +86,26 @@ const detectDrift = Flag.Boolean("detect-drift").pipe(
   Flag.withDescription("Detect infrastructure drift and offer to repair it before deploying"),
   Flag.withDefault(false),
 );
+
+const json = Flag.Boolean("json").pipe(
+  Flag.withDescription("Print the plan as JSON on stdout"),
+  Flag.withDefault(false),
+);
+
+const detailedExitcode = Flag.Boolean("detailed-exitcode").pipe(
+  Flag.withDescription(
+    "Exit with code 2 when the plan has pending changes, 0 when none, 1 on error",
+  ),
+  Flag.withDefault(false),
+);
+
+const formatPlanJson = (snapshot: Alchemist.StackPlan) => ({
+  stack: snapshot.stack,
+  hasChanges: Alchemist.hasChanges(snapshot),
+  summary: snapshot.summary,
+  resources: snapshot.resources,
+  actions: snapshot.actions,
+});
 
 const detectAndMaybeRepairDrift = Effect.fn(function* <E, R>(
   scanDrift: Effect.Effect<Alchemist.Drift.DriftScan, E, R>,
@@ -165,10 +200,13 @@ const runStack = Effect.fn(function* (options: StackCommandOptions) {
   const stack = Alchemist.importStack(options.main);
 
   const operation = options.destroy ? "Destroy" : options.dryRun ? "Plan" : "Deploy";
-  const withPlanningProgress = renderPlanning({
-    operation,
-    stage: options.stage,
-  });
+  const withPlanningProgress =
+    options.dryRun && options.json
+      ? identity
+      : renderPlanning({
+          operation,
+          stage: options.stage,
+        });
 
   if (options.detectDrift && !options.destroy) {
     // The drift check closes its build before the deploy builds again: a
@@ -199,7 +237,15 @@ const runStack = Effect.fn(function* (options: StackCommandOptions) {
   ).pipe(withPlanningProgress);
 
   if (options.dryRun) {
-    return yield* cli.displayPlan(snapshot.native, display);
+    if (options.json) {
+      yield* Console.log(JSON.stringify(formatPlanJson(snapshot), null, 2));
+    } else {
+      yield* cli.displayPlan(snapshot.native, display);
+    }
+    if (options.detailedExitcode && Alchemist.hasChanges(snapshot)) {
+      return yield* setExitCode(EXIT_PLAN_CHANGES);
+    }
+    return;
   }
 
   if (!options.yes && Alchemist.hasChanges(snapshot)) {
@@ -287,9 +333,11 @@ export const planCommand = Command.make(
     profile,
     adopt,
     detailed,
+    json,
+    detailedExitcode,
   },
-  (args) =>
-    resolveStackArgs("live")(args).pipe(
+  (args) => {
+    const effect = resolveStackArgs("live")(args).pipe(
       Effect.flatMap(
         instrumentCommand(
           "plan",
@@ -302,5 +350,11 @@ export const planCommand = Command.make(
           }),
         ),
       ),
-    ),
+    );
+    return args.json
+      ? Effect.flatMap(RunLog, (runLog) =>
+          effect.pipe(Effect.provideService(Logger.CurrentLoggers, new Set([runLog]))),
+        )
+      : effect;
+  },
 );

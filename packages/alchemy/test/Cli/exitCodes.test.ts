@@ -109,6 +109,95 @@ describe("CLI exit codes", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  it.live(
+    "plan --json prints pure JSON and --detailed-exitcode exits 2 on changes, 0 on noop",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-exit-codes-" });
+        const project = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-plan-project-" });
+        const run = (args: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const handle = yield* ChildProcess.make(
+              "bun",
+              [CLI, ...args, "--config", DRIFT_FIXTURE, "--stage", "cli_plan"],
+              {
+                cwd: project,
+                env: { ALCHEMY_HOME: home },
+                extendEnv: true,
+                stdin: "ignore",
+                stdout: "pipe",
+                stderr: "pipe",
+                killSignal: "SIGTERM",
+                forceKillAfter: "1 second",
+              },
+            );
+            const [stdout, stderr, exitCode] = yield* Effect.all(
+              [
+                handle.stdout.pipe(Stream.decodeText, Stream.mkString),
+                handle.stderr.pipe(Stream.decodeText, Stream.mkString),
+                handle.exitCode,
+              ],
+              { concurrency: 3 },
+            );
+            return { stdout, stderr, exitCode };
+          }).pipe(Effect.scoped);
+
+        const pendingJson = yield* run(["plan", "--json"]);
+        expect(pendingJson.exitCode).toBe(0);
+        const pendingParsed = JSON.parse(pendingJson.stdout);
+        expect(pendingParsed).toMatchObject({
+          stack: { name: "CliDriftExitCodes", stage: "cli_plan" },
+          hasChanges: true,
+          summary: {
+            create: 2,
+            update: 0,
+            adopted: 0,
+            replace: 0,
+            delete: 0,
+            orphaned: 0,
+            run: 0,
+            noop: 0,
+          },
+          actions: [],
+        });
+        expect(
+          pendingParsed.resources
+            .map((r: { logicalId: string; action: string }) => `${r.logicalId}:${r.action}`)
+            .sort(),
+        ).toEqual(["Note:create", "Probe:create"]);
+
+        const pendingDetailed = yield* run(["plan", "--detailed-exitcode"]);
+        expect(pendingDetailed.exitCode).toBe(2);
+
+        const pendingBoth = yield* run(["plan", "--json", "--detailed-exitcode"]);
+        expect(pendingBoth.exitCode).toBe(2);
+        expect(JSON.parse(pendingBoth.stdout)).toEqual(pendingParsed);
+
+        expect((yield* run(["deploy", "--yes"])).exitCode).toBe(0);
+
+        const cleanBoth = yield* run(["plan", "--json", "--detailed-exitcode"]);
+        expect(cleanBoth.exitCode).toBe(0);
+        expect(JSON.parse(cleanBoth.stdout)).toMatchObject({
+          stack: { name: "CliDriftExitCodes", stage: "cli_plan" },
+          hasChanges: false,
+          summary: {
+            create: 0,
+            update: 0,
+            adopted: 0,
+            replace: 0,
+            delete: 0,
+            orphaned: 0,
+            run: 0,
+            noop: 2,
+          },
+          actions: [],
+        });
+
+        expect((yield* run(["destroy", "--yes"])).exitCode).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+  );
+
   // #1976: destroying a stage created by `alchemy dev` must not evaluate the
   // program in live mode, where declarations may call the real cloud.
   it.live("destroy plans from state without evaluating the stack program", () =>
