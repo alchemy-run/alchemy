@@ -1,6 +1,7 @@
 import * as Azure from "@alchemy.run/azure";
 import type { Limit } from "@alchemy.run/test";
 import type { AzureOpError } from "@distilled.cloud/azure";
+import type { ApiManagementServiceNotFound } from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -50,7 +51,9 @@ export const subscriptionId = Effect.map(
  * Poll `get` until it fails with a typed not-found error. Bounded; returns
  * `"found"` if the entity is still there after the last poll.
  */
-export const untilGone = <A, R>(get: Effect.Effect<A, AzureOpError, R>) =>
+export const untilGone = <A, R>(
+  get: Effect.Effect<A, AzureOpError | ApiManagementServiceNotFound, R>,
+) =>
   get.pipe(
     Effect.as("found" as const),
     Effect.catchTag(["ResourceNotFound", "NotFound", "ResourceGroupNotFound"], () =>
